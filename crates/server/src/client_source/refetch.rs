@@ -106,7 +106,7 @@ pub async fn probe_remote(
     let (_, repo) = project_and_repo(state, project_id, repo_param)?;
     let token = state.github_token().ok_or_else(no_token)?;
     require_github_for_network(&repo)?;
-    let url = state.git_remotes.fetch_url(&repo, &token);
+    let url = state.git_remotes.fetch_url(&repo);
     let head = probe_remote_from(&url, &repo, &token)
         .await
         .map_err(|e| refusal_for(e, &repo))?;
@@ -223,7 +223,7 @@ pub async fn refetch_source_with_headroom(
 
     // 4. Clone, full history.
     require_github_for_network(&repo)?;
-    let url = state.git_remotes.fetch_url(&repo, &token);
+    let url = state.git_remotes.fetch_url(&repo);
     clone_full_from(&url, &repo, &dest, &token)
         .await
         .map_err(|e| refusal_for(e, &repo))?;

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-NEXT-DUAL-API-1"
-version = 7
+version = 8
 title = "What client code has to add to every call of its own API is written in one place"
 domain = "javascript:next"
 layer = "framework"
@@ -94,5 +94,18 @@ why = "Each copy has to be changed by hand when the login or the address changes
 [[option]]
 id = "client-code-calls-its-own-routes-with-nothing-to-add"
 label = "Client code calls the app's own routes with fetch directly, with nothing to add to each call"
-directive = "Client code calls routes of the same app with a plain `fetch`. The browser sends the cookies, and no call needs a header, an address or shared error handling."
+directive = "Client code calls routes of the same app with a plain `fetch`. The browser sends the cookies, and no call needs a header, an address or shared error handling. That is correct and needs no helper. Three cases are reported, at low severity: the same login header, base address or handling of an expired login is written by hand in three or more places; a few calls skip a helper that the app already has and so miss what it adds; or a helper that needs a server-only environment variable or the server's cookies is also imported by client code, where those values are missing and its calls fail. A secret that really reaches the browser belongs to JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1. This is maintenance advice and not a requirement of Next.js. These are correct and not a fault: a fetcher passed to SWR or React Query; a typed client such as tRPC or the Supabase client; a Server Action; a promise from a Server Component that is read with `use`; a direct `fetch` to another host, such as a presigned upload address or a public API, which must never carry the app's login; a helper without secrets that server and client share; every `fetch` in Server Components, route handlers and other server code; a server module without the `server-only` mark. When the helper or the other calls aren't in the code, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Leave a plain `fetch` that has nothing to add. If client code imports a helper at <path> that needs
+secrets, private addresses or server cookies, split it. Keep that part in a module that only server code
+imports, with `import 'server-only'` so that a wrong import fails the build, and give client code a
+helper without it. Never give a secret the `NEXT_PUBLIC_` prefix, because every visitor could then read
+it. If calls repeat the same login, address or error handling, write it once in a small client helper
+that takes only a path of the app's own API, and move one screen at a time. Keep what each screen does
+with its own errors, and don't let the helper repeat a call that creates or sends something. A call to
+another host stays direct and must never carry the app's login. Verify with a build and in a test
+environment: use a server page and a client page, sign in, let the login expire and upload a file. Then
+confirm in the browser's network view that no request to another host carries the app's login.
+"""
+effort = "medium"
 why = "The natural fit for a small app that signs people in with cookies: a helper would add a file and no benefit."

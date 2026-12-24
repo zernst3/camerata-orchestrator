@@ -1,5 +1,5 @@
 id = "ARCH-PAYMENT-MATCHES-ORDER-1"
-version = 2
+version = 3
 title = "A payment counts only for the order it was made for"
 domain = "api-layer"
 layer = "universal"
@@ -59,8 +59,10 @@ id into the metadata and store the id of the session or the payment on the order
 reported, load it from the provider with your secret key, find the order or the customer through
 that tie and never through a value from the browser or the person who happens to be signed in, and
 check that it is paid. Compare the currency and the amount with the order as well when the server
-didn't create the payment itself. Compare before discounts and tax (`amount_subtotal` in Stripe), or
-an honest customer with a voucher is refused. Then mark the order in one step that only one request
+didn't create the payment itself. Compare like with like, or an honest
+customer with a voucher is refused: the final sum of the order with `amount_total` in Stripe, or its
+price before discounts and tax with `amount_subtotal`. With the second, also check that any discount
+is one you allow. Then mark the order in one step that only one request
 can win (`update ... where id = ... and status = 'open'`), with a unique constraint on the payment's
 id, because the event and the success page can arrive at the same moment. When something doesn't
 fit, leave the order open, note both values and have a person look at it. Don't refund, cancel or
@@ -89,8 +91,10 @@ id into the metadata and store the id of the session or the payment on the order
 reported, load it from the provider with your secret key, find the order or the customer through
 that tie and never through a value from the browser or the person who happens to be signed in, and
 check that it is paid. Compare the currency and the amount with the order as well when the server
-didn't create the payment itself. Compare before discounts and tax (`amount_subtotal` in Stripe), or
-an honest customer with a voucher is refused. Then mark the order in one step that only one request
+didn't create the payment itself. Compare like with like, or an honest
+customer with a voucher is refused: the final sum of the order with `amount_total` in Stripe, or its
+price before discounts and tax with `amount_subtotal`. With the second, also check that any discount
+is one you allow. Then mark the order in one step that only one request
 can win (`update ... where id = ... and status = 'open'`), with a unique constraint on the payment's
 id, because the event and the success page can arrive at the same moment. When something doesn't
 fit, leave the order open, note both values and have a person look at it. Don't refund, cancel or

@@ -26,13 +26,13 @@ const RULE: Spec = Spec {
     says: &[
         "a table of handlers with the event names as keys",
         "low when the event only announces something",
-        "There the answer is \"not compared\" with the reason, and no fault is asserted.",
+        "There the answer is \"not determined\" with the reason, and no fault is asserted.",
         "and a repository or a part of the code that you can't see",
     ],
     fix: &[
         "Ask first which side is out of date",
         "write the name once as a shared constant",
-        "Verify on a test copy: send the message once and confirm that it is handled exactly once",
+        "Verify on a test copy: send the message once and confirm that each handler that is meant to get it runs exactly once",
     ],
     sources: &["nodejs.org", "rabbitmq"],
 };

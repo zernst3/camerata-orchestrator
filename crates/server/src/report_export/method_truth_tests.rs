@@ -486,3 +486,25 @@ fn the_methodology_of_a_rerun_names_the_build_of_the_model_work_and_the_build_of
         "no dashes: {note}"
     );
 }
+
+/// The owner's line of 2026-12-23: the client reads in the PDF and in the workbook that neither a
+/// penetration test nor a look at legal requirements is part of an inspection, in the same words.
+#[test]
+fn the_pdf_and_the_workbook_say_that_legal_requirements_and_penetration_tests_are_not_covered() {
+    let report = mixed_report();
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    for words in [
+        "Legal and regulatory requirements, such as HIPAA, were not assessed.",
+        "No penetration testing or live exploitation was performed.",
+    ] {
+        assert!(
+            json.methodology.not_done.iter().any(|l| l == words),
+            "{:?}",
+            json.methodology.not_done
+        );
+    }
+}

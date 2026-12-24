@@ -235,6 +235,7 @@ impl PieceAgent for ByPiece {
 }
 
 mod activity;
+mod app_server_lists;
 mod checklist_outcomes;
 mod checkpoint;
 mod choice_rules;

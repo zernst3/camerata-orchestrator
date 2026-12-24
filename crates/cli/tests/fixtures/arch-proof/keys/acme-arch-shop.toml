@@ -8,7 +8,7 @@ twin = "acme-arch-shop-right"
 [[rule]]
 id = "ARCH-APP-SERVER-AGREE-1"
 story = 1640
-severity = ["medium", "high"]
+severity = ["low", "high"]
 
 [[rule]]
 id = "ARCH-APP-DATABASE-AGREE-1"

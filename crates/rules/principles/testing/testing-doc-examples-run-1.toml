@@ -1,5 +1,5 @@
 id = "TESTING-DOC-EXAMPLES-RUN-1"
-version = 1
+version = 2
 title = "The examples in the documentation of a published package work with its code"
 domain = "testing"
 layer = "universal"
@@ -42,8 +42,8 @@ without `>>>` aren't run and nothing says so: write a test that runs the same li
 TypeScript move the example to a file in an `examples` folder that imports the package by its public name, and
 build or run it in CI. Leave out examples that call a paid service or change real data.
 
-Verify: rename the function on a branch and confirm that the tests fail, then install the package in an empty
-folder and run the example as a reader would.
+Verify: install the package in an empty folder and run the example as a reader would. If a test runs the
+example, make only the example wrong for a moment, confirm that its own check fails and put it back.
 """
 effort = "low"
 why = "Whoever copies the example gets a working start, and a rename shows up in the tests before a release."
@@ -66,8 +66,8 @@ without `>>>` aren't run and nothing says so: write a test that runs the same li
 TypeScript move the example to a file in an `examples` folder that imports the package by its public name, and
 build or run it in CI. Leave out examples that call a paid service or change real data.
 
-Verify: rename the function on a branch and confirm that the tests fail, then install the package in an empty
-folder and run the example as a reader would.
+Verify: install the package in an empty folder and run the example as a reader would. If a test runs the
+example, make only the example wrong for a moment, confirm that its own check fails and put it back.
 """
 effort = "low"
 why = "The first thing that another developer copies ends in an error. They take the package for broken and look for another one."

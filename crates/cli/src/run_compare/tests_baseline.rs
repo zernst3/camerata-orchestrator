@@ -73,6 +73,11 @@ fn two_runs_with_other_settings_are_no_baseline() {
         ("fix", json!("model-z"), "fix model"),
         ("group_review", json!("model-z"), "group review model"),
         ("finder_rule_index", json!(true), "rule index (off and on)"),
+        (
+            "compare_app_and_server",
+            json!(true),
+            "app and server compared (off and on)",
+        ),
     ] {
         refused(&other(key, value), &[named, "runs 1 and 2"]);
     }

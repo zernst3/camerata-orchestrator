@@ -1,5 +1,5 @@
 id = "ARCH-TRIGGER-ENV-1"
-version = 4
+version = 5
 title = "It is clear which change goes to which environment, and a published version tag always stands for the same code"
 domain = "ci-cd"
 layer = "universal"
@@ -37,8 +37,8 @@ remediation = """
 Take the forced tag out of the script or workflow at <path> and give each release a new version
 number, also when the last one failed. Leave the tags that exist as they are. A tag that has already
 been moved stays where it is now, and the next release gets a new number, because moving it back
-changes the code a second time for whoever has deployed it since. Then turn on tag protection for
-version tags in the settings of the repository host, so that no one can update or delete them. Keep
+changes the code a second time for whoever has deployed it since. Then protect version
+tags on the repository host, on GitHub with a ruleset for tags, so that no one can update or delete them. Keep
 moving tags such as `latest` out of that rule. Verify without a release: read the trigger of each
 deployment workflow and the tag rule in the settings, and try to move a tag only in a test
 repository. Never push a version tag to the live repository as a test, because it can start a
@@ -85,8 +85,8 @@ remediation = """
 Take the forced tag out of the script or workflow at <path> and give each release a new version
 number, also when the last one failed. Leave the tags that exist as they are. A tag that has already
 been moved stays where it is now, and the next release gets a new number, because moving it back
-changes the code a second time for whoever has deployed it since. Then turn on tag protection for
-version tags in the settings of the repository host, so that no one can update or delete them. Keep
+changes the code a second time for whoever has deployed it since. Then protect version
+tags on the repository host, on GitHub with a ruleset for tags, so that no one can update or delete them. Keep
 moving tags such as `latest` out of that rule. Verify by reading the workflow and the tag rule, and
 try to move a tag only in a test repository. Never push a version tag to the live repository as a
 test, because it can start a production deployment.

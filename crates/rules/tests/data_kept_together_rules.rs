@@ -24,12 +24,12 @@ const EXPECTED: [Expected; 3] = [
         min_severity: "medium",
         directive: &[
             "in one database transaction or in one database function",
-            "It doesn't matter whether the transaction is handed to each call, held in the surrounding context or declared by a decorator or an annotation.",
+            "It doesn't matter which layer opens the transaction, or whether it is handed to each call, held in the surrounding context (Django's `transaction.atomic()`, a store built on Node's `AsyncLocalStorage`) or declared by a decorator or an annotation, as long as every one of these calls takes part in it.",
             // SQL-PRIVILEGED-WRITE-AUDIT-1 asks for that record in the same transaction.
             "The audit record of a privileged write is not such a log entry: the convention on audit records covers it.",
             // SeaORM is not on this list: its rule describes a choice and can't report a fault.
             "(GORM, sqlx, Entity Framework Core or Spring)",
-            "These are correct and not a fault: a single write; writes that don't depend on each other; a nested write, a single save or a batch that the library or the database commits as one (`batch()` in Cloudflare D1, a batched write in Firestore); a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue).",
+            "These are correct and not a fault: a single write; a repository method that opens a transaction for its own writes when nothing else belongs to them; writes that don't depend on each other; a nested write, a single save or a batch that the library or the database commits as one (`batch()` in Cloudflare D1, a batched write in Firestore); a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue).",
             // Tried with supabase-js 2.121.0: a refused row and a lost connection are both returned.
             "the Supabase client for JavaScript returns it unless `throwOnError()` is used",
         ],

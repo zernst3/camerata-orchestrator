@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-SIGNED-URL-1"
-version = 7
+version = 8
 title = "A signed link to a private file expires soon after its use and isn't kept as the file's permanent address"
 domain = "supabase:storage"
 layer = "platform"
@@ -46,9 +46,11 @@ directive = "A signed URL lets whoever has it download the file until it expires
 remediation = """
 In `<file>` give `createSignedUrl` an expiry that fits the use: minutes to an hour for a page or a
 download, a few days for a link in an email. If the URL is saved in `<table>.<column>`, take a
-backup and add a column for the file's path. Release code that saves the path for new files and fill
-the path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
-before the `?`, URL-decoded. Then release code that signs a fresh URL from the path when a file is
+backup and add a column for the file's path. Release code that saves the path for new files and goes
+on filling the old column as before, while a released version of the app still reads it. Fill the
+path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
+before the `?`, URL-decoded. Check that no row is left without a path, also among those that older
+versions added in the meantime. Then release code that signs a fresh URL from the path when a file is
 opened, either with the user's own session, which needs a SELECT policy on `storage.objects`, or on
 the server after a check that this caller may have the file. Drop the old column when no released
 version of the app reads it. Shortening the expiry doesn't reach URLs that were already handed out.
@@ -70,9 +72,11 @@ directive = "`createSignedUrl` or `createSignedUrls` makes a URL to a private fi
 remediation = """
 In `<file>` give `createSignedUrl` an expiry that fits the use: minutes to an hour for a page or a
 download, a few days for a link in an email. If the URL is saved in `<table>.<column>`, take a
-backup and add a column for the file's path. Release code that saves the path for new files and fill
-the path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
-before the `?`, URL-decoded. Then release code that signs a fresh URL from the path when a file is
+backup and add a column for the file's path. Release code that saves the path for new files and goes
+on filling the old column as before, while a released version of the app still reads it. Fill the
+path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
+before the `?`, URL-decoded. Check that no row is left without a path, also among those that older
+versions added in the meantime. Then release code that signs a fresh URL from the path when a file is
 opened, either with the user's own session, which needs a SELECT policy on `storage.objects`, or on
 the server after a check that this caller may have the file. Drop the old column when no released
 version of the app reads it. Shortening the expiry doesn't reach URLs that were already handed out.

@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-FIELD-VALIDATION-1"
-version = 4
+version = 5
 title = "Rules keep users from writing fields they must not decide, and check documents that others rely on"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-915"]
 # High only where a user can write a field that is worth money or a right. Missing type checks alone are low.
@@ -37,7 +38,7 @@ why = "Firestore documents have no schema, so the security rules are the only pl
 [[option]]
 id = "write-rules-constrain-fields-and-types"
 label = "Write rules limit which fields a user may set or change where the document holds protected fields or others rely on it"
-directive = "Firestore documents have no schema, so a client can send any field of any type and only the rules can refuse it. The fault has two forms. First: a rule lets a user create or update a document that holds a field they must not decide (credits, a plan, a price, a payment or approval state, a verified mark) and doesn't restrict that field. This is high, because the user can write themselves what others pay for. Second: ordinary users may write a document that other users or a server read, and nothing in the rule looks at the incoming document at all. This is low. These are correct and not a fault: a list of allowed fields (`keys().hasOnly` on create, `diff(...).affectedKeys().hasOnly` on update); a list of forbidden ones (`hasAny` with `!`); a protected field that is compared with its stored value; type checks of some fields; the same checks in a helper function; a write that only an admin role may do; a delete rule; a user's own private documents with no protected field, such as notes, drafts or settings; a collection that clients can't write. When the code doesn't show which fields the documents hold or who relies on them, the answer is \"not determined\". A role field that decides access is covered by the convention on admin and role checks and not by this one, and a write with no check of the caller by the ones on open and signed in only rules."
+directive = "Firestore documents have no schema, so a client can send any field of any type and only the rules can refuse it. The fault has two forms. First: a rule lets a user create or update a document that holds a field they must not decide (credits, a plan, a price, a payment or approval state, a verified mark) and doesn't restrict that field. This is high, because the user can write themselves what others pay for. Where ARCH-PRIVILEGED-FIELD-WRITE-1 is in your list, a field that gives its writer rights, a plan, credits, a balance, an approval, a verified mark or ownership belongs to it alone, and nothing else is reported here for the same write; a price, a payment state or an order's status stays here. Second: ordinary users may write a document that other users or a server read, and nothing in the rule looks at the incoming document at all. This is low. These are correct and not a fault: a list of allowed fields (`keys().hasOnly` on create, `diff(...).affectedKeys().hasOnly` on update); a list of forbidden ones (`hasAny` with `!`); a protected field that is compared with its stored value; type checks of some fields; the same checks in a helper function; a write that only an admin role may do; a delete rule; a user's own private documents with no protected field, such as notes, drafts or settings; a collection that clients can't write. When the code doesn't show which fields the documents hold or who relies on them, the answer is \"not determined\". A role field that decides access is covered by the convention on admin and role checks and not by this one, and a write with no check of the caller by the ones on open and signed in only rules."
 remediation = """
 First compare the rules in the repository with the ones that are live in the Firebase console and
 keep a copy of the live ones, because a deploy replaces them. Split the write rule for `<path>`

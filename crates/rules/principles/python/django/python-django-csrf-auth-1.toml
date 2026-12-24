@@ -1,5 +1,5 @@
 id = "PYTHON-DJANGO-CSRF-AUTH-1"
-version = 5
+version = 6
 title = "A Django view that isn't meant for everyone has a login gate, and a change made on the strength of a session cookie is checked for forgery"
 domain = "python:django"
 layer = "framework"
@@ -8,6 +8,7 @@ enforcement = "structured"
 # and all gates are forms of the first option, so none of them may count as a deviation.
 kind = "defect"
 security = true
+min_severity = "medium"
 inspectable = true
 default = true
 verification = "grounded"
@@ -20,31 +21,32 @@ why = "Django makes no view private by itself, so a private view without a gate 
 [[option]]
 id = "login-required-plus-csrf-middleware"
 label = "Private views have a login or permission gate, and changes that rely on the session cookie are checked for cross-site forgery"
-directive = "A view that shows or changes data that isn't meant for everyone has a login or permission check, and a change that relies on the session cookie is checked for cross-site forgery (CSRF). There are two faults. The first is a private view with no check on any way to it: anyone who knows the address reads or changes the data. It is the same fault when the gate is there and does nothing, such as a `LoginRequiredMixin` that stands behind the view class (`class Invoices(ListView, LoginRequiredMixin)`). The second is a view that changes data for a user known only by the session cookie and that checks no CSRF token, because `CsrfViewMiddleware` was taken out of `MIDDLEWARE` or the view carries `@csrf_exempt`: another page can try to make a signed-in visitor's browser send the request. The default `SameSite=Lax` of the session cookie lowers that risk and doesn't replace the token. These are correct and not a fault: `@login_required`, `@permission_required`, `@user_passes_test`, `@staff_member_required` or a decorator of the project's own, also when applied in `urls.py` or through `method_decorator`; `LoginRequiredMixin`, `PermissionRequiredMixin` or `UserPassesTestMixin` in front of the view class or in a base class; a check of `request.user` in the view that redirects or refuses before anything is read or changed; `LoginRequiredMiddleware` for the whole project; the pages of the Django admin; Django REST Framework views with `permission_classes`, on the view or in `DEFAULT_PERMISSION_CLASSES`; Django Ninja endpoints with `auth=` on the API, the router or the operation. More than one of these in one project is normal. A view that is public by nature needs no gate: a landing page, a product list, sign-up, login, password reset, a health check or a webhook that checks the sender's signature. For the CSRF check these are correct: `@csrf_exempt`, with or without a comment, on a view that relies on a signature or on a token in a header; Django REST Framework views that use `SessionAuthentication` and Django Ninja views that use `django_auth`, because both check the CSRF token themselves; `@csrf_protect` on the views that need it; a project without `CsrfViewMiddleware` whose own views all rely on a token in a header. When nothing in the code shows whether a view is meant to be private, or when the gate may stand in code that you can't see (a gateway, a shared base class), the answer is \"not determined\" and no fault is asserted. Whether a signed-in user may see one particular record is a separate question."
+directive = "A view that shows or changes data that isn't meant for everyone has a login or permission check, and a change that relies on the session cookie is checked for cross-site forgery (CSRF). There are two faults. The first is a private view with no check on any way to it: anyone who knows the address reads or changes the data. It is critical when private data can be read or changed without a login, and high when any signed-in user can do it. It is the same fault when the gate is there and does nothing, such as a `LoginRequiredMixin` that stands behind the view class (`class Invoices(ListView, LoginRequiredMixin)`). The second is a view that changes data for a user known only by the session cookie and that checks no CSRF token, because `CsrfViewMiddleware` was taken out of `MIDDLEWARE`, the view carries `@csrf_exempt`, or it is a Django Ninja operation that relies on the session cookie without a cookie authentication that checks the token, such as `django_auth` (Ninja exempts all its operations from the middleware, and `csrf=False` turns its own check off): another page can try to make a signed-in visitor's browser send the request. The default `SameSite=Lax` of the session cookie lowers that risk and doesn't replace the token. These are correct and not a fault: `@login_required`, `@permission_required`, `@user_passes_test`, `@staff_member_required` or a decorator of the project's own, also when applied in `urls.py` or through `method_decorator`; `LoginRequiredMixin`, `PermissionRequiredMixin` or `UserPassesTestMixin` in front of the view class or in a base class; a check of `request.user` in the view that redirects or refuses before anything is read or changed; `LoginRequiredMiddleware` for the whole project, except for Django REST Framework views, which it leaves out and which keep their own permission classes; the pages of the Django admin; Django REST Framework views with `permission_classes`, on the view or in `DEFAULT_PERMISSION_CLASSES`; Django Ninja endpoints with `auth=` on the API, the router or the operation. More than one of these in one project is normal. A view that is public by nature needs no gate: a landing page, a product list, sign-up, login, password reset, a health check or a webhook that checks the sender's signature. For the CSRF check these are correct: `@csrf_exempt`, with or without a comment, on a view that relies on a signature or on a token in a header; Django REST Framework views that use `SessionAuthentication` and Django Ninja views that use `django_auth`, because both check the CSRF token themselves; `@csrf_protect` on the views that need it; a project without `CsrfViewMiddleware` whose own views all rely on a token in a header. When nothing in the code shows whether a view is meant to be private, or when the gate may stand in code that you can't see (a gateway, a shared base class), the answer is \"not determined\" and no fault is asserted. Whether a signed-in user may see one particular record is a separate question. A webhook whose sender nobody checks belongs to ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 alone where that rule is in your list. A missing login check in front of private work with Supabase's secret key belongs to SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 or, for a file that the request names, to SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1, alone where that rule is in your list."
 remediation = """
 First find out who calls the view at <path> without a login today (a mobile app, a webhook, a
 scheduled job). Give such a caller a token or a signature check, because it is refused from the
 moment the gate is there. Then add the gate that fits the view: `@login_required`,
 `LoginRequiredMixin` as the first base class, `permission_classes = [IsAuthenticated]` on a Django
 REST Framework view or `auth=` on a Django Ninja operation. Make sure that `LOGIN_URL` names a login
-page that exists.
-`LoginRequiredMiddleware` (Django 5.1 or newer) closes every view at once. Before it goes live, mark
-the public pages, sign-up, health checks and webhooks with `login_not_required`. It also sends
-callers of Django Ninja endpoints to the login page, those with a token too, and the mark has no
-effect on them. Use a small subclass of the middleware that lets the API's paths through, and make
-sure that each endpoint there has `auth=` or is meant to be public. Before `IsAuthenticated` goes
-into `DEFAULT_PERMISSION_CLASSES`, set `AllowAny` on the login, sign-up and webhook endpoints.
-Verify in an automated test, on a test database, that a request without a login is refused, that a
-signed-in user still gets the page and that the public pages still open.
-For a missing CSRF check, prepare the callers before the check goes live, or their requests fail
-with 403. Put `{% csrf_token %}` in every form that posts to the app, send the `X-CSRFToken` header
-from scripts and list your own HTTPS origins in `CSRF_TRUSTED_ORIGINS` where a proxy or a frontend
-on another host stands in front. Put `@csrf_exempt` on the endpoints that check a signature or a
-token in a header instead of the session cookie, webhooks above all. Then put
+page that exists. `LoginRequiredMiddleware` (Django 5.1 or newer) closes every view at once. Before
+it goes live, mark the public pages, sign-up, health checks and webhooks with `login_not_required`.
+It also sends callers of Django Ninja endpoints to the login page, those with a token too, and the
+mark has no effect on them. Use a small subclass of the middleware that lets the API's paths
+through, and make sure that each endpoint there has `auth=` or is meant to be public. Before
+`IsAuthenticated` goes into `DEFAULT_PERMISSION_CLASSES`, set `AllowAny` on the login, sign-up and
+webhook endpoints. Verify in an automated test, on a test database, that a request without a login
+is refused, that a signed-in user still gets the page and that the public pages still open. For a
+missing CSRF check, prepare the callers before the check goes live, or their requests fail with 403.
+Put `{% csrf_token %}` in every form that posts to the app, send the `X-CSRFToken` header from
+scripts and list your own HTTPS origins in `CSRF_TRUSTED_ORIGINS` where a proxy or a frontend on
+another host stands in front. Put `@csrf_exempt` on the endpoints that check a signature or a token
+in a header instead of the session cookie, webhooks above all. Then put
 `django.middleware.csrf.CsrfViewMiddleware` back into `MIDDLEWARE` or take `@csrf_exempt` off the
-view. A form that was open in a browser before the change fails once and works after a reload.
-Verify in an automated test with `Client(enforce_csrf_checks=True)`: a POST without the token gets
-403 and one with the token works. The normal test client skips the check and proves nothing.
+view. A Django Ninja operation that relies on the session needs `auth=django_auth`. A form that was
+open in a browser before the change fails once and works after a reload. Verify in an automated test
+with `Client(enforce_csrf_checks=True)` and a test user signed in with `force_login`: a POST without
+the token gets 403 and the same POST with it works. The normal test client skips the check and
+proves nothing.
 """
 effort = "medium"
 why = "A gate that stands with the view or covers the whole project closes the page for everyone who is not signed in, and the token tells a request that the visitor meant from one that another page started."
@@ -77,7 +79,7 @@ why = "Anyone who knows or guesses the address reads or changes the data without
 id = "remove-csrf-middleware"
 violates = true
 label = "Changes that rely on the session cookie are accepted without a CSRF check"
-directive = "Views that change data for a user known by the session cookie check no CSRF token, because `CsrfViewMiddleware` isn't in `MIDDLEWARE` or the view carries `@csrf_exempt`, and nothing else checks it."
+directive = "Views that change data for a user known by the session cookie check no CSRF token, because `CsrfViewMiddleware` isn't in `MIDDLEWARE`, the view carries `@csrf_exempt` or it is a Django Ninja operation, and nothing else checks it."
 remediation = """
 Prepare the callers of <path> before the check goes live, or their requests fail with 403. Put `{%
 csrf_token %}` in every form that posts to the app, send the `X-CSRFToken` header from scripts and
@@ -85,28 +87,34 @@ list your own HTTPS origins in `CSRF_TRUSTED_ORIGINS` where a proxy or a fronten
 stands in front. Put `@csrf_exempt` on the endpoints that check a signature or a token in a header
 instead of the session cookie, webhooks above all. Then put
 `django.middleware.csrf.CsrfViewMiddleware` back into `MIDDLEWARE` or take `@csrf_exempt` off the
-view. A form that was open in a browser before the change fails once and works after a reload.
-Verify in an automated test with `Client(enforce_csrf_checks=True)`: a POST without the token gets
-403 and one with the token works. The normal test client skips the check and proves nothing.
+view. A Django Ninja operation that relies on the session needs `auth=django_auth`. A form that was
+open in a browser before the change fails once and works after a reload. Verify in an automated test
+with `Client(enforce_csrf_checks=True)` and a test user signed in with `force_login`: a POST without
+the token gets 403 and the same POST with it works. The normal test client skips the check and
+proves nothing.
 """
 effort = "medium"
 why = "A page that isn't part of the app can try to make a signed-in visitor's browser send a change in the visitor's name, and the app has no way to tell it from a real one. The session cookie's `SameSite` setting stops a part of these requests and not those from a sibling subdomain."
 
-[[option]]
-id = "permission-classes-drf"
-label = "Django REST Framework views require a login through permission classes"
-directive = "Django REST Framework views that aren't public declare `permission_classes = [IsAuthenticated]` or a stricter class, or the project sets it in `DEFAULT_PERMISSION_CLASSES` and marks the public views with `AllowAny`. This is one form of the gate and as good as the others. With `SessionAuthentication` the framework checks the CSRF token itself."
-why = "The usual gate for an API: it answers with 401 or 403 and not with a redirect to a login page."
-
-[[option]]
-id = "login-required-middleware-django-5-1"
-label = "`LoginRequiredMiddleware` makes every view private unless it is marked as public"
-directive = "`django.contrib.auth.middleware.LoginRequiredMiddleware` (Django 5.1 or newer) stands in `MIDDLEWARE` after `AuthenticationMiddleware`, and public views are marked with `login_not_required`. Django REST Framework views are exempt from it and keep their permission classes. Django Ninja endpoints are not exempt, and the mark has no effect on them: a subclass of the middleware lets their paths through, and they keep `auth=`."
-why = "A forgotten mark makes a page private instead of public, which is the safer mistake. An app that already has many public pages, webhooks or API endpoints has to mark all of them first."
-
 [[sources]]
 url = "https://docs.djangoproject.com/en/6.0/ref/csrf/"
 title = "Django documentation: Cross Site Request Forgery protection: csrf_exempt, csrf_protect and the limits with subdomains"
+
+[[sources]]
+url = "https://django-ninja.dev/guide/authentication/"
+title = "Django Ninja documentation: Authentication on the API, router or operation with auth= and django_auth"
+
+[[sources]]
+url = "https://django-ninja.dev/guide/csrf/"
+title = "Django Ninja documentation: CSRF exemption at middleware level and checks in cookie authentication"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/vitalik/django-ninja/master/ninja/operation.py"
+title = "Django Ninja source: the view wrappers set csrf_exempt and do not copy login_required from the operation"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/django/django/main/django/contrib/auth/middleware.py"
+title = "Django source: LoginRequiredMiddleware checks login_required on the view function"
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/6.0/howto/csrf/"

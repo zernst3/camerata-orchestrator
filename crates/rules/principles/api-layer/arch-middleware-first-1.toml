@@ -1,14 +1,15 @@
 id = "ARCH-MIDDLEWARE-FIRST-1"
-version = 7
+version = 8
 title = "A concern that many routes need reaches each of them in the right order and does the same there"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-kind = "default_with_exceptions"
+kind = "decision_with_floor"
+security = true
 inspectable = true
 default = true
 # `policy`, not `grounded`: the sources document the ways to share such code, not a duty to do so.
-# Medium at most: a question of structure. A missing check of who is calling is reported by the authorization rules.
+# Medium at most. A missing check of who is calling is reported by the authorization rules.
 max_severity = "medium"
 verification = "policy"
 qualifies = "Applies to concerns that many routes share: checking the session, request logging, request ids, rate limits, body size limits, CORS and security headers, the shape of error answers, the stored answer for a repeated idempotency key. The fault is a handler that needs such a concern as much as the handlers beside it and leaves it out or does it differently, or shared code that is mounted where it doesn't reach the routes that need it or runs before something it needs. The same step repeated in each handler is no fault. A route with no check of who is calling belongs to ARCH-SERVER-AUTHZ-1, and a copied decision about who may do what to ARCH-SINGLE-SOURCE-LOGIC-1. Coverage is by review of the code."
@@ -38,7 +39,7 @@ url = "https://expressjs.com/en/guide/writing-middleware/"
 title = "Express.js: Writing middleware: functions loaded first run first, and one loaded after the route isn't reached"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/ref/middleware/"
+url = "https://docs.djangoproject.com/en/6.1/ref/middleware/"
 title = "Django documentation: Middleware: hints on the order of the middleware classes"
 
 [[sources]]

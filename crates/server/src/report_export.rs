@@ -1354,6 +1354,7 @@ pub fn build_report_json_with_counts(
                     same_credential_note: crate::onboard::credential_cross_ref::note(
                         &credentials.also_flagged_in(f),
                     ),
+                    compared_with: f.compared_with.clone(),
                     severity_adjustments: crate::severity_bounds::severity_adjustment_lines(
                         f, corpus,
                     ),
@@ -2107,6 +2108,7 @@ pub fn build_report_json_with_counts(
                 } else {
                     String::new()
                 },
+                compared_line: f.compared_line.clone(),
                 rules,
                 places,
                 headline: f.headline.clone(),
@@ -2285,7 +2287,8 @@ pub fn build_report_json_with_counts(
         ),
         citation_note: RELATED_STANDARD_NOTE.to_string(),
         not_done: vec![
-            "No penetration testing or live exploitation was performed.".to_string(),
+            OUTSIDE_THE_INSPECTION[0].to_string(),
+            OUTSIDE_THE_INSPECTION[1].to_string(),
             if multi_repo {
                 "No runtime or dynamic analysis; findings derive from the static state of the \
                  repos."

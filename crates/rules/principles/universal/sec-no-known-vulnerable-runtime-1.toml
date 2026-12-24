@@ -1,5 +1,5 @@
 id = "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1"
-version = 6
+version = 7
 title = "The runtime version the code declares has no publicly known vulnerabilities"
 domain = "universal"
 layer = "universal"
@@ -44,7 +44,7 @@ lockfile but not the runtime they run on, so the runtime needs its own check.
 [[option]]
 id = "patched-runtime-releases"
 label = "Declared runtime versions are current patch releases with no known open vulnerabilities"
-directive = "The runtime version the repository declares (a Docker base image tag or a version file) is a patch release with no publicly known vulnerability that a newer patch release in the same line fixes. Runtime patch releases are taken as they ship, and a declared version is moved forward when the NVD lists a vulnerability against it."
+directive = "The runtime version the repository declares (a Docker base image tag or a version file) is a patch release with no publicly known vulnerability that a newer patch release in the same line fixes. Runtime patch releases are taken as they ship, and a declared version is moved forward when the NVD lists a vulnerability against it. A release line without a patch number (`node:20`), a range or a moving tag is not a fault: it is not looked up and is listed as not checked. The vulnerabilities of a version are taken from the NVD and never from memory. When they can't be looked up, the answer is \"not determined\"."
 remediation = """
 Upgrade <runtime> to the latest patch release of its line, or to a supported release line, and update `<path>` and every other place the version is declared (the Dockerfile, the version file and the CI configuration). Rebuild the images and run the test suite. Verify by running the inspection again: the version no longer appears under this rule.
 """

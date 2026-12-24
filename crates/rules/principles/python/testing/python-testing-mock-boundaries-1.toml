@@ -1,5 +1,5 @@
 id = "PYTHON-TESTING-MOCK-BOUNDARIES-1"
-version = 6
+version = 7
 title = "A mock replaces the name that the tested code really uses"
 domain = "python:testing"
 layer = "language"
@@ -44,7 +44,8 @@ a provider, rows in a shared database. Take real keys out of the test environmen
 test again. After the change the code gets a mock object where it got a real result, so set
 `return_value` to what the code expects. With `autospec=True` a call with wrong parameters fails.
 
-Verify in the test that the mock was really called (`mock.assert_called_once()`).
+Verify in the test that the mock was really called (`mock.assert_called()`, or
+`mock.assert_called_once_with(...)` when exactly one call is expected).
 """
 effort = "low"
 why = "The mock really stands in for the call, and tests that run your own code survive a rebuild of it."
@@ -64,7 +65,8 @@ a provider, rows in a shared database. Take real keys out of the test environmen
 test again. After the change the code gets a mock object where it got a real result, so set
 `return_value` to what the code expects. With `autospec=True` a call with wrong parameters fails.
 
-Verify in the test that the mock was really called (`mock.assert_called_once()`).
+Verify in the test that the mock was really called (`mock.assert_called()`, or
+`mock.assert_called_once_with(...)` when exactly one call is expected).
 """
 effort = "low"
 why = "The patch has no effect and the real function runs in the test. It may send a real message or call a paid service, or the test passes without checking what it was written for."

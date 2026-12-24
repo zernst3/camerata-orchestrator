@@ -15,6 +15,7 @@ use camerata_api_types::decisions::{
     latest_on_row, Decision, DecisionError, DecisionRecorded, DecisionState, NewDecisionReq,
     PostDecisionsReq, Scope, DECISION_CHANGED_CODE, DECISION_CHANGED_MESSAGE,
 };
+use camerata_api_types::review_view::{ExportGateView, HeldRow, HoldReason};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -22,8 +23,12 @@ use super::*;
 use crate::click_harness::Mounted;
 
 const RULE: &str = "R-A";
+const EVIDENCE_GONE: &str = "the evidence re-check held 1 finding(s) for review";
 const FIRST: usize = 3;
 const SECOND: usize = 7;
+const THIRD: usize = 11;
+/// The part of the inspection that did not run, and does not run on the next try either.
+const PART: &str = "the part that did not run";
 
 fn key_of(line: usize) -> String {
     format!("acme/api\0src/a.rs\0{line:016x}\x000")
@@ -58,6 +63,16 @@ struct Held {
     gone: bool,
     /// The next decision is stored and its answer lost.
     lose_an_answer: bool,
+    /// How often **Run what remains** was started, and what the run ends with once it is over.
+    resumed: usize,
+    resumed_report: Option<Value>,
+    /// No decision is taken, while everything else is answered.
+    takes_no_decision: bool,
+    /// The row an export's evidence check holds, and whether an export has found it.
+    evidence_gone_at: Option<usize>,
+    hold_found: bool,
+    /// How many changes the last export was told are not stored.
+    unsynced_at_export: usize,
 }
 
 /// The server. `answers` is false while it holds back the answer to a decision.
@@ -100,10 +115,14 @@ impl Server {
             .route("/api/onboard/draft", get(draft).post(|| async { "{}" }))
             .route("/api/projects/active", get(active))
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
+            .route("/api/projects/:id/review/export-gate", get(export_gate))
+            .route("/api/projects/:id/product-export", post(export))
             .route(
-                "/api/projects/:id/review/export-gate",
-                get(|| async { Json(camerata_api_types::review_view::ExportGateView::default()) }),
+                "/api/inspections/run-1/plan",
+                get(|| async { Json(json!({ "text": "One part would run.", "refusal": null })) }),
             )
+            .route("/api/inspections/run-1/resume", post(resume))
+            .route("/api/onboard/audit/job/job-1", get(job))
             .with_state(server.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -175,6 +194,37 @@ impl Held {
 
 type Answer = Result<Json<Value>, StatusCode>;
 
+/// The release gate: clear until an export has found the row whose evidence is gone. No decision
+/// here releases the hold, as in the real one for a decision made before it.
+async fn export_gate(State(server): State<Server>) -> Json<ExportGateView> {
+    let mut gate = ExportGateView::default();
+    server.with(|held| {
+        if let Some(line) = held.evidence_gone_at.filter(|_| held.hold_found) {
+            gate.held.push(HeldRow {
+                key: key_of(line),
+                path: "src/a.rs".to_string(),
+                line,
+                rule_id: RULE.to_string(),
+                reason: HoldReason::EvidenceUnverified,
+                detail: String::new(),
+                node_id: String::new(),
+            });
+        }
+    });
+    Json(gate)
+}
+
+/// A client export: refused, with the hold its evidence check records.
+async fn export(State(server): State<Server>, Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
+    server.with(|held| {
+        held.hold_found = true;
+        let unsynced = req["options"]["unsynced_changes"].as_array();
+        held.unsynced_at_export = unsynced.map_or(0, Vec::len);
+    });
+    let refusal = json!({ "gate": "evidence_recheck_hold", "message": EVIDENCE_GONE });
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(refusal))
+}
+
 async fn draft(State(server): State<Server>) -> Json<Value> {
     Json(server.with(|held| held.draft.clone()))
 }
@@ -217,10 +267,11 @@ async fn decide(
         ..
     } = *req;
     let gone = server.with(|held| {
-        if !held.gone {
+        let gone = held.gone || held.takes_no_decision;
+        if !gone {
             held.arrived.push(key.clone());
         }
-        held.gone
+        gone
     });
     if gone {
         return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
@@ -250,6 +301,32 @@ async fn decide(
             inherited_count: 0,
         })))
     })
+}
+
+async fn resume(State(server): State<Server>) -> Json<Value> {
+    server.with(|held| held.resumed += 1);
+    Json(json!({ "job_id": "job-1" }))
+}
+
+async fn job(State(server): State<Server>) -> Json<Value> {
+    let report = server.with(|held| held.resumed_report.clone());
+    let status = if report.is_some() { "done" } else { "running" };
+    Json(json!({
+        "job": { "status": status, "done": 0, "total": 1, "findings": [],
+                 "report": report, "message": null },
+        "idle_ms": null, "cancel_requested": false
+    }))
+}
+
+/// The inspection of `lines`, saved as a run, with one part of it not checked.
+fn unfinished(lines: &[usize]) -> Value {
+    let mut report = scan_with(lines);
+    report["run_id"] = json!("run-1");
+    report["failed_passes"] = json!([{
+        "repo": "acme/api", "pass": PART, "reason": "the service was overloaded",
+        "files_not_reviewed": 1, "class": "transport"
+    }]);
+    report
 }
 
 const LEAVE: &str = "leave-the-results";
@@ -505,4 +582,120 @@ async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken
     queue_reads(&mut screen, "Undecided 2 of 2").await;
     assert_eq!(server.holds(FIRST), (None, 1));
     assert_eq!(server.arrived(), 1);
+}
+
+/// **Run what remains** is pressed while a decision is on its way to the store. The row stays
+/// decided while the parts run and when their result takes the place of the rows, the decision is
+/// stored once, and the part that failed again is still named as not checked.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_again() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.with(|held| held.draft["audit"] = unfinished(&[FIRST, SECOND]));
+    server.answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    until_server(&mut screen, "the decision on its way", || {
+        server.arrived() == 1
+    })
+    .await;
+    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    assert!(html.contains(PART), "{html}");
+
+    screen.click(RUN_WHAT_REMAINS_CONTROL);
+    screen
+        .until("the plan", |html| html.contains("One part would run."))
+        .await;
+    screen.click(RESUME_CONFIRM_CONTROL);
+    until_server(&mut screen, "the run", || {
+        server.with(|held| held.resumed) == 1
+    })
+    .await;
+    queue_reads(&mut screen, "Undecided 1 of 2").await;
+
+    // The run ends with a new row, and with the same part failed again.
+    server.with(|held| held.resumed_report = Some(unfinished(&[FIRST, SECOND, THIRD])));
+    let html = queue_reads(&mut screen, "Undecided 2 of 3").await;
+    assert!(html.contains("Confirmed 1"), "{html}");
+    assert!(html.contains(PART), "still named as not checked: {html}");
+    assert_eq!(server.holds(FIRST), (None, 0), "it is still on its way");
+
+    server.answers.send_replace(true);
+    until_server(&mut screen, "the decision", || {
+        server.holds(FIRST).0.is_some()
+    })
+    .await;
+    queue_reads(&mut screen, "Undecided 2 of 3").await;
+    screen.pump(300).await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+    assert_eq!(server.arrived(), 1, "sent once");
+}
+
+/// Pump until `ready`, and require `always` of every page drawn on the way.
+async fn until_with(
+    screen: &mut Mounted,
+    what: &str,
+    always: impl Fn(&str) -> bool,
+    ready: impl Fn(&str) -> bool,
+) {
+    for _ in 0..400 {
+        screen.pump(10).await;
+        let html = dioxus_ssr::render(&screen.vdom);
+        assert!(always(&html), "until {what}: {html}");
+        if ready(&html) {
+            return;
+        }
+    }
+    panic!("never reached: {what}");
+}
+
+/// The Confirmed decision on `FIRST` is not stored yet when an export is refused for a hold it
+/// found on the row `gone`. The decision is on the screen at every moment, the hold shows, and
+/// the decision is stored once and with the moment it was made.
+async fn an_export_is_refused_while_a_decision_waits(gone: usize) {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.with(|held| {
+        held.takes_no_decision = true;
+        held.evidence_gone_at = Some(gone);
+    });
+    let mut screen = Mounted::mount_app(project);
+    screen.until("the line", not_stored).await;
+    let decided = |html: &str| html.contains("Undecided 1 of 2") && html.contains("Confirmed 1");
+    let held = |html: &str| html.contains("export-blocked");
+    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    assert!(decided(&html) && !held(&html), "{html}");
+
+    screen.click(EXPORT_CONTROL);
+    until_with(&mut screen, "the hold", decided, held).await;
+    assert_eq!(server.with(|held| held.unsynced_at_export), 1);
+    assert_eq!(server.holds(FIRST), (None, 0), "still not stored");
+
+    server.with(|held| held.takes_no_decision = false);
+    until_with(
+        &mut screen,
+        "the line leaves",
+        |html| decided(html) && held(html),
+        |html| !not_stored(html),
+    )
+    .await;
+    screen.pump(600).await;
+    let html = dioxus_ssr::render(&screen.vdom);
+    assert!(decided(&html) && held(&html), "{html}");
+    assert_eq!(server.arrived(), 1);
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+    let made = server.with(|held| held.records[0].decided_at.clone());
+    assert_eq!(made, "2026-12-22T09:00:00Z", "the moment of the decision");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_export_with_a_hold_on_another_row_keeps_the_decision_that_waits() {
+    an_export_is_refused_while_a_decision_waits(SECOND).await;
+}
+
+/// The hold is on the row whose decision waits: it was made before the hold was known, so it is
+/// stored with its own moment and the row stays held.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_export_with_a_hold_on_the_row_that_waits_shows_both() {
+    an_export_is_refused_while_a_decision_waits(FIRST).await;
 }

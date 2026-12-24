@@ -100,10 +100,11 @@ impl Family {
                 (".gitea/workflows/ci.yaml", ""),
                 (".forgejo/workflows/ci.yaml", ""),
             ],
+            // Without Forgejo: it ignores `permissions` in a workflow, so a finding there would ask
+            // for a fix that does nothing.
             Family::Workflows => vec![
                 (".github/workflows/ci.yml", ""),
                 (".gitea/workflows/ci.yaml", ""),
-                (".forgejo/workflows/ci.yaml", ""),
             ],
             Family::CiPipelines => vec![
                 (".github/workflows/ci.yml", ""),

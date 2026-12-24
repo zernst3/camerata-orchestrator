@@ -96,6 +96,10 @@ pub enum ToolEvent {
     },
     Grep {
         pattern: String,
+        /// The files the search was limited to, as one pattern of the room ([`Room::glob`]).
+        /// `None` for a search of every file, and in a trace saved before this was recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within: Option<String>,
     },
     Ls {
         path: String,
@@ -623,6 +627,7 @@ impl ScriptedAgent {
                     let _ = room.grep(pattern, None);
                     trace.push(ToolEvent::Grep {
                         pattern: pattern.clone(),
+                        within: None,
                     });
                 }
                 ScriptStep::Ls(path) => {

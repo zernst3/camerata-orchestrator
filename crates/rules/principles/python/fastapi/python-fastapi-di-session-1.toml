@@ -1,5 +1,5 @@
 id = "PYTHON-FASTAPI-DI-SESSION-1"
-version = 4
+version = 5
 title = "Each request uses its own database session, and that session is closed"
 domain = "python:fastapi"
 layer = "framework"
@@ -51,8 +51,9 @@ running request takes a connection, so compare the size of the pool times the nu
 processes with the number of connections that the database allows. A background task opens its own
 session and gets ids, not loaded objects.
 
-Verify on a test copy: send several writes at the same moment, confirm that each one is saved once
-and that the number of open connections goes down again afterwards.
+Verify on a test copy: send several writes at the same moment, one of them failing. Confirm that each
+good one is saved once and that the number of connections in use (`engine.pool.checkedout()`) returns
+to what it was before. The pool keeps some unused connections open, and that is as it should be.
 """
 effort = "medium"
 why = "The dependency closes the session after each request, also after an error, and tests can put another one in its place."
@@ -84,8 +85,9 @@ running request takes a connection, so compare the size of the pool times the nu
 processes with the number of connections that the database allows. A background task opens its own
 session and gets ids, not loaded objects.
 
-Verify on a test copy: send several writes at the same moment, confirm that each one is saved once
-and that the number of open connections goes down again afterwards.
+Verify on a test copy: send several writes at the same moment, one of them failing. Confirm that each
+good one is saved once and that the number of connections in use (`engine.pool.checkedout()`) returns
+to what it was before. The pool keeps some unused connections open, and that is as it should be.
 """
 effort = "medium"
 why = "Two requests that run at the same time work in one transaction, so one of them can save the half-finished changes of the other or undo them. After a failed write the shared session refuses further work until someone rolls it back, for all users at once."
@@ -111,8 +113,9 @@ running request takes a connection, so compare the size of the pool times the nu
 processes with the number of connections that the database allows. A background task opens its own
 session and gets ids, not loaded objects.
 
-Verify on a test copy: send several writes at the same moment, confirm that each one is saved once
-and that the number of open connections goes down again afterwards.
+Verify on a test copy: send several writes at the same moment, one of them failing. Confirm that each
+good one is saved once and that the number of connections in use (`engine.pool.checkedout()`) returns
+to what it was before. The pool keeps some unused connections open, and that is as it should be.
 """
 effort = "low"
 why = "Each such request can leave a connection taken. Under load the pool runs empty, new requests wait for a connection and then fail, and it looks as if the database were slow."

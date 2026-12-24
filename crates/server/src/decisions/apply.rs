@@ -172,7 +172,14 @@ fn blank(key: &str) -> SiteStanding {
 /// row is decided when a decision applies to its site key. The gate does not read this yet.
 #[derive(Debug, Clone)]
 pub struct StoreDecisions {
-    decided: HashSet<String>,
+    /// Each decided key with the time its effective record was made.
+    decided: BTreeMap<String, String>,
+    /// The keys whose effective record is a migrated one with no kept time: made when the
+    /// migration ran, not when the reviewer decided.
+    undated: std::collections::BTreeSet<String>,
+    /// The keys whose effective record is inherited from a group, Fix, place or whole-place
+    /// decision: a place-wide answer, not a reviewer's decision on the row by name.
+    inherited: std::collections::BTreeSet<String>,
 }
 
 impl StoreDecisions {
@@ -184,17 +191,51 @@ impl StoreDecisions {
     /// The decided keys of `records` (revoked ones are ignored). A restore of a thrown-out
     /// finding decides nothing; a merge does.
     pub fn from_records(records: &[Decision]) -> Self {
-        let decided = effective_by_key(records)
-            .keys()
-            .map(|k| (*k).to_string())
+        let by_key = effective_by_key(records);
+        let decided = by_key
+            .iter()
+            .map(|(k, d)| ((*k).to_string(), d.decided_at.clone()))
             .collect();
-        Self { decided }
+        let undated = by_key
+            .iter()
+            .filter(|(_, d)| d.decided_by == super::MIGRATED_BY)
+            .map(|(k, _)| (*k).to_string())
+            .collect();
+        let inherited = by_key
+            .iter()
+            .filter(|(_, d)| d.inherited_from.is_some())
+            .map(|(k, _)| (*k).to_string())
+            .collect();
+        Self {
+            decided,
+            undated,
+            inherited,
+        }
     }
 }
 
 impl ReviewerDecisions for StoreDecisions {
     fn has_decision(&self, finding: &Finding) -> bool {
-        self.decided.contains(&finding_key(finding))
+        self.decided.contains_key(&finding_key(finding))
+    }
+
+    fn has_decision_since(&self, finding: &Finding, since: &str) -> bool {
+        let key = finding_key(finding);
+        if self.undated.contains(&key) || self.inherited.contains(&key) {
+            return false;
+        }
+        let Some(at) = self.decided.get(&key) else {
+            return false;
+        };
+        // Compare instants, not the text: a decision time sent with an offset parses to the
+        // instant it names. An unreadable time on either side never releases a hold.
+        match (
+            chrono::DateTime::parse_from_rfc3339(at),
+            chrono::DateTime::parse_from_rfc3339(since),
+        ) {
+            (Ok(decided), Ok(held)) => decided > held,
+            _ => false,
+        }
     }
 }
 

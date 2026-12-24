@@ -303,7 +303,8 @@ async fn a_three_turn_run_returns_the_trace_the_outputs_and_the_stop() {
                 pattern: "**/*.rs".into()
             },
             ToolEvent::Grep {
-                pattern: "fn a".into()
+                pattern: "fn a".into(),
+                within: None
             },
             ToolEvent::Ls { path: "src".into() },
             ToolEvent::Write {

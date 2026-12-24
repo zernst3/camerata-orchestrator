@@ -1462,10 +1462,12 @@ fn serve(
             let Some(pattern) = str_arg(input, &["pattern"]) else {
                 return "Grep needs a pattern.".to_string();
             };
+            let within = str_arg(input, &["glob"]);
             trace.push(ToolEvent::Grep {
                 pattern: pattern.to_string(),
+                within: within.map(str::to_string),
             });
-            match room.grep(pattern, str_arg(input, &["glob"])) {
+            match room.grep(pattern, within) {
                 Ok(hits) if hits.is_empty() => "no matches".to_string(),
                 Ok(hits) => {
                     let lines = hits

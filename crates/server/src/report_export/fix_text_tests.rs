@@ -1053,7 +1053,8 @@ const LIBRARY_TEXT_WITH_A_TEMPLATE: &str = r#".or(`name.ilike."%${v}%",email.ili
 /// 591 since the rule review of 2026-12-22: 16 texts of the wave 1 rules and the first rewrite, and
 /// 12 of the database rules, whose fault option now has its own fix.
 /// 738 since version 1 of the library: the marked fault of nearly every rule has its own fix.
-const EXPECTED_CORPUS_TEXTS: usize = 844;
+/// 860 since the agreed corrections of 2026-12-23: more faults have their own fix.
+const EXPECTED_CORPUS_TEXTS: usize = 860;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).

@@ -1,5 +1,5 @@
 id = "UI-DOUBLE-SUBMIT-1"
-version = 1
+version = 2
 title = "Pressing a button twice creates one order, one booking or one invitation"
 domain = "ui"
 layer = "universal"
@@ -47,7 +47,7 @@ why = "Many people press a button again when nothing happens for a second. If th
 [[option]]
 id = "a-second-press-creates-nothing-new"
 label = "A second press while the first request runs creates no second record, because the server recognizes it or the button is switched off"
-directive = "A form or a button that creates something in the app's own database (an order, a booking, an invitation, a post) doesn't create it twice when it is pressed twice. The fault is a control that stays usable while its request runs, when the server creates a new record for each request that arrives. Show the control and the insert. It is medium for an order, a booking, an invitation, a paid seat or a message to another person and low for any other record. It is also a fault, at low, when the button is switched off but the server doesn't recognize a repeated order, booking or paid seat, because a second tab, a reload or a lost connection sends the request again. One form is one problem. These are correct and not a fault: a server that recognizes the repeat, by a unique constraint, an upsert, a key that the page made before sending or a status that only one request can change, also when the button stays usable; for any other record, a control that is switched off or a handler that returns early while the request runs (`disabled={pending}`, `isPending`, `isSubmitting` or a flag set before the call); a form that a framework keeps from being sent twice; a dialog that closes or a page that moves on at the press; an edit, a delete, a like or a switch that ends in the same state; a search or a filter; a control that is meant to be pressed several times, such as \"add one more\" or a message in a chat. `useActionState` alone is no protection: it queues the presses and carries out each one. When the server's side, the table's constraints or a shared button aren't in the code you see, the answer is \"not determined\". A press that charges a card, moves a balance or places an order at another service belongs to ARCH-IDEMPOTENCY-KEYS-1, and a server that looks for the record first and then creates it with no constraint behind it to ARCH-ATOMIC-UPDATE-1."
+directive = "A form or a button that creates something in the app's own database (an order, a booking, an invitation, a post) doesn't create it twice when it is pressed twice. The fault is a control that stays usable while its request runs, when the server creates a new record for each request that arrives. Show the control and the insert. It is medium for an order, a booking, an invitation, a paid seat or a message to another person and low for any other record. It is also a fault, at low, when the button is switched off but the server doesn't recognize a repeated order, booking or paid seat, because a second tab, a reload or a lost connection sends the request again. One form is one problem. These are correct and not a fault: a server that recognizes the repeat, by a unique constraint, an upsert, a key that the page made before sending or a status that only one request can change, also when the button stays usable, and also when the second of two equal requests gets a 409 because a constraint or such a status refuses it; for any other record, a control that is switched off or a handler that returns early while the request runs (`disabled={pending}`, `isPending`, `isSubmitting` or a flag set before the call); a form that a framework keeps from being sent twice; a dialog that closes or a page that moves on at the press; an edit, a delete, a like or a switch that ends in the same state; a search or a filter; a control that is meant to be pressed several times, such as \"add one more\" or a message in a chat. `useActionState` alone is no protection: it queues the presses and carries out each one. When the server's side, the table's constraints or a shared button aren't in the code you see, the answer is \"not determined\". A press that charges a card, moves a balance or places an order at another service belongs to ARCH-IDEMPOTENCY-KEYS-1, and a server that looks for the record first and then creates it with no constraint behind it to ARCH-ATOMIC-UPDATE-1."
 remediation = """
 At <path> switch the button off as soon as it is pressed and show that work is going on:
 `disabled={pending}` with `useFormStatus` in a form with an action, `isPending` of the mutation or a
@@ -61,8 +61,10 @@ that was saved, or the next real order from the same page is taken for a repeat.
 constraint, look for rows that already break it. Decide with a person which of them stay, because
 some may be real orders, and delete none automatically. In PostgreSQL build the unique index with
 `create unique index concurrently` so that customers can go on writing, and check that it is valid
-afterward. Verify in a test: send the same request twice at the same moment and confirm that there
-is one record and that both answers name it. Then confirm that a second real order still works.
+afterward. Verify in a test: send the same request twice at the same moment. Confirm that there is
+one record, and that the second answer names it or says that the request is a repeat or still being
+worked on. Send it once more afterward and confirm that there is still one record. Then confirm that
+a second real order still works.
 """
 effort = "medium"
 why = "An impatient second press does no harm, and nobody has to clean up doubled records."
@@ -86,7 +88,9 @@ that was saved, or the next real order from the same page is taken for a repeat.
 constraint, look for rows that already break it. Decide with a person which of them stay, because
 some may be real orders, and delete none automatically. In PostgreSQL build the unique index with
 `create unique index concurrently` so that customers can go on writing, and check that it is valid
-afterward. Verify in a test: send the same request twice at the same moment and confirm that there
-is one record and that both answers name it. Then confirm that a second real order still works.
+afterward. Verify in a test: send the same request twice at the same moment. Confirm that there is
+one record, and that the second answer names it or says that the request is a repeat or still being
+worked on. Send it once more afterward and confirm that there is still one record. Then confirm that
+a second real order still works.
 """
 effort = "medium"

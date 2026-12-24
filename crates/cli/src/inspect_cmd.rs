@@ -376,6 +376,8 @@ impl InspectArgs {
             checkpoint: camerata_server::cost_checkpoint::CheckpointSettings::default(),
             // No project on the command line: the setting's default (#1023).
             batch_highlight_budget: Default::default(),
+            compare_app_and_server: camerata_api_types::features::Feature::CompareAppAndServer
+                .on_in_environment(),
         })
     }
 }
@@ -895,24 +897,55 @@ pub async fn build_product_export_bytes(
     corpus: Option<&camerata_rules::RuleSet>,
     review: &camerata_api_types::project::ReviewSettings,
     client: &str,
+    clones: &camerata_server::export_recheck::RepoClones,
 ) -> Result<(String, Vec<u8>), InspectError> {
-    let released = release_product_export(report, corpus, review, None, client, false, &[]).await?;
+    let released =
+        release_product_export(report, corpus, review, None, client, false, clones, &[]).await?;
     Ok((released.stem, released.bytes))
 }
 
 /// [`build_product_export_bytes`] with the gate's record of what it checked kept, for the
-/// operator-facing summary line.
-async fn release_product_export(
+/// operator-facing summary line. `clones` are the inspected repositories' folders and are always
+/// required: a client export (`internal` false) re-checks each row's evidence against them and is
+/// refused when one cannot be read. There is no way to skip the re-check on a client export. `pub`
+/// so the integration tests can drive the export without a scan.
+#[allow(clippy::too_many_arguments)]
+pub async fn release_product_export(
     report: &camerata_server::onboard::SealedReport,
     corpus: Option<&camerata_rules::RuleSet>,
     review: &camerata_api_types::project::ReviewSettings,
     model: Option<camerata_server::ModelRecord>,
     client: &str,
     internal: bool,
+    clones: &camerata_server::export_recheck::RepoClones,
     repo_dirs: &[PathBuf],
 ) -> Result<camerata_server::release_gate::ReleasedZip, InspectError> {
     let dispositions: HashMap<String, camerata_server::report_export::DispositionWire> =
         HashMap::new();
+    // The escalation line is marked again from the run's rules and the run's settings, as every
+    // export of the app does ([`camerata_server::report_export::re_mark_line`]): the scan marked
+    // its own line before those rules were at hand, so the saved line may read a row as not held
+    // that the report's held bucket holds.
+    let marked = camerata_server::report_export::re_mark_line(report, review, corpus);
+    let mut reviewed =
+        camerata_server::report_export::ReviewedReport::unreviewed(&marked, &dispositions);
+    // A client export re-checks each row's evidence against the clone at the inspected commit
+    // (#559); a clone that cannot be read refuses the export, and a row it holds has no reviewer
+    // decision here, so the release gate refuses the export naming it. The operator's own
+    // (internal) review is not re-checked.
+    if !internal {
+        let holds = camerata_server::export_recheck::find_holds(
+            &marked,
+            &reviewed.report().findings,
+            clones,
+        )
+        .await
+        .map_err(|refusal| InspectError::Failed(refusal.to_string()))?;
+        reviewed = reviewed.with_recheck_holds(&camerata_server::export_recheck::records_at(
+            &holds,
+            &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        ));
+    }
     let mut options = ReportOptions::default();
     options.apply_env_defaults();
     options.model = model;
@@ -923,32 +956,23 @@ async fn release_product_export(
     // The folders the run read: no client file may name one.
     options.operator_roots = repo_dirs.to_vec();
 
-    // The escalation line is marked again from the run's rules and the run's settings, as every
-    // export of the app does ([`camerata_server::report_export::re_mark_line`]): the scan marked
-    // its own line before those rules were at hand, so the saved line may read a row as not held
-    // that the report's held bucket holds.
-    let marked = camerata_server::report_export::re_mark_line(report, review, corpus);
-    let package = camerata_server::release_gate::build_product_package(
-        &camerata_server::report_export::ReviewedReport::unreviewed(&marked, &dispositions),
-        corpus,
-        &options,
-    )
-    .await
-    .map_err(|e| {
-        // A client export of a run that did not complete is refused before anything is built.
-        let e = match e.downcast::<camerata_server::report_export::RunIncomplete>() {
-            Ok(incomplete) => return InspectError::Incomplete(incomplete),
-            Err(e) => e,
-        };
-        match e.downcast::<camerata_server::release_gate::ReleaseError>() {
-            // The assembly checks the PDF's data before it compiles it.
-            Ok(camerata_server::release_gate::ReleaseError::Blocked(failure)) => {
-                InspectError::ReleaseBlocked(failure)
+    let package = camerata_server::release_gate::build_product_package(&reviewed, corpus, &options)
+        .await
+        .map_err(|e| {
+            // A client export of a run that did not complete is refused before anything is built.
+            let e = match e.downcast::<camerata_server::report_export::RunIncomplete>() {
+                Ok(incomplete) => return InspectError::Incomplete(incomplete),
+                Err(e) => e,
+            };
+            match e.downcast::<camerata_server::release_gate::ReleaseError>() {
+                // The assembly checks the PDF's data before it compiles it.
+                Ok(camerata_server::release_gate::ReleaseError::Blocked(failure)) => {
+                    InspectError::ReleaseBlocked(failure)
+                }
+                Ok(other) => InspectError::Failed(other.to_string()),
+                Err(e) => InspectError::Failed(e.to_string()),
             }
-            Ok(other) => InspectError::Failed(other.to_string()),
-            Err(e) => InspectError::Failed(e.to_string()),
-        }
-    })?;
+        })?;
     let released = if internal {
         camerata_server::release_gate::release_internal(package)
     } else {
@@ -1404,6 +1428,10 @@ async fn run_inspect_pipeline_as(
         {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
+        // The run lists and compares the app and its server the way it started, or not at all.
+        if let Some(line) = store.hold_compare_app_and_server(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
@@ -1583,6 +1611,7 @@ async fn run_inspect_pipeline_as(
             consensus: controls.consensus,
             // `camerata inspect` has no project: every stage at its default effort, as it runs.
             efforts: camerata_api_types::limits::StageEfforts::default(),
+            compares_app_and_server: controls.compares_app_and_server(),
         };
         // The agent finder is priced by its own formula, never by the engine's scan passes, for
         // the model its finder runs.
@@ -1906,6 +1935,11 @@ async fn run_inspect_pipeline_as(
         &mut report.findings,
         corpus.as_ref(),
     );
+
+    // What comparing the app with its server left open (#1776), as the app's job does.
+    for line in camerata_server::app_server::stage::note_in_scan(&mut report) {
+        eprintln!("{line}");
+    }
 
     // ── Stage 2, the group reviewer: the architect's first reader of each rule ───────
     // Runs on the final row set (the preview, dependency and evidence-gate rows included) and on
@@ -2275,6 +2309,7 @@ async fn run_inspect_pipeline_as(
         Some(model_record),
         &args.client,
         !args.client_engagement,
+        &camerata_server::export_recheck::RepoClones::from_sources(sources.iter().cloned()),
         &repo_folders::operator_roots(
             &args,
             &repo_folders::resolved_folders_of_run(&resolved_at_start, store.as_ref()),

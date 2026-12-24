@@ -283,6 +283,11 @@ impl<'a> ReviewComposer<'a> {
                     Some(set) => keys.iter().filter(|k| set.contains(*k)).count(),
                     None => keys.len(),
                 };
+                let scope_node = match &d.scope {
+                    Scope::Node(n) => n.as_str(),
+                    Scope::Site => node_id,
+                };
+                let allowed = self.kept_own_after_holds(scope_node);
                 NodeDecisionSummary {
                     id: d.id.clone(),
                     state: d.state.clone(),
@@ -295,6 +300,7 @@ impl<'a> ReviewComposer<'a> {
                         d,
                     )
                     .iter()
+                    .filter(|k| allowed.contains(k.as_str()))
                     .filter(|k| own.as_ref().is_none_or(|set| set.contains(k.as_str())))
                     .count(),
                 }

@@ -409,10 +409,10 @@ Errs towards: missed. Without a proof there is no missing-address finding. A cal
 
 ## 4. The rule text
 
-This is the text for `crates/rules/principles/fullstack/arch-client-server-contract-1.toml`. It is shown here only. The file comes with the build.
+This is the text for `crates/rules/principles/api-layer/arch-app-server-agree-1.toml`. It is shown here only. The file comes with the build.
 
 ```toml
-id = "ARCH-CLIENT-SERVER-CONTRACT-1"
+id = "ARCH-APP-SERVER-AGREE-1"
 version = 1
 title = "Every address the app calls on its own server exists, answers that method and agrees with the app on the fields both sides use"
 domain = "fullstack"

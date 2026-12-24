@@ -1,5 +1,5 @@
 id = "ORCH-PREREVIEW-1"
-version = 4
+version = 5
 title = "A person decides on an agent's change before it is merged, with or without an AI review first"
 domain = "agentic"
 layer = "universal"
@@ -44,7 +44,8 @@ that is open now, because it stays on when only the workflow changes. When two o
 on the project, also require one approval for the main branch in the settings of the platform. A
 person who works alone leaves that setting off, or nobody could give the approval, and merges each
 pull request by hand. An AI review before that is optional. Verify with a harmless change by the
-agent, such as a comment in a text file, and confirm that it stays open until a person merges it.
+agent outside the kinds you let merge automatically, such as a comment in an application file, and
+confirm that it can't be merged until a person approves or merges it.
 """
 why = "The person reads a change whose simple mistakes are already gone. It costs one more step and some false remarks."
 
@@ -68,6 +69,7 @@ that is open now, because it stays on when only the workflow changes. When two o
 on the project, also require one approval for the main branch in the settings of the platform. A
 person who works alone leaves that setting off, or nobody could give the approval, and merges each
 pull request by hand. An AI review before that is optional. Verify with a harmless change by the
-agent, such as a comment in a text file, and confirm that it stays open until a person merges it.
+agent outside the kinds you let merge automatically, such as a comment in an application file, and
+confirm that it can't be merged until a person approves or merges it.
 """
 why = "Nobody has looked at the code that goes live. A mistake or a planted instruction in the agent's input can change sign-in, payments or the handling of customer data, and the approval that is on record was given by a program."

@@ -1,5 +1,5 @@
 id = "ARCH-DB-CONNECTION-REUSE-1"
-version = 2
+version = 3
 title = "Database connections are shared and limited"
 domain = "api-layer"
 layer = "universal"
@@ -61,8 +61,9 @@ maximum. For serverless functions, use the provider's pooler address and a small
 instance. Before you switch the address, set the driver up as the provider describes: in transaction
 mode some poolers need prepared statements turned off. Keep migrations, LISTEN, session settings and
 session advisory locks on a direct or a session connection. Verify by sending two hundred requests
-at once in a test environment, never on the live database, and confirming that the number of open
-connections in the database stays at the limit.
+at once in a test environment, never on the live database, and confirming that each instance of the
+app stays at or below the limit of its pool and that all open connections together stay below the
+database's own maximum.
 """
 effort = "medium"
 why = "One pool with a limit keeps the number of connections known, whatever the number of visitors."
@@ -80,8 +81,9 @@ maximum. For serverless functions, use the provider's pooler address and a small
 instance. Before you switch the address, set the driver up as the provider describes: in transaction
 mode some poolers need prepared statements turned off. Keep migrations, LISTEN, session settings and
 session advisory locks on a direct or a session connection. Verify by sending two hundred requests
-at once in a test environment, never on the live database, and confirming that the number of open
-connections in the database stays at the limit.
+at once in a test environment, never on the live database, and confirming that each instance of the
+app stays at or below the limit of its pool and that all open connections together stay below the
+database's own maximum.
 """
 effort = "medium"
 why = "The number of connections follows the number of visitors, so the database refuses new ones on the busiest day and the whole app stops."

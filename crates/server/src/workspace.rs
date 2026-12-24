@@ -7,16 +7,26 @@
 //! `ship` step pushes the branch and opens a PR. Nothing auto-merges.
 //!
 //! Git is driven by shelling out to the system `git` (the desktop dev tool assumes
-//! git is installed — it gets the user's credentials/SSH config for free). The token
-//! is injected ONLY into the transient network commands (clone / fetch / push) via an
-//! `x-access-token` URL, and the persisted `origin` is rewritten to the tokenless URL
-//! so the secret never lands in `.git/config` on disk.
+//! git is installed, which gets the user's credentials/SSH config for free). The exception is
+//! [`clone_or_pull`], the clone and update the readiness gate runs, and [`refresh_resolved`], the
+//! update "Clone / update all repos" runs on a repository that is already linked (#1197): both
+//! run in process (gitoxide) through [`update_existing_clone`] or the clone engine and hand the
+//! token over in memory, so it is on no command line. The other network commands here (fetch /
+//! push for a branch) inject the token via an `x-access-token` URL into the transient command,
+//! and the persisted `origin` is the tokenless URL so the secret never lands in `.git/config` on
+//! disk.
 
 use camerata_process_tree::TreeCommand;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
+
+use crate::add_by_url::address::GithubRepo;
+use crate::add_by_url::clone::{clone_repo, CloneJob};
+use crate::add_by_url::progress::CloneProgress;
+use crate::add_by_url::token_guard::{scrub, Token};
+use crate::add_by_url::update::{fetch_all_branches_reporting, FetchedBranches};
 
 /// The state of one repo's local working copy, as the cockpit renders it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -205,6 +215,49 @@ pub(crate) mod test_seams {
         static BUILT: Cell<usize> = const { Cell::new(0) };
         /// `(from, to)` pairs rewritten for this thread's network git steps.
         static INSTEAD_OF: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+        /// Every command line (program, arguments) and every environment value set on a `git`
+        /// started through [`super::git`] on this thread, as one text each.
+        static STARTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Remember what `cmd` was given, so a test can search it for a secret.
+    pub(super) fn record(cmd: &std::process::Command) {
+        let mut text = cmd.get_program().to_string_lossy().into_owned();
+        for arg in cmd.get_args() {
+            text.push(' ');
+            text.push_str(&arg.to_string_lossy());
+        }
+        for (name, value) in cmd.get_envs() {
+            if let Some(value) = value {
+                text.push_str(&format!(
+                    " {}={}",
+                    name.to_string_lossy(),
+                    value.to_string_lossy()
+                ));
+            }
+        }
+        STARTED.with(|s| s.borrow_mut().push(text));
+    }
+
+    /// Every `git` started through [`super::git`] on this thread so far: the program, its
+    /// arguments and the environment values set on it.
+    pub(crate) fn started_commands() -> Vec<String> {
+        STARTED.with(|s| s.borrow().clone())
+    }
+
+    /// `url` as this thread's rewrite pairs map it: the first pair whose `from` it starts with
+    /// is replaced by `to`. What a network step that runs in this process (the clone engine)
+    /// uses, where the `git` steps use the same pairs as `url.<to>.insteadOf`.
+    pub(crate) fn redirect(url: &str) -> String {
+        INSTEAD_OF.with(|r| {
+            r.borrow()
+                .iter()
+                .find_map(|(from, to)| {
+                    url.strip_prefix(from.as_str())
+                        .map(|rest| format!("{to}{rest}"))
+                })
+                .unwrap_or_else(|| url.to_string())
+        })
     }
 
     /// Commands built on this thread so far.
@@ -217,7 +270,12 @@ pub(crate) mod test_seams {
     /// a route that clones a GitHub URL reaches a local bare repository instead, offline. Undone
     /// when the guard drops.
     pub(crate) fn rewrite_remote(from: &str, to: &str) -> RewriteGuard {
-        INSTEAD_OF.with(|r| r.borrow_mut().push((from.to_string(), to.to_string())));
+        INSTEAD_OF.with(|r| {
+            let mut pairs = r.borrow_mut();
+            // One target per address: a later rewrite of the same address replaces the earlier.
+            pairs.retain(|(f, _)| f != from);
+            pairs.push((from.to_string(), to.to_string()));
+        });
         RewriteGuard
     }
 
@@ -296,6 +354,8 @@ pub(crate) async fn git(
 ) -> std::io::Result<std::process::Output> {
     let mut cmd = git_command(cwd, GitEnv::Network);
     cmd.args(args);
+    #[cfg(test)]
+    test_seams::record(cmd.as_std());
     cmd.output_tree().await
 }
 
@@ -430,8 +490,16 @@ pub async fn checkout_status_resolved(
 }
 
 /// Clone the repo into the workspace, or fast-forward an existing clone. Returns the
-/// resulting status. The token is used only for this network step and is scrubbed
-/// from the persisted remote.
+/// resulting status.
+///
+/// The token never leaves memory (#1197). Both halves run in this process (gitoxide) against the
+/// tokenless `https://github.com/<owner>/<repo>.git`, and the token is the answer to GitHub's
+/// request for credentials, in the `Authorization` header of that request. It is not in a URL, a
+/// command line, an environment variable, `.git/config` or a log line, and every message
+/// returned from here is scrubbed of the token. See
+/// [`crate::add_by_url::clone`] for the clone and [`crate::add_by_url::update`] for the fetch;
+/// the local `git` programs started here (`merge --ff-only` and `merge-base --is-ancestor`) are
+/// given no token.
 pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout {
     // Belt-and-suspenders: a `repo` containing a NUL byte is never a real `owner/repo` — it
     // is the UI-internal single-repo sentinel (`"\u{0}__single_repo__"`) that leaked into an
@@ -457,7 +525,7 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
             detail: e.to_string(),
         };
     }
-    if !is_owner_repo_spec(repo) {
+    let Some((owner, name)) = repo.split_once('/').filter(|_| is_owner_repo_spec(repo)) else {
         // Built directly, not through `RepoCheckout::error`, which would probe the folder the
         // bad spec names.
         return RepoCheckout {
@@ -470,43 +538,198 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
                      folder"
                 .to_string(),
         };
-    }
+    };
     let dir = repo_dir(root, repo);
-    let authed = authed_url(repo, token);
+    let secret = Token::new(token);
+    let remote_url = github_remote_url(repo);
 
     if is_git_repo(&dir) {
-        // Fetch from the authenticated URL and fast-forward only (never clobber local
-        // work; a dirty/diverged tree just stays as-is and is reported).
-        let _ = git_network_step(&dir, &["fetch", "--prune"], &authed, &[]).await;
-        let _ = git_without_own_programs(&dir, &["merge", "--ff-only", "FETCH_HEAD"]).await;
-        return checkout_status(root, repo).await;
+        let failure = update_existing_clone(&dir, &remote_url, repo, secret.as_ref()).await;
+        let mut status = checkout_status(root, repo).await;
+        if let Some(why) = failure {
+            status.detail = detail_not_updated(&status.detail, &why);
+        }
+        status.detail = scrub(&status.detail, secret.as_ref());
+        return status;
     }
 
-    if let Some(parent) = dir.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
-            return RepoCheckout::error(root, repo, format!("create workspace dir: {e}"));
+    let job = CloneJob {
+        repo: GithubRepo {
+            owner: owner.to_string(),
+            name: name.to_string(),
+        },
+        remote_url,
+        token: secret.clone(),
+        parent: root.to_path_buf(),
+        // The workspace folder is the operator's own setting; its owner folders are made here.
+        create_parent: true,
+        keep_parent: true,
+    };
+    match clone_repo(job, CloneProgress::new()).await {
+        Ok(_) => checkout_status(root, repo).await,
+        Err(e) => RepoCheckout::error(root, repo, scrub(&e.message(), secret.as_ref())),
+    }
+}
+
+/// Bring the existing clone at `dir` up to date from GitHub with the token in memory only
+/// (#1197): fetch in process against the tokenless `remote_url`, then fast-forward only (never
+/// clobber local work; a dirty or diverged tree just stays as it is). `None` when the clone is now
+/// current. `Some` is the sentence that says it was not updated and why (a fetch that failed or a
+/// branch that could not move forward), so the caller's status line never says `clean` for it.
+/// The one update path of [`clone_or_pull`] and [`refresh_resolved`].
+async fn update_existing_clone(
+    dir: &Path,
+    remote_url: &str,
+    repo: &str,
+    secret: Option<&Token>,
+) -> Option<String> {
+    match fetch_all_branches_reporting(dir, repo, remote_url, secret).await {
+        Err(why) => Some(why),
+        Ok(branches) => match fast_forward_current_branch(dir, &branches).await {
+            FastForwardOutcome::Updated => None,
+            FastForwardOutcome::NotUpdated(reason) => Some(format!("not updated: {reason}")),
+        },
+    }
+}
+
+/// The tokenless address every network step of this module's clone and fetch runs against. A
+/// test build maps it through the thread's rewrite pairs ([`test_seams::rewrite_remote`]) to a
+/// remote the test serves, so nothing leaves the machine.
+#[cfg(not(test))]
+fn github_remote_url(repo: &str) -> String {
+    clean_url(repo)
+}
+
+#[cfg(test)]
+fn github_remote_url(repo: &str) -> String {
+    test_seams::redirect(&clean_url(repo))
+}
+
+/// What moving the checked-out branch forward did, so the status line can say why it did not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FastForwardOutcome {
+    /// The branch is at its namesake on origin: moved forward or already there.
+    Updated,
+    /// The branch was left where it was; the sentence says why.
+    NotUpdated(String),
+}
+
+/// Put `failure` in the status line without leaving `clean` in it: a clone that was not updated
+/// is never reported as current.
+fn detail_not_updated(current: &str, failure: &str) -> String {
+    if let Some(prefix) = current.strip_suffix(" · clean") {
+        format!("{prefix} · {failure}")
+    } else {
+        format!("{current} · {failure}")
+    }
+}
+
+/// Move the checked-out branch forward to its namesake on `origin` when that is a fast-forward
+/// (`git merge --ff-only`). Local only, given no token. Detached HEAD, an unreadable branch, a
+/// branch the remote did not advertise in this fetch, a dirty tree and a diverged branch all leave
+/// the folder as it is and return why. Divergence is decided by ancestry
+/// (`git merge-base --is-ancestor`), never by searching git's message, which lists file paths. The
+/// namesake is decided from `fetched` (what this fetch received), never from a leftover
+/// `refs/remotes/origin/<branch>` (nothing prunes them).
+async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> FastForwardOutcome {
+    let branch = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|b| !b.is_empty());
+    let Some(branch) = branch else {
+        return FastForwardOutcome::NotUpdated(
+            "the checked-out branch could not be read".to_string(),
+        );
+    };
+    if branch == "HEAD" {
+        return FastForwardOutcome::NotUpdated("HEAD is detached".to_string());
+    }
+    if !fetched.has_branch(&branch) {
+        return FastForwardOutcome::NotUpdated(format!("origin has no branch {branch}"));
+    }
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    // A linked folder brings its own programs. The update runs none of them.
+    let merged = git_without_own_programs(dir, &["merge", "--ff-only", &remote_ref]).await;
+    // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is: the
+    // status line says it was not updated and why. The reason is logged too.
+    match merged {
+        Ok(out) if out.status.success() => FastForwardOutcome::Updated,
+        Ok(out) => {
+            let detail = scrub(&stderr_of(&out), None);
+            // Never read divergence from git's message: it lists the paths it would overwrite, and
+            // a path such as `docs/divergence.md` contains "diverg". Ask git about ancestry.
+            let diverged = head_is_ancestor_of(dir, &remote_ref).await == Some(false);
+            tracing::info!(
+                branch = %branch,
+                detail = %detail,
+                "update from GitHub: the branch was not fast-forwarded"
+            );
+            FastForwardOutcome::NotUpdated(fast_forward_failure_reason(&branch, &detail, diverged))
+        }
+        Err(e) => {
+            let detail = scrub(&e.to_string(), None);
+            tracing::info!(
+                branch = %branch,
+                detail = %detail,
+                "update from GitHub: the fast-forward could not start"
+            );
+            FastForwardOutcome::NotUpdated(format!("the fast-forward could not start: {detail}"))
         }
     }
-    let out = git(None, &["clone", &authed, &dir.to_string_lossy()]).await;
-    // Scrub the token from origin so it never persists on disk.
-    let _ = git(
-        Some(&dir),
-        &["remote", "set-url", "origin", &clean_url(repo)],
+}
+
+/// Whether `HEAD` is an ancestor of `remote_ref` (`git merge-base --is-ancestor`): `Some(true)`
+/// when it is (the remote is ahead), `Some(false)` when the two have diverged and `None` when git
+/// could not answer.
+async fn head_is_ancestor_of(dir: &Path, remote_ref: &str) -> Option<bool> {
+    let out = git(
+        Some(dir),
+        &["merge-base", "--is-ancestor", "HEAD", remote_ref],
     )
-    .await;
-    match out {
-        Ok(o) if o.status.success() => checkout_status(root, repo).await,
-        Ok(o) => RepoCheckout::error(root, repo, format!("git clone failed: {}", stderr_of(&o))),
-        Err(e) => RepoCheckout::error(root, repo, format!("git clone failed: {e}")),
+    .await
+    .ok()?;
+    match out.status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// The plain sentence for a refused fast-forward, from git's own (already scrubbed) message and
+/// the ancestry check. `stderr` is never searched for "diverg", because it lists file paths.
+fn fast_forward_failure_reason(branch: &str, stderr: &str, diverged: bool) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    if diverged || lower.contains("not possible to fast-forward") {
+        return format!("local branch {branch} and origin/{branch} have diverged");
+    }
+    if lower.contains("local changes")
+        || lower.contains("would be overwritten")
+        || lower.contains("untracked working tree files")
+    {
+        return "the working tree has uncommitted changes".to_string();
+    }
+    let first = stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if first.is_empty() {
+        format!("git could not fast-forward {branch}")
+    } else {
+        scrub(first, None)
     }
 }
 
 /// Refresh an ALREADY-RESOLVED repo checkout (an override path or the standard workspace layout
-/// that already passed origin validation) by fast-forward pulling its current branch from an
-/// authenticated origin URL. Used by "Clone / update all repos" so a repo that's already
-/// linked/cloned actually gets updated instead of just being re-reported as-is. Best-effort: a
-/// diverged/detached/offline branch just falls through to reporting the live status below —
-/// `pull_branch` is `--ff-only`, so this never clobbers local work.
+/// that already passed origin validation) by bringing its current branch up to date from GitHub.
+/// Used by "Clone / update all repos" so a repo that's already linked/cloned actually gets
+/// updated instead of just being re-reported as-is. The update is [`update_existing_clone`], the
+/// same one the gate clone runs: in process, the token in memory only and on no command line
+/// (#1197), fast-forward only so local work is never clobbered. A clone that was not updated (a
+/// refused token, an unreachable host, a diverged or detached branch) says so and why in its
+/// status line and is never reported as `clean`. Every sentence is scrubbed of the token.
 pub async fn refresh_resolved(dir: &Path, repo: &str, token: &str) -> RepoCheckout {
     // Nothing to pull from GitHub for a repo outside it; report the folder as it stands.
     if let Err(e) = require_github_repo(repo) {
@@ -520,30 +743,32 @@ pub async fn refresh_resolved(dir: &Path, repo: &str, token: &str) -> RepoChecko
         };
     }
     let path_str = dir.to_string_lossy().into_owned();
+    let secret = Token::new(token);
+    let failure = update_existing_clone(dir, &github_remote_url(repo), repo, secret.as_ref()).await;
     let branch = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    if let Some(b) = &branch {
-        let _ = pull_branch(dir, repo, b, token).await;
-    }
     let dirty = git(Some(dir), &["status", "--porcelain"])
         .await
         .map(|o| !o.stdout.is_empty())
         .unwrap_or(false);
-    let detail = match (&branch, dirty) {
+    let mut detail = match (&branch, dirty) {
         (Some(b), true) => format!("on {b} · uncommitted changes"),
         (Some(b), false) => format!("on {b} · clean"),
         (None, _) => "cloned".to_string(),
     };
+    if let Some(why) = failure {
+        detail = detail_not_updated(&detail, &why);
+    }
     RepoCheckout {
         repo: repo.to_string(),
         cloned: true,
         path: path_str,
         branch,
         dirty,
-        detail,
+        detail: scrub(&detail, secret.as_ref()),
     }
 }
 
@@ -2790,6 +3015,10 @@ pub(crate) mod outbound {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "workspace_token_tests.rs"]
+mod token_tests;
 
 #[cfg(test)]
 mod tests {

@@ -146,6 +146,7 @@ async fn sealed_report(feeds: &Feeds) -> SealedReport {
         patterns_across_services: Default::default(),
         system_map: None,
         architecture_review: None,
+        app_server: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/app".to_string()],
         stacks: Vec::new(),

@@ -184,6 +184,7 @@ fn controls() -> RunControls {
         clone_judge_model: None,
         consensus: false,
         batch_highlight_budget: Default::default(),
+        compare_app_and_server: false,
     }
 }
 

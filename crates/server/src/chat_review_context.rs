@@ -256,6 +256,12 @@ pub(crate) fn row_block(
             place.repo, place.path, place.line, place.rule_id
         ));
     }
+    if let Some(other) = &f.compared_with {
+        out.push_str(&format!(
+            "    compared with {}/{}:{} (the server's side of this call)\n",
+            other.repo, other.path, other.line
+        ));
+    }
     let review = &f.review;
     if !review.subgroup_label.is_empty() {
         out.push_str(&format!(

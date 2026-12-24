@@ -1,5 +1,5 @@
 id = "UI-CONSENT-GATED-1"
-version = 6
+version = 7
 title = "Analytics, advertising and tracking start only after the visitor has agreed"
 domain = "ui"
 layer = "universal"
@@ -11,7 +11,7 @@ qualifies = "Applies to apps whose repository shows visitors under an opt-in law
 verification = "grounded"
 
 [[sources]]
-url = "https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en"
+url = "https://www.edpb.europa.eu/system/files/documents/files/file1/edpb_guidelines_202005_consent_en.pdf"
 title = "European Data Protection Board: Guidelines 05/2020 on consent under Regulation 2016/679 (EU and EEA): silence, pre-ticked boxes and opt-out constructions are no consent"
 
 [[sources]]
@@ -46,14 +46,16 @@ layout, is easiest. Take trackers out of shared components and layouts that this
 cover. If the app has no banner yet, release the banner and the stored choice first or in the same
 step, otherwise nothing is measured at all.
 
-People who have made no choice yet count as not having agreed. For them, and for people who
-withdraw, delete the cookies that the trackers set earlier, and nothing else. Expect lower visitor
+People who have made no choice yet count as not having agreed. When someone
+withdraws, first stop the tracker in the open page, with the tool's own control or by loading the
+page again without it, because it goes on sending otherwise. Then, for these people and for those
+who made no choice, delete the cookies and storage entries that the trackers set, and nothing else. Expect lower visitor
 numbers afterwards, and tell the people who work with them. Which tools need consent in which
 country is a question for your legal adviser.
 
 Verify in a private browser window: before the choice and after declining, no tracker request and no
 tracker cookie appears in the browser's tools, and signing in and the cart still work. After
-agreeing, the tracker loads.
+agreeing, the tracker loads, and after withdrawing in the same tab it sends nothing more.
 """
 effort = "medium"
 why = "A tracker that can't load before the choice can't store or send anything too early."

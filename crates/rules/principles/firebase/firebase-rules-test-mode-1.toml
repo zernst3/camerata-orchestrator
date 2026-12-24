@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-TEST-MODE-1"
-version = 4
+version = 5
 title = "No deployed rule opens the data to everyone until a fixed date"
 domain = "firebase"
 layer = "platform"
@@ -11,7 +11,7 @@ max_severity = "critical"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Deterministic over the Firestore and Storage rules files the project deploys. An allow whose condition is the console's test mode scaffold, request.time < timestamp.date(Y, M, D) or the timestamp.value form, alone or as one alternative, is reported. A date that has not passed is asserted (critical at the root wildcard, high elsewhere): the template says anyone with the database reference can view, edit and delete all data until then. A date that has passed is held for the client: as written every client request is now denied, which means either the app is down or the rules running in the console are not the rules in the repository, and the repository cannot say which. A time clause with other conditions, a greater than embargo, and a date built from variables are not the scaffold and are not reported. A rules file that firebase.json does not name (found only by its conventional name, or in a repository with no firebase.json) or that sits under an examples, example, samples, sample or docs folder is held for review with the reason stated, never asserted, and a critical severity is lowered to high. Rules edited in the Firebase console never land in the repository, so a repository scan reads only the rules file the project deploys."
+qualifies = "Deterministic over the Firestore and Storage rules files the project deploys. An allow whose condition is the console's test mode scaffold, request.time < timestamp.date(Y, M, D) or the timestamp.value form, alone or as one alternative, is reported. A date that has not passed is asserted (critical at the root wildcard, high elsewhere): the template says anyone with the database reference can view, edit and delete all data until then. A date that has passed is held for the client: as written every client request that no other rule or alternative allows is now denied, which means either the app is down, another condition lets the clients in or the rules running in the console are not the rules in the repository, and the repository cannot say which. A time clause with other conditions, a greater than embargo, and a date built from variables are not the scaffold and are not reported. A rules file that firebase.json does not name (found only by its conventional name, or in a repository with no firebase.json) or that sits under an examples, example, samples, sample or docs folder is held for review with the reason stated, never asserted, and a critical severity is lowered to high. Rules edited in the Firebase console never land in the repository, so a repository scan reads only the rules file the project deploys."
 
 [[sources]]
 url = "https://github.com/firebase/firebase-tools/blob/master/templates/init/firestore/firestore.rules"
@@ -45,7 +45,7 @@ why = "The Firebase console offers a test mode that writes a rule allowing every
 [[option]]
 id = "no-test-mode-scaffold-in-deployed-rules"
 label = "No deployed rule opens the data to everyone until a fixed date"
-directive = "The rules the project deploys name who may read and write. The fault is test mode left in place: an allow whose only condition, or one of its alternatives, is that the time is before a fixed date (`request.time < timestamp.date(...)` in Firestore and Cloud Storage, `now` compared with a number in Realtime Database). Until that date anyone who knows the project can read, change and delete the data without signing in, and after it every client request is refused. While the date lies ahead this is high, and critical when it covers all data. When the date has passed it is medium: either the app's clients are locked out or the rules that are live aren't the ones in the repository. These are correct and not a fault: a time limit beside a check of the caller, such as an entry to a contest that a signed in user makes under their own id; a condition that opens public content from a date on (`request.time >= ...`); a time that comes from the document, such as the end of a share link; a rules file that serves only the emulator or the tests and isn't deployed. When the code doesn't show whether the file is deployed, the answer is \"not determined\". A broad wildcard with stricter rules beneath it is covered by the convention on broad wildcards and not by this one."
+directive = "The rules the project deploys name who may read and write. The fault is test mode left in place: an allow whose only condition, or one of its alternatives, is that the time is before a fixed date (`request.time < timestamp.date(...)` in Firestore and Cloud Storage, `now` compared with a number in Realtime Database). Until that date anyone who knows the project can do what the rule allows without signing in, and after it every client request that no other rule or alternative allows is refused. While the date lies ahead this is high, and critical when it covers all data. When the date has passed it is medium: the app's clients are locked out, the rules that are live aren't the ones in the repository, or another condition lets the clients in and the expired one is only left over. These are correct and not a fault: a time limit beside a check of the caller, such as an entry to a contest that a signed in user makes under their own id; a condition that opens public content from a date on (`request.time >= ...`); a time that comes from the document, such as the end of a share link; a rules file that serves only the emulator or the tests and isn't deployed. When the code doesn't show whether the file is deployed, the answer is \"not determined\". A broad wildcard with stricter rules beneath it is covered by the convention on broad wildcards and not by this one."
 remediation = """
 First open the Firebase console and look which rules are live, and keep a copy. A deploy replaces
 them, and when the date in the repository has passed, the live ones are probably different and may
@@ -54,12 +54,17 @@ clients at `<path>` and write a rule for each collection, node or folder. For do
 to a user in Firestore, create compares `request.auth.uid` to `request.resource.data.ownerId`, read
 and delete compare it to `resource.data.ownerId` and update compares it to `resource.data.ownerId`
 and also requires `request.resource.data.ownerId == resource.data.ownerId`. In Cloud Storage,
-compare the caller to the user id in the path (`request.auth.uid == userId`), and in Realtime
-Database use `auth != null && auth.uid === $uid`. Before you deploy, add the owner to stored
+compare the caller to the user id in the path (`request.auth.uid == userId`) when the files lie in a
+folder for each user. Otherwise check the file's metadata or a Firestore document
+(`firestore.get(...)`) in which clients can't change the owner, and don't move the stored files for
+this. A download link from `getDownloadURL()` keeps working whatever the rules say: for private files
+that were open, revoke the token of the link and save the new link wherever the app keeps the old
+one. In Realtime Database use `auth != null && auth.uid === $uid`. Before you deploy, add the owner to stored
 documents that lack it, from a script on a server and after an export, and release app code whose
 list queries filter on the owner. Without the field nobody can reach the document any more, and a
-list query without the filter is refused as a whole. A read of a document that doesn't exist is
-refused too. Then remove the rule with the date: what has no rule of its own is refused from then
+list query without the filter is refused as a whole. Under a rule that compares the
+stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
+path it is allowed and returns nothing. Then remove the rule with the date: what has no rule of its own is refused from then
 on. While the date lies ahead, everything is open, so do this the same day. Code on a server that
 uses the Admin SDK isn't affected. Verify in the emulator that an unauthenticated user and a second
 signed in user are refused and that the app's main screens still work, then deploy.
@@ -80,15 +85,20 @@ clients at `<path>` and write a rule for each collection, node or folder. For do
 to a user in Firestore, create compares `request.auth.uid` to `request.resource.data.ownerId`, read
 and delete compare it to `resource.data.ownerId` and update compares it to `resource.data.ownerId`
 and also requires `request.resource.data.ownerId == resource.data.ownerId`. In Cloud Storage,
-compare the caller to the user id in the path (`request.auth.uid == userId`), and in Realtime
-Database use `auth != null && auth.uid === $uid`. Before you deploy, add the owner to stored
+compare the caller to the user id in the path (`request.auth.uid == userId`) when the files lie in a
+folder for each user. Otherwise check the file's metadata or a Firestore document
+(`firestore.get(...)`) in which clients can't change the owner, and don't move the stored files for
+this. A download link from `getDownloadURL()` keeps working whatever the rules say: for private files
+that were open, revoke the token of the link and save the new link wherever the app keeps the old
+one. In Realtime Database use `auth != null && auth.uid === $uid`. Before you deploy, add the owner to stored
 documents that lack it, from a script on a server and after an export, and release app code whose
 list queries filter on the owner. Without the field nobody can reach the document any more, and a
-list query without the filter is refused as a whole. A read of a document that doesn't exist is
-refused too. Then remove the rule with the date: what has no rule of its own is refused from then
+list query without the filter is refused as a whole. Under a rule that compares the
+stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
+path it is allowed and returns nothing. Then remove the rule with the date: what has no rule of its own is refused from then
 on. While the date lies ahead, everything is open, so do this the same day. Code on a server that
 uses the Admin SDK isn't affected. Verify in the emulator that an unauthenticated user and a second
 signed in user are refused and that the app's main screens still work, then deploy.
 """
 effort = "medium"
-why = "Until the date in the rule, anyone who knows the project can read, change and delete all of the data under the path without signing in. After it passes, every client request is refused and the app stops working, or the rules in the console differ from the ones in the repository. Firebase's own template says the rule is for getting started and leaves the app open to attackers."
+why = "Until the date in the rule, anyone who knows the project can do what the rule allows with the data under the path without signing in. After it passes, every client request that nothing else allows is refused and the app can stop working, or the rules in the console differ from the ones in the repository. Firebase's own template says the rule is for getting started and leaves the app open to attackers."

@@ -758,6 +758,24 @@ impl Seeding {
         report.code_lines = run.run.code_lines;
         report.provenance.started_at = started_at;
         report.provenance.finished_at = finished_at;
+        // The rule ledger a real scan leaves: every rule that produced a site of this run is
+        // recorded as run under the tier the scan gives it. The export evidence re-check (#559)
+        // reads these tiers to tell a deterministic row from a model-written one.
+        let repo = run.project.repos.first().cloned().unwrap_or_default();
+        let mut per_rule: std::collections::BTreeMap<&str, usize> = Default::default();
+        for site in &all_sites {
+            *per_rule.entry(site.rule_id.as_str()).or_default() += 1;
+        }
+        for (rule_id, emitted) in per_rule {
+            let tier = if fixture_is_deterministic(rule_id) {
+                crate::scan_ledger::RuleTier::Deterministic
+            } else {
+                crate::scan_ledger::RuleTier::Semantic
+            };
+            report
+                .ledger
+                .record_rule(&repo, rule_id, tier, true, None, 0, emitted);
+        }
         for site in &sites {
             report.findings.push(finding_of(&run.project.repos, site));
         }
@@ -1401,6 +1419,12 @@ fn clone_files(sites: &[&SiteSpec]) -> std::collections::BTreeMap<String, String
         .collect()
 }
 
+/// Whether the scan answers `rule_id` deterministically: the content floor rules. The seeded
+/// report records the same tier in its ledger.
+fn fixture_is_deterministic(rule_id: &str) -> bool {
+    crate::onboard::AUDIT_RULES.contains(&rule_id)
+}
+
 fn finding_of(repos: &[String], site: &SiteSpec) -> Finding {
     let mut f = Finding {
         repo: repos.first().cloned().unwrap_or_default(),
@@ -1427,6 +1451,14 @@ fn finding_of(repos: &[String], site: &SiteSpec) -> Finding {
         f.captures.insert(
             crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
             note.clone(),
+        );
+    }
+    if !fixture_is_deterministic(&site.rule_id) {
+        // The birth mark the model-row parser writes (#546): the export evidence re-check
+        // leaves a marked row to the scan's own check when the report holds no finder coverage.
+        f.captures.insert(
+            crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE.to_string(),
+            "1".to_string(),
         );
     }
     f

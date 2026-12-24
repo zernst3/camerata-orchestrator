@@ -1,16 +1,17 @@
 id = "TESTING-ARRANGE-ACT-ASSERT-1"
-version = 8
+version = 9
 title = "A unit test covers one behavior, shows setup, action and checks in that order and always reaches its checks"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-# Low at most: the order inside a test is about reading it. The app isn't affected.
+# Medium only for a check that a condition can skip: the test is then green while the code is broken. The
+# order inside a test and unrelated behaviors in one test are about reading it and stay low in the text.
 kind = "default_with_exceptions"
 inspectable = true
-max_severity = "low"
+max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to the content and the order of one test. This is a habit that makes tests easier to read and a failure easier to place, and a test in another form can be right. The number of checks doesn't matter. Three remarks are possible: a unit test that checks several unrelated behaviors, a test of one behavior in which setup, calls and checks are mixed so that it isn't clear which call a failed check belongs to and a test in which a condition can skip the checks. Flows with several steps, browser journeys, tests with a slow setup, checks of the starting state and shared setup are accepted. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to the content and the order of one test. This is a habit that makes tests easier to read and a failure easier to place, and a test in another form can be right. The number of checks doesn't matter. Three remarks are possible: a unit test that checks several unrelated behaviors, a test of one behavior in which setup, calls and checks are mixed so that it isn't clear which call a failed check belongs to and a test in which a condition can skip the checks. The first two are low, the third is medium at most. Flows with several steps, browser journeys, tests with a slow setup, checks of the starting state and shared setup are accepted. The ESLint check jest/no-conditional-expect reports conditional checks in Jest tests, including some harmless ones. The rest is covered by review of the code."
 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/explanation/anatomy.html"
@@ -40,7 +41,7 @@ why = "Somebody reads a test when it fails, often without having seen it before.
 [[option]]
 id = "arrange-act-assert-no-interleaving"
 label = "A test reads as setup, action and check, and a longer flow repeats action and check for each step, and the checks always run"
-directive = "A unit test covers one behavior, with as many checks as that behavior needs, and reads in this order: setup, action, check (Arrange, Act, Assert or Given, When, Then). This is a habit that helps the reader and helps to place a failure, and breaking it is no fault in the app. The fault is narrow and has three forms. A unit test runs several behaviors that have nothing to do with each other, such as creating a user, computing a tax and formatting a date in one test: the first failure hides the others. Or a test of one behavior mixes setup, calls and checks so that a reader can't tell which call a failed check belongs to. Or a condition on what the code returned decides whether a check runs, such as `if result.ok: assert result.total == 5`, or the only checks stand in an `except` or a loop over a result that may be empty: the test then passes without having checked anything. In JavaScript and TypeScript such a condition belongs to JAVASCRIPT-TESTING-AAA-STRUCTURE-1 alone where that rule is in your list. These are correct and not a fault: several checks of one result, such as the status, the body and the headers of a response; a result and its side effect, such as a stored order and the mail that was sent; a short test that needs no phases, such as `expect(add(1, 2)).toBe(3)`; a check of the starting state before the action; a flow whose steps build on each other, each followed by its checks, such as a browser journey, create, read, change and delete of one record, a token used twice or the same webhook sent twice; setup that a later step of such a flow needs; an integration test with a slow setup; soft checks that report all failures; exactly one check for each test; action and check in one statement, such as `expect(() => f()).toThrow()`, `with pytest.raises(...)`, `assert a and b` or a chain of `supertest`; an expectation set on a mock before the call; waiting for the page before the next click; one function called with several inputs, each with its check; a table of cases or a loop over them, best with a name for each case (`test.each`, `subTest`, `pytest.param(..., id=\"empty cart\")`), so that a failure says which one it was; a condition that comes after a check of the same thing and only narrows a type; a condition around a step and not around a check, such as closing a banner; a condition whose every branch checks something; a test that is skipped on another system; setup in `beforeEach` or a fixture; cleanup at the end. The number of checks and missing comments or blank lines are never the reason. A test that checks nothing belongs to TESTING-MEANINGFUL-ASSERTION-1. When a helper that can't be seen does the steps, or it isn't clear whether the behaviors belong together, the answer is \"not determined\" and no fault is asserted."
+directive = "A unit test covers one behavior, with as many checks as that behavior needs, and reads in this order: setup, action, check (Arrange, Act, Assert or Given, When, Then). This is a habit that helps the reader and helps to place a failure, and breaking it is no fault in the app. The fault is narrow and has three forms. A unit test runs several behaviors that have nothing to do with each other, such as creating a user, computing a tax and formatting a date in one test: the first failure hides the others. Or a test of one behavior mixes setup, calls and checks so that a reader can't tell which call a failed check belongs to. Or a condition on what the code returned decides whether a check runs, such as `if result.ok: assert result.total == 5`, or the only checks stand in a loop over a result that may be empty, or in an `except` or a `catch` when nothing makes the test fail if no error comes: the test then passes without having checked anything. This third form is medium at most, the other two are low. These are correct and not a fault: several checks of one result, such as the status, the body and the headers of a response; a result and its side effect, such as a stored order and the mail that was sent; a short test that needs no phases, such as `expect(add(1, 2)).toBe(3)`; a check of the starting state before the action; a flow whose steps build on each other, each followed by its checks, such as a browser journey, create, read, change and delete of one record, a token used twice or the same webhook sent twice; setup that a later step of such a flow needs; an integration test with a slow setup; soft checks that report all failures; exactly one check for each test; action and check in one statement, such as `expect(() => f()).toThrow()`, `with pytest.raises(...)`, `assert a and b` or a chain of `supertest`; an expectation set on a mock before the call; waiting for the page before the next click; one function called with several inputs, each with its check; a table of cases or a loop over them, best with a name for each case (`test.each`, `subTest`, `pytest.param(..., id=\"empty cart\")`), so that a failure says which one it was; a condition that comes after a check of the same thing and only narrows a type, such as `expect(result.success).toBe(true)` followed by `if (result.success)`; a condition around a step and not around a check, such as closing a banner; a condition whose every branch checks something; a check in a condition or a `catch` with `expect.assertions(n)` or `expect.hasAssertions()`, but only when the test can't meet the count without that check; a test that is skipped on another system; setup in `beforeEach` or a fixture; cleanup at the end. The number of checks and missing comments or blank lines are never the reason. A test that checks nothing belongs to TESTING-MEANINGFUL-ASSERTION-1. When a helper that can't be seen does the steps or makes the check, or it isn't clear whether the behaviors belong together, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Reorder the test at <path> so that the setup comes first, then the call and then the checks on its
 result. Move lines only, and keep every check. A test that covers several unrelated behaviors
@@ -57,8 +58,9 @@ own machine, confirm that only its test fails and undo the change.
 
 When a condition decides whether a check runs, check the condition itself first (`assert result.ok`) and
 then the rest without an `if`. For an error that has to come, use `pytest.raises` or
-`expect(...).toThrow()`. The test may fail at once, because it never checked this before. Then look at the
-code and don't put the condition back.
+`expect(...).toThrow()`. In JavaScript `expect.assertions(n)` does it too, at the start of the test, with the
+number of checks that must run. The test may fail at once, because it never checked this before. Then
+look at the code and don't put the condition back.
 """
 why = "A reader who has never seen the test finds the call and the expected result without searching."
 
@@ -100,17 +102,24 @@ title = "Playwright documentation: Best Practices: soft assertions let a test go
 url = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
 title = "Django documentation: Writing and running tests: an example that acts and checks twice in one test"
 
+[[sources]]
+url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-conditional-expect.md"
+title = "eslint-plugin-jest: no-conditional-expect (a test with a conditional expect can pass without testing anything)"
+linter = "jest: no-conditional-expect"
+
 [[option]]
 id = "a-condition-can-skip-the-checks"
 violates = true
 label = "A condition in a test can skip its checks, and the test then passes"
 directive = "The checks that matter stand in an `if`, an `except` or a loop that depends on what the code returned, and nothing else in the test fails when they are never reached."
 remediation = """
-Check the condition itself first at <path>, such as `assert result.ok`, and then the rest without an `if`. For
-an error that has to come, use `pytest.raises` or `expect(...).toThrow()` in place of a check in the `except` or
-`catch`. Before a loop over a result, check that it isn't empty. The test may fail at once, because it never
-checked this before. Then look at the code and don't put the condition back. Verify by making the result wrong
-on your own machine, confirming that the test fails and undoing the change.
+Check the condition itself first at <path>, such as `assert result.ok`, and then the rest without an
+`if`. For an error that has to come, use `pytest.raises` or `expect(...).toThrow()` in place of a
+check in the `except` or `catch`. When a `catch` has to check details of the error, put
+`expect.assertions(n)` at the start of the test, with the number of checks that must run. Before a
+loop over a result, check that it isn't empty. The test may fail at once, because it never checked
+this before. Then look at the code and don't put the condition back. Verify by making the result
+wrong on your own machine, confirming that the test fails and undoing the change.
 """
 effort = "low"
 why = "The test stays green exactly when the code fails, because the condition then skips the check. Everybody believes that this part is protected."

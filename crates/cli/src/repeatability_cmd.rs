@@ -453,6 +453,7 @@ pub async fn run_repeatability_with(
         consensus: false,
         // No project: every stage at its default effort, as the measured run sends it.
         efforts: camerata_api_types::limits::StageEfforts::default(),
+        compares_app_and_server: false,
     });
     let mut text = pf.text.clone();
     match pf.estimate_usd {
@@ -498,6 +499,8 @@ pub async fn run_repeatability_with(
         finder_force_pieces: None,
         checkpoint: Default::default(),
         batch_highlight_budget: Default::default(),
+        // The lists would be paid for in both runs, and the two runs are compared by their rows.
+        compare_app_and_server: false,
     };
     let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
     let models = camerata_server::cost_cap::models_the_run_will_use(

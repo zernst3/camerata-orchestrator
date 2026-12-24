@@ -132,6 +132,19 @@ async fn guessed_spellings_of_a_switched_off_address_run_nothing() {
     }
 }
 
+/// The saved inspections, and adding a repository by its URL, are steps of version 1.
+#[tokio::test]
+async fn saved_inspections_and_add_by_url_are_not_refused_with_every_part_off() {
+    for (method, path) in [
+        (Method::GET, "/api/projects/none/inspection-history"),
+        (Method::POST, "/api/git/clone"),
+        (Method::GET, "/api/git/clone/none"),
+    ] {
+        let (status, body) = send(off_state(), method.clone(), path).await;
+        assert_ne!(status, SWITCHED_OFF_STATUS, "{method} {path}: {body}");
+    }
+}
+
 #[tokio::test]
 async fn version_one_addresses_answer_with_every_part_off() {
     for path in [
@@ -197,9 +210,13 @@ async fn a_saved_routine_is_not_fired_while_routines_are_off_and_stays_saved() {
 fn the_assistant_is_told_which_parts_are_off() {
     let note = assistant_note(&FeatureFlags::default()).expect("parts are off");
     for feature in Feature::ALL {
-        // #1787: not a part of the app; the languages are named in a sentence of their own.
+        // #1776, #1787: not parts of the app; the languages are named in a sentence of their own.
         let named = note.contains(&feature.name().replace('_', " "));
-        assert_eq!(named, feature != Feature::ParkedLanguages, "{note}");
+        let of_the_app = !matches!(
+            feature,
+            Feature::CompareAppAndServer | Feature::ParkedLanguages
+        );
+        assert_eq!(named, of_the_app, "{note}");
     }
     for language in FeatureFlags::default().language_parking().languages() {
         assert!(note.contains(language.name), "{}: {note}", language.name);

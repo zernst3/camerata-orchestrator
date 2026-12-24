@@ -43,6 +43,8 @@ pub mod symbol_refs;
 mod symbol_search;
 
 #[cfg(test)]
+mod app_server_saved_tests;
+#[cfg(test)]
 mod binary_types_tests;
 #[cfg(test)]
 mod compiled_types_tests;
@@ -381,6 +383,11 @@ pub struct Finding {
     /// (back-compatible serde default).
     #[serde(default)]
     pub also_locations: Vec<MergedLocation>,
+    /// The other place this row's own place was compared with: the server's side of a call (#1776).
+    /// Shown in every output and counted in none, so it is no entry of [`Self::also_locations`],
+    /// which becomes a row of its own on load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<camerata_api_types::app_server::ComparedWith>,
     /// A codebase-specific fix for THIS finding — names the actual file/symbol/column from
     /// this finding's own evidence, and points at the repo's own correct pattern elsewhere
     /// when one exists ("use `safeInternalPath` from lib/redirect.ts, as
@@ -677,6 +684,7 @@ impl Default for Finding {
             captures: std::collections::BTreeMap::new(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
             // A blank finding has no producer yet, so it has no kind yet — every PRODUCTION
@@ -1238,6 +1246,11 @@ pub struct ScanReport {
     /// that review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture_review: Option<camerata_api_types::system_map::ArchitectureReview>,
+    /// The calls the app makes and the addresses its server answers (#1776), by repository.
+    /// `None` when the comparison was not switched on, which is never the same as lists with
+    /// nothing in them. Never a finding and never counted as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_server: Option<camerata_api_types::app_server::AppServer>,
     /// The files and source lines of each repo read, in scan order. [`Self::code_lines`] and
     /// [`Self::files_scanned`] are the totals over these.
     #[serde(default)]
@@ -1581,6 +1594,7 @@ impl ScanReport {
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -1627,6 +1641,7 @@ impl ScanReport {
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -2753,6 +2768,10 @@ pub async fn audit_repos_with_llm_controlled(
     let mut repos_not_inspected: Vec<(String, String)> = Vec::new();
     // The convention records of every repo the agent finder judged.
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
+    let mut app_server = (run_ai_review && controls.compares_app_and_server())
+        .then(camerata_api_types::app_server::AppServer::default);
+    // The code of every repository whose calls are compared: the reviewer reads it again there.
+    let mut app_server_code: Vec<crate::app_server::in_scan::Inspected> = Vec::new();
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -2920,6 +2939,7 @@ pub async fn audit_repos_with_llm_controlled(
         let dir = dir.clone();
         // The project's exclusion list, bound to this repo: the walk never reads a file on it.
         let repo_scope = controls.scope.for_repo(spec);
+        let compares_app_and_server = app_server.is_some();
         // The excluded-noise line count (22c) is read in the same blocking task, through the
         // function `camerata count` uses (`count::excluded_noise_lines`).
         match tokio::task::spawn_blocking(move || {
@@ -2928,7 +2948,13 @@ pub async fn audit_repos_with_llm_controlled(
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
                 // Opened for stack detection only (#370): never read, billed or counted.
                 let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
-                (extracted, noise_lines, ai_manifests)
+                // #1776: files left out for their name that may still hold an address.
+                let left_out = if compares_app_and_server {
+                    crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
+                } else {
+                    Default::default()
+                };
+                (extracted, noise_lines, ai_manifests, left_out)
             })
         })
         .await
@@ -2978,6 +3004,7 @@ pub async fn audit_repos_with_llm_controlled(
                 },
                 noise_lines,
                 ai_manifests,
+                left_out,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -2994,12 +3021,40 @@ pub async fn audit_repos_with_llm_controlled(
                     + unrecognized.len()
                     + names_not_text.len()
                     + symlinks.len();
+                // #1776: the same files as a gap in the list of the server's addresses.
+                let mut not_listed = crate::app_server::NotListed::default();
+                if app_server.is_some() {
+                    not_listed.add("too large to read", &skipped_oversize);
+                    not_listed.add("over the limit on the number of files", &skipped_beyond_cap);
+                    not_listed.add("they could not be read as text", &skipped_unreadable);
+                    not_listed.add("a line in them is too long", &skipped_long_line);
+                    not_listed.add("too deeply nested to read", &skipped_too_deep);
+                    not_listed.add("too deeply nested to read", &too_deep_on_disk);
+                    not_listed.add("excluded by agreement", &excluded_by_agreement);
+                    not_listed.add("they say that they are generated", &generated);
+                    not_listed.add("a type the inspection does not read yet", &not_inspected);
+                    not_listed.add("their name cannot be read", &names_not_text);
+                    not_listed.add("links are not followed", &symlinks);
+                    not_listed.add_left_out(left_out);
+                    not_listed.add_unknown(&unrecognized);
+                    not_listed.count("a submodule that was not fetched", submodules.len());
+                }
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
                 key_values.record_files(spec, &reference_files);
                 key_values.record_files(spec, &long_line_contents);
                 key_values.record_files(spec, &too_deep_contents);
+                // The tree is dirty only for files the inspection read (#559).
+                if let Some(audited) = audited_refs.last_mut() {
+                    let admitted: std::collections::HashSet<&str> = files
+                        .iter()
+                        .map(|(p, _)| p.as_str())
+                        .chain(long_line_contents.iter().map(|(p, _)| p.as_str()))
+                        .chain(secret_searchable.iter().map(String::as_str))
+                        .collect();
+                    settle_dirty(&repo_root_for_history, audited, &admitted).await;
+                }
                 if let Some(why) = git_read_failure {
                     git_read_notes.push((
                         spec.to_string(),
@@ -3772,6 +3827,8 @@ pub async fn audit_repos_with_llm_controlled(
                 // findings (those are AI results from a prior run), no per-repo audit, no
                 // tokens. A deterministic-only scan therefore never touches the LLM.
                 let mut ai_for_repo: Vec<Finding> = Vec::new();
+                // The calls and addresses the agents listed (#1776).
+                let mut repo_lists = None;
                 // Set when none of this repo's files was reviewed by the AI pass (the spend limit
                 // had already stopped the run, or the whole review failed). The incremental cache
                 // must not record those files as audited.
@@ -3921,7 +3978,8 @@ pub async fn audit_repos_with_llm_controlled(
                             )
                             .await
                             {
-                                Ok((found, rules, recs, failed_parts, samples, extras)) => {
+                                Ok((found, rules, recs, failed_parts, samples, mut extras)) => {
+                                    repo_lists = extras.app_server.take();
                                     finder_extras = Some(extras);
                                     Ok((found, rules, recs, failed_parts, samples))
                                 }
@@ -4272,12 +4330,25 @@ pub async fn audit_repos_with_llm_controlled(
                 };
                 manifest_builder.record_repo_except(spec, &files, &ai_for_repo, &unreviewed);
                 // A dirty tree is not the commit: recording HEAD would name a state that was not audited.
-                if let Some(sha) = audited_refs
+                let commit = audited_refs
                     .last()
                     .filter(|r| !r.dirty)
-                    .and_then(|r| r.sha.as_deref())
-                {
+                    .and_then(|r| r.sha.as_deref());
+                if let Some(sha) = commit {
                     manifest_builder.record_commit(spec, sha);
+                }
+                if let Some(lists) = &mut app_server {
+                    let unchanged = files.len().saturating_sub(part.changed.len());
+                    not_listed.count("unchanged since the last inspection", unchanged);
+                    lists.repos.insert(
+                        spec.to_string(),
+                        crate::app_server::of_repo(repo_lists, &not_listed, commit),
+                    );
+                    app_server_code.push(crate::app_server::in_scan::Inspected {
+                        repo: spec.to_string(),
+                        files: files.clone(),
+                        root: repo_root_for_history.clone(),
+                    });
                 }
 
                 repo_findings.extend(ai_for_repo);
@@ -4498,6 +4569,37 @@ pub async fn audit_repos_with_llm_controlled(
     // here, absorbing the rest. Nothing is absorbed any more: every one of those rows stays a row
     // and the review tree holds them together (a rule node of routine rows, decided as a batch).
     bookkeeping.restore(&mut all_findings);
+    // The app against its server (#1776), once every repository was reviewed. Like every stage that
+    // spans repositories it does not start while a part is missing: an address there would be
+    // reported as not in the code.
+    if let Some(lists) = &mut app_server {
+        let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
+        so_far.failed_passes.clone_from(&all_failed_passes);
+        so_far.repos_not_inspected.clone_from(&repos_not_inspected);
+        so_far.ai_error.clone_from(&first_ai_error);
+        if so_far.cross_repo_stage_refusal().is_none() && !meter.outage_stopped() {
+            let in_scan = crate::app_server::in_scan::InScan {
+                run: crate::ai_audit::agent_finder::run::compare::OfRun {
+                    llm,
+                    controls: &controls,
+                    backend: &backend_resolution,
+                    meter: &meter,
+                },
+                corpus,
+                findings: &mut all_findings,
+                ledger: &mut pipeline_ledger,
+                failed: &mut all_failed_passes,
+                nodes: &mut tree_sub_nodes,
+                groups: &mut sub_allocator,
+            };
+            Box::pin(crate::app_server::in_scan::compare(
+                lists,
+                app_server_code,
+                in_scan,
+            ))
+            .await;
+        }
+    }
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;
     for (repo, message) in git_read_notes {
@@ -4562,6 +4664,7 @@ pub async fn audit_repos_with_llm_controlled(
     #[cfg(any(test, feature = "test-support"))]
     let lost_finder_rows = crate::test_defects::lost_finder_rows(lost_finder_rows);
     report.conventions = all_conventions;
+    report.app_server = app_server;
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
     // refuses the export or drops a row; an unaccounted pipeline stage is recorded here so
@@ -5073,6 +5176,49 @@ fn commits_touching_paths_blocking(
     Ok(Some(counts))
 }
 
+/// Settle `audited.dirty` once the inspection has read its files (#559). The capture counts an
+/// untracked file as dirt, because it cannot yet know whether the inspection will read it. A
+/// file the commit does not hold matters only if the inspection READ it: a finding could cite
+/// text the commit lacks. So the tree stays dirty when a tracked file has changes or when an
+/// untracked file (ignored files are never listed) is among `admitted`, the paths the inspection
+/// read, relative to `dir`; otherwise it is clean for the purpose of the export re-check.
+async fn settle_dirty(
+    dir: &std::path::Path,
+    audited: &mut AuditedRef,
+    admitted: &std::collections::HashSet<&str>,
+) {
+    if !audited.dirty {
+        return;
+    }
+    async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
+        let mut cmd = crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
+        cmd.args(args);
+        camerata_process_tree::TreeCommand::output_tree(&mut cmd)
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+    }
+    // Any failure to ask leaves the tree dirty: the safe answer.
+    let Some(tracked) = run(dir, &["status", "--porcelain", "--untracked-files=no"]).await else {
+        return;
+    };
+    if !tracked.stdout.is_empty() {
+        return;
+    }
+    let Some(untracked) = run(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).await
+    else {
+        return;
+    };
+    let read_one = untracked
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .any(|p| admitted.contains(String::from_utf8_lossy(p).as_ref()));
+    if !read_one {
+        audited.dirty = false;
+    }
+}
+
 /// Capture ONE source dir's git identity for the `ScanProvenance` stamp: full commit SHA
 /// (as `git rev-parse HEAD`), current branch (as `git rev-parse --abbrev-ref HEAD`: `HEAD` when
 /// detached) and a dirty flag (as `git status --porcelain`: any change, or any file that is
@@ -5523,6 +5669,37 @@ mod tests {
             &marker,
             "recording_the_commit_never_runs_the_repositorys_fsmonitor_command",
         );
+    }
+
+    /// An untracked file the inspection never read is not dirt (#559).
+    #[tokio::test]
+    async fn an_untracked_file_the_inspection_never_read_does_not_make_the_tree_dirty() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        crate::test_git::init_repo(&repo, &[("a.txt", "one\n")]);
+        std::fs::write(repo.join("notes.txt"), "scratch\n").unwrap();
+        std::fs::write(repo.join("seen.txt"), "read\n").unwrap();
+        let (mut got, _) = capture_audited_ref("acme/app", &repo).await;
+        assert!(got.dirty, "the capture cannot yet tell: untracked is dirt");
+        let admitted = std::collections::HashSet::from(["a.txt", "seen.txt"]);
+        settle_dirty(&repo, &mut got, &admitted).await;
+        assert!(got.dirty, "an untracked file the inspection read is dirt");
+        let (mut got, _) = capture_audited_ref("acme/app", &repo).await;
+        let admitted = std::collections::HashSet::from(["a.txt"]);
+        settle_dirty(&repo, &mut got, &admitted).await;
+        assert!(!got.dirty, "an untracked file nobody read is not dirt");
+    }
+
+    /// A tracked file with changes is dirt however the inspection went (#559).
+    #[tokio::test]
+    async fn a_changed_tracked_file_keeps_the_tree_dirty() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        crate::test_git::init_repo(&repo, &[("a.txt", "one\n")]);
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        let (mut got, _) = capture_audited_ref("acme/app", &repo).await;
+        settle_dirty(&repo, &mut got, &std::collections::HashSet::new()).await;
+        assert!(got.dirty);
     }
 
     /// A folder with no git history yields no origin and no default branch, never an error.
@@ -7002,6 +7179,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         };
@@ -7051,6 +7229,7 @@ mod tests {
                 captures: Default::default(),
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7084,6 +7263,7 @@ mod tests {
                 captures: Default::default(),
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7138,6 +7318,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         }
@@ -7295,6 +7476,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         };

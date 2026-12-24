@@ -129,6 +129,13 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
                 }
             }
         }
+        for (run, m) in &v.silent {
+            let _ = writeln!(
+                out,
+                "  said nothing: {} in {run} at {} {}",
+                m.case, m.app, m.at
+            );
+        }
         for (run, w) in &v.wrong {
             let _ = writeln!(out, "  wrongly reported: {run} at {}", wrong_place(w));
         }
@@ -241,6 +248,11 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 one
             })
             .collect();
+        let silent: Vec<Value> = v
+            .silent
+            .iter()
+            .map(|(run, m)| json!({ "run": run, "case": m.case, "app": m.app, "at": m.at }))
+            .collect();
         let wrong: Vec<Value> = v
             .wrong
             .iter()
@@ -261,6 +273,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 "not_inspected": v.not_inspected,
                 "cases": cases,
                 "missed": missed,
+                "said_nothing": silent,
                 "wrong": wrong,
                 "not_assessed": not_assessed,
                 "severity_range": v.range.words(),

@@ -11,6 +11,7 @@ pub(super) const OTHER: &str = "ARCH-EXAMPLE-2";
 
 fn lines(file: &str, first: usize, last: usize) -> Lines {
     Lines {
+        app: "acme-x".into(),
         file: file.into(),
         first,
         last,
@@ -84,6 +85,7 @@ pub(super) fn key() -> ResolvedKey {
                 area: Some(Area::Payments),
             },
         ],
+        with: None,
         sealed: false,
     }
 }
@@ -96,6 +98,7 @@ pub(super) fn row(repo: &str, path: &str, line: usize, rule: &str, severity: &st
         rules: vec![rule.into()],
         severity: severity.into(),
         kind: "defect".into(),
+        reason: String::new(),
         also: vec![],
         cited: vec![],
     }
@@ -523,6 +526,9 @@ pub(super) fn key_y() -> ResolvedKey {
     key.rules.truncate(1);
     key.cases.truncate(1);
     key.cases[0].id = "stock-split".into();
+    for place in &mut key.cases[0].places {
+        place.app = key.app.clone();
+    }
     key
 }
 
@@ -703,7 +709,10 @@ fn key_of_medium_cases(app: &str, n: usize, sealed: bool) -> ResolvedKey {
     out.cases = (1..=n)
         .map(|at| ResolvedCase {
             id: format!("{app}-{at}"),
-            places: vec![lines(&format!("app/{at}.ts"), 5, 5)],
+            places: vec![Lines {
+                app: app.into(),
+                ..lines(&format!("app/{at}.ts"), 5, 5)
+            }],
             severity: (!sealed).then_some(Severity::Medium),
             ..case.clone()
         })

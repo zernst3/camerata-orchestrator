@@ -1,13 +1,15 @@
 id = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
-version = 3
+version = 4
 title = "Vue components share state through a store or through props, and a server never shares one user's state with another"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "structured"
 kind = "decision_with_floor"
 inspectable = true
+security = true
 # Store or props is a habit with no harm, so a mix of the ways is never more than low. The marked
-# fault about state on the server isn't a deviation and isn't capped.
+# fault about state on the server belongs to ARCH-REQUEST-DATA-ISOLATION-1 and is kept here only for a
+# project that has switched that rule off. It isn't a deviation and isn't capped.
 deviation_ceiling = "low"
 default = false
 verification = "grounded"
@@ -29,8 +31,8 @@ url = "https://vuejs.org/guide/components/provide-inject"
 title = "Vue.js: Provide / Inject: passing data to a whole subtree"
 
 [[sources]]
-url = "https://registry.npmjs.org/@nuxt/docs"
-title = "Nuxt documentation (published package): State Management: useState instead of a ref outside of setup, which is shared across requests on the server"
+url = "https://nuxt.com/docs/getting-started/state-management"
+title = "Nuxt documentation: State Management: useState instead of a ref outside of setup, which is shared across requests on the server"
 
 [decision]
 question = "How is state that more than one component needs shared: through a Pinia store, or by passing it down through props and back up through events?"
@@ -39,7 +41,7 @@ why = "The right way depends on how many components need the state and how far a
 [[option]]
 id = "use-pinia-for-shared-state"
 label = "hold shared state in a Pinia store"
-directive = "State that many components across the app need is held in Pinia stores, and other ways of sharing stay valid beside them. Store or props is a habit and no fault in either way. These are correct and never reported: props and events between a parent and its near children; provide/inject for a part of the tree; a composable or a reactive object at the top of a module in an app that runs only in the browser; TanStack Query, Apollo or useFetch and useAsyncData for data from the server; Vuex in an existing app; filters and pages kept in the address. The fault is another one: in an app that renders on the server, such as a Nuxt app with server rendering or Vue's own renderer, a `ref`, `reactive` or plain variable at the top of a module, or a store, Pinia instance or query client created once for all requests, that is filled with data of the current user while the server renders. The next visitor's page can then contain it. That is high, and critical for private data or a sign-in token. It is correct when the state is made for each request (createPinia inside the function that creates the app, Nuxt's useState or its Pinia module), when it is only set in the browser, such as in onMounted or an event handler, or when it is the same for everyone, such as a price list or a configuration. When you can't see whether the app renders on the server, the answer is \"not determined\"."
+directive = "State that many components across the app need is held in Pinia stores, and other ways of sharing stay valid beside them. Store or props is a habit and no fault in either way. These are correct and never reported: props and events between a parent and its near children; provide/inject for a part of the tree; a composable or a reactive object at the top of a module in an app that runs only in the browser; TanStack Query, Apollo or useFetch and useAsyncData for data from the server; Vuex in an existing app; filters and pages kept in the address. State of a user that a server shares between requests belongs to ARCH-REQUEST-DATA-ISOLATION-1 alone where that rule is in your list, and nothing else here is a fault. Without that rule it is the fault here: in an app that renders on the server, such as a Nuxt app with server rendering or Vue's own renderer, a `ref`, `reactive` or plain variable at the top of a module, or a store, Pinia instance or query client created once for all requests, that is filled with data of the current user while the server renders. The next visitor's page can then contain it. That is high, and critical for private data or a sign-in token. It is correct when the state is made for each request (createPinia inside the function that creates the app, Nuxt's useState or its Pinia module), when it is only set in the browser, such as in onMounted or an event handler, or when it is the same for everyone, such as a price list or a configuration. When you can't see whether the app renders on the server, the answer is \"not determined\"."
 remediation = """
 If state is shared between requests on the server: create it for each request. In Nuxt, replace the ref at
 the top of the module with `useState('name', () => ...)` inside a composable function, or use the
@@ -77,11 +79,12 @@ label = "State of a user is kept in a variable that all requests on the server s
 directive = "The app renders on the server, and a ref, a reactive object, a plain variable or a store that exists once for all requests is filled with data of the current user while the server renders."
 why = "The server keeps one copy of this state for all visitors. While it prepares a page for one user, another user's request can read or overwrite it, so a person can see the name, the orders or the sign-in of somebody else. It happens only when requests come close together, so it hardly ever shows in testing."
 remediation = """
-Create the state at <path> for each request: in Nuxt with `useState` inside a composable function or with
-the Pinia module, with your own server rendering inside the function that creates the app. Deploy it
-without waiting and restart all server instances, because the old values stay in memory until then.
-Delete stored finished pages if there is a cache for them. If private data could reach others, find out which data it was.
-Verify on a test copy by opening the page as two users at the same time and once with no sign-in, and
-confirming that the page source holds only each user's own data.
+Create the state at <path> for each request: in Nuxt with `useState` inside a composable function or
+with the Pinia module, with your own server rendering inside the function that creates the app.
+Deploy it without waiting and restart all server instances, because the old values stay in memory
+until then. Delete stored finished pages if there is a cache for them. If private data could reach
+others, find out which data it was. Verify on a test copy by opening the page as two users at the
+same time and once with no sign-in, and confirming that the page source holds only each user's own
+data.
 """
 effort = "medium"

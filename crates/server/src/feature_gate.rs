@@ -55,12 +55,14 @@ pub fn part_of(path: &str) -> Option<Part> {
         .map(|(_, part)| *part)
 }
 
-/// What the chat assistant is told about the parts that are off, or `None` when all are on.
+/// What the chat assistant is told about the parts that are off, or `None` when all are on. The
+/// comparison of an app with its server (#1776) is a step of an inspection and nothing a user
+/// opens, so the assistant is told nothing about it and its text stays as it was.
 pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     let off: Vec<String> = Feature::ALL
         .into_iter()
-        // Not a part of the app: its own sentence, below.
-        .filter(|f| *f != Feature::ParkedLanguages)
+        // Not parts of the app. The languages have a sentence of their own, below.
+        .filter(|f| !matches!(f, Feature::CompareAppAndServer | Feature::ParkedLanguages))
         .filter(|f| !flags.is_on(*f))
         .map(|f| f.name().replace('_', " "))
         .collect();
@@ -183,6 +185,8 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects/:id/reviewed-report", Part::V1),
     ("/api/inspections/:id/delete-source", Part::V1),
     ("/api/inspections/outside", Part::V1),
+    // Every inspection of the project, the earlier ones included.
+    ("/api/projects/:id/inspection-history", Part::V1),
     ("/api/inspections/:id/import", Part::V1),
     ("/api/inspections/:id/figures", Part::V1),
     ("/api/inspections/:id/plan", Part::V1),
@@ -197,6 +201,9 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/onboard/symbol-refs", Part::V1),
     ("/api/onboard/finding-fix", Part::V1),
     ("/api/git/detect-repo", Part::V1),
+    // Adding a repository by its GitHub address: it clones, it writes nothing to GitHub.
+    ("/api/git/clone", Part::V1),
+    ("/api/git/clone/:id", Part::V1),
     ("/api/onboard/draft", Part::V1),
     ("/api/onboard/draft/clear", Part::V1),
     ("/api/projects/:id/repo-health", Part::V1),

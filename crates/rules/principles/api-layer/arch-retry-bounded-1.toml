@@ -1,5 +1,5 @@
 id = "ARCH-RETRY-BOUNDED-1"
-version = 2
+version = 3
 title = "A repeated try has a limit and waits longer each time"
 domain = "api-layer"
 layer = "universal"
@@ -59,7 +59,8 @@ or a 500 the other side may have done the work, so repeat a charge, an order or 
 the same idempotency key as the first try, and look it up when there is no such key. After the last
 try, note the failure and tell the person or hand the work to a queue. Where the provider's own
 library tries again itself, use that and remove the loop. Verify by calling a test server that
-always fails and confirming that the calls end, that the waits grow and that a 403 is asked for
+always fails and confirming that the calls end, that the waits follow the plan you
+set (with a random part, one wait may be shorter than the one before) and that a 403 is asked for
 once.
 """
 effort = "medium"
@@ -81,7 +82,8 @@ or a 500 the other side may have done the work, so repeat a charge, an order or 
 the same idempotency key as the first try, and look it up when there is no such key. After the last
 try, note the failure and tell the person or hand the work to a queue. Where the provider's own
 library tries again itself, use that and remove the loop. Verify by calling a test server that
-always fails and confirming that the calls end, that the waits grow and that a 403 is asked for
+always fails and confirming that the calls end, that the waits follow the plan you
+set (with a random part, one wait may be shorter than the one before) and that a 403 is asked for
 once.
 """
 effort = "medium"

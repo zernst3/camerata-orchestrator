@@ -320,6 +320,9 @@ pub struct FindingRow {
     /// counted. Absent for every other row.
     #[serde(skip_serializing_if = "String::is_empty")]
     same_credential_note: String,
+    /// The server's side of a call that does not agree with it (#1776), shown and never counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared_with: Option<camerata_api_types::app_server::ComparedWith>,
     /// How closely the row was reviewed and where it sits in the review tree (design 3B and A5).
     /// On every row of every export.
     #[serde(flatten)]
@@ -914,6 +917,7 @@ fn partition_rows_for(
             same_credential_note: crate::onboard::credential_cross_ref::note(
                 &credentials.also_flagged_in(f),
             ),
+            compared_with: f.compared_with.clone(),
             facts: facts_index.facts(f),
             escalation_reason: if internal {
                 crate::report_export::internal_triage(f).escalation_reason
@@ -2903,10 +2907,12 @@ pub fn build_workbook_with_counts(
             .entry(c.place_id.clone())
             .or_insert((v::YOUR_CONVENTIONS.to_string(), i as u32 + 1));
     }
+    // The sheet's header stands below its fixed lines, so its rows do too.
+    let not_checked_top = crate::report_export::OUTSIDE_THE_INSPECTION.len() as u32;
     for (i, n) in not_assessed_rows.iter().enumerate() {
         lay.placement
             .entry(n.place_id.clone())
-            .or_insert((v::NOT_CHECKED.to_string(), i as u32 + 1));
+            .or_insert((v::NOT_CHECKED.to_string(), not_checked_top + i as u32 + 1));
     }
     for (i, fp) in fp_rows.iter().enumerate() {
         lay.placement
@@ -3715,6 +3721,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod compared_with;
     mod dependency_columns;
     mod dependency_override_fix;
     mod dependency_place;
@@ -3750,6 +3757,7 @@ mod tests {
             patterns_across_services: Default::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Default::default(),
             repos: vec!["owner/repo".to_string()],
             stacks: Vec::new(),

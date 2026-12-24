@@ -1,13 +1,15 @@
 id = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
-version = 6
+version = 7
 title = "Logging, tracing and response shaping of a NestJS app sit in shared code, and a shared cache keeps users apart"
 domain = "javascript:nest"
 layer = "framework"
 enforcement = "structured"
 kind = "decision_with_floor"
 inspectable = true
+security = true
 # Where logging and response shaping live is a habit with no harm, so a mix of the ways is never
-# more than low. The marked fault about shared cached answers isn't a deviation and isn't capped.
+# more than low. The marked fault about shared cached answers belongs to ARCH-CACHE-SCOPE-1 and is kept here
+# only for a project that has switched that rule off. It isn't a deviation and isn't capped.
 deviation_ceiling = "low"
 default = true
 verification = "grounded"
@@ -36,7 +38,7 @@ why = "Work that is the same for many routes, such as a log line for each reques
 [[option]]
 id = "interceptors-for-cross-cutting"
 label = "Interceptors, middleware or a tracing library do the work that all routes share"
-directive = "Work that many routes share, such as a log line for each request, tracing, timing and a common response shape, sits in one place: an interceptor, a middleware, a logging module or a tracing library. Errors become responses in exception filters. Where this work lives is a habit and no fault in either way. At most a low note is due when one app does the same work in both ways and the results differ, for example when half of the controllers wrap their response by hand and the rest get another shape from an interceptor. These are correct and not a fault: request logging in middleware or through a logging module; tracing set up at the start of the program; a log line about a business event in a handler or a service, such as a paid order; a handler that shapes its own response; a handler that uses @Res() for a file or a stream; try/catch that turns an expected failure into an HTTP exception. The fault here is a shared cache that mixes up users: NestJS's CacheInterceptor, or one of the app's own, stores the answer of a route under its address alone although the answer depends on who is signed in. The next user who calls the same address then gets the first user's data, because guards run before the interceptor and let that user in. That is high, and critical for private data. It is correct when the answer is the same for everyone, when the key contains the user or the tenant (a trackBy of its own), when the user's id is part of the address and checked, or when the data is cached in a service under a key with the user in it. When you can't see how the key is built, the answer is \"not determined\"."
+directive = "Work that many routes share, such as a log line for each request, tracing, timing and a common response shape, sits in one place: an interceptor, a middleware, a logging module or a tracing library. Errors become responses in exception filters. Where this work lives is a habit and no fault in either way. At most a low note is due when one app does the same work in both ways and the results differ, for example when half of the controllers wrap their response by hand and the rest get another shape from an interceptor. These are correct and not a fault: request logging in middleware or through a logging module; tracing set up at the start of the program; a log line about a business event in a handler or a service, such as a paid order; a handler that shapes its own response; a handler that uses @Res() for a file or a stream; try/catch that turns an expected failure into an HTTP exception. A shared cache that mixes up users belongs to ARCH-CACHE-SCOPE-1 alone where that rule is in your list, and nothing else here is a fault. Without that rule it is the fault here: NestJS's CacheInterceptor, or one of the app's own, stores the answer of a route under its address alone although the answer depends on who is signed in. The next user who calls the same address then gets the first user's data, because guards run before the interceptor and let that user in. That is high, and critical for private data. It is correct when the answer is the same for everyone, when the key contains the user or the tenant (a trackBy of its own), when the user's id is part of the address and checked, or when the data is cached in a service under a key with the user in it. When you can't see how the key is built, the answer is \"not determined\"."
 remediation = """
 For a cache that mixes up users: take the interceptor off the routes at <path> whose answer depends on
 the user and deploy that without waiting. When all instances run the new version, delete the stored
@@ -66,11 +68,12 @@ label = "A shared cache gives one user's answer to another"
 directive = "An interceptor stores the answer of a route under its address alone, and the answer depends on who is signed in. The key holds neither the user nor the tenant."
 why = "The first signed-in user who opens the address fills the cache, and everyone who opens it before it expires gets that user's data. The sign-in check doesn't help, because it lets every signed-in user through and never looks at what the cache holds."
 remediation = """
-Take the caching interceptor off the routes at <path> whose answer depends on the user and deploy that
-without waiting. When all instances run the new version, delete the stored answers of these routes,
-because they stay until they expire. Delete only those entries: the same store may also hold
+Take the caching interceptor off the routes at <path> whose answer depends on the user and deploy
+that without waiting. When all instances run the new version, delete the stored answers of these
+routes, because they stay until they expire. Delete only those entries: the same store may also hold
 sessions, jobs or limits. If the routes need a cache, put the user's or the tenant's id in the key
-afterwards. Watch the load on the database. Find out whose data could reach others. Verify on a test copy by calling the route as two users one after the other and confirming
-that each gets their own data.
+afterwards. Watch the load on the database. Find out whose data could reach others. Verify on a test
+copy by calling the route as two users one after the other and confirming that each gets their own
+data.
 """
 effort = "low"

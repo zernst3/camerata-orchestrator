@@ -1,5 +1,5 @@
 id = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
-version = 5
+version = 6
 title = "Where the logs carry a request id, it is on every line of the request and on calls between the app's own services"
 domain = "universal"
 layer = "universal"
@@ -53,7 +53,7 @@ Put the id in the logger's context for this one request (`AsyncLocalStorage` in 
 `contextvars` in Python, a child logger that is handed on), never in a module variable, because
 requests that run at the same time would then write each other's id. Send it as a header on calls to
 your own services, and let them take it over. Leave it out of calls to other companies' services.
-When the browser itself calls your service with a new header, first allow that header in the
+When the browser itself calls your service from another origin with a new header, first allow that header in the
 service's CORS settings, or the browser blocks the call. The id is for searching only: never use it
 as proof of who is calling, and put no email address or customer number in it.
 

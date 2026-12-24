@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1"
-version = 6
+version = 7
 title = "Angular forms: reactive forms, template-driven forms or signal forms"
 domain = "javascript:angular"
 layer = "framework"
@@ -29,6 +29,10 @@ title = "Angular: Signal Forms (Angular 21 and later)"
 [[sources]]
 url = "https://angular.dev/guide/forms/signals/comparison"
 title = "Angular: Comparison of signal forms with the other form approaches"
+
+[[sources]]
+url = "https://angular.dev/guide/forms/signals/migration"
+title = "Angular: Migrating existing forms to Signal Forms (compatForm lets existing FormControl instances work inside a Signal Form)"
 
 [[sources]]
 url = "https://github.com/angular/angular/blob/main/packages/forms/src/directives/reactive_errors.ts"

@@ -1,5 +1,5 @@
 id = "SEC-NO-OPEN-REDIRECT-1"
-version = 5
+version = 6
 title = "A redirect target that comes from user input is checked before the browser is sent there"
 domain = "universal"
 layer = "universal"
@@ -25,7 +25,7 @@ url = "https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html"
 title = "OWASP OAuth 2.0 Protocol Cheat Sheet: no redirect to arbitrary addresses taken from a query parameter"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/auth/social-login/auth-google"
+url = "https://supabase.com/docs/guides/auth/social-sign-in/auth-google"
 title = "Supabase documentation: Login with Google: a sign-in callback that accepts only a path and puts it behind the app's own origin"
 
 [decision]
@@ -50,7 +50,7 @@ First find out which targets are in use, for example in sent emails, in the web 
 apps: paths, full addresses of your own domains, links that open the app. Links people already have
 should keep working.
 For targets on your own site, resolve the value against the app's fixed address and compare: `const
-url = new URL(next, base)`, then continue only if `url.origin === base` and redirect to `url.href`.
+url = new URL(next, base)`, then continue only if `url.origin === new URL(base).origin` and redirect to `url.href`.
 Catch the error `new URL` throws for an invalid value. Take `base`, such as
 `https://app.example.com`, from a setting. For other hosts or for links that open an app, keep a
 list of the exact addresses you allow. Everything else goes to a fixed page or is refused. A server

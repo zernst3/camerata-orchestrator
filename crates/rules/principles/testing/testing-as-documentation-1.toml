@@ -1,5 +1,5 @@
 id = "TESTING-AS-DOCUMENTATION-1"
-version = 6
+version = 7
 title = "The name of a test says what it checks, and no two tests at one level share a name"
 domain = "testing"
 layer = "universal"
@@ -29,14 +29,20 @@ why = "The name is often the only thing that is visible when a test fails in the
 [[option]]
 id = "tests-as-living-documentation"
 label = "Tests are named after the behavior they check"
-directive = "The name of a test, together with the names of the blocks and the file around it, says what is tested. This is a habit that helps when a test fails, and it changes nothing in the app. The fault is a name that is empty or says nothing (`test1`, `test 2`, `it('works')` or `test_foo` with no block, class or file name that says what is meant), or a title that two tests at the same level share: when one fails, the reader can't tell from the output what broke. One finding for each file is enough. These are correct and not a fault: a plain sentence in a nested block, such as `describe('withdraw')` with `it('rejects an overdraft')`; a short name of a behavior, such as `test_rejects_overdraft`; the name of the tested function, such as `test_slugify` or `it('slugify')`, also `testProcessOrder`; a name that begins with \"should\" or uses given, when and then; a table of cases with ids or with placeholders in the title; the same title in two different blocks or files; a class or a function in place of the text of a block; a title in any language; `renders without crashing`; a ticket number next to words that say what is tested; `it('works')` inside a block that names the behavior; different styles in one project. No pattern and no linter rule for titles is required. When only a part of the file can be seen, or a title is built by code, the answer is \"not determined\"."
+directive = "The name of a test, together with the names of the blocks and the file around it, says what is tested. This is a habit that helps when a test fails, and it changes nothing in the app. The fault is a name that is empty or says nothing (`test1`, `test 2`, `it('works')` or `test_foo` with no block, class or file name that says what is meant), or a title that two tests at the same level share: when one fails, the reader can't tell from the output what broke. One finding for each file is enough. Two Python tests with the same name in one file or class, where the second replaces the first, belong to PYTHON-TESTING-FILE-NAMING-1 alone where that rule is in your list. These are correct and not a fault: a plain sentence in a nested block, such as `describe('withdraw')` with `it('rejects an overdraft')`; a short name of a behavior, such as `test_rejects_overdraft`; the name of the tested function, such as `test_slugify` or `it('slugify')`, also `testProcessOrder`; a name that begins with \"should\" or uses given, when and then; a table of cases with ids or with placeholders in the title; the same title in two different blocks or files; a class or a function in place of the text of a block; a title in any language; `renders without crashing`; a ticket number next to words that say what is tested; `it('works')` inside a block that names the behavior; different styles in one project. No pattern and no linter rule for titles is required. When only a part of the file can be seen, or a title is built by code, the answer is \"not determined\"."
 remediation = """
 Read the body of the test at <path> and give it a name that says what is expected, in the style of
 the file: `it('rejects an expired coupon')` or `test_rejects_expired_coupon`. Give two tests with
 the same title different ones, or delete one of them if both check exactly the same. Change only the
-name and not the checks. Before that, search the repository for the old name, because a command, a list of selected or skipped tests, a snapshot file, a stored screenshot or a required check may use it: rename those entries too.
-Jest stores a snapshot under the title, so rename its entry in the `.snap` file: otherwise the test
-loses its old snapshot, and a wrong result can be saved as the new one. In Python two test functions with the same name in one file or class are more than a naming problem: the second replaces the first, which never runs. After the rename it runs for the first time and may show a real fault. Verify by running the suite: the new name appears in the output, no snapshot was written or reported as obsolete, and the number of tests is the same as before, one more for each such Python test and one less for each test that you deleted.
+name and not the checks. Before that, search the repository for the old name, because a command, a
+list of selected or skipped tests, a snapshot file, a stored screenshot or a required check may use
+it: rename those entries too. Jest stores a snapshot under the title, so rename its entry in the
+`.snap` file: otherwise the test loses its old snapshot, and a wrong result can be saved as the new
+one. In Python two test functions with the same name in one file or class are more than a naming
+problem: the second replaces the first, which never runs. After the rename it runs for the first
+time and may show a real fault. Verify by running the suite: the new name appears in the output, no
+snapshot was written or reported as obsolete, and the number of tests is the same as before, one
+more for each such Python test and one less for each test that you deleted.
 """
 why = "A failure report then says which behavior broke, and the list of names shows what the app is meant to do."
 
@@ -55,9 +61,15 @@ remediation = """
 Read the body of the test at <path> and give it a name that says what is expected, in the style of
 the file: `it('rejects an expired coupon')` or `test_rejects_expired_coupon`. Give two tests with
 the same title different ones, or delete one of them if both check exactly the same. Change only the
-name and not the checks. Before that, search the repository for the old name, because a command, a list of selected or skipped tests, a snapshot file, a stored screenshot or a required check may use it: rename those entries too.
-Jest stores a snapshot under the title, so rename its entry in the `.snap` file: otherwise the test
-loses its old snapshot, and a wrong result can be saved as the new one. In Python two test functions with the same name in one file or class are more than a naming problem: the second replaces the first, which never runs. After the rename it runs for the first time and may show a real fault. Verify by running the suite: the new name appears in the output, no snapshot was written or reported as obsolete, and the number of tests is the same as before, one more for each such Python test and one less for each test that you deleted.
+name and not the checks. Before that, search the repository for the old name, because a command, a
+list of selected or skipped tests, a snapshot file, a stored screenshot or a required check may use
+it: rename those entries too. Jest stores a snapshot under the title, so rename its entry in the
+`.snap` file: otherwise the test loses its old snapshot, and a wrong result can be saved as the new
+one. In Python two test functions with the same name in one file or class are more than a naming
+problem: the second replaces the first, which never runs. After the rename it runs for the first
+time and may show a real fault. Verify by running the suite: the new name appears in the output, no
+snapshot was written or reported as obsolete, and the number of tests is the same as before, one
+more for each such Python test and one less for each test that you deleted.
 """
 why = "A failure report with this name doesn't say what broke, so somebody has to open the file and read the test first. The app isn't affected."
 

@@ -34,6 +34,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // The inspection this screen shows, for what has to replace it from outside the screen's own
     // flow (the click tests swap it, as a new inspection does).
     use_context_provider(|| InspectionSignal(audit));
+    // Tell the screen above whether this one holds an inspection's report (#1188), and that it no
+    // longer does once it goes.
+    let result_flag = try_use_context::<ResultOnScreen>();
+    use_effect(move || {
+        if let Some(ResultOnScreen(mut on_screen)) = result_flag {
+            on_screen.set(audit().is_some());
+        }
+    });
+    use_drop(move || {
+        if let Some(ResultOnScreen(mut on_screen)) = result_flag {
+            on_screen.set(false);
+        }
+    });
     let mut auditing = use_signal(|| false);
     // The model registry: prices for the Engine finder's estimate. The inspection's models are
     // the PROJECT's (Inspection settings); this screen picks none of them.
@@ -251,7 +264,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         });
     });
     use_future(move || async move {
-        if let Some(jid) = active_audit_job.peek().clone() {
+        // Copied out first: a borrow of the signal held across the poll would make the poll's own
+        // `active_audit_job.set(None)` at the end of the job panic (#1188: a job picked up when the
+        // results mount is the way a resumed inspection reaches them).
+        let pending_job = active_audit_job.peek().clone();
+        if let Some(jid) = pending_job {
             auditing.set(true);
             poll_job(
                 jid,
@@ -1941,7 +1958,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 let jid = active_audit_job().unwrap_or_default();
                                 spawn(async move { cancel_audit_job(&jid).await; });
                             },
-                            "\u{25a0} Stop scan"
+                            "\u{25a0} Stop inspection"
                         }
                     }
                 }
@@ -1961,14 +1978,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             div { class: "run-stall-warning scan-stall-warning",
                                 div { class: "run-stall-warning-head",
                                     span { class: "run-stall-icon", "\u{26a0}" }
-                                    span { class: "run-stall-title", "No progress for {format_idle(idle)} — scan may be stalled" }
+                                    span { class: "run-stall-title", "No progress for {format_idle(idle)}: the inspection may be stalled" }
                                     button {
                                         class: "btn-stop btn-stop-stall",
                                         onclick: move |_| {
                                             let jid = active_audit_job().unwrap_or_default();
                                             spawn(async move { cancel_audit_job(&jid).await; });
                                         },
-                                        "\u{25a0} Stop scan"
+                                        "\u{25a0} Stop inspection"
                                     }
                                 }
                             }

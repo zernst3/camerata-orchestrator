@@ -144,8 +144,8 @@ async fn ids_kinds_severities_and_defaults_stay() {
     for (id, kind, severity, options) in [
         (
             "ARCH-NO-SECRETS-IN-URL-1",
-            "DefaultWithExceptions",
-            None,
+            "Defect",
+            Some("medium"),
             &[
                 "body-or-headers-and-forms-post",
                 "rely-on-client-js-to-intercept-the-submit",

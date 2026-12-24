@@ -1,5 +1,5 @@
 id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
-version = 3
+version = 4
 title = "Nobody can give themselves a role, a paid plan or someone else's record by sending a field"
 domain = "permissions"
 extra_domains = ["sql"]
@@ -15,7 +15,7 @@ min_severity = "high"
 default = true
 cwe = ["CWE-915", "CWE-269"]
 verification = "grounded"
-qualifies = "Applies to code and database policies through which a request writes a field that gives rights, a paid plan or ownership. The fault is that the sender chooses the value and nothing checks that they may. Not a fault: roles in a table of their own, a trigger or a column permission that refuses the change, named fields without the field, an owner from the session and an administrator whose right is checked. When the policies or the fields of the record aren't visible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code, database policies and Firestore rules through which a request writes a field that gives rights, a paid plan or ownership. The fault is that the sender chooses the value and nothing checks that they may. Not a fault: roles in a table of their own, a trigger, a column permission or a Firestore rule that refuses the change, named fields without the field, an owner from the session and an administrator whose right is checked. When the policies or the fields of the record aren't visible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/"
@@ -77,7 +77,7 @@ why = "Every request can be changed by the person who sends it. If the app store
 [[option]]
 id = "only-the-server-sets-rights-plans-and-owners"
 label = "Fields that give rights, a plan or ownership are set only by the server or by someone who may do so"
-directive = "A field that gives rights, a paid plan or ownership is never taken from the request of the person who gains by it: a role, an admin or approval flag, a team, an owner, a plan and its end date, credits or a balance. The fault has three forms. A row policy in PostgreSQL or Supabase lets people insert or update their own row in a table with such a field and compares only whose row it is (`using (auth.uid() = id)` on `profiles` with a column `role`, or an insert of their own row into `team_members`): a policy decides about rows and not about columns. A handler, a Server Action or a view writes the whole body to such a record (`update({ data: req.body })`, `User(**payload)`, `fields = '__all__'`, a schema that lists `role` or one that lets unknown fields through such as `z.looseObject`) or takes the role, the plan or the owner from the request and checks only the login. A sign-up copies a role from the form, or server code decides by a role in Supabase's `user_metadata` or in a column that a sign-up trigger filled from it. Show the field and what it opens. One table or handler is one problem, critical when anyone who signs up can become an administrator or reach other customers' data and high otherwise. These are correct and not a fault: roles or plans in a table that people can't write to; a trigger, a `with check` that fixes the value or a column permission that refuses the change; named fields or a schema (Zod, Pydantic, `fields` in a `ModelForm`, `read_only_fields`) without the field; an owner from the session or compared with it, also by an update policy with only `using`, because PostgreSQL then checks the new row with it; an administrator or a team owner whose right the server checks and who can't give more than their own; a person who creates a team and becomes its owner; a choice that opens nothing without a check, such as buyer or seller; a plan that is only a wish until it is paid; a field that is only shown. When the policies, triggers, column permissions or fields aren't in the code, the answer is \"not determined\". This rule alone reports such a field, also when the same write leaves others open, but not a field such as a price or an order's status. A step that gives a plan or credits after a payment belongs to ARCH-PAYMENT-MATCHES-ORDER-1, another person's record, or a new one that isn't a membership under a team from the request, to ARCH-FETCH-THEN-AUTHORIZE-1, no check of the caller at all to ARCH-SERVER-AUTHZ-1, a row policy that decides by `user_metadata` or a column filled from it to SUPABASE-RLS-USER-METADATA-1, an open function with its owner's rights to SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 and Firebase rules to FIREBASE-RULES-FIELD-VALIDATION-1 or FIREBASE-ADMIN-CLAIMS-1."
+directive = "A field that gives rights, a paid plan or ownership is never taken from the request of the person who gains by it: a role, an admin or approval flag, a team, an owner, a plan and its end date, credits or a balance. The fault has four forms. A row policy in PostgreSQL or Supabase lets people insert or update their own row in a table with such a field and compares only whose row it is (`using (auth.uid() = id)` on `profiles` with a column `role`, or an insert of their own row into `team_members`): a policy decides about rows and not about columns. A handler, a Server Action or a view writes the whole body to such a record (`update({ data: req.body })`, `User(**payload)`, `fields = '__all__'`, a schema that lists `role` or one that lets unknown fields through such as `z.looseObject`) or takes the role, the plan or the owner from the request and checks only the login. A sign-up copies a role from the form, or server code decides by a role in Supabase's `user_metadata` or in a column that a sign-up trigger filled from it. A Firestore rule lets people create or update their own document and doesn't fix such a field in it, such as a plan, credits, a balance, an approval, a verified mark or an owner; look at create and update separately and at every `allow` that matches the path, because one that grants is enough. Show the field and what it opens. One table or handler is one problem, critical when anyone who signs up can become an administrator or reach other customers' data and high otherwise. These are correct and not a fault: roles or plans in a table that people can't write to; a trigger, a `with check` that fixes the value or a column permission that refuses the change; a Firestore rule that keeps the field out (`keys().hasOnly` on create, `diff(...).affectedKeys().hasOnly` on update, a list of forbidden fields with `hasAny` and `!`), that asks for the ordinary first value on create or the stored value on update, also in a helper function, or that lets only an admin claim write; named fields or a schema (Zod, Pydantic, `fields` in a `ModelForm`, `read_only_fields`) without the field; an owner from the session or compared with it, also by an update policy with only `using`, because PostgreSQL then checks the new row with it; an administrator or a team owner whose right the server checks and who can't give more than their own; a person who creates a team and becomes its owner; a choice that opens nothing without a check, such as buyer or seller; a plan that is only a wish until it is paid; a field that is only shown. When the policies, rules, triggers, column permissions or fields aren't in the code, the answer is \"not determined\". This rule alone reports such a field, also when the same write leaves others open, but not a field such as a price or an order's status. A step that gives a plan or credits after a payment belongs to ARCH-PAYMENT-MATCHES-ORDER-1, another person's record, or a new one that isn't a membership under a team from the request, to ARCH-FETCH-THEN-AUTHORIZE-1, no check of the caller at all to ARCH-SERVER-AUTHZ-1, a row policy that decides by `user_metadata` or a column filled from it to SUPABASE-RLS-USER-METADATA-1, an open function with its owner's rights to SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 a role that Firebase rules read from a document its holder can write to FIREBASE-ADMIN-CLAIMS-1, Firebase rules that let everyone or every signed-in user write to FIREBASE-RULES-OPEN-1 and FIREBASE-RULES-AUTH-ONLY-1, and a price, a payment state or an order's status that Firestore rules leave open to FIREBASE-RULES-FIELD-VALIDATION-1."
 remediation = """
 Close the way in first. In the handler at <path> write only named fields, and take the owner from
 the session. For a Supabase or PostgreSQL table add a trigger that runs before an insert or an
@@ -86,24 +86,26 @@ update and refuses a new value of the field when the request comes from the role
 with it the function runs as its owner, and the check lets everyone through. On an insert let only
 the value of an ordinary new account pass. On an update let the unchanged value pass, so that forms
 that send the whole row go on working, and let your server's own database role through, so that
-payments can still set the plan. Three changes can come in as `authenticated` as well: an
-administrator who sets roles from the browser, a person who creates a team and becomes its owner and
-a server that acts with the user's session. Let the trigger check the right of each, or move them to
-code on the server that uses the server's own role, before you switch it on. The trigger doesn't
-stop a sign-up function that runs with its owner's rights, so let that function write the ordinary
-role and never one from the form. The better form in the long run is a table of its own for roles
-and plans that people can read and not write. Create it with row level security on, copy the values
-that a person has checked, change the policies and the code to read from it and to write to it,
-payments and administration included, and only then drop the old column in a later release. Until
-then the trigger keeps protecting the old column. Taking the permission for one column away works
-only after the permission for the whole table is taken away, and then a form that sends the whole
-row is refused, so prefer the table or the trigger. Next look at who holds such rights today. List
-all administrators, paid plans without a payment and teams with members that nobody invited, and
-have a person check them. Don't take rights away automatically, because some were given by hand. If
-someone did raise their own rights, look at what they opened and changed. Verify in a test project
-with an ordinary account: send the field straight to the API in an insert and in an update and
-confirm that the stored value stays the same. Then confirm that an ordinary profile change, a
-sign-up and a paid upgrade still work.
+payments can still set the plan. In Firestore rules let create take only the fields that a client
+may set and update only change those (`diff(resource.data).affectedKeys().hasOnly([...])`), and move
+code that writes the field from the browser to a server with the Admin SDK first. Three changes can
+come in as `authenticated` as well: an administrator who sets roles from the browser, a person who
+creates a team and becomes its owner and a server that acts with the user's session. Let the trigger
+check the right of each, or move them to code on the server that uses the server's own role, before
+you switch it on. The trigger doesn't stop a sign-up function that runs with its owner's rights, so
+let that function write the ordinary role and never one from the form. The better form in the long
+run is a table of its own for roles and plans that people can read and not write. Create it with row
+level security on, copy the values that a person has checked, change the policies and the code to
+read from it and to write to it, payments and administration included, and only then drop the old
+column in a later release. Until then the trigger keeps protecting the old column. Taking the
+permission for one column away works only after the permission for the whole table is taken away,
+and then a form that sends the whole row is refused, so prefer the table or the trigger. Next look
+at who holds such rights today. List all administrators, paid plans without a payment and teams with
+members that nobody invited, and have a person check them. Don't take rights away automatically,
+because some were given by hand. If someone did raise their own rights, look at what they opened and
+changed. Verify in a test project with an ordinary account: send the field straight to the API in an
+insert and in an update and confirm that the stored value stays the same. Then confirm that an
+ordinary profile change, a sign-up and a paid upgrade still work.
 """
 effort = "medium"
 why = "Whatever a person sends, their rights, their plan and their team stay what the server says."
@@ -112,7 +114,7 @@ why = "Whatever a person sends, their rights, their plan and their team stay wha
 id = "a-request-can-set-its-senders-rights"
 violates = true
 label = "A person can set their own role, plan or owner by adding a field to the request"
-directive = "A policy, a handler or a sign-up stores a role, a plan or an owner that the sender of the request chose, and nothing checks that they may."
+directive = "A policy, a Firestore rule, a handler or a sign-up stores a role, a plan or an owner that the sender of the request chose, and nothing checks that they may."
 why = "Anyone with an account can become an administrator, use the paid plan for free or put themselves into another customer's team. They then see and change everything that the role opens."
 remediation = """
 Close the way in first. In the handler at <path> write only named fields, and take the owner from
@@ -122,23 +124,25 @@ update and refuses a new value of the field when the request comes from the role
 with it the function runs as its owner, and the check lets everyone through. On an insert let only
 the value of an ordinary new account pass. On an update let the unchanged value pass, so that forms
 that send the whole row go on working, and let your server's own database role through, so that
-payments can still set the plan. Three changes can come in as `authenticated` as well: an
-administrator who sets roles from the browser, a person who creates a team and becomes its owner and
-a server that acts with the user's session. Let the trigger check the right of each, or move them to
-code on the server that uses the server's own role, before you switch it on. The trigger doesn't
-stop a sign-up function that runs with its owner's rights, so let that function write the ordinary
-role and never one from the form. The better form in the long run is a table of its own for roles
-and plans that people can read and not write. Create it with row level security on, copy the values
-that a person has checked, change the policies and the code to read from it and to write to it,
-payments and administration included, and only then drop the old column in a later release. Until
-then the trigger keeps protecting the old column. Taking the permission for one column away works
-only after the permission for the whole table is taken away, and then a form that sends the whole
-row is refused, so prefer the table or the trigger. Next look at who holds such rights today. List
-all administrators, paid plans without a payment and teams with members that nobody invited, and
-have a person check them. Don't take rights away automatically, because some were given by hand. If
-someone did raise their own rights, look at what they opened and changed. Verify in a test project
-with an ordinary account: send the field straight to the API in an insert and in an update and
-confirm that the stored value stays the same. Then confirm that an ordinary profile change, a
-sign-up and a paid upgrade still work.
+payments can still set the plan. In Firestore rules let create take only the fields that a client
+may set and update only change those (`diff(resource.data).affectedKeys().hasOnly([...])`), and move
+code that writes the field from the browser to a server with the Admin SDK first. Three changes can
+come in as `authenticated` as well: an administrator who sets roles from the browser, a person who
+creates a team and becomes its owner and a server that acts with the user's session. Let the trigger
+check the right of each, or move them to code on the server that uses the server's own role, before
+you switch it on. The trigger doesn't stop a sign-up function that runs with its owner's rights, so
+let that function write the ordinary role and never one from the form. The better form in the long
+run is a table of its own for roles and plans that people can read and not write. Create it with row
+level security on, copy the values that a person has checked, change the policies and the code to
+read from it and to write to it, payments and administration included, and only then drop the old
+column in a later release. Until then the trigger keeps protecting the old column. Taking the
+permission for one column away works only after the permission for the whole table is taken away,
+and then a form that sends the whole row is refused, so prefer the table or the trigger. Next look
+at who holds such rights today. List all administrators, paid plans without a payment and teams with
+members that nobody invited, and have a person check them. Don't take rights away automatically,
+because some were given by hand. If someone did raise their own rights, look at what they opened and
+changed. Verify in a test project with an ordinary account: send the field straight to the API in an
+insert and in an update and confirm that the stored value stays the same. Then confirm that an
+ordinary profile change, a sign-up and a paid upgrade still work.
 """
 effort = "medium"

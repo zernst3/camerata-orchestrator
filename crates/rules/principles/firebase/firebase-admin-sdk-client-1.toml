@@ -1,10 +1,11 @@
 id = "FIREBASE-ADMIN-SDK-CLIENT-1"
-version = 5
+version = 6
 title = "The Firebase Admin SDK never ships to a browser"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-200", "CWE-798"]
 max_severity = "high"

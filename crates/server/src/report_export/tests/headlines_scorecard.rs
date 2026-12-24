@@ -914,7 +914,7 @@ async fn p1_e2e_cover_counts_and_security_finding_survive_post_merge() {
     // and a genuine AI security finding (reflected-origin CORS with credentials) at the
     // same line. The security finding must survive as the primary, never hidden.
     let cors_code = "app.use(cors())";
-    let mut structural = finding("ARCH-MIDDLEWARE-FIRST-1", "middleware.ts", 12, "high");
+    let mut structural = finding("ARCH-SERVICE-DI-1", "middleware.ts", 12, "high");
     structural.snippet = cors_code.to_string();
     let mut security = finding(
         "AI-CORS-REFLECTED-ORIGIN-CREDENTIALS",
@@ -986,7 +986,7 @@ async fn p1_e2e_cover_counts_and_security_finding_survive_post_merge() {
     );
     // The structural row at the same line is still its own row, linked to the security
     // finding that heads the pair.
-    let structural = report_rows_with(&report, "ARCH-MIDDLEWARE-FIRST-1");
+    let structural = report_rows_with(&report, "ARCH-SERVICE-DI-1");
     assert_eq!(
         structural.len(),
         1,

@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
-version = 4
+version = 5
 title = "Managed databases defined in Terraform have no public address that is open beyond known sources"
 domain = "iac:terraform"
 layer = "platform"
@@ -16,7 +16,7 @@ applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.j
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to managed databases declared in Terraform: Amazon RDS instances, Aurora instances, Amazon Redshift clusters, Google Cloud SQL and Azure database servers. The subject is whether the database has a public address that isn't limited to known sources. An unset `publicly_accessible` is no fault, except on `aws_redshift_cluster` with an AWS provider below version 6, where the default is `true`. A security group that is open to the internet without a public database behind it is the subject of IAC-TERRAFORM-NETWORK-EXPOSURE-1. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to managed databases declared in Terraform: Amazon RDS instances and Multi-AZ DB clusters, Aurora instances, Amazon Redshift clusters, Google Cloud SQL and Azure database servers. The subject is whether the database has a public address that isn't limited to known sources. An unset `publicly_accessible` is no fault, except where the default is `true`: on `aws_redshift_cluster` with an AWS provider below version 6 and on a Multi-AZ DB cluster with no subnet group or the `default` one. A security group that is open to the internet without a public database behind it is the subject of IAC-TERRAFORM-NETWORK-EXPOSURE-1. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
@@ -39,12 +39,28 @@ url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/doc
 title = "Terraform AWS provider: aws_rds_cluster_instance (a new db_subnet_group_name forces a new resource)"
 
 [[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/internal/service/rds/cluster.go"
+title = "Terraform AWS provider source: aws_rds_cluster (a new db_subnet_group_name replaces the cluster)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/rds_cluster.html.markdown"
+title = "Terraform AWS provider: aws_rds_cluster (publicly_accessible on Multi-AZ DB clusters defaults to true without a subnet group of their own)"
+
+[[sources]]
 url = "https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown"
 title = "Terraform AWS provider 5.100.0: aws_redshift_cluster (publicly_accessible defaults to true)"
 
 [[sources]]
 url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown"
 title = "Terraform AWS provider: version 6 upgrade guide (publicly_accessible on aws_redshift_cluster now defaults to false)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/sql_database_instance.html.markdown"
+title = "Terraform Google provider: google_sql_database_instance (ip_configuration, authorized_networks)"
+
+[[sources]]
+url = "https://docs.cloud.google.com/sql/docs/postgres/sql-proxy"
+title = "Google Cloud SQL: About the Cloud SQL Auth Proxy (secure access without authorized networks)"
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/azure/azure-sql/database/firewall-configure"
@@ -72,20 +88,25 @@ directive = """
 No managed database declared in Terraform has a public address that is open beyond known sources.
 The fault on Amazon RDS and Aurora is `publicly_accessible = true` on `aws_db_instance` or
 `aws_rds_cluster_instance`, unless the configuration shows that its security groups let in only
-named addresses or groups. The same holds for `aws_redshift_cluster`, also when
+named addresses or groups. The same holds for a Multi-AZ DB cluster
+(`aws_rds_cluster` with `db_cluster_instance_class`), also when `publicly_accessible` isn't set and no
+`db_subnet_group_name` or the `default` one is named, because the default is `true` there. The same
+holds for `aws_redshift_cluster`, also when
 `publicly_accessible` isn't set and the provider constraint or the lock file selects an AWS
 provider below version 6, because the default is `true` there. On Google Cloud SQL the fault is a
 public address with the authorized network `0.0.0.0/0`. On Azure it is public network access
 together with a firewall rule for every address (`0.0.0.0` to `255.255.255.255`). One leaked
 password then gives an outsider the data. When the firewall lets in every address, a database with
 customer data is critical. When the firewall rules of a database with a public address can't be
-seen, the finding is high and says so.
-These are correct and not a fault: `publicly_accessible = false` or not set on RDS and Aurora,
+seen, the finding is high and says so. With public network access on, an Azure rule from `0.0.0.0` to
+`0.0.0.0` is a fault too, because it admits every Azure resource, also in other customers'
+subscriptions. It is high, and the finding says that it is narrower than every address.
+These are correct and not a fault: `publicly_accessible = false`, or not set on RDS and Aurora
+except for the Multi-AZ DB cluster above,
 also when the subnets are the default ones or public ones, because the database gets no public
 address; a public address whose security group or firewall admits only named fixed addresses, such
 as those of a hosting platform, a reporting service or an office; Cloud SQL with a public address
-and no authorized networks, which is reached through the Cloud SQL Auth Proxy or a connector; an
-Azure rule from `0.0.0.0` to `0.0.0.0`, which admits Azure services and not every address; access
+and no authorized networks, which is reached through the Cloud SQL Auth Proxy or a connector; access
 through a bastion host, a VPN or a session manager service.
 When the setting comes from a variable or a module and its value isn't visible, or the provider
 version that decides the Redshift default can't be seen, the answer is "not determined" and no
@@ -103,9 +124,10 @@ so give it a fixed address or a private connection before that step. When every 
 private route (the same network, a VPN, a bastion host or a session manager service), turn the
 public address off in `<path>` with `publicly_accessible = false` or the equivalent for your
 provider, also in every variables file that sets it. On Amazon RDS this takes effect at once and
-cuts off everyone outside the network. Don't change the subnet group for this. It isn't needed, it
-causes downtime, and for an Aurora cluster Terraform deletes the database and creates an empty
-one. Read `terraform plan` and stop if it wants to destroy or replace the database. If the
+cuts off everyone outside the network. On a Multi-AZ DB cluster it replaces the cluster, so plan a move
+to a new one from the snapshot instead. Don't change the subnet group for this. It isn't needed and can cause downtime. On Aurora, a new subnet
+group can make Terraform replace the cluster itself and leave you with an empty database. Read
+`terraform plan` and stop if it wants to destroy or replace a database instance or cluster. If the
 database was open to every address, change its passwords too. Verify that a connection from a
 machine outside the network fails and that the app, its jobs and the migrations still work.
 """
@@ -119,8 +141,10 @@ label = "A managed database has a public address that is not shown to be limited
 directive = """
 A managed database has a public address, and the configuration doesn't show that only named
 sources are let in: `publicly_accessible = true` on Amazon RDS, Aurora or Redshift,
-`publicly_accessible` not set on `aws_redshift_cluster` with an AWS provider below version 6, a
-Google Cloud SQL authorized network of `0.0.0.0/0` or an Azure firewall rule for every address.
+`publicly_accessible` not set on `aws_redshift_cluster` with an AWS provider below version 6 or on a
+Multi-AZ DB cluster with no subnet group or the `default` one, a
+Google Cloud SQL authorized network of `0.0.0.0/0` or an Azure firewall rule for every address or
+for all Azure resources (`0.0.0.0` to `0.0.0.0`).
 """
 remediation = """
 First list everything that connects to the database from outside its private network: the app if
@@ -134,9 +158,10 @@ so give it a fixed address or a private connection before that step. When every 
 private route (the same network, a VPN, a bastion host or a session manager service), turn the
 public address off in `<path>` with `publicly_accessible = false` or the equivalent for your
 provider, also in every variables file that sets it. On Amazon RDS this takes effect at once and
-cuts off everyone outside the network. Don't change the subnet group for this. It isn't needed, it
-causes downtime, and for an Aurora cluster Terraform deletes the database and creates an empty
-one. Read `terraform plan` and stop if it wants to destroy or replace the database. If the
+cuts off everyone outside the network. On a Multi-AZ DB cluster it replaces the cluster, so plan a move
+to a new one from the snapshot instead. Don't change the subnet group for this. It isn't needed and can cause downtime. On Aurora, a new subnet
+group can make Terraform replace the cluster itself and leave you with an empty database. Read
+`terraform plan` and stop if it wants to destroy or replace a database instance or cluster. If the
 database was open to every address, change its passwords too. Verify that a connection from a
 machine outside the network fails and that the app, its jobs and the migrations still work.
 """

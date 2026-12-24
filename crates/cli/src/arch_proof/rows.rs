@@ -8,8 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
+use camerata_api_types::app_server::AppServer;
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON, MANIFEST_JSON};
 use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
+use camerata_server::app_server::stage::RULE as APP_SERVER_RULE;
 use camerata_server::onboard::Finding;
 use camerata_server::rule_fit::unmarked_rule_id;
 use camerata_server::run_store::REPORT_FILE;
@@ -44,6 +46,8 @@ pub struct Row {
     pub severity: String,
     /// The row's kind: `defect`, `deviation`, `not_assessed` and so on.
     pub kind: String,
+    /// Why a not assessed row could not assess its place (its `reason_detail`); empty otherwise.
+    pub reason: String,
     pub also: Vec<AlsoAt>,
     /// Rules the finder cited for the row but did not file it under. A case of one of them
     /// that the row sits on is named as found under the row's rule, and still counts as missed.
@@ -70,6 +74,10 @@ pub struct RunInput {
     /// Every repository the run inspected, from the package's provenance. A clean repository has no
     /// row, so the rows alone cannot say it was inspected.
     pub repos: Vec<String>,
+    /// The calls the comparison of an app with its server could not follow (#1776), each as a not
+    /// assessed row with its reason. Apart from the rows: a client gets no row for them, and they
+    /// say something only of a place the key marks as not followed.
+    pub not_compared: Vec<Row>,
     /// Which run it is and what it read, as far as the form it came in says.
     pub proof: super::proof::RunProof,
     /// The saved report of the run (`report.json`): the one the rows were read from, or for a
@@ -123,10 +131,12 @@ fn row_of(item: &Value) -> Result<Row, &'static str> {
             }
         }
     }
+    // The other side of a problem two places make together is a place of the case as well.
     let also = item["also_locations"]
         .as_array()
         .into_iter()
         .flatten()
+        .chain(item.get("compared_with"))
         .filter_map(|a| {
             Some(AlsoAt {
                 repo: a["repo"].as_str()?.to_string(),
@@ -142,6 +152,10 @@ fn row_of(item: &Value) -> Result<Row, &'static str> {
         rules,
         severity: text("severity")?.to_ascii_lowercase(),
         kind: text("kind")?,
+        reason: item["reason_detail"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
         also,
         // A findings file has no list of cited rules.
         cited: Vec::new(),
@@ -171,8 +185,34 @@ pub fn repos_from_inspection_json(text: &str, run: &str) -> Result<Vec<String>, 
 ///   decisions keeps although the release gate wrote no package; or the state folder the run
 ///   was saved under, when it holds that one run;
 /// - an `all-findings.json` on its own, whose repositories are then the ones its rows name (a
-///   clean repository is then not seen, which the compare says).
+///   clean repository is then not seen, which the compare says);
+/// - two or more of these joined by `+` (`app/state+twin/state`), read as one run: an app and
+///   its server are inspected as one project and their twins as another, so one run of such a
+///   key is two inspections. A path that exists is read as it is, even when it holds a `+`.
 pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
+    let whole = path.to_string_lossy();
+    if !path.exists() && whole.contains('+') {
+        let mut joined = RunInput::default();
+        let mut proofs = Vec::new();
+        for part in whole.split('+') {
+            let input = run_part(Path::new(part))?;
+            proofs.push(input.proof);
+            joined.rows.extend(input.rows);
+            joined.not_compared.extend(input.not_compared);
+            for repo in input.repos {
+                if !joined.repos.contains(&repo) {
+                    joined.repos.push(repo);
+                }
+            }
+        }
+        joined.proof = RunProof::join(proofs, &whole)?;
+        return Ok(joined);
+    }
+    run_part(path)
+}
+
+/// One run in one of the forms [`run_from_path`] reads.
+fn run_part(path: &Path) -> Result<RunInput, ProofError> {
     let run = path.display().to_string();
     let fail = |problem: String| ProofError::Run {
         run: run.clone(),
@@ -200,6 +240,7 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         return Ok(RunInput {
             rows,
             repos,
+            not_compared: Vec::new(),
             proof: RunProof::default(),
             report: None,
         });
@@ -228,9 +269,11 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         proof = proof.with_saved_beside(&saved, &at);
         report = Some(at.join(REPORT_FILE));
     }
+    // A package holds no list of calls: that is for the operator, in the saved run.
     Ok(RunInput {
         rows,
         repos,
+        not_compared: Vec::new(),
         proof,
         report,
     })
@@ -318,9 +361,34 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
     Ok(RunInput {
         rows,
         repos,
+        not_compared: not_compared(&value["app_server"]),
         proof: RunProof::from_provenance(Form::SavedRun, &value["provenance"]),
         report: None,
     })
+}
+
+/// The calls a saved report says it could not compare, for the rule they fall under. A block this
+/// build cannot read says nothing, so its places stay silent.
+fn not_compared(app_server: &Value) -> Vec<Row> {
+    let Ok(lists) = serde_json::from_value::<AppServer>(app_server.clone()) else {
+        return Vec::new();
+    };
+    let comparison = lists.comparison.as_ref().and_then(|c| c.read());
+    comparison
+        .into_iter()
+        .flat_map(|c| &c.not_compared)
+        .map(|n| Row {
+            repo: n.repo.clone(),
+            path: n.place.path.clone(),
+            line: n.place.line,
+            rules: vec![APP_SERVER_RULE.to_string()],
+            severity: String::new(),
+            kind: "not_assessed".to_string(),
+            reason: n.reason.clone(),
+            also: Vec::new(),
+            cited: Vec::new(),
+        })
+        .collect()
 }
 
 /// One saved finding as the compare counts it.
@@ -333,11 +401,11 @@ pub(crate) fn saved_row(f: &Finding) -> Row {
             rules.push(id);
         }
     }
-    // The kind as the export writes it: its tag, and `defect` for a row with none.
-    let kind = f
-        .kind
+    // The kind as the export writes it: its tag, and `defect` for a row with none; and the
+    // reason a not assessed row gives.
+    let tagged = f.kind.as_ref().and_then(|k| serde_json::to_value(k).ok());
+    let kind = tagged
         .as_ref()
-        .and_then(|k| serde_json::to_value(k).ok())
         .and_then(|v| v["kind"].as_str().map(str::to_string))
         .unwrap_or_else(|| "defect".to_string());
     // The rules the finder cited, less those the row is filed under.
@@ -354,6 +422,10 @@ pub(crate) fn saved_row(f: &Finding) -> Row {
             }
             all
         });
+    let reason = tagged
+        .as_ref()
+        .and_then(|v| v["reason_detail"].as_str().map(str::to_string))
+        .unwrap_or_default();
     Row {
         repo: f.repo.clone(),
         path: f.path.clone(),
@@ -361,6 +433,7 @@ pub(crate) fn saved_row(f: &Finding) -> Row {
         rules,
         severity: f.severity.to_ascii_lowercase(),
         kind,
+        reason,
         also: f
             .also_locations
             .iter()
@@ -369,6 +442,11 @@ pub(crate) fn saved_row(f: &Finding) -> Row {
                 path: a.path.clone(),
                 line: a.line,
             })
+            .chain(f.compared_with.iter().map(|to| AlsoAt {
+                repo: to.repo.clone(),
+                path: to.path.clone(),
+                line: to.line,
+            }))
             .collect(),
         cited,
     }

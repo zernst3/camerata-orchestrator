@@ -239,9 +239,9 @@ pub fn judge(
     };
     let (planted, alike) = (places(Expect::Finding), places(Expect::NoFinding));
     let on = |row: &Row| {
-        if row_on(row, FAULT, &planted, DEFAULT_SLACK) {
+        if row_on(row, &planted, DEFAULT_SLACK) {
             "planted"
-        } else if row_on(row, FAULT, &alike, DEFAULT_SLACK) {
+        } else if row_on(row, &alike, DEFAULT_SLACK) {
             "look-alike"
         } else {
             "elsewhere"

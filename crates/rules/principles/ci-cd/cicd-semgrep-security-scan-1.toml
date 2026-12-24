@@ -1,11 +1,11 @@
 id = "CICD-SEMGREP-SECURITY-SCAN-1"
-version = 7
+version = 8
 title = "Semgrep checks the code for security problems in the build"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "decision"
-security = true
+security = false
 inspectable = true
 # No adopted default: selecting this rule forces a conscious tier choice between
 # the Community Edition and Semgrep's platform with the Pro rules.
@@ -50,7 +50,7 @@ remediation = """
 Add a job that installs Semgrep in a fixed version and runs `semgrep scan --config p/ci`. The first run often
 lists many old findings, so start without `--error`: the job then reports and blocks nothing. Work through the
 list, and mark a false alarm with a `nosem` comment and a reason. Then add `--error`, without which the job
-never fails. If you keep a copy of Semgrep's rules so that they don't change, keep it in a private repository,
+doesn't fail when Semgrep finds something. If you keep a copy of Semgrep's rules so that they don't change, keep it in a private repository,
 because their license doesn't allow passing them on. Verify on a test branch with a piece of code that one of
 the chosen rules forbids: the job reports it, and with `--error` it fails. Delete the branch.
 """

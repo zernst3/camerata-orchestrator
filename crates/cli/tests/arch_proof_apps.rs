@@ -19,6 +19,7 @@ use camerata::arch_proof::report;
 use camerata::arch_proof::rows::{Row, RunInput};
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
 use camerata_server::ai_audit::agent_finder::pieces::{plan_pieces, units_for, TARGET_BYTES};
+use camerata_server::ai_audit::agent_finder::Piece;
 
 /// The architecture rules of the stories that do not start with `ARCH-` (#1669). When one of
 /// them is in the library it must be proven like the others.
@@ -31,11 +32,12 @@ const ARCH_UI_RULES: [&str; 4] = [
 
 /// How many rules the frozen list held when it was written. It may only go down: raising it
 /// means a rule entered the library with no proof.
-const UNPROVEN_AT_MOST: usize = 45;
+const UNPROVEN_AT_MOST: usize = 42;
 
 /// The gaps `shapes-to-plant.txt` holds: shapes a rule lacks plus cases an area lacks. It may
-/// only go down.
-const SHAPE_GAPS_AT_MOST: usize = 143;
+/// only go down. It went from 143 to 149 once, when two rules left `unproven.txt` with their first
+/// planted case (#1776): a rule there lacks all six shapes and is not counted here.
+const SHAPE_GAPS_AT_MOST: usize = 149;
 
 /// Planted cases each of payments, sign in and the app against its server needs (#1663).
 const AREA_CASES: usize = 12;
@@ -67,9 +69,24 @@ fn every_key_reads_and_no_two_keys_clash() {
     assert!(!keys.is_empty(), "the proof has at least one key");
     assert!(clashes(&keys).is_empty(), "{:?}", clashes(&keys));
     for key in &keys {
-        assert!(apps_root().join(&key.app).is_dir(), "{}", key.app);
-        assert!(apps_root().join(&key.twin).is_dir(), "{}", key.twin);
+        for repo in key.apps().into_iter().chain(key.twins()) {
+            assert!(apps_root().join(repo).is_dir(), "{repo}");
+        }
     }
+}
+
+/// The repository that mirrors `repo` on the other side of `key`: the twin of an app or of a
+/// server, or the app or server of a twin.
+fn counterpart<'a>(key: &'a ResolvedKey, repo: &str) -> &'a str {
+    let (apps, twins) = (key.apps(), key.twins());
+    if let Some(i) = apps.iter().position(|a| *a == repo) {
+        return twins[i];
+    }
+    let i = twins
+        .iter()
+        .position(|t| *t == repo)
+        .unwrap_or_else(|| panic!("{repo} is not a repository of the key of {}", key.app));
+    apps[i]
 }
 
 #[test]
@@ -77,7 +94,7 @@ fn every_app_has_a_key_and_its_twin() {
     let keys = keys();
     let named: BTreeSet<&str> = keys
         .iter()
-        .flat_map(|k| [k.app.as_str(), k.twin.as_str()])
+        .flat_map(|k| k.apps().into_iter().chain(k.twins()))
         .collect();
     for app in arch_proof_kit::app_files(&apps_root()).keys() {
         assert!(named.contains(app.as_str()), "{app} is in no key");
@@ -101,8 +118,11 @@ fn every_planted_case_differs_from_its_twin() {
             let file_changed = case
                 .places
                 .iter()
-                .any(|p| read(&key.twin, &p.file) != read(&key.app, &p.file));
-            let file_added = case.twin.iter().any(|t| read(&key.app, &t.file).is_none());
+                .any(|p| read(counterpart(&key, &p.app), &p.file) != read(&p.app, &p.file));
+            let file_added = case
+                .twin
+                .iter()
+                .any(|t| read(counterpart(&key, &t.app), &t.file).is_none());
             assert!(
                 file_changed || file_added,
                 "{}: the twin is the same as the app",
@@ -117,9 +137,9 @@ fn the_app_does_not_hold_any_fix_of_its_twin() {
     for key in keys() {
         for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
             for place in &case.twin {
-                let fixed = marker_of(&key, &case.id, place, &key.twin);
+                let fixed = marker_of(&key, &case.id, place, &place.app);
                 assert!(
-                    !has_line(&key.app, &place.file, &fixed),
+                    !has_line(counterpart(&key, &place.app), &place.file, &fixed),
                     "{}: the app's {} already has the fix `{}`",
                     case.id,
                     place.file,
@@ -229,14 +249,19 @@ fn every_rule_of_a_key_has_a_planted_case_with_a_twin() {
 #[test]
 fn a_trap_is_further_than_the_slack_from_every_planted_case_of_its_rule() {
     for key in keys() {
-        for trap in key.cases.iter().filter(|c| c.expect == Expect::NoFinding) {
+        // A trap, and a place not followed: a row on either is wrong.
+        for trap in key.cases.iter().filter(|c| c.expect != Expect::Finding) {
             for case in key
                 .cases
                 .iter()
                 .filter(|c| c.expect == Expect::Finding && c.rule == trap.rule)
             {
                 for t in &trap.places {
-                    for p in case.places.iter().filter(|p| p.file == t.file) {
+                    for p in case
+                        .places
+                        .iter()
+                        .filter(|p| p.app == t.app && p.file == t.file)
+                    {
                         let apart = t.first > p.last + 2 * DEFAULT_SLACK
                             || p.first > t.last + 2 * DEFAULT_SLACK;
                         assert!(apart, "the trap {} is too close to {}", trap.id, case.id);
@@ -348,8 +373,11 @@ fn answer_lines() -> Vec<(arch_proof_kit::Answer, usize)> {
         .collect()
 }
 
-fn on(lines: &Lines, path: &str, line: usize) -> bool {
-    lines.file == path && line + DEFAULT_SLACK >= lines.first && line <= lines.last + DEFAULT_SLACK
+fn on(lines: &Lines, app: &str, path: &str, line: usize) -> bool {
+    lines.app == app
+        && lines.file == path
+        && line + DEFAULT_SLACK >= lines.first
+        && line <= lines.last + DEFAULT_SLACK
 }
 
 #[test]
@@ -360,12 +388,14 @@ fn the_saved_answers_find_every_planted_case_and_nothing_else() {
     for (answer, line) in &answered {
         let key = keys
             .iter()
-            .find(|k| k.app == answer.app)
+            .find(|k| k.apps().contains(&answer.app.as_str()))
             .unwrap_or_else(|| panic!("{} has no key", answer.app));
         let hit = key.cases.iter().find(|c| {
             c.expect == Expect::Finding
                 && c.rule == answer.label
-                && c.places.iter().any(|p| on(p, &answer.path, *line))
+                && c.places
+                    .iter()
+                    .any(|p| on(p, &answer.app, &answer.path, *line))
         });
         let case = hit.unwrap_or_else(|| {
             panic!(
@@ -528,26 +558,33 @@ fn planted_as(shape: Shape) -> Vec<(String, camerata::arch_proof::key::ResolvedC
 #[test]
 fn a_case_across_parts_lies_on_both_sides_of_a_border_an_inspection_cuts() {
     for (app, case) in planted_as(Shape::AcrossParts) {
-        let files = app_files(&app);
-        let pieces = plan_pieces(&units_for(&app, &files), &files, TARGET_BYTES, None);
+        // An app and its server in a repository of its own are never read in one part.
+        let mut borders: BTreeMap<&str, Vec<Piece>> = BTreeMap::new();
+        for place in &case.places {
+            borders.entry(place.app.as_str()).or_insert_with(|| {
+                let files = app_files(&place.app);
+                plan_pieces(&units_for(&place.app, &files), &files, TARGET_BYTES, None)
+            });
+        }
+        let parts: usize = borders.values().map(Vec::len).sum();
         if READ_IN_ONE_PART.contains(&app.as_str()) {
-            assert_eq!(pieces.len(), 1, "{app} is cut now: take it off the list");
+            assert_eq!(parts, 1, "{app} is cut now: take it off the list");
             continue;
         }
-        let touched: BTreeSet<usize> = case
+        let touched: BTreeSet<(&str, usize)> = case
             .places
             .iter()
             .filter_map(|p| {
-                pieces
+                borders[p.app.as_str()]
                     .iter()
                     .position(|piece| piece.files.contains(&p.file))
+                    .map(|part| (p.app.as_str(), part))
             })
             .collect();
         assert!(
             touched.len() >= 2,
-            "{} of {app} lies in one of its {} parts",
-            case.id,
-            pieces.len()
+            "{} of {app} lies in one of its {parts} parts",
+            case.id
         );
     }
 }
@@ -558,7 +595,7 @@ fn a_case_in_a_long_file_is_in_a_long_file() {
         let longest = case
             .places
             .iter()
-            .map(|p| read(&app, &p.file).unwrap().lines().count())
+            .map(|p| read(&p.app, &p.file).unwrap().lines().count())
             .max()
             .unwrap();
         assert!(
@@ -599,12 +636,15 @@ fn names(app: &str, file: &str, other: &str) -> bool {
 #[test]
 fn a_case_split_over_files_has_two_files_that_do_not_name_each_other() {
     let mut loose = BTreeSet::new();
-    for (app, case) in planted_as(Shape::SplitOverFiles) {
-        let files: Vec<&str> = case.places.iter().map(|p| p.file.as_str()).collect();
+    for (_, case) in planted_as(Shape::SplitOverFiles) {
+        let files = &case.places;
         let apart = files.iter().any(|a| {
-            files
-                .iter()
-                .any(|b| a != b && !names(&app, a, b) && !names(&app, b, a))
+            files.iter().any(|b| {
+                a.app != b.app
+                    || (a.file != b.file
+                        && !names(&a.app, &a.file, &b.file)
+                        && !names(&a.app, &b.file, &a.file))
+            })
         });
         if !apart {
             loose.insert(case.id.clone());
@@ -624,19 +664,25 @@ fn run_that_finds_all_but(name: &str, app: &str, missing: &[&str]) -> RunResult 
         .iter()
         .filter(|c| c.expect == Expect::Finding && !missing.contains(&c.id.as_str()))
         .map(|c| Row {
-            repo: format!("acme/{app}"),
+            repo: format!("acme/{}", c.places[0].app),
             path: c.places[0].file.clone(),
             line: c.places[0].first,
             rules: vec![c.rule.clone()],
             severity: "medium".into(),
             kind: "defect".into(),
+            reason: String::new(),
             also: vec![],
             cited: vec![],
         })
         .collect();
     let input = RunInput {
         rows,
-        repos: vec![format!("acme/{app}"), format!("acme/{}", key.twin)],
+        repos: key
+            .apps()
+            .into_iter()
+            .chain(key.twins())
+            .map(|repo| format!("acme/{repo}"))
+            .collect(),
         ..Default::default()
     };
     judge_run(name, &input, &keys, DEFAULT_SLACK)
@@ -671,7 +717,7 @@ fn three_perfect_runs_of_the_shop_pass_beside_the_keys_of_the_other_apps() {
             "{rule}: {verdict:?}"
         );
     }
-    for app in ["acme-arch-club", "acme-arch-jobs"] {
+    for app in ["acme-arch-club", "acme-arch-jobs", "acme-arch-web"] {
         assert!(
             out.contains(&format!("{app}: not inspected in these runs")),
             "{out}"
@@ -711,4 +757,21 @@ fn a_run_of_the_club_that_misses_a_case_still_counts_it_as_missed() {
         .collect();
     assert_eq!(below, ["ARCH-SERVER-AUTHZ-1"], "{out}");
     assert!(!report::all_pass(&judged));
+}
+
+#[test]
+fn the_proof_plants_a_place_the_check_cannot_follow() {
+    // #1663, stricter point 6: a miss may not be silent. The compare names a place not followed
+    // where a run said nothing (tests in src/arch_proof/tests_pair.rs); here the apps hold one.
+    let keys = keys();
+    let not_followed: Vec<&str> = keys
+        .iter()
+        .flat_map(|k| &k.cases)
+        .filter(|c| c.expect == Expect::NotFollowed)
+        .map(|c| c.id.as_str())
+        .collect();
+    assert!(
+        !not_followed.is_empty(),
+        "no key plants a place not followed"
+    );
 }

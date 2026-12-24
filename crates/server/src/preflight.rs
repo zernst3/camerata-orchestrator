@@ -315,6 +315,7 @@ pub(crate) fn new_run_inputs<'a>(
         terse_output: controls.efficiency.terse_output,
         consensus: controls.consensus,
         efforts: calls.stage_efforts.clone(),
+        compares_app_and_server: controls.compares_app_and_server(),
     }
 }
 
@@ -491,6 +492,17 @@ pub fn repo_sizes(
     unresolved: &[(String, String)],
     finder_model: Option<&str>,
 ) -> Vec<RepoSizeWire> {
+    repo_sizes_of(requested, facts, unresolved, finder_model, false)
+}
+
+/// [`repo_sizes`] for a run that does (`compares`) or does not compare the app with its server.
+fn repo_sizes_of(
+    requested: &[String],
+    facts: &[RepoScanFacts],
+    unresolved: &[(String, String)],
+    finder_model: Option<&str>,
+    compares: bool,
+) -> Vec<RepoSizeWire> {
     requested
         .iter()
         .map(|spec| spec.trim())
@@ -504,7 +516,7 @@ pub fn repo_sizes(
                 agent_finder: f
                     .read_error
                     .is_none()
-                    .then(|| agent_finder_wire(f, finder_model)),
+                    .then(|| agent_finder_wire(f, finder_model, compares)),
                 over_limit: f
                     .over_limit
                     .iter()
@@ -670,6 +682,17 @@ pub fn agent_finder_estimate(
     force_pieces: Option<usize>,
     finder_model: Option<&str>,
 ) -> camerata_ui_core::scan::AgentFinderEstimate {
+    agent_finder_estimate_of(facts, force_pieces, finder_model, false)
+}
+
+/// [`agent_finder_estimate`] for a run that does (`compares`) or does not compare the app with its
+/// server (#1776, `RunControls::compares_app_and_server`).
+pub fn agent_finder_estimate_of(
+    facts: &RepoScanFacts,
+    force_pieces: Option<usize>,
+    finder_model: Option<&str>,
+    compares: bool,
+) -> camerata_ui_core::scan::AgentFinderEstimate {
     let sizes: Vec<camerata_ui_core::scan::AgentFinderPieceSize> =
         agent_finder_pieces(facts, force_pieces)
             .into_iter()
@@ -681,11 +704,21 @@ pub fn agent_finder_estimate(
                 },
             )
             .collect();
-    camerata_ui_core::scan::estimate_agent_finder(&sizes, &agent_finder_pricing(finder_model))
+    let pricing = agent_finder_pricing(finder_model);
+    let estimate = camerata_ui_core::scan::estimate_agent_finder(&sizes, &pricing);
+    if compares {
+        estimate.with_comparison(&pricing)
+    } else {
+        estimate
+    }
 }
 
-fn agent_finder_wire(facts: &RepoScanFacts, finder_model: Option<&str>) -> AgentFinderWire {
-    let e = agent_finder_estimate(facts, None, finder_model);
+fn agent_finder_wire(
+    facts: &RepoScanFacts,
+    finder_model: Option<&str>,
+    compares: bool,
+) -> AgentFinderWire {
+    let e = agent_finder_estimate_of(facts, None, finder_model, compares);
     AgentFinderWire {
         pieces: e.pieces,
         lines: e.rows.iter().map(|r| r.lines).sum(),
@@ -732,6 +765,8 @@ pub(crate) async fn onboard_preflight(
         .map(|p| p.review.finder_model.trim().to_string())
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL.to_string());
+    // As the run reads its switch (`RunControls::from_env`).
+    let compares = camerata_api_types::features::Feature::CompareAppAndServer.on_in_environment();
     // An exclusion list that cannot be used reads as an error on every repo: never as "nothing
     // is excluded", which would size and bill files the agreement leaves out.
     let scope = match crate::onboard::scope::ScanScope::of_project(state.projects.active().as_ref())
@@ -743,11 +778,12 @@ pub(crate) async fn onboard_preflight(
                 .iter()
                 .map(|(spec, _)| unreadable(spec, &why))
                 .collect();
-            return axum::Json(repo_sizes(
+            return axum::Json(repo_sizes_of(
                 &req.repos,
                 &facts,
                 &local.unresolved,
                 Some(&finder_model),
+                compares,
             ));
         }
     };
@@ -756,7 +792,13 @@ pub(crate) async fn onboard_preflight(
     let languages = camerata_rules::RuleSet::default();
     let languages = languages.parked_by(state.feature_flags.language_parking());
     let facts = gather_scan_facts(&local.sources, &[], Some(&languages), &scope).await;
-    let mut sizes = repo_sizes(&req.repos, &facts, &local.unresolved, Some(&finder_model));
+    let mut sizes = repo_sizes_of(
+        &req.repos,
+        &facts,
+        &local.unresolved,
+        Some(&finder_model),
+        compares,
+    );
     let checks = unmatched_of(&scope, &facts);
     let notes = crate::onboard::scope::unmatched_notes(&checks.unmatched, scope.repos());
     for row in &mut sizes {

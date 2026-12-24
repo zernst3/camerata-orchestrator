@@ -1,14 +1,15 @@
 id = "ARCH-IAC-1"
-version = 6
+version = 7
 title = "Infrastructure files hold no working secrets and match the cloud resources they describe"
 domain = "iac"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to files that describe infrastructure: Terraform, Pulumi, CDK, CloudFormation, Kubernetes manifests, compose files, the config files of hosting platforms and CI workflows. The fault is a working secret written in such a file or printed into a CI log. A smaller fault is a resource that the repository describes in such files and also changes by hand in the console. An app set up in the dashboard of a hosting platform is no fault, and a repository without infrastructure files shows nothing about its servers. A secret in application code is covered by SEC-NO-HARDCODED-SECRETS-1. There is no deterministic check for this rule; coverage is by review of the files."
+qualifies = "Applies to files that describe infrastructure: Terraform, Pulumi, CDK, CloudFormation, Kubernetes manifests, compose files, the config files of hosting platforms and CI workflows. The fault is a working secret written in such a file or printed into a CI log. A smaller fault is a resource that the repository describes in such files and also changes by hand in the console. An app set up in the dashboard of a hosting platform is no fault, and a repository without infrastructure files shows nothing about its servers. A secret in such a file is reported by the rule on secrets that fits it (SEC-NO-VENDOR-TOKEN-1, SEC-NO-PRIVATE-KEY-1 or SEC-NO-HARDCODED-SECRETS-1), one in a CI log by CICD-NO-SECRET-LOGGING-1, and by this rule only where that one isn't in the list. There is no deterministic check for this rule; coverage is by review of the files."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
@@ -23,7 +24,7 @@ url = "https://docs.aws.amazon.com/prescriptive-guidance/latest/terraform-aws-pr
 title = "AWS Prescriptive Guidance: Best practices for using the Terraform AWS Provider: Security best practices"
 
 [[sources]]
-url = "https://github.com/hashicorp/web-unified-docs/blob/main/content/terraform/v1.14.x/docs/language/import/index.mdx"
+url = "https://github.com/hashicorp/web-unified-docs/blob/main/content/terraform/v1.17.x/docs/language/import/index.mdx"
 title = "HashiCorp Terraform documentation: Import resources overview"
 
 [[sources]]
@@ -50,9 +51,16 @@ Files that describe infrastructure (Terraform, Pulumi, CDK, CloudFormation, Kube
 compose files, `fly.toml`, `render.yaml`, `vercel.json`, `supabase/config.toml`, CI workflows)
 hold no working secret. The fault is a real password, API key, token, private key or connection
 string with its password written in such a file or in a committed variables file such as
-`terraform.tfvars`, or a CI step that prints one into the log: everyone who can read the
+`terraform.tfvars`, or a CI step that prints one into the log in a form that the
+platform doesn't hide: everyone who can read the
 repository or the log can use it, and the git history keeps it. A secret of a production system or
-one that opens private data is critical, any other working secret is high. A second and smaller
+one that opens private data is critical, any other working secret is high. Each value is reported by
+one rule. Where it is in your list, a value in a file belongs to SEC-NO-VENDOR-TOKEN-1 alone when it
+is a key or token of a vendor that this rule names, to SEC-NO-PRIVATE-KEY-1 alone when it is a
+private key and to SEC-NO-HARDCODED-SECRETS-1 alone otherwise. Where the fitting one isn't in your
+list, a value in a CI workflow belongs to CICD-SECRETS-VIA-SECRETS-STORE-1 if you have that rule, and
+every other value belongs here. A secret printed into a CI log belongs to CICD-NO-SECRET-LOGGING-1
+alone where that rule is in your list. A second and smaller
 fault is a resource that the repository describes in such files while its own scripts or documents
 tell people to change that same resource by hand in the console: the next run can undo that
 change. It is low or medium.
@@ -61,15 +69,17 @@ default, `${{ secrets.NAME }}`, `env(NAME)`, the name or id of an entry in a sec
 secrets kept in the store of the hosting platform, the CI system or the cloud; a password that
 Terraform or the database service generates; a value encrypted for committing; a value made to be
 public, such as a Supabase publishable or anon key or the web config of a Firebase app; a
-placeholder; a password that opens only a local or test container, such as `postgres` in a compose
+placeholder; a printed value that the CI platform is known to
+hide, such as a whole value from the secrets store of GitHub Actions or one that the step registered
+as hidden before it was printed (a changed value, one field of a secret and an unregistered value
+made during the run aren't hidden); a password that opens only a local or test container, such as `postgres` in a compose
 file for development; a `.env` file that git ignores and that holds development or test keys; an
 app on Vercel, Netlify, Supabase, Firebase, Render or Fly.io that is set up in the dashboard, with
 or without a config file; a first setup step done by hand, such as creating the account; a
 library, a command line tool or a desktop app that has no infrastructure.
 A repository without infrastructure files doesn't show how its servers were set up. The answer is
 then "not determined" and no fault is asserted. The same holds when the code doesn't show whether
-a value is a working secret or a placeholder. A secret in application code is covered by the
-convention on hardcoded secrets and not by this one.
+a value is a working secret or a placeholder, or whether the platform hides a printed one.
 """
 remediation = """
 For a secret: treat the secret in `<path>` as known to others. Create a new one at the provider
@@ -126,7 +136,8 @@ violates = true
 label = "A working secret is written in an infrastructure file or printed into a CI log"
 directive = """
 A working password, API key, token, private key or connection string with its password is written
-in an infrastructure file or a committed variables file, or a CI step prints it into the log.
+in an infrastructure file or a committed variables file, or a CI step prints it into the log in a form that the platform
+doesn't hide.
 """
 remediation = """
 Treat the secret in `<path>` as known to others. Create a new one at the provider and put it in

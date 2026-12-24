@@ -244,6 +244,29 @@ fn a_clean_run_still_reads_everything_in_scope_was_checked() {
             .is_some_and(|c| c == "Everything in scope was checked.")),
         "{grid:?}"
     );
+    // What no inspection covers stands above the table on every workbook, also on a clean one.
+    let with_notes =
+        crate::release_gate::xlsx_sheet_grid_with_notes(&workbook(report.clone()), v::NOT_CHECKED)
+            .unwrap();
+    let above: Vec<&str> = with_notes[..2]
+        .iter()
+        .map(|r| r.first().map_or("", String::as_str))
+        .collect();
+    assert_eq!(
+        above,
+        [
+            "No penetration testing or live exploitation was performed.",
+            "Legal and regulatory requirements, such as HIPAA, were not assessed.",
+        ]
+    );
+    // They are no rows of the table: Start here still says that nothing was left out.
+    let start =
+        crate::release_gate::xlsx_sheet_grid(&workbook(report.clone()), v::START_HERE).unwrap();
+    let listed = start
+        .iter()
+        .find(|r| r.iter().any(|c| c == v::NOT_CHECKED))
+        .unwrap_or_else(|| panic!("Start here lists the sheet: {start:?}"));
+    assert!(listed.iter().any(|c| c == "0"), "{listed:?}");
     let pdf = crate::report_export::build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(crate::export_rules::test_support::bundled_rules()),

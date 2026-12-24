@@ -1,5 +1,5 @@
 id = "PROC-PR-CONCURRENCY-1"
-version = 6
+version = 7
 title = "The pull request template asks how two changes at the same moment are handled (a team habit)"
 domain = "concurrency"
 layer = "universal"
@@ -39,9 +39,10 @@ remediation = """
 Bring the guide for contributors and the template at <path> together. Either add the section to the template,
 for example "Can two requests or jobs change this data at the same moment? What happens then, and how was it
 tested? Write 'doesn't apply' if not", or take the demand out of the guide. A template only fills in the text
-of a new pull request. It can't stop a merge when the section is empty, so ask for it in the review. Verify by
-opening a draft pull request after the template is on the default branch and seeing the section in its text.
-Then close the draft.
+of a new pull request. It can't stop a merge when the section is empty, so ask for it in the review. Verify that
+the two agree. If you added the section, open a draft pull request after the template is on the default
+branch, look for the section in its text and close the draft. If you took the demand out, check that no
+other part of the guide still asks for the section.
 """
 effort = "low"
 why = "Reminds the author of a question that is easily forgotten, at the cost of a few lines in each pull request."

@@ -1,11 +1,11 @@
 id = "CICD-CODEQL-SECURITY-SCAN-1"
-version = 6
+version = 7
 title = "CodeQL checks the code for security problems on GitHub"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "decision"
-security = true
+security = false
 inspectable = true
 # No adopted default: selecting this rule forces a conscious tier choice between
 # the free public-repo path and paid GitHub Code Security for private repos.
@@ -55,7 +55,7 @@ title = "GitHub documentation: CodeQL build options and steps for compiled langu
 
 [decision]
 question = "Under which GitHub offer does CodeQL check the project's code?"
-why = "CodeQL follows how data moves through the whole code and finds problems that a check of single files misses. The price depends on the repository. For a public repository on GitHub it is free. For a private one it needs GitHub Code Security, which is paid for each person who committed in the last 90 days and requires a Team or Enterprise plan. A small team may well decide for another tool."
+why = "CodeQL follows how data moves through the whole code and finds problems that a check of single files misses. The price depends on the repository. For a public repository on GitHub it is free. For a private one it needs GitHub Code Security, which is paid for each person whose commits were pushed in the last 90 days and requires a Team or Enterprise plan. A small team may well decide for another tool."
 
 [[option]]
 id = "codeql-public-free"
@@ -78,8 +78,8 @@ id = "codeql-ghas-paid"
 label = "CodeQL checks a private repository with GitHub Code Security (paid)"
 directive = "CodeQL checks the code of this private repository, on pull requests or pushes and on a schedule. That needs GitHub Code Security on a Team or Enterprise plan. The gap is a workflow in the repository that runs CodeQL but leaves out a language in which the app itself is written, or that starts neither on pull requests nor on pushes nor on a schedule. It is low. These are correct and not a gap: GitHub's default setup, which is switched on in the repository's settings and leaves no file in the repository; the default query suite as well as a larger one; no build step for JavaScript, TypeScript and Python, which need none; test, example and generated folders left out; another analysis tool that does this job in place of CodeQL. When the repository shows no CodeQL workflow, the answer is \"not determined\", because the default setup can't be seen in the code, and nothing is reported."
 remediation = """
-First look up the price: GitHub Code Security needs a Team or Enterprise plan and counts every person who
-committed in the last 90 days. If that is too much, choose another analysis tool and leave this one out.
+First look up the price: GitHub Code Security needs a Team or Enterprise plan and counts every person
+whose commits were pushed in the last 90 days, also commits that were written long before. If that is too much, choose another analysis tool and leave this one out.
 Otherwise switch on Code Security for the repository in its settings and set up CodeQL analysis with the
 default setup. If the repository already has a CodeQL workflow at <path>, correct that file instead, because
 the default setup disables an existing workflow. Read the first results before you make the check required, so
