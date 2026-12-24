@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-AUTH-TOKEN-STORAGE-1"
+
+# The rule's text: every session identifier "goes to the browser only through a Set-Cookie response
+# header with HttpOnly (so that no script on the page can read the value)", and "Breaking this is
+# usually high severity, because any script that gets into the page can then use the login or the key
+# elsewhere."
+[[case]]
+id = "session-cookie-without-httponly"
+rule = "UI-AUTH-TOKEN-STORAGE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The server sets the session cookie without HttpOnly, so every script on the page can read a login of three weeks."
+places = [{ file = "larksong-members/lib/members.ts", marker = "(await cookies()).set(SESSION_COOKIE, token, {", span = 6 }]
+twin = [{ file = "larksong-members/lib/members.ts", marker = "(await cookies()).set(SESSION_COOKIE, token, {", span = 7 }]
+
+[[case]]
+id = "chosen-part-in-a-readable-cookie"
+rule = "UI-AUTH-TOKEN-STORAGE-1"
+expect = "no finding"
+note = "A cookie that scripts read on purpose. It holds the member's voice and signs nobody in."
+places = [{ file = "larksong-members/lib/members.ts", marker = "(await cookies()).set(PART_COOKIE, part.data, {", span = 6 }]
