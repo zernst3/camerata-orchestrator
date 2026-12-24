@@ -4,11 +4,13 @@
 //!
 //! In doubt the answer is no. A problem that stands there twice is better than one that is lost.
 
+mod kind;
+
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_server::{Difference, Entry, Place, RepoLists, Saved, What};
 
-use crate::app_server::entries::{holds_name, spells_name};
+use crate::app_server::entries::holds_name;
 use crate::app_server::fit::{says_nothing, Parts};
 use crate::app_server::review::sheet::Reported;
 use crate::app_server::{address, entries};
@@ -16,20 +18,6 @@ use crate::app_server::{address, entries};
 type Repos = BTreeMap<String, Saved<RepoLists>>;
 
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-
-/// What a text says about something the app leaves out, and nothing about an answer it reads.
-const SENDING: &[&str] = &[
-    "leaves out",
-    "without",
-    "asks for",
-    "needs",
-    "requires",
-    "refuses",
-    "expects",
-];
-
-/// What a text says about something the app reads.
-const READING: &[&str] = &["read", "answer", "respon", "return", "show"];
 
 /// Whether `row` reports `d`.
 pub fn is_about(row: &Reported, d: &Difference, repos: &Repos) -> bool {
@@ -63,7 +51,9 @@ pub fn is_about(row: &Reported, d: &Difference, repos: &Repos) -> bool {
     } else {
         named.iter().any(is_it) && named.iter().all(|a| is_it(a) || the_closest(a))
     };
-    its_address && its_method(&words, d, own_lines, repos) && its_kind(&words, d)
+    its_address
+        && its_method(&words, d, own_lines, repos)
+        && kind::is_said(&words, d.what, &d.names)
 }
 
 /// Where a row stands.
@@ -160,24 +150,6 @@ fn has_another_method(d: &Difference, repos: &Repos) -> bool {
         }
         _ => false,
     })
-}
-
-/// Whether a row says what differs, and not something else about the same address.
-fn its_kind(words: &str, d: &Difference) -> bool {
-    let says = |cues: &[&str]| cues.iter().any(|cue| words.contains(cue));
-    let names = || {
-        d.names
-            .iter()
-            .flat_map(|name| name.split('.'))
-            .all(|name| spells_name(words, name))
-    };
-    match d.what {
-        // The two methods say it already.
-        What::WrongMethod => true,
-        What::MissingAddress => !says(SENDING),
-        What::NotSent => names() && (says(SENDING) || !says(READING)),
-        What::NotGiven => names() && (says(READING) || !says(SENDING)),
-    }
 }
 
 /// The addresses a text names, and the text without them. A name in an address

@@ -66,12 +66,12 @@ pub fn settle(
     }
 }
 
-/// A server that was only worked out from the other calls keeps a doubt, so whatever differs there
-/// is at most `medium`.
+/// A server that was only worked out from the other calls keeps a doubt, and so does a name that
+/// only its spelling sets apart: whatever differs there is at most `medium`.
 fn severity(answer: &Answer, difference: &Difference) -> String {
     let given = answer.severity.as_deref().unwrap_or("").trim();
     let given = given.to_ascii_lowercase();
-    let doubt = difference.worked_out_from.is_some();
+    let doubt = difference.worked_out_from.is_some() || !difference.other_spelling.is_empty();
     match given.as_str() {
         "critical" | "high" if doubt => "medium".to_string(),
         "critical" | "high" | "medium" | "low" => given,

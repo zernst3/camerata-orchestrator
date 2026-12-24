@@ -458,6 +458,77 @@ async fn a_row_about_something_else_never_takes_a_difference() {
                 "POST /customers/{id}/remind is not there.",
             ),
         ),
+        // The right address and names, and another fault.
+        (
+            1,
+            known(
+                WEB,
+                "src/api.ts",
+                4,
+                "high",
+                "The page says nothing when POST /invoices/{id}/remind fails.",
+            ),
+        ),
+        (
+            1,
+            known(
+                WEB,
+                "src/api.ts",
+                4,
+                "high",
+                "POST /invoices/{id}/remind is called twice on a double click.",
+            ),
+        ),
+        (
+            1,
+            known(
+                WEB,
+                "src/api.ts",
+                4,
+                "high",
+                "The app reads `sent_at` from the answer of POST /invoices/{id}/remind.",
+            ),
+        ),
+        (
+            2,
+            known(
+                WEB,
+                "src/api.ts",
+                5,
+                "high",
+                "PUT and PATCH /invoices/{id} may be called by anybody.",
+            ),
+        ),
+        (
+            3,
+            known(
+                API,
+                "server.js",
+                5,
+                "high",
+                "`customer` is not checked for its length.",
+            ),
+        ),
+        (
+            3,
+            known(
+                API,
+                "server.js",
+                5,
+                "high",
+                "POST /invoices needs a check that `customer` belongs to the caller.",
+            ),
+        ),
+        (
+            4,
+            known(
+                WEB,
+                "src/view.ts",
+                2,
+                "high",
+                "The page shows `due_on` of GET /invoices/{id} in the wrong time zone.",
+            ),
+        ),
     ] {
         let said = row.detail.clone();
         let after = covered(n, row).await;

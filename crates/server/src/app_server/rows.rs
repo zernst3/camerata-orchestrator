@@ -286,7 +286,11 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
     let spelled: Vec<String> = d.other_spelling.iter().map(|n| format!("`{n}`")).collect();
     let spelled = match spelled.is_empty() {
         true => String::new(),
-        false => format!(" The server writes it {}.", spelled.join(", ")),
+        false => format!(
+            " The server writes it {}. No conversion was found on the way. One that stands \
+             somewhere else, in a setting or a gateway, would settle this.",
+            spelled.join(", ")
+        ),
     };
     let file = &stands.path;
     let fix = match d.what {

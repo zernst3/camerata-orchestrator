@@ -651,5 +651,56 @@ async fn a_real_spelling_mistake_is_a_problem_when_the_reviewer_shows_that_nothi
             panic!("{ended:?}");
         };
         assert_eq!(one.difference.names, [side.reads]);
+        assert_eq!(one.severity, "medium", "the answer says high");
+    }
+}
+
+#[tokio::test]
+async fn a_converter_that_no_name_gives_away_has_to_be_read_first() {
+    let http = "import axios from 'axios';
+export const http = axios.create({ transformers: [] });
+import { shape } from './shape';
+export const load = (url) => http.get(url).then((r) => shape(r.data));
+";
+    for shape in [
+        "const f = (k) => k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());\n",
+        "const f = (o) => Object.fromEntries(pairs(o));\n",
+    ] {
+        let mut side = in_javascript();
+        side.web = vec![
+            ("src/http.ts", http.to_string()),
+            ("src/shape.ts", shape.to_string()),
+        ];
+        let answers = side.answers("differ", side.stays());
+        let files = ["2-web/src/http.ts", "1-api/orders.js"];
+        let (ended, asked) = side.ends(&answers, &files).await;
+        assert!(open(&ended).contains("spell"), "{shape}: {}", open(&ended));
+        let wanted = "2-web/src/shape.ts at line 1";
+        assert!(asked.iter().any(|a| a.contains(wanted)), "{asked:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_place_in_the_app_has_to_be_on_the_way_of_the_call() {
+    let side = in_javascript();
+    let mut first_line = side.stays();
+    first_line["app"] = json!({ "path": "2-web/src/orders.ts", "line": 1 });
+    let mut elsewhere = side.stays();
+    elsewhere["app"] = json!({ "path": "2-web/src/view.ts", "line": 1 });
+    let mut the_call = side.stays();
+    the_call["app"] = json!({ "path": "2-web/src/orders.ts", "line": 2 });
+    let files = [
+        "2-web/src/orders.ts",
+        "2-web/src/view.ts",
+        "1-api/orders.js",
+    ];
+    for (spelling, is_right) in [(first_line, false), (elsewhere, false), (the_call, true)] {
+        let answers = side.answers("differ", spelling.clone());
+        let (ended, _) = side.ends(&answers, &files).await;
+        assert_eq!(
+            matches!(ended, Ended::Confirmed(_)),
+            is_right,
+            "{spelling}: {ended:?}"
+        );
     }
 }

@@ -7530,7 +7530,11 @@ The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What
 asked for in one repair turn; when that turn fails, what was settled before it stays settled.
 Names that only differ in their spelling (`Difference::other_spelling`) need more
 (`review/spelling.rs`): a line read on each side where a conversion would stand, and every line read
-that looks like one. `review/settle.rs` puts what the reviewer read in place of the entry,
+that looks like one. A converter may have any name, so `spelling/way.rs` follows the call and the
+address of the server through the definitions they use, and `spelling/signs.rs` picks the lines there
+that work with names in any manner. The line of the app has to stand on that way. More than
+`MOST_SIGNS` such lines leave the difference open; tests and texts do not count. A row about spelling is
+at most `medium` and says that a conversion somewhere else would settle it. `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
 confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
 reason (`review::reasons`). The answers are stored under `finder_app-server`, so a resume replays them,
@@ -7540,15 +7544,17 @@ and a call that fails is a failed part of the run.
 code that names both places and takes no side. One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
 counts it. A row that already reports the difference gets `compared_with` in place of a second row,
-when the reviewer says so and `rows/about.rs` finds the same address, method and kind of difference in
-it. In doubt there are two rows. What went to another row is in `second_look.already_reported`.
+when the reviewer says so and `rows/about.rs` finds the same address and method in it and one sentence
+that says this very fault (`rows/about/kind.rs`: "no such address", "answers only", "leaves out", "not
+in the answer"). In doubt there are two rows. What went to another row is in `second_look.already_reported`.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
 never as clean. That is no failed part: it does not make the run incomplete and does not hold the
 release. The operator gets a line with the counts and one for each difference that has no row of its
-own ("agrees", or reported by another row, with place and reason), as notes of the run in the app and
-on the error output of the command line. None of it is in a client's package.
+own ("agrees", or reported by another row, with place and reason), as notes of the run. The message in
+the app shows only the line with the counts (`run_store.rs`, `in_short`); the record of the run and the
+error output of the command line have all of them. None of it is in a client's package.
 
 **For the operator.** The saved comparison counts the entries the reviewer read differently
 (`second_look.corrected`) and holds the lists against the map of `camerata_checks::client_server`

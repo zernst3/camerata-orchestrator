@@ -4,44 +4,17 @@
 //! reviewer names the places where a change would stand, has read them, and has read every line
 //! that looks like one.
 
-use std::sync::LazyLock;
+mod signs;
+mod way;
 
-use regex::Regex;
+use std::collections::BTreeSet;
 
 use super::answers::{ReadAt, SpellingRead};
 use super::RepoCode;
+use way::Lines;
 
 /// The most lines the reviewer is asked to read. Code with more of them changes names as a rule.
 const MOST_SIGNS: usize = 40;
-
-/// What a line holds that may change how names are written, in JavaScript, Python and the settings
-/// of their frameworks.
-static SIGN: LazyLock<Regex> = LazyLock::new(|| {
-    let words = [
-        r"alias_?generator",
-        r"by_?alias",
-        r"(serialization|validation)_alias",
-        r"\balias\s*=",
-        r"populate_by_name",
-        r"data_key\s*=",
-        r"humps",
-        r"(de|un)?camelize",
-        r"underscoreize",
-        r"(camel|snake|pascal|kebab)[-_ ]?case",
-        r"to[-_]?(camel|snake|pascal|kebab)",
-        r"case[-_]?(converter|transform)",
-        r"naming[-_]?(strategy|policy|convention)",
-        r"property[-_]?naming",
-        r"map[-_]?keys",
-        r"interceptors?\b",
-        r"transform[-_]?(request|response)",
-        r"\btoJSON\b",
-        r"res\.json\s*=",
-    ];
-    // The pattern is a constant, held by the tests.
-    #[allow(clippy::expect_used)]
-    Regex::new(&format!("(?i){}", words.join("|"))).expect("a pattern of this file")
-});
 
 /// What a question about the spelling of names needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,13 +36,9 @@ impl Spelling {
             false => vec![app, server],
         };
         for side in sides {
-            for (path, text) in side.files.iter().filter(|(path, _)| !is_a_lock_file(path)) {
-                let lines = (1usize..).zip(text.lines());
-                signs.extend(
-                    lines
-                        .filter(|(_, line)| SIGN.is_match(line))
-                        .map(|(n, _)| (side.in_room(path), n)),
-                );
+            for (path, text) in &side.files {
+                let lines = signs::certain(path, text).into_iter();
+                signs.extend(lines.map(|n| (side.in_room(path), n)));
             }
         }
         let too_many = signs.len() > MOST_SIGNS;
@@ -87,6 +56,8 @@ impl Spelling {
     pub fn is_ruled_out(
         &self,
         said: Option<&SpellingRead>,
+        call: &Lines,
+        route: Option<&Lines>,
         code: &[RepoCode],
         read: impl Fn(&str, usize) -> bool,
     ) -> Result<(), String> {
@@ -117,7 +88,45 @@ impl Spelling {
                 return Err(open(&at.path, at.line));
             }
         }
-        match self.signs.iter().find(|(path, line)| !read(path, *line)) {
+        // A converter may be called anything, so every line on the way that works with names
+        // counts, not only the ones a pattern knows.
+        let mut on_the_way = BTreeSet::new();
+        for (folder, at, start, is_app) in [
+            (&self.app, &said.app, Some(call), true),
+            (&self.server, &said.server, route, false),
+        ] {
+            let side = code.iter().find(|c| c.folder == *folder);
+            let (Some(side), Some(at)) = (side, at) else {
+                continue;
+            };
+            let mut places = start.map_or_else(Vec::new, |start| way::way(side, start));
+            let is_on_it = places
+                .iter()
+                .any(|(path, lines)| *path == at.path && lines.contains(&at.line));
+            if is_app && !is_on_it {
+                return Err(format!(
+                    "{} line {} of `app` is neither the call in {} nor a function it goes \
+                     through: write down the line where the names of this request would change.",
+                    at.path, at.line, call.0
+                ));
+            }
+            // What the named file itself imports counts as a whole, unless it is the page.
+            if start.is_none_or(|(page, _)| *page != at.path) {
+                let near = way::files_from(side, &at.path, 1);
+                places.extend(near.into_iter().map(|path| (path, 1..=usize::MAX)));
+            }
+            for (path, lines) in places {
+                let text = way::file(side, &path).unwrap_or_default();
+                let own = signs::on_the_way(text).into_iter();
+                let own = own.filter(|n| lines.contains(n));
+                on_the_way.extend(own.map(|n| (path.clone(), n)));
+            }
+        }
+        if on_the_way.len() > MOST_SIGNS {
+            return Err(String::new());
+        }
+        let mut all = self.signs.iter().chain(&on_the_way);
+        match all.find(|(path, line)| !read(path, *line)) {
             Some((path, line)) => Err(format!(
                 "{} It may change the spelling of the names.",
                 open(path, *line)
@@ -131,53 +140,15 @@ fn open(path: &str, line: usize) -> String {
     format!("open {path} at line {line} and read the code there.")
 }
 
-/// Whether a line stands in a folder of the room and is not empty.
+/// Whether a line stands in a folder of the room and does something.
 fn holds_code(at: &ReadAt, folder: &str, code: &[RepoCode]) -> bool {
-    let Some(side) = code.iter().find(|c| c.folder == folder) else {
-        return false;
-    };
-    let mut files = side.files.iter();
-    let file = files.find(|(path, _)| side.in_room(path) == at.path);
-    let line = file.and_then(|(_, text)| text.lines().nth(at.line.checked_sub(1)?));
-    line.is_some_and(|line| line.chars().any(char::is_alphanumeric))
-}
-
-/// Whether a file only lists the packages that were installed.
-fn is_a_lock_file(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.contains("-lock.") || name.ends_with(".lock") || name == "go.sum"
+    let side = code.iter().find(|c| c.folder == folder);
+    side.is_some_and(|side| way::does_something(side, &at.path, at.line))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_line_that_may_change_names_is_seen_and_plain_code_is_not() {
-        for line in [
-            "    model_config = ConfigDict(alias_generator=to_camel)",
-            "    due: str = Field(alias='dueDate')",
-            "return order.model_dump(by_alias=True)",
-            "import humps",
-            "const data = camelcaseKeys(r.data, { deep: true });",
-            "http.interceptors.response.use(convert);",
-            "  property_naming: SNAKE_CASE",
-            "'DEFAULT_RENDERER_CLASSES': ['djangorestframework_camel_case.render.CamelCaseJSONRenderer']",
-            "applyCaseMiddleware from 'axios-case-converter'",
-            "  toJSON() { return { due_date: this.dueDate }; }",
-        ] {
-            assert!(SIGN.is_match(line), "{line}");
-        }
-        for line in [
-            "app.get('/orders/:id', (req, res) => {",
-            "  res.json({ id: 1, dueDate: 2 });",
-            "import axios from 'axios';",
-            "class Order(BaseModel):",
-            "@app.get('/orders/{id}', response_model=Order)",
-        ] {
-            assert!(!SIGN.is_match(line), "{line}");
-        }
-    }
 
     #[test]
     fn code_full_of_conversions_is_never_a_certain_problem() {
@@ -204,7 +175,10 @@ mod tests {
             app: at("1-web"),
             server: at("2-api"),
         };
-        let ruled_out = spelling.is_ruled_out(Some(&said), &[app, server], |_, _| true);
+        let ruled_out = {
+            let call = ("1-web/a.ts".to_string(), 1..=1);
+            spelling.is_ruled_out(Some(&said), &call, None, &[app, server], |_, _| true)
+        };
         assert_eq!(ruled_out, Err(String::new()));
     }
 }
