@@ -744,6 +744,16 @@ fn the_key_hint_names_only_keys_that_act() {
     assert!(keys_hint(true, KeyPhase::Viewing).contains("Y yes"));
 }
 
+#[test]
+fn the_key_hint_keeps_room_for_every_text_it_can_show() {
+    let texts = keys_hint_texts();
+    for phase in [KeyPhase::Viewing, KeyPhase::Picking, KeyPhase::Correcting] {
+        for armed in [true, false] {
+            assert!(texts.contains(&(armed, keys_hint(armed, phase))));
+        }
+    }
+}
+
 // ── The key in the address ────────────────────────────────────────────────────────────────
 
 #[test]

@@ -13,7 +13,7 @@ const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 const FILE: &str = "src/orders/export.rs";
 const LINE: u64 = 31;
 
-const NOT_STORED: &str = "Your last decisions are not stored yet";
+pub const NOT_STORED: &str = "Your last decisions are not stored yet";
 
 /// The base project with its latest inspection saved as the draft the results screen opens.
 const SAVED: Seed = Seed::Base.then(save_the_inspection);
@@ -94,7 +94,11 @@ fn save_with_the_row_merged(project: &SeededProject) {
 
 /// Open the saved inspection's results on the Queue.
 fn open_queue(seed: Seed) -> Stack {
-    let stack = Stack::open_app(seed);
+    go_to_the_queue(Stack::open_app(seed))
+}
+
+/// From the Projects home to the saved results' Queue.
+pub fn go_to_the_queue(stack: Stack) -> Stack {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
@@ -155,7 +159,7 @@ fn go_to_the_row(stack: &Stack) {
     stack.click_in(row, "export.rs", "td:nth-child(3)");
 }
 
-fn screen_says(text: &str) -> String {
+pub fn screen_says(text: &str) -> String {
     format!("document.body.innerText.includes({})", js_str(text))
 }
 
@@ -244,6 +248,37 @@ fn a_decision_waits_for_a_server_that_goes_away() {
     assert_eq!(on_the_row(&stack.store("decisions")).len(), 1);
     assert_eq!(records(&stack), held + 1);
     wait_undecided(&stack, before - 1);
+    stack.assert_no_model_calls();
+}
+
+/// The server goes away with a decision waiting and **Propose rules** fails for it. The results and
+/// the decision stay on the screen through the failure and through **Retry**, and the decision is
+/// stored once.
+#[test]
+fn a_decision_waits_through_a_failed_propose_rules_and_its_retry() {
+    let stack = open_queue(SAVED);
+    let (before, held) = (undecided(&stack), records(&stack));
+    go_to_the_row(&stack);
+    stack.server_away(true);
+    stack.click(".pane-dispose", "Confirmed");
+    stack.wait_for("the line", &screen_says(NOT_STORED));
+    wait_undecided(&stack, before - 1);
+
+    stack.press_propose_rules();
+    stack.wait_for("the failure", "T.count('.propose-failure') === 1");
+    wait_undecided(&stack, before - 1);
+    assert_eq!(records(&stack), held, "nothing reached the server");
+
+    stack.server_away(false);
+    stack.click(".propose-failure .propose-retry", "Retry");
+    stack.wait_for("the failure leaves", "T.count('.propose-failure') === 0");
+    stack.wait_for_propose_on();
+    stack.wait_for_store("the decision", "decisions", |held| {
+        on_the_row(held).len() == 1
+    });
+    stack.wait_for("the line leaves", &format!("!{}", screen_says(NOT_STORED)));
+    wait_undecided(&stack, before - 1);
+    assert_eq!(records(&stack), held + 1, "stored once");
     stack.assert_no_model_calls();
 }
 

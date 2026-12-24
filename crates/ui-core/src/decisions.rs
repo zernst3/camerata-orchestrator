@@ -72,6 +72,7 @@ pub fn migration_request(dispositions: &HashMap<String, Disposition>) -> Option<
                     state: wire_name(&d.state),
                     reason: d.reason.clone(),
                     bucket: wire_name(&d.bucket),
+                    decided_at: String::new(),
                 },
             )
         })
@@ -992,6 +993,7 @@ mod tests {
                 state: "Ignored".into(),
                 reason: "fixture".into(),
                 bucket: "Later".into(),
+                decided_at: String::new(),
             },
         );
         dispositions.insert(
@@ -1000,6 +1002,7 @@ mod tests {
                 state: "FromTheFuture".into(),
                 reason: String::new(),
                 bucket: String::new(),
+                decided_at: String::new(),
             },
         );
         let map = dispositions_from_migration(&MigrationOutcome {

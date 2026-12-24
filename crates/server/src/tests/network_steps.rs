@@ -43,14 +43,25 @@ fn made_up_token() -> String {
 struct Fixture {
     tmp: tempfile::TempDir,
     token: String,
+    /// The step under test is the update: it asks for the address without the sign-in, and
+    /// refuses a clone whose files hold the token.
+    updates: bool,
 }
 
 impl Fixture {
+    fn for_step(step: &str) -> Self {
+        Self {
+            updates: step == "update",
+            ..Self::new()
+        }
+    }
+
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let at = Self {
             tmp,
             token: made_up_token(),
+            updates: false,
         };
         let seed = at.tmp.path().join("seed");
         test_git::init_repo_with_origin(
@@ -100,8 +111,15 @@ impl Fixture {
         self.tmp.path().join("ran")
     }
 
-    /// The address the app gives git, answered by `to` instead.
+    /// The address the app gives git, answered by `to` instead. So is the address without the
+    /// sign-in: the update of a clone runs in this process and keeps the token out of its address.
     fn github_is(&self, to: &str) -> test_seams::RewriteGuard {
+        let sign_in = format!("x-access-token:{}@", self.token);
+        // Dropping a guard forgets every pair, so only the second one is kept.
+        std::mem::forget(test_seams::rewrite_remote(
+            &workspace::clean_url("").replace(".git", ""),
+            &to.replace(&sign_in, ""),
+        ));
         let from = workspace::authed_url("", &self.token).replace(".git", "");
         test_seams::rewrite_remote(&from, to)
     }
@@ -113,7 +131,12 @@ impl Fixture {
     /// A rewrite rule in the folder's own configuration that is longer than the one that stands
     /// for GitHub here, so only the step itself can keep it from applying.
     fn rewrite_in_folder(&self, to: &str, rule: &str) {
-        self.config(&format!("url.{to}.{rule}"), &self.prefix_of_the_address());
+        let prefix = if self.updates {
+            workspace::clean_url("acme/a").replace(".git", "")
+        } else {
+            self.prefix_of_the_address()
+        };
+        self.config(&format!("url.{to}.{rule}"), &prefix);
     }
 
     fn prefix_of_the_address(&self) -> String {
@@ -561,7 +584,7 @@ async fn a_network_step_starts_no_program_the_folder_puts_in_its_way() {
                 continue;
             }
             let label = format!("{step}, {name}");
-            let at = Fixture::new();
+            let at = Fixture::for_step(step);
             let _github = at.local_github();
             let program = at.tmp.path().join("program");
             at.brief_program(&program);
@@ -597,7 +620,7 @@ async fn a_network_step_asks_no_other_server_the_folder_names() {
     for step in ["apply", "push", "pull", "fetch", "fetch all", "update"] {
         for key in ["insteadOf", "pushInsteadOf", "fetch.bundleURI"] {
             let label = format!("{step}, {key}");
-            let at = Fixture::new();
+            let at = Fixture::for_step(step);
             let _github = at.local_github();
             let (other, heard) = listening_server();
             if key == "fetch.bundleURI" {

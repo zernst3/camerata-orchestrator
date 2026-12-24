@@ -21,7 +21,7 @@ const BOMBE_ENABLED_KEY: &str = "camerata.bombe.enabled";
 // ── Known credential names (mirrors crate::credentials consts) ───────────────
 
 const OPENROUTER_API_KEY: &str = "openrouter_api_key";
-const GITHUB_TOKEN: &str = "github_token";
+pub(crate) const GITHUB_TOKEN: &str = "github_token";
 /// The Anthropic API key credential. Always shown in [`ALL_CREDENTIALS`], whatever the Chat
 /// backend is (#1185): an inspection on the API backend needs it, and a new project runs on the
 /// API. The same keychain entry is read by the chat on the `api` backend and by any project set

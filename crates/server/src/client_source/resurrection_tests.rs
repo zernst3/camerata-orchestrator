@@ -4,9 +4,10 @@
 //! that can write into a repo folder (emit-local, apply, generate-ci-workflow, the scan gate)
 //! and proves it neither recreates the folder nor flips the status away from `deleted`.
 //!
-//! Git's network steps never leave the machine: a per-thread `url.<file>.insteadOf` rewrite of
-//! the authed GitHub URL to the fixture's local bare remote, so a route that DOES resurrect the
-//! folder is observable offline, and a route that does not is simply not asked.
+//! Git's network steps never leave the machine: a per-thread rewrite of GitHub's tokenless URL
+//! to the fixture's local bare remote (the clone runs in process and carries no token in its
+//! URL, #1197), so a route that DOES resurrect the folder is observable offline, and a route
+//! that does not is simply not asked.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -19,12 +20,11 @@ use super::test_support::{fixture, Fx, REPO};
 use crate::project::RuleSelection;
 
 const RULE: &str = "ARCH-CURRENCY-CONSISTENCY-1";
-const TOKEN: &str = "test-token-never-sent-anywhere";
 
-/// Redirect `git clone https://x-access-token:<token>@github.com/acme/app.git` to the
-/// fixture's local bare remote. Hold the guard for the whole test. The rewrite is set on this
-/// test thread's network commands (`workspace::test_seams`), not on the process environment, so
-/// no other test's git can ever see it.
+/// Redirect the clone of `https://github.com/acme/app.git` to the fixture's local bare remote.
+/// Hold the guard for the whole test. The rewrite is set on this test thread
+/// (`workspace::test_seams`), not on the process environment, so no other test's git can ever
+/// see it.
 fn redirect_github_clone(fx: &Fx) -> crate::workspace::test_seams::RewriteGuard {
     // Q1: this must never reach the process environment, which every git in every parallel
     // test inherits.
@@ -32,10 +32,7 @@ fn redirect_github_clone(fx: &Fx) -> crate::workspace::test_seams::RewriteGuard 
         std::env::var_os("GIT_CONFIG_COUNT").is_none(),
         "a test set GIT_CONFIG_COUNT on the process"
     );
-    crate::workspace::test_seams::rewrite_remote(
-        &format!("https://x-access-token:{TOKEN}@github.com/{REPO}.git"),
-        &fx.remote_url,
-    )
+    crate::workspace::test_seams::rewrite_remote(&crate::workspace::clean_url(REPO), &fx.remote_url)
 }
 
 async fn call(

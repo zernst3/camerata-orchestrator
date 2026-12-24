@@ -31,11 +31,11 @@ use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::edits::DetailContext;
 use camerata_ui_core::queue::{
     band_of, budget_line, counts_line, decision_text, detail_context, dup_together_label,
-    empty_text, fp_first_label, has_needed_me_box, keys_hint, layout, needed_me_checked,
-    needed_me_enabled, needed_me_line, needed_me_write, node_cell, node_door, node_title,
-    possible_duplicate_count, possible_false_positive_count, queue_command, queue_keys_armed,
-    rate_changed_text, reason_cell, site_door, Band, Entry, Layout, QueueCommand, QueueState,
-    NEEDED_ME_HINT, ROWS_PER_PAGE,
+    empty_text, fp_first_label, has_needed_me_box, keys_hint, keys_hint_texts, layout,
+    needed_me_checked, needed_me_enabled, needed_me_line, needed_me_write, node_cell, node_door,
+    node_title, possible_duplicate_count, possible_false_positive_count, queue_command,
+    queue_keys_armed, rate_changed_text, reason_cell, site_door, Band, Entry, Layout, QueueCommand,
+    QueueState, NEEDED_ME_HINT, ROWS_PER_PAGE,
 };
 use camerata_ui_core::tree::batch::TreeUndo;
 use camerata_ui_core::tree::export::Door;
@@ -294,12 +294,7 @@ pub(crate) fn QueueScreen(
                             on_toggle_below,
                         }
                     }
-                    div { class: "pane-actions tree-keys",
-                        span {
-                            class: if armed { "pane-keys armed" } else { "pane-keys off" },
-                            "{keys_hint(armed, prompt_open)}"
-                        }
-                    }
+                    super::keys_hint::KeysHint { armed, text: keys_hint(armed, prompt_open), texts: keys_hint_texts() }
                 }
             }
             div { class: "review-queue-right",

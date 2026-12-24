@@ -83,7 +83,7 @@ pub(in crate::cockpit) struct RescanAlternativesResp {
 /// POST the batched rescan for exactly the given overridden rules. This is an AI call (it
 /// re-runs the audit for the given rules, forced to the operator's chosen options) — the guard
 /// here drives the background Bombe machine for the whole round trip, same as `poll_job` and
-/// `scan_repos`. Returns `None` only on a network/transport/parse failure; a
+/// `propose_rules`. Returns `None` only on a network/transport/parse failure; a
 /// server-reported `{ ok: false, message }` still deserializes into `Some(..)` so the caller
 /// can read `message` (see this type's doc comment).
 pub(in crate::cockpit) async fn rescan_alternatives(

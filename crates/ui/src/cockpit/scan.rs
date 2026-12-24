@@ -117,9 +117,11 @@ mod onboard;
 #[cfg(test)]
 mod one_figure_tests;
 mod preflight_panel;
+mod propose;
 mod queue_reread;
 mod queue_table;
 mod reinstall_button;
+pub(crate) mod repo_address;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
@@ -192,6 +194,8 @@ mod client_name_setup_follows_the_project;
 mod finding_detail_follows_the_finding;
 
 #[cfg(test)]
+mod propose_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
@@ -217,6 +221,8 @@ mod deep_report_refusal_tests;
 mod delivery_triage_click_tests;
 #[cfg(test)]
 mod key_value_check_click_tests;
+#[cfg(test)]
+mod repo_address_tests;
 #[cfg(test)]
 mod repo_picker_tests;
 #[cfg(test)]
@@ -306,6 +312,10 @@ mod preflight_start_tests;
 /// Loading the saved draft never turns an unreadable part into "nothing saved".
 #[cfg(test)]
 mod draft_load_tests;
+
+/// The offer to Run what remains shows with the restored draft open (#1188).
+#[cfg(test)]
+mod restored_draft_offer_tests;
 
 /// A draft save the server refuses is said on screen with its reason (#1579).
 #[cfg(test)]

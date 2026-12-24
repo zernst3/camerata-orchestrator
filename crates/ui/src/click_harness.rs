@@ -97,6 +97,26 @@ impl Mounted {
         panic!("never reached: {what}\n{html}");
     }
 
+    /// Type `text` into the most recently drawn input marked `data-control=<mark>`: its `oninput`
+    /// handler gets the whole new value, as the browser sends it.
+    pub(crate) fn type_text(&self, mark: &str, text: &str) {
+        let marks = self.marks.borrow();
+        let id = self
+            .listeners
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(name, id)| name == "input" && marks.get(id).is_some_and(|m| m == mark))
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("no input {mark}: {marks:?}"));
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFormData::new(text.to_string(), Vec::new()),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
     /// Click the most recently drawn element marked `data-control=<mark>`.
     pub(crate) fn click(&self, mark: &str) {
         let marks = self.marks.borrow();

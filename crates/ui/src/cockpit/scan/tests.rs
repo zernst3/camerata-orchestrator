@@ -7,9 +7,7 @@ fn minimal_scan_json() -> &'static str {
     r#"{"files_scanned":0,"findings":[],"proposed_rules":[],"gated":false}"#
 }
 
-// ── Feature B (backend-safety gate): `scan_report_looks_blocked` ───────────
-// Distinguishes a `Blocked` compliance resolution (aborted before any file was read,
-// `gated: false` but a message + all-zero counts) from a completed scan.
+// ── Report fixture shared by the tests below ─────────────────────────────────
 
 fn scan_report_fixture(overrides: serde_json::Value) -> super::ScanReportView {
     let mut base = serde_json::json!({
@@ -26,46 +24,6 @@ fn scan_report_fixture(overrides: serde_json::Value) -> super::ScanReportView {
         base[k] = v.clone();
     }
     serde_json::from_value(base).expect("valid ScanReportView fixture")
-}
-
-#[test]
-fn looks_blocked_true_for_blocked_shape() {
-    // gated:false + a message + files_scanned/findings/proposed_rules all empty is exactly
-    // the shape `audit_repos` returns for a `BackendResolution::Blocked` project.
-    let report = scan_report_fixture(serde_json::json!({
-        "message": "This project is API-only (CLI disabled). Add an Anthropic API key to run."
-    }));
-    assert!(super::scan_report_looks_blocked(&report));
-}
-
-#[test]
-fn looks_blocked_false_when_gated() {
-    // The GitHub-connect gate already sets gated:true and is routed separately — it must
-    // not ALSO trip the Blocked heuristic (though the outer `if` ORs the two, this keeps
-    // the predicate itself precise).
-    let report = scan_report_fixture(serde_json::json!({
-        "gated": true,
-        "message": "Connect GitHub so Camerata can read the repo(s)."
-    }));
-    assert!(!super::scan_report_looks_blocked(&report));
-}
-
-#[test]
-fn looks_blocked_false_when_no_message() {
-    // All-zero counts with NO message is just an empty/unscannable repo, not a block.
-    let report = scan_report_fixture(serde_json::json!({}));
-    assert!(!super::scan_report_looks_blocked(&report));
-}
-
-#[test]
-fn looks_blocked_false_when_scan_actually_ran() {
-    // A completed scan that happens to carry a routine note (e.g. a CliFallbackWarn
-    // compliance note) but DID read files must render as a normal report, not the gate box.
-    let report = scan_report_fixture(serde_json::json!({
-        "message": "\u{26a0} COMPLIANCE: falling back to the Claude CLI.",
-        "files_scanned": 42
-    }));
-    assert!(!super::scan_report_looks_blocked(&report));
 }
 
 // ── Compliance-gate fix: `ScanReportView.ai_blocked_reason` / `ai_error` ────────────────
@@ -1192,7 +1150,7 @@ async fn ignore_findings_returns_none_when_not_ok() {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn scan_repos_posts_repos_and_parses_report() {
+async fn propose_rules_posts_repos_and_parses_report() {
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1214,7 +1172,8 @@ async fn scan_repos_posts_repos_and_parses_report() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let report = super::scan_repos(&["owner/a".to_string(), "owner/b".to_string()]).await;
+    let report =
+        super::propose::propose_rules(&["owner/a".to_string(), "owner/b".to_string()]).await;
 
     let report = report.expect("scan report parses");
     assert_eq!(report.files_scanned, 12);

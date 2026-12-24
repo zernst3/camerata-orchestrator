@@ -73,8 +73,8 @@ use crate::ManifestProvenance;
 use camerata_api_types::package_paths::{INSPECTION_JSON, MANIFEST_JSON, README_TXT};
 
 pub use archive::{
-    read_zip_entries, xlsx_cells, xlsx_header_footers, xlsx_sheet_grid, xlsx_sheet_names,
-    xlsx_strings, XlsxCell, XlsxHeaderFooter,
+    read_zip_entries, xlsx_cells, xlsx_header_footers, xlsx_sheet_grid, xlsx_sheet_grid_with_notes,
+    xlsx_sheet_names, xlsx_strings, XlsxCell, XlsxHeaderFooter,
 };
 pub use consistency::{
     client_readme_problems, compare_csv_to_json, count_reconciliation_problems, counts_problems,
@@ -1376,6 +1376,8 @@ mod fix_heading_tests;
 mod how_checked_tests;
 #[cfg(test)]
 mod one_report_tests;
+#[cfg(test)]
+mod recheck_hold_tests;
 #[cfg(test)]
 mod repo_option_tests;
 #[cfg(test)]

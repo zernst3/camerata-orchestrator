@@ -2285,7 +2285,8 @@ pub fn build_report_json_with_counts(
         ),
         citation_note: RELATED_STANDARD_NOTE.to_string(),
         not_done: vec![
-            "No penetration testing or live exploitation was performed.".to_string(),
+            OUTSIDE_THE_INSPECTION[0].to_string(),
+            OUTSIDE_THE_INSPECTION[1].to_string(),
             if multi_repo {
                 "No runtime or dynamic analysis; findings derive from the static state of the \
                  repos."

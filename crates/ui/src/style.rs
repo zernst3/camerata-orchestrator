@@ -1079,6 +1079,10 @@ html, body {
 .onboard-path.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .onboard-path-h { font-weight: 700; font-size: 13px; color: var(--ink); }
 .onboard-path-d { font-size: 12px; color: var(--ink-soft); }
+.propose-failure { display: flex; gap: 12px; align-items: center; justify-content: space-between; background: rgba(220,38,38,0.10); border: 1px solid rgba(220,38,38,0.4); border-radius: 10px; padding: 10px 14px; margin-top: 10px; }
+.propose-failure-text { margin: 0; }
+.propose-partial { background: rgba(217,119,6,0.10); border: 1px solid rgba(217,119,6,0.4); border-radius: 10px; padding: 10px 14px; margin-top: 10px; }
+.propose-partial-text { margin: 0; }
 .onboard-gate { display: flex; gap: 10px; align-items: flex-start; background: rgba(202,138,4,0.10); border: 1px solid rgba(202,138,4,0.4); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
 .onboard-gate-dot { width: 8px; height: 8px; border-radius: 50%; background: #ca8a04; margin-top: 5px; flex: none; }
 .onboard-gate-h { font-weight: 700; font-size: 13px; color: #fbbf24; }
@@ -1424,7 +1428,7 @@ html, body {
    C produce a command" — so a pane that looks armed while the handler refuses is not
    reachable. The two states are deliberately different colours: a curator about to press C
    should be able to tell at a glance whether it will land. */
-.pane-keys {
+.pane-keys, .keys-hint-room {
   flex: 1 1 100%; font-size: 10px; letter-spacing: 0.03em;
 }
 /* Above the decision buttons the line has room for its longest text from the start. A press on a
@@ -2572,6 +2576,11 @@ html, body {
    label changes. */
 .pg-btn-secondary, .pg-btn-danger { min-width: 108px; text-align: center; }
 .onboard-browse { margin: 8px 0 0; }
+.onboard-address { margin: 10px 0 0; }
+.onboard-address-row { display: flex; gap: 8px; align-items: center; }
+.onboard-address-input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
+.onboard-address-progress, .onboard-address-folder { margin: 6px 0 0; font-size: 13px; }
+.onboard-address-offer { margin: 6px 0 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 
 /* ── Greenfield scaffold form ──────────────────────────────────────────────── */
 .gf-form { display: flex; flex-direction: column; gap: 18px; margin-bottom: 20px; }
@@ -7437,6 +7446,13 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 @keyframes tree-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .tree-keys { margin-top: 8px; }
+/* The hint keeps the height of the tallest text it can show (#1550): every text shares one grid
+   cell, unseen, so nothing below moves when a press takes the focus and the text changes. */
+.keys-hint { display: grid; flex: 1 1 100%; min-width: 0; }
+.keys-hint > span { grid-area: 1 / 1; min-width: 0; }
+.keys-hint-room { visibility: hidden; pointer-events: none; }
+.keys-hint-room.armed { font-weight: 700; }
+.keys-hint-room::before { content: attr(data-text); }
 
 /* ── The escalation queue (review UI spec section 6) ───────────────────────────────────────── */
 .review-queue-lane { display: flex; align-items: flex-start; gap: 12px; width: 100%; }

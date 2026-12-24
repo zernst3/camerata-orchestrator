@@ -23,10 +23,10 @@ use camerata_ui_core::engine_check::{
     all_verdicts_in, allocation_note, card_position, card_state, card_state_text, collapsed_text,
     confirm_offered, correction_lines, correction_ref, correction_request, duplicate_text,
     engine_command, engine_keys_armed, error_digit, error_label, escalation_text, field_label,
-    flags_text, keys_hint, merge_targets, no_request, outlier_text, placed_text, question,
-    rate_lines, sample_line, stage1_text, stratum_label, verdicts_line, yes_request, CardState,
-    Correction, CorrectionKind, EngineCommand, KeyPhase, LaneState, Phase, NO_CARDS, OFF_TEXT,
-    SEVERITIES, SUBTITLE, TEXT_FIELDS,
+    flags_text, keys_hint, keys_hint_texts, merge_targets, no_request, outlier_text, placed_text,
+    question, rate_lines, sample_line, stage1_text, stratum_label, verdicts_line, yes_request,
+    CardState, Correction, CorrectionKind, EngineCommand, KeyPhase, LaneState, Phase, NO_CARDS,
+    OFF_TEXT, SEVERITIES, SUBTITLE, TEXT_FIELDS,
 };
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::shell::{lane_for_key, Lane};
@@ -155,12 +155,7 @@ pub(crate) fn EngineScreen(
                         on_cancel,
                     }
                 }
-                div { class: "pane-actions tree-keys",
-                    span {
-                        class: if armed { "pane-keys armed" } else { "pane-keys off" },
-                        "{keys_hint(armed, phase)}"
-                    }
-                }
+                super::keys_hint::KeysHint { armed, text: keys_hint(armed, phase), texts: keys_hint_texts() }
             }
         }
     }
