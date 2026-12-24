@@ -166,10 +166,33 @@ fn bus_calls<'a, 's>(
     })
 }
 
-/// A text with at most one value in it, in code of JavaScript.
+/// Whether the code makes `text` from the name of a tool and some words of its own.
+pub(super) fn makes(tree: &Syntax<'_>, text: &str, name: &str) -> bool {
+    let mut all = tree.subtree(tree.root()).filter_map(|n| made(tree, n));
+    all.any(|made| made.after.is_some() && made.is(text, name))
+}
+
+/// A text with at most one value in it.
 fn made(tree: &Syntax<'_>, node: NodeId) -> Option<Made> {
     let text = |node| tree.text(node).trim_matches(['"', '\'']).to_string();
     match tree.kind(node) {
+        // `f"do_{name}"`.
+        "string" if tree.children(node).any(|n| tree.is(n, "interpolation")) => {
+            let mut parts = [String::new(), String::new()];
+            let mut values = 0;
+            for part in tree.children(node) {
+                match tree.kind(part) {
+                    "interpolation" => values += 1,
+                    "string_content" => parts[values.min(1)].push_str(tree.text(part)),
+                    _ => {}
+                }
+            }
+            let [before, after] = parts;
+            (values == 1).then_some(Made {
+                before,
+                after: Some(after),
+            })
+        }
         "string" => Some(Made {
             before: text(node),
             after: None,
@@ -193,7 +216,7 @@ fn made(tree: &Syntax<'_>, node: NodeId) -> Option<Made> {
             })
         }
         // `"tool:" + name`.
-        "binary_expression" => {
+        "binary_expression" | "binary_operator" => {
             let left = tree.child(node, "left")?;
             let right = tree.child(node, "right")?;
             (tree.is(left, "string") && !tree.is(right, "string")).then(|| Made {
@@ -205,15 +228,21 @@ fn made(tree: &Syntax<'_>, node: NodeId) -> Option<Made> {
     }
 }
 
-fn parameter(tree: &Syntax<'_>, function: NodeId, name: &str) -> Option<usize> {
+pub(super) fn parameter(tree: &Syntax<'_>, function: NodeId, name: &str) -> Option<usize> {
     if let Some(only) = tree.child(function, "parameter") {
         return (tree.text(only) == name).then_some(0);
     }
     let all = tree.child(function, "parameters")?;
     tree.children(all).position(|n| {
         // With its type in TypeScript.
-        let named = tree.child(n, "pattern").unwrap_or(n);
-        tree.text(named) == name
+        let named = tree.child(n, "pattern").or_else(|| tree.child(n, "name"));
+        // `args: dict` in Python has no name of its own.
+        let first = || {
+            tree.children(n)
+                .next()
+                .filter(|_| tree.is(n, "typed_parameter"))
+        };
+        tree.text(named.or_else(first).unwrap_or(n)) == name
     })
 }
 

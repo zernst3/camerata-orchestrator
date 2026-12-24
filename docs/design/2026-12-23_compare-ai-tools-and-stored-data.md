@@ -225,3 +225,35 @@ No round has a wrong certain difference or a hidden fault. These apps have all b
 - One correct app gets a line for a person that is no fault: GOOD 35 renames a field in the line that reads it.
 - When every handler reads the old name and the answer says `NOT CONVERTED`, nothing in the code contradicts it.
 - The check of a conversion shows that its result goes to the code, not that it came from the model's arguments.
+
+## 11. After the second unseen set
+
+The reviewer's 28 unseen apps showed no hidden fault and no wrong certain difference. Answers written by hand, all wrong, showed four gaps. The question's text did not change, so nothing was asked again.
+
+- **The key that is called.** An object under the name of a tool has to have the key the app calls. If the code is taken out of the object first, some part of the app has to take one of its keys. A function has no keys, so `mod.run(..)` does not show that a function `restart` runs. A function given to a registering call may be put under any key.
+- **`NOT CONVERTED` with a call on the arguments.** The result of a call that gets all arguments goes to the tool's code, and the tool reads a described name of more than one word. The tool is then "can't tell". One line names the call and every tool behind it.
+- **A conversion in the line of the call.** `handlers[name](camelKeys(args))` counts too when `camelKeys` is an arrow function or is imported.
+- **The name of the function.** It needs all words of the tool's name, and no other tool may have the same words. A name the calling file makes (`f"do_{name}"`) counts when it is exactly that name. `name.startsWith("refund")` counts when the tool's name passes that test.
+
+| Made-up apps | Questions | Lines before answers | Lines before this change | Lines now |
+|---|---|---|---|---|
+| First review, 42 correct | 30 | 40 | 7 | 8 |
+| First review, 36 with a fault | 19 | 48 | 44 | 44 |
+| Ordinary, 17 correct | 5 | 10 | 0 | 0 |
+| Ordinary, 17 with a fault | 6 | 21 | 17 | 17 |
+| Hard, 32 correct | 22 | 25 | 4 | 5 |
+| Third review, 15 correct | 17 | 31 | 0 | 2 |
+| Third review, 15 with a fault | 15 | 30 | 17 | 17 |
+| Fourth review, 14 correct | 15 | 27 | 10 | 10 |
+| Fourth review, 14 with a fault | 11 | 24 | 18 | 17 |
+| Added by the reviewer, 3 correct | 3 | 6 | 2 | 0 |
+| Added by the reviewer, 2 with a fault | 2 | 4 | 1 | 2 |
+
+The columns show the newest round of each set. No round has a wrong certain difference or a hidden fault.
+
+**Known limits**
+
+- A call that only checks the arguments (`schema.safeParse`, `model_validate`) costs one line for the app when a field has a name of several words. Real apps do this often, so it has to be measured there.
+- `sendInvoice` is taken for `send_invoice` when only one tool has these words, also where nothing converts the name (V16, with a wrong answer).
+- The key that is called is checked for objects, not for classes.
+- V17 (a class with a description inside) and V19 (a Python file loaded by its name) stay "can't tell".

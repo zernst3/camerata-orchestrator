@@ -1,7 +1,7 @@
 //! The answer of a reviewer, as text and as what it says about each tool.
 
 /// A line of a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Line {
     pub file: String,
     pub line: u32,

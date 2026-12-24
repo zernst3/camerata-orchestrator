@@ -7,7 +7,7 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::tool_ends::ask::answer::{Conversion, Field, Line};
 
 /// Calls that only read text and leave the names as they are.
-const PARSERS: &[&str] = &["JSON.parse", "json.loads", "JSON.stringify", "json.dumps"];
+pub(super) const PARSERS: &[&str] = &["JSON.parse", "json.loads", "JSON.stringify", "json.dumps"];
 
 impl Files<'_> {
     /// Whether the line of a conversion calls something whose result goes to the code of the
@@ -37,6 +37,44 @@ impl Files<'_> {
         }
     }
 
+    /// Whether a name is that of a function: written as `const x = (..) => ..` or
+    /// `exports.x = ..`, or imported. No tool is looked up under it while the app runs.
+    fn is_plain(&self, name: &str) -> bool {
+        self.trees.values().any(|tree| {
+            tree.subtree(tree.root()).any(|node| match tree.kind(node) {
+                "variable_declarator" => {
+                    let value = tree.child(node, "value");
+                    let held = tree.child(node, "name");
+                    value.is_some_and(|value| match is_function(tree, value) {
+                        true => held.is_some_and(|n| tree.text(n) == name),
+                        // `const { x } = require(..)`.
+                        false => {
+                            tree.text(value).starts_with("require(")
+                                && held.is_some_and(|n| has_name(tree.text(n), name))
+                        }
+                    })
+                }
+                "import_specifier" => {
+                    let held = tree
+                        .child(node, "alias")
+                        .or_else(|| tree.child(node, "name"));
+                    held.is_some_and(|n| tree.text(n) == name)
+                }
+                "import_from_statement" => tree
+                    .children(node)
+                    .skip(1)
+                    .any(|n| tree.text(tree.child(n, "alias").unwrap_or(n)) == name),
+                "assignment_expression" => {
+                    let left = tree.child(node, "left").map(|left| tree.text(left));
+                    let value = tree.child(node, "right");
+                    left.is_some_and(|left| left.contains('.') && last(left) == name)
+                        && value.is_some_and(|value| is_function(tree, value))
+                }
+                _ => false,
+            })
+        })
+    }
+
     /// Whether some line gives a field a name of other words.
     fn names_both(&self, from: &str, to: &str, is_described: impl Fn(&str, u32) -> bool) -> bool {
         self.sources.iter().any(|(file, source)| {
@@ -47,7 +85,7 @@ impl Files<'_> {
     }
 
     /// The functions a call has to go through to get to the code of the tool, that code included.
-    fn on_the_way(&self, called: &Line, reads: &[Field]) -> BTreeSet<&str> {
+    pub(super) fn on_the_way(&self, called: &Line, reads: &[Field]) -> BTreeSet<&str> {
         let mut found = BTreeSet::new();
         for at in reads.iter().map(|field| &field.at).chain([called]) {
             if let Some(tree) = self.trees.get(at.file.as_str()) {
@@ -73,7 +111,7 @@ impl Files<'_> {
     }
 
     /// Whether what `call` gives goes to the code of the tool, straight or under a name.
-    fn goes_on(
+    pub(super) fn goes_on(
         &self,
         tree: &Syntax<'_>,
         call: NodeId,
@@ -88,8 +126,9 @@ impl Files<'_> {
         let runs = |node: NodeId| {
             let text = callee(tree, node).unwrap_or_default();
             let is_the_called = called.file == at.file
-                && self.calls(called).iter().any(|(c, is_looked_up)| {
-                    c == text && (*is_looked_up || on_the_way.contains(last(c)))
+                && self.calls(called).iter().any(|call| {
+                    let is_looked_up = call.is_looked_up && !self.is_plain(text);
+                    call.callee == text && (is_looked_up || on_the_way.contains(last(text)))
                 });
             on_the_way.contains(last(text)) || is_the_called
         };
@@ -169,12 +208,16 @@ fn is_call(tree: &Syntax<'_>, node: NodeId) -> bool {
     )
 }
 
-fn calls_on<'a>(tree: &'a Syntax<'_>, line: u32) -> impl Iterator<Item = NodeId> + 'a {
+pub(super) fn calls<'a>(tree: &'a Syntax<'_>) -> impl Iterator<Item = NodeId> + 'a {
     let all = tree.subtree(tree.root());
-    all.filter(move |n| is_call(tree, *n) && tree.line(*n) == line)
+    all.filter(move |n| is_call(tree, *n))
 }
 
-fn callee<'s>(tree: &Syntax<'s>, call: NodeId) -> Option<&'s str> {
+fn calls_on<'a>(tree: &'a Syntax<'_>, line: u32) -> impl Iterator<Item = NodeId> + 'a {
+    calls(tree).filter(move |n| tree.line(*n) == line)
+}
+
+pub(super) fn callee<'s>(tree: &Syntax<'s>, call: NodeId) -> Option<&'s str> {
     let callee = tree
         .child(call, "function")
         .or_else(|| tree.child(call, "constructor"))?;

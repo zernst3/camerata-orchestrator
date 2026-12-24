@@ -1,0 +1,393 @@
+##### GOOD V01 0
+TOOL search_recipes
+PICKED AT lib/run-tool.ts:5
+CALLED AT lib/run-tool.ts:5
+NOT CONVERTED
+READS ingredient needed AT lib/run-tool.ts:6
+READS vegetarian optional AT lib/run-tool.ts:7
+
+TOOL save_recipe
+PICKED AT lib/run-tool.ts:11
+CALLED AT lib/run-tool.ts:11
+NOT CONVERTED
+READS recipe_id needed AT lib/run-tool.ts:12
+
+##### GOOD V01 1
+TOOL search_recipes
+SENT AS search_recipes AT app/lib/tools.ts:5
+TOLD ingredient required AT app/lib/tools.ts:9
+TOLD vegetarian optional AT app/lib/tools.ts:9
+PICKED AT app/lib/run-tool.ts:5
+CALLED AT app/lib/run-tool.ts:6
+NOT CONVERTED
+READS ingredient needed AT app/lib/run-tool.ts:6
+READS vegetarian optional AT app/lib/run-tool.ts:7
+
+TOOL save_recipe
+SENT AS save_recipe AT app/lib/tools.ts:14
+TOLD recipe_id required AT app/lib/tools.ts:16
+PICKED AT app/lib/run-tool.ts:11
+CALLED AT app/lib/run-tool.ts:12
+NOT CONVERTED
+READS recipe_id needed AT app/lib/run-tool.ts:12
+
+##### BAD V06 0
+TOOL create_issue
+NOTHING RUNS IT
+
+##### GOOD V07 0
+TOOL cancel_lesson
+PICKED AT src/assistant.ts:29
+CALLED AT src/assistant.ts:30
+CONVERTED AT src/assistant.ts:25 FROM lesson_id TO lessonId
+READS lessonId needed AT src/assistant.ts:30
+
+TOOL find_teacher
+PICKED AT src/assistant.ts:26
+CALLED AT src/assistant.ts:27
+CONVERTED AT src/assistant.ts:25 FROM max_price TO maxPrice
+READS instrument needed AT src/assistant.ts:27
+READS maxPrice optional AT src/assistant.ts:27
+
+##### BAD V08 0
+TOOL get_availability
+PICKED AT src/chat.ts:19
+CALLED AT src/chat.ts:20
+CONVERTED AT src/chat.ts:16 FROM check_in TO checkIn
+CONVERTED AT src/chat.ts:16 FROM check_out TO checkOut
+READS checkIn needed AT src/chat.ts:20
+READS checkOut needed AT src/chat.ts:20
+READS guests needed AT src/chat.ts:20
+
+TOOL send_confirmation
+PICKED AT src/chat.ts:22
+CALLED AT src/chat.ts:23
+CONVERTED AT src/chat.ts:16 FROM booking_id TO bookingId
+READS booking_id needed AT src/chat.ts:23
+
+##### GOOD V09 0
+TOOL find_employee
+PICKED AT assistant/functions.py:6
+CALLED AT assistant/views.py:23
+NOT CONVERTED
+READS name needed AT assistant/functions.py:6
+
+TOOL request_absence
+PICKED AT assistant/functions.py:10
+CALLED AT assistant/views.py:23
+NOT CONVERTED
+READS employee_id needed AT assistant/functions.py:10
+READS start needed AT assistant/functions.py:10
+READS end needed AT assistant/functions.py:10
+READS reason optional AT assistant/functions.py:10
+
+##### BAD V10 0
+TOOL search_homes
+SENT AS search_homes AT tools.json:5
+TOLD city required AT tools.json:9
+TOLD max_rent optional AT tools.json:9
+TOLD rooms optional AT tools.json:9
+PICKED AT helpers/real_estate.py:6
+CALLED AT main.py:31
+NOT CONVERTED
+READS city needed AT helpers/real_estate.py:6
+READS max_rent optional AT helpers/real_estate.py:6
+READS rooms optional AT helpers/real_estate.py:6
+
+TOOL get_neighborhood
+SENT AS get_neighborhood AT tools.json:17
+TOLD postal_code required AT tools.json:19
+PICKED AT helpers/real_estate.py:11
+CALLED AT main.py:31
+NOT CONVERTED
+READS zipcode needed AT helpers/real_estate.py:11
+
+TOOL book_viewing
+SENT AS book_viewing AT tools.json:25
+TOLD home_id required AT tools.json:27
+TOLD day required AT tools.json:27
+PICKED AT helpers/real_estate.py:15
+CALLED AT main.py:31
+NOT CONVERTED
+READS home_id needed AT helpers/real_estate.py:15
+READS day needed AT helpers/real_estate.py:15
+
+##### GOOD V11 0
+TOOL get_plan
+PICKED AT src/tools.ts:6
+CALLED AT src/index.ts:19
+NOT CONVERTED
+READS customer_id needed AT src/tools.ts:14
+
+TOOL log_feedback
+PICKED AT src/tools.ts:20
+CALLED AT src/index.ts:19
+NOT CONVERTED
+READS customer_id needed AT src/tools.ts:29
+READS feedback needed AT src/tools.ts:29
+
+##### BAD V12 0
+TOOL subscribe
+SENT AS subscribe AT lib/tools.js:6
+TOLD email required AT lib/tools.js:10
+TOLD topics optional AT lib/tools.js:10
+PICKED AT lib/tools.js:6
+CALLED AT lib/agent.js:20
+NOT CONVERTED
+READS email needed AT lib/tools.js:13
+READS topics optional AT lib/tools.js:13
+
+TOOL contact_sales
+SENT AS contact_sales AT lib/tools.js:16
+TOLD email required AT lib/tools.js:20
+TOLD question required AT lib/tools.js:20
+PICKED AT lib/tools.js:16
+CALLED AT lib/agent.js:20
+NOT CONVERTED
+READS mail needed AT lib/tools.js:24
+READS question needed AT lib/tools.js:24
+
+##### GOOD V13 0
+TOOL renew_book
+PICKED AT chat.py:61
+CALLED AT chat.py:62
+NOT CONVERTED
+READS card needed AT chat.py:62
+READS isbn needed AT chat.py:62
+
+TOOL search_catalog
+PICKED AT chat.py:59
+CALLED AT chat.py:60
+NOT CONVERTED
+READS query needed AT chat.py:60
+
+##### GOOD V15 0
+TOOL get_opening_hours
+PICKED AT functions.js:3
+CALLED AT index.js:48
+NOT CONVERTED
+READS location needed AT functions.js:3
+
+TOOL reserve_table
+PICKED AT functions.js:8
+CALLED AT index.js:48
+NOT CONVERTED
+READS location needed AT functions.js:8
+READS people needed AT functions.js:8
+READS time needed AT functions.js:8
+READS name optional AT functions.js:8
+
+##### BAD V16 0
+TOOL extend_membership
+PICKED AT src/functions.js:7
+CALLED AT src/chat.js:17
+NOT CONVERTED
+READS member_id needed AT src/functions.js:7
+READS months needed AT src/functions.js:7
+
+TOOL find_member
+PICKED AT src/functions.js:3
+CALLED AT src/chat.js:17
+NOT CONVERTED
+READS email needed AT src/functions.js:3
+
+TOOL send_invoice
+NOTHING RUNS IT
+
+##### GOOD V17 0
+TOOL gift_coins
+PICKED AT src/tools/wallet.ts:17
+CALLED AT src/npc.ts:20
+NOT CONVERTED
+READS coins needed AT src/tools/wallet.ts:26
+READS friend needed AT src/tools/wallet.ts:27
+READS note optional AT src/tools/wallet.ts:27
+
+TOOL show_wallet
+PICKED AT src/tools/wallet.ts:6
+CALLED AT src/npc.ts:20
+NOT CONVERTED
+
+##### GOOD V17 1
+TOOL show_wallet
+SENT AS show_wallet AT src/tools/wallet.ts:6
+PICKED AT src/tools/wallet.ts:6
+CALLED AT src/npc.ts:20
+NOT CONVERTED
+
+TOOL gift_coins
+SENT AS gift_coins AT src/tools/wallet.ts:17
+TOLD friend required AT src/tools/wallet.ts:21
+TOLD coins required AT src/tools/wallet.ts:21
+TOLD note optional AT src/tools/wallet.ts:21
+PICKED AT src/tools/wallet.ts:17
+CALLED AT src/npc.ts:20
+NOT CONVERTED
+READS coins needed AT src/tools/wallet.ts:26
+READS friend needed AT src/tools/wallet.ts:27
+READS note optional AT src/tools/wallet.ts:27
+
+##### BAD V18 0
+TOOL list_backups
+PICKED AT src/tools/index.js:6
+CALLED AT src/ops.js:19
+NOT CONVERTED
+READS site needed AT src/tools/index.js:10
+
+TOOL restore_backup
+NOTHING RUNS IT
+
+##### GOOD V19 0
+TOOL shift_plan
+PICKED AT crew/skills/shift_plan.py:10
+CALLED AT crew/agent.py:22
+NOT CONVERTED
+READS week needed AT crew/skills/shift_plan.py:11
+
+TOOL swap_shift
+PICKED AT crew/skills/swap_shift.py:14
+CALLED AT crew/agent.py:22
+NOT CONVERTED
+READS day needed AT crew/skills/swap_shift.py:15
+READS out needed AT crew/skills/swap_shift.py:15
+READS into needed AT crew/skills/swap_shift.py:15
+
+##### GOOD V19 1
+TOOL shift_plan
+SENT AS shift_plan AT crew/skills/shift_plan.py:4
+TOLD week required AT crew/skills/shift_plan.py:6
+PICKED AT crew/agent.py:7
+CALLED AT crew/agent.py:22
+NOT CONVERTED
+READS week needed AT crew/skills/shift_plan.py:11
+
+TOOL swap_shift
+SENT AS swap_shift AT crew/skills/swap_shift.py:4
+TOLD day required AT crew/skills/swap_shift.py:8
+TOLD out required AT crew/skills/swap_shift.py:8
+TOLD into required AT crew/skills/swap_shift.py:8
+PICKED AT crew/agent.py:7
+CALLED AT crew/agent.py:22
+NOT CONVERTED
+READS into needed AT crew/skills/swap_shift.py:15
+READS day needed AT crew/skills/swap_shift.py:15
+READS out needed AT crew/skills/swap_shift.py:15
+
+##### BAD V20 0
+TOOL disk_usage
+PICKED AT tools/disk_usage.py:4
+CALLED AT admin.py:15
+NOT CONVERTED
+READS path optional AT tools/disk_usage.py:4
+
+TOOL restart_service
+NOTHING RUNS IT
+
+##### GOOD V21 0
+TOOL close_lead
+PICKED AT src/crm.ts:8
+CALLED AT src/bus.ts:4
+NOT CONVERTED
+READS lead_id needed AT src/crm.ts:9
+READS won needed AT src/crm.ts:9
+
+TOOL find_lead
+PICKED AT src/crm.ts:4
+CALLED AT src/bus.ts:4
+NOT CONVERTED
+READS company needed AT src/crm.ts:5
+
+##### BAD V22 0
+TOOL arm_alarm
+PICKED AT src/alarm.js:4
+CALLED AT src/hub.js:7
+NOT CONVERTED
+READS zone needed AT src/alarm.js:5
+
+TOOL pause_alarm
+NOTHING RUNS IT
+
+##### GOOD V23 0
+TOOL findSpot
+PICKED AT parking/agent.py:14
+CALLED AT parking/agent.py:15
+CONVERTED AT parking/agent.py:13 FROM nearStreet TO near_street
+CONVERTED AT parking/agent.py:13 FROM maxPrice TO max_price
+READS near_street needed AT parking/agent.py:15
+READS max_price optional AT parking/agent.py:15
+
+TOOL payTicket
+PICKED AT parking/agent.py:16
+CALLED AT parking/agent.py:17
+CONVERTED AT parking/agent.py:13 FROM ticketId TO ticket_id
+READS ticket_id needed AT parking/agent.py:17
+
+##### BAD V24 0
+TOOL assign_driver
+PICKED AT src/handlers.ts:5
+CALLED AT src/dispatcher.ts:20
+CONVERTED AT src/dispatcher.ts:20 FROM truck_id TO truckId
+CONVERTED AT src/dispatcher.ts:20 FROM driver_id TO driverId
+READS truck_id needed AT src/handlers.ts:5
+READS driver_id needed AT src/handlers.ts:5
+
+TOOL locate_truck
+PICKED AT src/handlers.ts:4
+CALLED AT src/dispatcher.ts:20
+CONVERTED AT src/dispatcher.ts:20 FROM truck_id TO truckId
+READS truck_id needed AT src/handlers.ts:4
+
+##### BAD V25 0
+TOOL find_doctor
+PICKED AT clinic/handlers.py:12
+CALLED AT clinic/assistant.py:18
+CONVERTED AT clinic/assistant.py:16 FROM fieldOfWork TO field_of_work
+READS fieldOfWork needed AT clinic/handlers.py:5
+
+TOOL make_appointment
+PICKED AT clinic/handlers.py:12
+CALLED AT clinic/assistant.py:18
+CONVERTED AT clinic/assistant.py:16 FROM doctorId TO doctor_id
+CONVERTED AT clinic/assistant.py:16 FROM startsAt TO starts_at
+READS doctorId needed AT clinic/handlers.py:9
+READS startsAt needed AT clinic/handlers.py:9
+
+##### GOOD V26 0
+TOOL sow
+PICKED AT src/gardener.js:13
+CALLED AT src/gardener.js:13
+NOT CONVERTED
+READS plant needed AT src/gardener.js:13
+READS bed needed AT src/gardener.js:13
+
+TOOL water
+PICKED AT src/gardener.js:14
+CALLED AT src/gardener.js:14
+NOT CONVERTED
+READS bed needed AT src/gardener.js:14
+READS litres optional AT src/gardener.js:14
+
+##### BAD V27 0
+TOOL claim_state
+PICKED AT lib/claims.js:4
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM claim_number TO claimNumber
+READS claimNumber needed AT lib/claims.js:4
+
+TOOL open_claim
+PICKED AT lib/claims.js:3
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM policy_number TO policyNumber
+CONVERTED AT lib/assistant.js:28 FROM damage_text TO damageText
+READS policyNumber needed AT lib/claims.js:3
+READS damage_text needed AT lib/claims.js:3
+
+##### GOOD V28 0
+TOOL give_credit
+PICKED AT src/office.ts:13
+CALLED AT src/office.ts:15
+CONVERTED AT src/office.ts:14 FROM account_id TO accountId
+CONVERTED AT src/office.ts:14 FROM amount_cents TO amountCents
+READS accountId needed AT src/office.ts:15
+READS amountCents needed AT src/office.ts:15
+

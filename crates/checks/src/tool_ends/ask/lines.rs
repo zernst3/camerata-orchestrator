@@ -4,11 +4,14 @@ use std::collections::HashMap;
 
 mod converted;
 mod joins;
+mod pick;
+mod way;
 
 use super::answer::{Field, Line};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::extract::{ecma_walk, python};
 use crate::tool_ends::compare::words;
+use pick::{pick, Held, Pick};
 
 pub(super) struct Files<'s> {
     sources: HashMap<&'s str, &'s str>,
@@ -21,15 +24,13 @@ const RUNS: &[&str] = &[
     "ainvoke",
 ];
 
-/// What leads from a name to code.
-struct Pick {
-    /// The lines the code of this name stands on: a branch, or a function.
-    first: u32,
-    last: u32,
-    /// The name of the function it leads to, when that stands elsewhere.
-    code: Option<String>,
-    /// It is an entry of a table: the call looks it up.
-    is_entry: bool,
+/// A call on a line.
+struct Call<'s> {
+    callee: &'s str,
+    /// What it calls is looked up while the app runs.
+    is_looked_up: bool,
+    /// `[run]` of `tools[name].run(..)`.
+    keys: Option<Vec<&'s str>>,
 }
 
 impl<'s> Files<'s> {
@@ -93,11 +94,13 @@ impl<'s> Files<'s> {
         self.text(at).is_some_and(|text| has_name(text, name))
     }
 
-    /// Whether `picked` leads from one of `names` to code, and `called` calls that code. A branch
-    /// for every other name shows it only for the `only_one` that is left.
+    /// Whether `picked` leads from one of `names` to code, and `called` calls that code. `all` are
+    /// the names of all tools. A branch for every other name shows it only for the `only_one` that
+    /// is left.
     pub(super) fn run(
         &self,
         names: &[&str],
+        all: &[&str],
         only_one: bool,
         picked: &Line,
         called: &Line,
@@ -105,7 +108,7 @@ impl<'s> Files<'s> {
         if self.is_loaded(names, picked, called) || self.is_heard(names, picked, called) {
             return Ok(());
         }
-        let mut picks = self.picks(names, picked);
+        let mut picks = self.picks(names, all, picked, called);
         if picks.is_empty() && only_one {
             picks.extend(self.rest(picked));
         }
@@ -120,12 +123,13 @@ impl<'s> Files<'s> {
             let is_inside =
                 picked.file == called.file && (pick.first..=pick.last).contains(&called.line);
             is_inside
-                || calls.iter().any(|(callee, is_looked_up)| {
+                || calls.iter().any(|call| {
                     let is_code = pick
                         .code
                         .as_ref()
-                        .is_some_and(|code| last(callee) == last(code));
-                    is_code || (pick.is_entry && *is_looked_up)
+                        .is_some_and(|code| last(call.callee) == last(code));
+                    let mut held = pick.held.iter();
+                    is_code || (call.is_looked_up && held.any(|held| self.has_key(held, call)))
                 })
         };
         if picks.iter().any(belongs) {
@@ -135,7 +139,68 @@ impl<'s> Files<'s> {
         }
     }
 
-    fn picks(&self, names: &[&str], at: &Line) -> Vec<Pick> {
+    /// Whether what stands under the name of a tool can be called this way: an object needs the
+    /// key that is called.
+    fn has_key(&self, held: &Held, call: &Call<'_>) -> bool {
+        match (held, &call.keys) {
+            (Held::Function, Some(keys)) => {
+                matches!(keys.last(), Some(&("call" | "apply")))
+            }
+            (Held::Object(own), Some(keys)) => own.iter().any(|key| keys.contains(&key.as_str())),
+            // The code was taken out of the object before.
+            (Held::Object(own), None) => own.iter().any(|key| self.is_taken(key)),
+            (Held::Named(name), _) => match self.object(name) {
+                Some(object) => self.has_key(&object, call),
+                None => true,
+            },
+            (Held::Function, None) | (Held::Other, _) => true,
+        }
+    }
+
+    /// The object a name stands for.
+    fn object(&self, name: &str) -> Option<Held> {
+        self.trees.values().find_map(|tree| {
+            tree.subtree(tree.root()).find_map(|node| {
+                let (name_of, value) = match tree.kind(node) {
+                    "variable_declarator" => ("name", "value"),
+                    "assignment" => ("left", "right"),
+                    _ => return None,
+                };
+                let is_it = tree.text(tree.child(node, name_of)?) == name;
+                let value = tree.child(node, value).filter(|_| is_it)?;
+                let held = pick::held(tree, value);
+                matches!(held, Held::Object(_)).then_some(held)
+            })
+        })
+    }
+
+    /// Whether the app takes what an object has under `key`.
+    fn is_taken(&self, key: &str) -> bool {
+        self.trees.values().any(|tree| {
+            tree.subtree(tree.root()).any(|node| match tree.kind(node) {
+                "shorthand_property_identifier_pattern" => tree.text(node) == key,
+                "pair_pattern" => tree.child(node, "key").is_some_and(|k| tree.text(k) == key),
+                _ => key_of(tree, node) == Some(key),
+            })
+        })
+    }
+
+    /// Whether a text of the code stands for one of `names`: the name itself, the same words when
+    /// no other tool has them, or a name that the calling file makes from it (`f"do_{name}"`).
+    fn stands_for(&self, text: &str, names: &[&str], all: &[&str], called: &Line) -> bool {
+        if names.contains(&text) {
+            return true;
+        }
+        let same = |name: &&&str| words(name) == words(text);
+        let mut others = all.iter().filter(|name| !names.contains(name));
+        if names.iter().any(|name| same(&name)) {
+            return !others.any(|name| same(&name));
+        }
+        let tree = self.trees.get(called.file.as_str());
+        tree.is_some_and(|tree| names.iter().any(|name| joins::makes(tree, text, name)))
+    }
+
+    fn picks(&self, names: &[&str], all: &[&str], at: &Line, called: &Line) -> Vec<Pick> {
         let Some(tree) = self.trees.get(at.file.as_str()) else {
             return Vec::new();
         };
@@ -143,7 +208,8 @@ impl<'s> Files<'s> {
             tree.line(*node) == at.line
                 && (tree.kind(*node).contains("identifier")
                     || matches!(tree.kind(*node), "string_fragment" | "string_content"))
-                && names.iter().any(|name| belongs_to(tree.text(*node), name))
+                && (self.stands_for(tree.text(*node), names, all, called)
+                    || is_part_asked(tree, *node, names))
         };
         let found = tree.subtree(tree.root()).filter(is_name);
         found.filter_map(|node| pick(tree, node)).collect()
@@ -157,7 +223,7 @@ impl<'s> Files<'s> {
             first: tree.line(node),
             last: tree.end_line(node),
             code: None,
-            is_entry: false,
+            held: None,
         };
         let mut nodes = tree.subtree(tree.root());
         nodes.find_map(|node| {
@@ -183,9 +249,8 @@ impl<'s> Files<'s> {
         })
     }
 
-    /// What each call on a line calls, and whether that is looked up while the app runs. Code
-    /// that only writes a message is no call.
-    fn calls(&self, at: &Line) -> Vec<(String, bool)> {
+    /// The calls on a line. Code that only writes a message is no call.
+    fn calls(&self, at: &Line) -> Vec<Call<'s>> {
         let Some(tree) = self.trees.get(at.file.as_str()) else {
             return Vec::new();
         };
@@ -213,7 +278,11 @@ impl<'s> Files<'s> {
                 "member_expression" | "attribute" => RUNS.contains(&last(text)),
                 _ => !tree.is(call, "new_expression"),
             };
-            (is_here && !is_message).then(|| (text.to_string(), is_looked_up))
+            (is_here && !is_message).then(|| Call {
+                callee: text,
+                is_looked_up,
+                keys: keys_of(tree, callee),
+            })
         };
         calls.filter_map(callee).collect()
     }
@@ -228,144 +297,6 @@ impl<'s> Files<'s> {
             })
         })
     }
-}
-
-/// What the name at `node` leads to.
-fn pick(tree: &Syntax<'_>, node: NodeId) -> Option<Pick> {
-    let lines = |node, code, is_entry| Pick {
-        first: tree.line(node),
-        last: tree.end_line(node),
-        code,
-        is_entry,
-    };
-    let mut inner = node;
-    loop {
-        let up = tree.parent(inner);
-        if up == inner {
-            return None;
-        }
-        let field = tree.field(inner);
-        match tree.kind(up) {
-            // A branch for the name.
-            "if_statement"
-            | "elif_clause"
-            | "ternary_expression"
-            | "conditional_expression"
-            | "switch_case"
-            | "case_clause" => {
-                let is_asked = match tree.kind(up) {
-                    "conditional_expression" => tree.children(up).nth(1) == Some(inner),
-                    "case_clause" => !tree.is(inner, "block"),
-                    "switch_case" => field == "value",
-                    _ => field == "condition",
-                };
-                if !is_asked {
-                    return None;
-                }
-                let condition = tree.text(inner);
-                // `if (name !== "x") return;` leads to what stands after it, and
-                // `case "x":` may run what the next one has.
-                let goes_on = condition.contains("!=") || condition.contains("not in");
-                let is_empty = tree.is(up, "switch_case") && tree.children(up).count() < 2;
-                let around = if goes_on || is_empty {
-                    tree.parent(up)
-                } else {
-                    up
-                };
-                return Some(lines(around, None, false));
-            }
-            "binary_expression" | "boolean_operator"
-                if field == "left"
-                    && tree
-                        .child(up, "operator")
-                        .is_some_and(|o| matches!(tree.text(o), "&&" | "and")) =>
-            {
-                return Some(lines(up, None, false));
-            }
-            // `name: code` in a table.
-            "pair" => {
-                let value = tree.child(up, "value")?;
-                if field == "key" {
-                    return holds_code(tree, value)
-                        .then(|| lines(up, Some(tree.text(value).to_string()), true));
-                }
-                return holder(tree, up).map(|object| lines(object, None, true));
-            }
-            "shorthand_property_identifier" => return None,
-            "object" if tree.is(inner, "shorthand_property_identifier") => {
-                return Some(lines(inner, Some(tree.text(inner).to_string()), true));
-            }
-            // `handlers["x"] = code`.
-            "assignment" | "assignment_expression" if field == "left" => {
-                let value = tree.child(up, "right")?;
-                return holds_code(tree, value)
-                    .then(|| lines(up, Some(tree.text(value).to_string()), true));
-            }
-            // A function or a class found by its name.
-            "function_definition"
-            | "function_declaration"
-            | "method_definition"
-            | "class_definition"
-            | "class_declaration"
-                if field == "name" =>
-            {
-                return Some(lines(up, Some(tree.text(inner).to_string()), true));
-            }
-            "class_definition" | "class_declaration" => return Some(lines(up, None, true)),
-            "variable_declarator" if field == "name" => {
-                let value = tree.child(up, "value")?;
-                return is_function(tree, value)
-                    .then(|| lines(up, Some(tree.text(inner).to_string()), true));
-            }
-            // `@tool("x")` above a function.
-            "decorator" => return Some(lines(tree.parent(up), None, true)),
-            // `register("x", code)`, `["x", code]`.
-            "arguments" | "argument_list" | "array" | "tuple" => {
-                // A topic counts only with the call that sends it: see `is_heard`.
-                let callee = tree.child(tree.parent(up), "function");
-                if callee.is_some_and(|callee| tree.text(callee).ends_with(".on")) {
-                    return None;
-                }
-                let mut others = tree.children(up).filter(|n| *n != inner);
-                if let Some(code) = others.find(|n| is_function(tree, *n) || is_name(tree, *n)) {
-                    let is_first = tree.children(up).next() == Some(inner);
-                    let is_call = tree.kind(up).starts_with("argument");
-                    if is_first && (is_function(tree, code) || is_call) {
-                        return Some(lines(up, Some(tree.text(code).to_string()), true));
-                    }
-                }
-            }
-            _ => {}
-        }
-        inner = up;
-    }
-}
-
-/// The object that holds the code of a tool: `{ name: "x", run: code }`, or
-/// `{ definition: { name: "x" }, run: code }` when that is the only name in it.
-fn holder(tree: &Syntax<'_>, name: NodeId) -> Option<NodeId> {
-    let mut member = name;
-    for _ in 0..3 {
-        let object = tree.parent(member);
-        let mut others = tree.children(object).filter(|n| *n != member);
-        let is_code = |n: NodeId| match tree.child(n, "value") {
-            Some(value) => is_function(tree, value),
-            None => is_function(tree, n),
-        };
-        if others.any(is_code) {
-            let mut others = tree.children(object).filter(|n| *n != member);
-            let has_name = |n: NodeId| {
-                let mut keys = tree.subtree(n).filter(|k| is_key(tree, *k));
-                !is_code(n) && keys.any(|k| tree.text(k).trim_matches(['"', '\'']) == "name")
-            };
-            return (member == name || !others.any(has_name)).then_some(object);
-        }
-        member = tree.parent(object);
-        if !tree.is(member, "pair") {
-            return None;
-        }
-    }
-    None
 }
 
 /// Whether the name at `node` is that of a field in a class or a schema, or the key of a value.
@@ -437,14 +368,44 @@ fn last(callee: &str) -> &str {
     callee.rsplit(['.', ' ']).next().unwrap_or(callee)
 }
 
-/// Whether a text of the code may stand for the tool `name`: the same words, or all of the words
-/// of the one inside the other, as in `run_get_order` and in `refund` for `shop_refund`.
-fn belongs_to(text: &str, name: &str) -> bool {
-    let (text, name) = (words(text), words(name));
-    let inside = |one: &[String], other: &[String]| {
-        !one.is_empty() && other.windows(one.len()).any(|part| part == one)
+/// Whether `node` is a part of a name that the code asks for, and one of `names` has it:
+/// `name.startsWith("refund")`.
+fn is_part_asked(tree: &Syntax<'_>, node: NodeId, names: &[&str]) -> bool {
+    let given = tree.parent(tree.parent(node));
+    let callee = tree.child(tree.parent(given), "function");
+    let has_part = |part: fn(&str, &str) -> bool| names.iter().any(|n| part(n, tree.text(node)));
+    match callee.and_then(|callee| key_of(tree, callee)) {
+        _ if tree.children(given).count() != 1 => false,
+        Some("startsWith" | "startswith") => has_part(|name, part| name.starts_with(part)),
+        Some("endsWith" | "endswith") => has_part(|name, part| name.ends_with(part)),
+        _ => false,
+    }
+}
+
+/// `run` of `tool.run`, and of `tool["run"]`.
+fn key_of<'s>(tree: &Syntax<'s>, node: NodeId) -> Option<&'s str> {
+    let key = match tree.kind(node) {
+        "member_expression" => tree.child(node, "property"),
+        "attribute" => tree.child(node, "attribute"),
+        "subscript" | "subscript_expression" => ["index", "subscript"]
+            .iter()
+            .find_map(|field| tree.child(node, field))
+            .filter(|key| tree.is(*key, "string")),
+        _ => None,
     };
-    inside(&name, &text) || inside(&text, &name)
+    key.map(|key| tree.text(key).trim_matches(['"', '\'']))
+}
+
+/// The keys by which a call gets to its code, the called one last. `None`: it calls no key that
+/// stands in the code.
+fn keys_of<'s>(tree: &Syntax<'s>, callee: NodeId) -> Option<Vec<&'s str>> {
+    let mut found = vec![key_of(tree, callee)?];
+    let mut object = tree.children(callee).next();
+    while let Some((node, key)) = object.and_then(|node| Some((node, key_of(tree, node)?))) {
+        found.insert(0, key);
+        object = tree.children(node).next();
+    }
+    Some(found)
 }
 
 /// Whether `name` stands in a line as a word of its own.

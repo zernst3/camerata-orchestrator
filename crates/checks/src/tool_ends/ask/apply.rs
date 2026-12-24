@@ -18,7 +18,7 @@ const NOTHING_RUNS: &str = "the reviewer found no code that runs it";
 enum Checked {
     Code {
         called: Line,
-        run: Run,
+        run: Box<Run>,
         names: Names,
     },
     /// What the block says is for a person to look at.
@@ -34,6 +34,9 @@ struct Names {
     converted: Option<bool>,
     /// Those that are read as the model gives them.
     kept: Vec<String>,
+    /// A call that may change names of more than one word, though the answer names none: what it
+    /// calls, and where.
+    doubt: Option<(String, Line)>,
 }
 
 /// The result with the answers of a reviewer, and why a block did not count.
@@ -60,6 +63,7 @@ pub fn apply(
     // Whether names are converted for any tool of the app, and to other words.
     let mut converted: Option<bool> = None;
     let mut kept: Vec<(String, Vec<String>)> = Vec::new();
+    let mut doubts: BTreeMap<(String, Line), Vec<String>> = BTreeMap::new();
     let open: BTreeSet<&str> = first.not_compared.iter().map(|n| n.tool.as_str()).collect();
     for (question, answers) in asked {
         let mut is_whole = !answers.is_empty();
@@ -77,9 +81,12 @@ pub fn apply(
             match check(&files, &ends, question, answer, open.len() == 1) {
                 Checked::Code { called, run, names } => {
                     converted = converted.max(names.converted);
-                    kept.push((answer.tool.clone(), names.kept));
+                    kept.push((run.name.clone(), names.kept));
+                    if let Some(doubt) = names.doubt {
+                        doubts.entry(doubt).or_default().push(run.name.clone());
+                    }
                     tell(&mut ends, question, answer, &run.name);
-                    put(&mut ends, called, run);
+                    put(&mut ends, called, *run);
                     settled.insert(answer.tool.clone());
                 }
                 Checked::Person(reason) => {
@@ -115,7 +122,42 @@ pub fn apply(
     }
     let mut compared = compare(&ends);
     leave(&ends, first, &person, &settled, &mut compared);
+    for ((callee, at), tools) in doubts {
+        doubt(&ends, &callee, &at, tools, &mut compared);
+    }
     Reviewed { compared, refused }
+}
+
+/// One line for a call that may change names, whatever number of tools get what it gives. A tool
+/// with a line of its own needs no other.
+fn doubt(ends: &ToolEnds, callee: &str, at: &Line, tools: Vec<String>, compared: &mut Compared) {
+    let differences = compared.differences.iter().chain(&compared.held);
+    let said = differences.map(|d| &d.tool);
+    let said: BTreeSet<&String> = said
+        .chain(compared.not_compared.iter().map(|n| &n.tool))
+        .collect();
+    let left: Vec<String> = tools.into_iter().filter(|t| !said.contains(t)).collect();
+    let Some((tool, others)) = left.split_first() else {
+        return;
+    };
+    let Some(described) = ends.described.iter().find(|d| d.name == *tool) else {
+        return;
+    };
+    let others: String = others
+        .iter()
+        .map(|t| format!(", like those of `{t}`"))
+        .collect();
+    compared.agree = compared.agree.saturating_sub(left.len());
+    compared.not_compared.push(NotCompared {
+        tool: tool.clone(),
+        place: described.place.clone(),
+        reason: format!(
+            "its arguments go through `{callee}` in {}:{}, which may change the names of fields{others}",
+            at.file, at.line
+        ),
+        is_likely: false,
+        stuck: None,
+    });
 }
 
 /// Whether an answer names a field in another spelling than its line has: something converts it,
@@ -243,7 +285,8 @@ fn check(
         } => {
             let sent_as = answer.sent_as.as_ref().map(|(name, _)| name.as_str());
             let names: Vec<&str> = sent_as.into_iter().chain([answer.tool.as_str()]).collect();
-            if let Err(reason) = files.run(&names, only_one, picked, called) {
+            let all: Vec<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
+            if let Err(reason) = files.run(&names, &all, only_one, picked, called) {
                 return Checked::No(reason);
             }
             let is_described = |file: &str, line: u32| {
@@ -282,8 +325,8 @@ fn check(
             let name = sent_as.unwrap_or(&answer.tool).to_string();
             Checked::Code {
                 called: called.clone(),
-                names: names_of(ends, &name, answer, converted, reads),
-                run: run(name, called, converted, reads),
+                names: names_of(files, ends, &name, answer, called, converted, reads),
+                run: Box::new(run(name, called, converted, reads)),
             }
         }
     }
@@ -297,9 +340,11 @@ fn not_there(field: &Field) -> String {
 }
 
 fn names_of(
+    files: &Files<'_>,
     ends: &ToolEnds,
     tool: &str,
     answer: &Answer,
+    called: &Line,
     converted: &[Conversion],
     reads: &[Field],
 ) -> Names {
@@ -309,13 +354,17 @@ fn names_of(
             || own.any(|d| d.fields.needed.contains_key(name))
     };
     let kept = reads.iter().map(|field| &field.name);
+    let kept: Vec<String> = kept
+        .filter(|name| !converted.iter().any(|c| c.to == **name) && is_told(name))
+        .cloned()
+        .collect();
+    let is_open = converted.is_empty() && kept.iter().any(|name| words(name).len() > 1);
+    let doubt = is_open.then(|| files.may_change(called, reads)).flatten();
     let changed = converted.iter().filter(|c| c.from != c.to);
     Names {
         converted: changed.map(|c| words(&c.from) != words(&c.to)).max(),
-        kept: kept
-            .filter(|name| !converted.iter().any(|c| c.to == **name) && is_told(name))
-            .cloned()
-            .collect(),
+        kept,
+        doubt: doubt.map(|(callee, at)| (callee.to_string(), at)),
     }
 }
 

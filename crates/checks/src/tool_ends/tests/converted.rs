@@ -198,3 +198,78 @@ fn a_conversion_in_python_counts() {
     let found = left(&[("a.py", &faulty)], &answer("guest_count"));
     assert!(!found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn an_arrow_function_may_convert_where_the_code_is_called() {
+    let run = |helper: &str, handler: &str, answer: &str| {
+        let source = app("const args = input;", handler)
+            .replace(
+                "const client = new Anthropic();",
+                &format!("const client = new Anthropic(); {helper}"),
+            )
+            .replace(
+                "run(block.name, block.input)",
+                "table[block.name](toCamel(block.input))",
+            )
+            .replace(
+                "function run(name, input) {",
+                "const table = { find: (args) => byCard(args.cardNumber),",
+            )
+            .replace("  const args = input;\n", "")
+            .replace(
+                "  if (name === \"find\") return byCard(args.cardNumber);\n",
+                "",
+            )
+            .replace(
+                "  if (name === \"pause\") return stop(",
+                "  pause: (args) => stop(",
+            )
+            .replace(");\n}\nexport", "),\n};\nexport");
+        left(&[("a.js", &source)], answer)
+    };
+    let answer = |read: &str| {
+        format!(
+            "TOOL find\nPICKED AT a.js:9\nCALLED AT a.js:14\nCONVERTED AT a.js:14 FROM card_number TO cardNumber\nREADS cardNumber needed AT a.js:9\nTOOL pause\nPICKED AT a.js:10\nCALLED AT a.js:14\nCONVERTED AT a.js:14 FROM member_id TO memberId\nREADS {read} needed AT a.js:10\n"
+        )
+    };
+    let helpers = [
+        "const toCamel = (input) => mapKeys(input, camelCase);",
+        "function toCamel(input) { return mapKeys(input, camelCase); }",
+        "import { toCamel } from \"keys\";",
+    ];
+    for helper in helpers {
+        let good = run(helper, "args.memberId", &answer("memberId"));
+        assert!(good.is_empty(), "{helper}: {good:?}");
+        let bad = run(helper, "args.member_id", &answer("member_id"));
+        assert!(is_for_a_person(&bad, "pause"), "{helper}: {bad:?}");
+    }
+}
+
+#[test]
+fn not_converted_does_not_settle_names_that_code_sees_going_through_a_call() {
+    let found = |line: &str| {
+        let source = app(line, "args.member_id").replace("args.cardNumber", "args.card_number");
+        let answer = find("NOT CONVERTED").replace("cardNumber", "card_number")
+            + &pause("NOT CONVERTED", "member_id");
+        left(&[("a.js", &source)], &answer)
+    };
+    let open = found(LINE);
+    // One line for the call, not one for each tool or field.
+    assert_eq!(open.len(), 1, "{open:?}");
+    for text in ["`find`", "`pause`", "`camelizeKeys`", "a.js:10"] {
+        assert!(open[0].contains(text), "{text}: {open:?}");
+    }
+    // This call does not get the arguments.
+    let source = app(
+        "const args = input; const other = camelizeKeys(session);",
+        "args.member_id",
+    )
+    .replace("args.cardNumber", "args.card_number")
+    .replace("name === \"pause\"", "name === PAUSE");
+    let answer = pause("NOT CONVERTED", "member_id");
+    let person = left(&[("a.js", &source)], &answer);
+    assert!(
+        !person.iter().any(|line| line.contains("camelizeKeys")),
+        "{person:?}"
+    );
+}
