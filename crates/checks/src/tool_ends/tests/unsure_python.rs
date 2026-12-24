@@ -270,3 +270,31 @@ fn an_entry_of_a_list_that_is_no_tool_the_reader_knows_is_named() {
         assert!(named(list), "{list}");
     }
 }
+
+#[test]
+fn a_text_made_from_the_arguments_is_followed_to_where_it_goes() {
+    let run = |then: &str| {
+        with(&format!(
+            "label = f\"Order {{args}}\"\n{then}\nif name == \"get_order\":\n    return db.load(args[\"order_id\"])\nif name == \"refund_order\":\n    return pay(args[\"order_id\"], args[\"amount\"])"
+        ))
+    };
+    silent(&run("print(label)"), 2);
+    for then in [
+        "post(label)",
+        "post(label.strip())",
+        "both = [args]\npost(both[0])",
+        "for one in [args]:\n    post(one)",
+    ] {
+        first_is_open(&run(then), "app/loop.py:");
+    }
+}
+
+#[test]
+fn a_field_that_one_of_two_descriptions_needs_and_nobody_reads_is_open() {
+    let run = "    if name == \"get_order\":\n        return db.load(args[\"order_id\"])\n    if name == \"refund_order\":\n        return pay(args[\"order_id\"], args[\"amount\"])\n";
+    let old = "OLD = [{\"name\": \"get_order\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"order_id\": {\"type\": \"string\"}, \"shop\": {\"type\": \"string\"}}, \"required\": [\"order_id\", \"shop\"]}}]";
+    let tools = format!("{TOOLS}\n{old}\n");
+    let found = compared(&[("app/tools.py", &tools), ("app/loop.py", &anthropic(run))]);
+    first_is_open(&found, "`shop`");
+    assert_eq!(found.agree, 1, "{:#?}", found.lines());
+}

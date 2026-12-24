@@ -352,14 +352,18 @@ impl<'a> Comparison<'a> {
                 self.difference(difference, is_spelling);
             }
         }
-        // The model must give it, so somebody wanted it.
-        let needed = tool.fields.needed.iter().filter(|(_, needed)| **needed);
-        for (field, _) in needed {
+        // The model must give it, so somebody wanted it. One description that asks for it is enough.
+        let needed: BTreeSet<&String> = same_name
+            .iter()
+            .flat_map(|d| &d.fields.needed)
+            .filter_map(|(field, needed)| needed.then_some(field))
+            .collect();
+        for field in needed {
             let is_read = runs.iter().any(|run| run.reads.contains_key(field));
             let is_told = same_name
                 .iter()
                 .all(|d| d.fields.needed.get(field) == Some(&true));
-            if !is_read && is_told && !taken.contains(field.as_str()) {
+            if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
                 is_silent = false;
                 let run = at(&runs[0].place);
                 self.open(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"));

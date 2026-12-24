@@ -1,6 +1,6 @@
 # AI tools and stored data are compared (#1808)
 
-Proposal, no code yet. **In short:** build the comparison of AI tools. For stored data, only count at first whether it would find anything. Code reads all sides, no agent writes a list. How often a fault occurs is my judgement, not measured. Paths are under `crates/checks/src/`. Three questions are at the end.
+The proposal, and in section 7 what changed after the first review. Where the two differ, section 7 counts. **In short:** build the comparison of AI tools. For stored data, only count at first whether it would find anything. Code reads all sides, no agent writes a list. How often a fault occurs is my judgement, not measured. Paths are under `crates/checks/src/`. Three questions are at the end.
 
 ## 1. Two common forms
 
@@ -107,3 +107,31 @@ Every difference gets the second look before a client could see it.
 1. **Stored data:** count first, then decide? I recommend it. Dropping it now is also reasonable.
 2. **A rule for AI tools:** I found none that fits (`ARCH-MESSAGE-BOTH-ENDS-1` is about events, queues and jobs), and I don't change rule files. Who writes it? Only slice 7 waits for it.
 3. **Python across files:** may I write that as a new file in `extract/`, for all three sessions? Otherwise slice 3 stays within one file, and the rest is "not compared".
+
+## 7. After the first review
+
+Slices 1 to 3 and the count of slice 5 are built. Nothing is wired in or switched on.
+
+**AI tools**
+
+- **A difference is certain only when every use of the tool's name and of its arguments was understood.** Otherwise the answer is "can't tell", with the line that wasn't understood.
+- Only a call shows that a parameter is the arguments. No list of parameter names or of harmless methods stands in for that.
+- A field that the model must give and that no code reads is said as open. It never counts as agreeing, also when only one of two descriptions asks for it.
+- A part that wasn't read (a wrapper, a list made at run time, a library not known here) is named.
+- Names that differ only in spelling are held for a person.
+- The words for a tool call stand in one table for each library.
+
+| Made-up apps of the review | Certain | Held | "Can't tell" or "not read" | Nothing said |
+|---|---|---|---|---|
+| 42 correct | 0 | 0 | 29 | 13 |
+| 36 with a fault | 13 | 2 | 21 | 0 |
+
+**On 35 public packages** (Python and npm, read on 2026-12-24; 14 of them describe tools): no difference, certain or held. Of 129 tools that were weighed, 2 agree and 127 are "can't tell". The most common reason, 50 times: the tool holds its own code, and no call shows which parameter gets the arguments. Most of these packages are agent frameworks, which hand a call through many layers. Apps may do better, and that is not measured.
+
+**Stored data: the count**, in `stored_ends/`
+
+- It lists the keys of cookies, `localStorage` and `sessionStorage` that are written and never read, read and never written, or removed and never written, and **every pair** of them. The two stores of the browser are paired with each other, cookies only with cookies.
+- The likest pairs come first: one key in two stores, then a difference in spelling only, then the rest. It judges none of them.
+- It doesn't look inside a value, and says so. Caches and packages that keep keys themselves are named as not counted.
+- In the review's 8 apps with a fault, the 5 faults that lie in a key give exactly one pair each. Two lie inside a value and one in a cache. The 8 correct apps give no pair.
+- **On the same 35 packages:** 141 keys in 7 packages, 90 with both ends, 51 loose ends, 147 pairs, none of them alike. Most are in built and minified files, so this says little about apps.

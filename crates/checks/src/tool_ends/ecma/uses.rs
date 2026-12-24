@@ -264,7 +264,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     Err(fate) => return fate,
                 },
                 "subscript_expression" if field == "object" => match what {
-                    What::Whole if held => return Understood,
+                    What::Whole if held && self.flow.roles.of(here(up)).is_some() => {
+                        return Understood;
+                    }
+                    What::Whole if held => {}
                     What::Whole => return self.key(module, up),
                     What::Calls => return Understood,
                     What::Name | What::OfName => what = What::OfName,
@@ -323,7 +326,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 }
                 "array" => held = true,
                 "template_substitution" if of_name => what = What::OfName,
-                "template_substitution" | "template_string" => {}
+                "template_substitution" => held = true,
+                "template_string" => {}
                 "return_statement" => return self.returned(module, at, what, held, left),
                 "arrow_function" if field == "body" => {
                     return self.returned(module, at, what, held, left);
@@ -430,6 +434,19 @@ impl<'s> Uses<'_, '_, '_, 's> {
         match what {
             What::Name | What::OfName => Ok((if is_called { call } else { member }, What::OfName)),
             What::Field => Ok((if is_called { call } else { member }, What::Field)),
+            What::Whole if held => {
+                // `job.args` is known by itself. `[args].map(run)` may do anything.
+                let next = if is_called { call } else { member };
+                let arguments = module.arguments(next);
+                let is_plain = |n: &NodeId| matches!(tree.kind(*n), "string" | "number" | "regex");
+                if self.flow.roles.of(At { file, node: member }).is_some() {
+                    Err(Understood)
+                } else if is_called && !arguments.iter().all(is_plain) {
+                    Err(Loose(what.goes_to(tree.text(member))))
+                } else {
+                    Ok((next, what))
+                }
+            }
             _ if !is_called || held => Err(Understood),
             What::Calls => {
                 let runs_here = module

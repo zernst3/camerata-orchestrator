@@ -294,7 +294,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     Err(fate) => return fate,
                 },
                 "subscript" if field == "value" => match what {
-                    What::Whole if held => return Understood,
+                    What::Whole if held && self.flow.roles.of(here(up)).is_some() => {
+                        return Understood;
+                    }
+                    What::Whole if held => up,
                     What::Whole => return self.key(tree, here(up)),
                     What::Calls => return Understood,
                     What::Name | What::OfName => {
@@ -376,6 +379,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 "interpolation" => {
                     if of_name {
                         what = What::OfName;
+                    } else {
+                        held = true;
                     }
                     up
                 }
@@ -517,6 +522,22 @@ impl<'s> Uses<'_, '_, '_, 's> {
         match what {
             What::Name | What::OfName => return Ok((next, What::OfName)),
             What::Field => return Ok((next, What::Field)),
+            What::Whole if held => {
+                // `job.args` is known by itself.
+                let is_known = self.flow.roles.of(member).is_some();
+                let arguments = program.arguments(At {
+                    node: next,
+                    ..member
+                });
+                let is_plain = |node| matches!(tree.kind(node), "string" | "integer");
+                return if is_known {
+                    Err(Understood)
+                } else if is_called && !arguments.iter().all(|a| is_plain(a.value)) {
+                    Err(Loose(what.goes_to(text)))
+                } else {
+                    Ok((next, what))
+                };
+            }
             _ if !is_called || held => return Err(Understood),
             What::Calls | What::Whole => {}
         }

@@ -78,6 +78,10 @@ pub mod client_server;
 /// `docs/design/2026-12-23_compare-ai-tools-and-stored-data.md`.
 pub mod tool_ends;
 
+/// Cookies and browser storage (#1808): which keys are written and which are read. A count only. See
+/// `stored_ends/mod.rs`.
+pub mod stored_ends;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
