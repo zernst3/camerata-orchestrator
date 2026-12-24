@@ -7790,9 +7790,14 @@ can't prove that nothing converts them on the way (`two_ends/spelling.rs`). Such
 is held for a person's decision (`Problem::sure` is `false`, at most `medium`). The row says what was
 read, which lines could change the names and were not read, and the one check that settles it: one real
 answer in the browser's network view (`spelling::check`). `two_ends/spelling/signs.rs` and `review/spelling/start.rs` only
-help to find those lines; the question names up to `MOST_PLACES` of them. Two things keep it out of the
-rows and "not compared": the reviewer read a line that converts the names and names it, or the names
-differ only in case on a server that changes or ignores it by itself (ASP.NET Core, Go).
+help to find those lines; the question names up to `MOST_PLACES` of them. A line that the reviewer read and
+names as the one that converts the names stands in the row and takes nothing away, because code can't tell
+whether it does. One thing leaves such a difference "not compared": the names differ only in case on a
+server that changes or ignores it by itself (ASP.NET Core, Go).
+**All such differences of one app and one server are one row** (`two_ends/rows.rs`), because one converter
+would explain them all. It lists every call with its names in both spellings and both places
+(`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest severity of them, and has one check for
+what the app reads and one for what it sends. Each stays a difference of its own in the saved comparison.
 `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
 confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
@@ -7861,10 +7866,12 @@ and every repository read, each difference gets a second look, and a confirmed o
   language or from a package of the company. Each is said with its line.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
   these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
-  framework's prefix), one on the developer's machine, a host that is the `project_id` of
-  `supabase/config.toml`, and the one fixed address of an app beside its edge functions, as an app builder
-  writes it, unless something names a second project. Every other address "may be another project", and
-  the queries of its client are not compared.
+  framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
+  `supabase/config.toml`. Every other address "may be another project", and the queries of its client are
+  not compared. A fixed address beside edge functions alone is such an address.
+* **Two projects in one repository.** Each host belongs to the folder of the `config.toml` that names it, and
+  a client without a host of its own to the project it stands beside. `Query::database` holds that folder. A
+  name that is only in the files of another project is no difference: it stays open and says where it is.
 * **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
   the callers of a function that gives it back. Where it goes on to a place that is not followed,
   `Query::open` says why, and it is not "compared in full". When a condition decides on the table and on
@@ -7877,7 +7884,8 @@ and every repository read, each difference gets a second look, and a confirmed o
   without a key, and two keys without a hint are named as open. They are no difference.
 * **A new row needs its required columns** (`compare/look/new_rows.rs`). An insert or upsert that shows all
   its names and leaves out a column that is `not null` without a default is a difference
-  (`What::ColumnLeftOut`). A trigger before the write that may fill the column, a type with a default, a
+  (`What::ColumnLeftOut`). A trigger before the write that may fill the column (`sql_files/fills.rs`: also one
+  that a `DO` block puts together, or one that hands the row to another function), a type with a default, a
   statement that may not have run or live types that let it be left out take that away or leave it open.
 * **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
   don't describe the database. A name the files never had is then held back and listed by name. One that
@@ -7901,7 +7909,8 @@ from before the frame, so a change of the frame can't change them unseen.
 * **An answer "they agree" settles nothing.** Code has read both sides itself, so a reviewer who
   disagrees shows that one of the two is wrong. The difference stays open with the reviewer's reason.
 * **Every row says that the live database may differ** and names the one check that settles it.
-  A difference of spelling alone is held for a person's decision, as for an app and its server.
+  Differences of spelling alone are held for a person's decision, all of them in one row for an app and
+  the repository of its database, as for an app and its server.
 * **What stays open** is written on the record of the rule and in the notes, never as clean.
 * **The estimate** counts the differences of each repository alone (`app_database::differences_of`) and
   adds one call for each 20 begun (`AgentFinderEstimate::with_database_calls`). When the SQL files stand

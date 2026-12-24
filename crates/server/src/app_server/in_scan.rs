@@ -19,6 +19,7 @@ use crate::ai_audit::agent_finder::room::Room;
 use crate::ai_audit::agent_finder::AgentRun;
 use crate::cost_cap::RunControls;
 use crate::two_ends::in_scan::{InScan, Inspected, Looks};
+use crate::two_ends::spelling::Spelled;
 use crate::two_ends::{Ends, Step};
 
 /// An app and its server, as the shared steps see them.
@@ -75,6 +76,18 @@ impl Ends for AppAndServer<'_> {
 
     fn is_one_problem(a: &Difference, b: &Difference) -> bool {
         rows::is_one_problem(a, b)
+    }
+
+    fn other_repo(d: &Difference) -> &str {
+        &d.server
+    }
+
+    fn spelled(d: &Difference) -> Spelled {
+        rows::spelled(d)
+    }
+
+    fn check(all: &[&Difference]) -> String {
+        rows::check(all)
     }
 
     fn title(one: &Confirmed) -> &'static str {

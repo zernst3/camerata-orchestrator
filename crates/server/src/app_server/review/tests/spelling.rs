@@ -176,28 +176,33 @@ async fn a_difference_of_spelling_alone_is_held_whatever_was_read_and_answered()
 #[tokio::test]
 async fn a_converter_that_nobody_sees_never_makes_a_difference_certain() {
     let tidy = "export const tidy = (o) => pairs(o).map(([k, v]) => [split(k).join('_'), v]);\n";
-    for (in_web, path, text) in [
+    for (in_web, names_it, path, text) in [
         (
+            true,
             true,
             "src/main.tsx",
             "window.fetch = async (...all) => again(await real(...all));\n",
         ),
         (
             true,
+            false,
             "src/setup.ts",
             "import client from './http';\nshape(client);\n",
         ),
         (
             false,
+            true,
             "plugins/answers.js",
             "module.exports = async (app) => app.addHook('preSerialization', shape);\n",
         ),
         (
             false,
+            true,
             "src/app.module.ts",
             "@Module({ providers: [{ provide: APP_INTERCEPTOR, useClass: Shape }] })\n",
         ),
         (
+            false,
             false,
             "models.py",
             "from acme_core import ApiModel\nclass Order(ApiModel):\n    pass\n",
@@ -210,24 +215,37 @@ async fn a_converter_that_nobody_sees_never_makes_a_difference_certain() {
         let there = format!("{}/{path}", if in_web { "2-web" } else { "1-api" });
         let answers = side.answers("differ", Value::Null);
         for read in [&[][..], &[there.as_str()][..]] {
-            held(&side.ends(&answers, read).await.0);
+            let ended = side.ends(&answers, read).await.0;
+            let (_, _, words) = held(&ended);
+            if names_it {
+                let place = format!("`{path}` line 1");
+                assert!(words.contains(&place), "{path}: {words}");
+            }
         }
     }
 }
 
+/// Code can't tell whether a line really changes the names, so the row stays and names it.
 #[tokio::test]
-async fn a_line_that_changes_the_names_is_no_row_when_the_reviewer_read_it() {
+async fn a_line_that_the_reviewer_names_stands_in_the_row_and_takes_it_away_never() {
     let mut side = in_javascript();
-    let http = "// the client\nconst http = wrap(axios, (r) => tidy(r.data));\n";
+    let http = "// the client\nimport axios from 'axios';\nconst http = wrap(axios, (r) => tidy(r.data));\n";
     side.web = vec![("src/http.ts", http.to_string())];
     let at = |path: &str, line: usize| json!({ "changed_at": { "path": path, "line": line } });
-    let good = side.answers("agree", at("2-web/src/http.ts", 2));
-    let (ended, _) = side.ends(&good, &["2-web/src/http.ts"]).await;
-    let why = open(&ended);
-    assert!(why.ends_with("`src/http.ts` line 2 in acme/web"), "{why}");
+    let names_one = "The reviewer names this line as the one that changes it";
+    for line in [2, 3] {
+        for answer in ["agree", "differ"] {
+            let answers = side.answers(answer, at("2-web/src/http.ts", line));
+            let (ended, _) = side.ends(&answers, &["2-web/src/http.ts"]).await;
+            let (_, _, words) = held(&ended);
+            let place = format!("{names_one}: `src/http.ts` line {line} in acme/web.");
+            assert!(words.contains(&place), "{words}");
+        }
+    }
     // Not read, a comment, no such line or file, and forms that nobody asked for.
+    let good = side.answers("agree", at("2-web/src/http.ts", 3));
     let (ended, _) = side.ends(&good, &[]).await;
-    held(&ended);
+    assert!(!held(&ended).2.contains(names_one));
     for spelling in [
         at("2-web/src/http.ts", 1),
         at("2-web/src/http.ts", 99),
@@ -239,7 +257,7 @@ async fn a_line_that_changes_the_names_is_no_row_when_the_reviewer_read_it() {
         let answers = side.answers("agree", spelling.clone());
         let (ended, asked) = side.ends(&answers, &["2-web/src/http.ts"]).await;
         assert_eq!(asked, Vec::<String>::new(), "{spelling}");
-        held(&ended);
+        assert!(!held(&ended).2.contains(names_one), "{spelling}");
     }
 }
 

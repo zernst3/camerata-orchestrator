@@ -13,6 +13,7 @@ use crate::ai_audit::agent_finder::room::Room;
 use crate::ai_audit::agent_finder::AgentRun;
 use crate::two_ends::in_scan::{InScan, Inspected, Looks};
 use crate::two_ends::sheet::Reported;
+use crate::two_ends::spelling::Spelled;
 use crate::two_ends::{Confirmed, Ends, RepoCode, Step};
 
 /// An app and its database, as the shared steps see them.
@@ -76,6 +77,18 @@ impl Ends for AppAndDatabase {
 
     fn is_one_problem(a: &Difference, b: &Difference) -> bool {
         rows::is_one_problem(a, b)
+    }
+
+    fn other_repo(d: &Difference) -> &str {
+        d.schema.as_ref().map_or(&d.repo, |there| &there.repo)
+    }
+
+    fn spelled(d: &Difference) -> Spelled {
+        rows::spelled(d)
+    }
+
+    fn check(_: &[&Difference]) -> String {
+        rows::check()
     }
 
     fn title(one: &Confirmed<Difference>) -> &'static str {

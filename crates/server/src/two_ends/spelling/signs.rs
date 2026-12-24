@@ -35,6 +35,12 @@ static SIGN: LazyLock<Regex> = LazyLock::new(|| {
         r"transform[-_]?(request|response)",
         r"\btoJSON\b",
         r"res\.json\s*=",
+        // What stands around every request or every answer.
+        r"\b(window|globalThis)\.fetch\s*=[^=]",
+        r"\bAPP_INTERCEPTOR\b",
+        r"fastify[-/]autoload",
+        r"\.register\(\s*autoload\b",
+        r#"addHook\(\s*['"](preSerialization|onSend)"#,
         // A name of its own for one field.
         r"@JsonProperty",
         r"JsonPropertyName",
@@ -146,6 +152,12 @@ mod tests {
             "  [JsonPropertyName(\"due_date\")]",
             "    dueDate = serializers.DateField(source='due_date')",
             "#[serde(rename_all = \"camelCase\")]",
+            "window.fetch = async (...all) => again(await real(...all));",
+            "globalThis.fetch = wrap(globalThis.fetch);",
+            "  providers: [{ provide: APP_INTERCEPTOR, useClass: Shape }],",
+            "const autoload = require('@fastify/autoload');",
+            "app.register(AutoLoad, { dir: join(__dirname, 'plugins') });",
+            "app.addHook('preSerialization', shape);",
         ] {
             assert!(is_one(line), "{line}");
         }
@@ -158,6 +170,9 @@ mod tests {
             "const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');",
             "text.replace('a', 'b')",
             "// the server writes snake_case",
+            "const r = await window.fetch('/orders');",
+            "require __DIR__.'/../vendor/autoload.php';",
+            "app.addHook('onRequest', check);",
             "http.interceptors.request.use((c) => { c.headers.Authorization = token; return c; });",
         ] {
             assert!(!is_one(line), "{line}");

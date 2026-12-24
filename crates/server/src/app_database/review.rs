@@ -83,33 +83,26 @@ fn settle_one(
     answer: &Answer,
     held: Option<crate::two_ends::spelling::Held>,
 ) -> Ended {
-    let changed_at = held.as_ref().and_then(|held| held.changed_at.as_ref());
     if !shows(d, answer) {
         return Ended::Open(format!("{READS_ANOTHER_QUERY}: {}", own_words(&answer.why)));
     }
-    match (answer.answer, changed_at) {
-        // A line that changes the names is no problem, and nothing that code can check either.
-        (Verdict::Agree, Some(at)) => Ended::Open(format!("{}: {at}", reasons::SPELLING)),
-        // Only the spelling differs: whatever the reviewer says, a person decides.
-        (verdict, _) if verdict == Verdict::Differ || held.is_some() => {
-            Ended::Confirmed(Box::new(Confirmed {
-                severity: severity(answer.severity.as_deref(), held.is_some()),
-                covered_by: answer.covered_by,
-                read_at: None,
-                difference: d.clone(),
-                held,
-            }))
-        }
-        _ => {
-            let at = answer.schema.as_ref().map_or(String::new(), |s| {
-                format!(" at `{}` line {}", own_words(&s.path), s.line)
-            });
-            Ended::Open(format!(
-                "the reviewer reads{at} that nothing is missing, and code reads it the other way: {}",
-                own_words(&answer.why)
-            ))
-        }
+    // Only the spelling differs: whatever the reviewer says, a person decides.
+    if answer.answer == Verdict::Differ || held.is_some() {
+        return Ended::Confirmed(Box::new(Confirmed {
+            severity: severity(answer.severity.as_deref(), held.is_some()),
+            covered_by: answer.covered_by,
+            read_at: None,
+            difference: d.clone(),
+            held,
+        }));
     }
+    let at = answer.schema.as_ref().map_or(String::new(), |s| {
+        format!(" at `{}` line {}", own_words(&s.path), s.line)
+    });
+    Ended::Open(format!(
+        "the reviewer reads{at} that nothing is missing, and code reads it the other way: {}",
+        own_words(&answer.why)
+    ))
 }
 
 /// Whether the query, as the reviewer read it, has the difference: it uses the name, or leaves it

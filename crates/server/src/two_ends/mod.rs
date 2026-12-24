@@ -23,7 +23,7 @@ use crate::ai_audit::agent_finder::reply::Problem;
 use crate::ai_audit::agent_finder::room::Room;
 use crate::ai_audit::agent_finder::AgentRun;
 use sheet::{Reported, Sheet};
-use spelling::Held;
+use spelling::{Held, Spelled};
 
 /// How many differences one call of the reviewer is given.
 pub const PER_SHEET: usize = 20;
@@ -81,6 +81,16 @@ pub(crate) trait Ends: Sync {
     /// Whether two differences are one problem that shows in two places.
     fn is_one_problem(a: &Self::Difference, b: &Self::Difference) -> bool;
 
+    /// The repository of the other end. All names that only their spelling sets apart between the
+    /// app and that one have one cause, and are one row.
+    fn other_repo(d: &Self::Difference) -> &str;
+
+    /// Where such a name is asked for, and both ways to write it.
+    fn spelled(d: &Self::Difference) -> Spelled;
+
+    /// The checks that settle such differences.
+    fn check(all: &[&Self::Difference]) -> String;
+
     /// What the report calls it.
     fn title(one: &Confirmed<Self::Difference>) -> &'static str;
 
@@ -123,9 +133,6 @@ pub mod reasons {
     pub const CONTRADICTS_ITSELF: &str =
         "the reviewer's answer does not follow from what it read in the code";
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
-    /// The place the reviewer names follows.
-    pub const SPELLING: &str =
-        "the two sides only spell a name differently, and the reviewer read the line that changes it";
 }
 
 /// The severity the reviewer gives. With a `doubt` that the row names it is at most `medium`.

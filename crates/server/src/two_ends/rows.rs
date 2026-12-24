@@ -6,13 +6,17 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use camerata_api_types::app_server::{Place, ReportRow};
 
 use super::sheet::Reported;
+use super::spelling::{in_one_row, Held, Spelled};
 use super::{own_words, Confirmed, Ends};
+use crate::ai_audit::agent_finder::reply::Problem;
 use crate::ai_audit::agent_finder::run::compare::rows_of;
 use crate::onboard::Finding;
 
 /// Differences that are one problem.
 struct OneProblem<D> {
     first: Confirmed<D>,
+    /// The others whose names only their spelling sets apart. One row lists them all.
+    held: Vec<Confirmed<D>>,
     /// Where else it shows.
     places: Vec<Place>,
     /// The numbers of the reported rows that may be about the same.
@@ -71,17 +75,27 @@ pub fn add<E: Ends>(
         };
         let mut close: BTreeSet<u32> = offered.iter().filter(at_its_place).copied().collect();
         close.extend(one.covered_by.filter(|n| offered.contains(n)));
-        let known = problems
-            .iter_mut()
-            .find(|p| E::is_one_problem(&p.first.difference, &one.difference));
+        let is_same = |p: &&mut OneProblem<E::Difference>| {
+            let (a, b) = (&p.first.difference, &one.difference);
+            match (&p.first.held, &one.held) {
+                (Some(_), Some(_)) => {
+                    E::place(a).0 == E::place(b).0 && E::other_repo(a) == E::other_repo(b)
+                }
+                (None, None) => E::is_one_problem(a, b),
+                _ => false,
+            }
+        };
+        let known = problems.iter_mut().find(is_same);
         let Some(OneProblem {
             first,
+            held,
             places,
             close: all,
         }) = known
         else {
             problems.push(OneProblem {
                 first: one,
+                held: Vec::new(),
                 places: Vec::new(),
                 close,
             });
@@ -90,6 +104,10 @@ pub fn add<E: Ends>(
         all.append(&mut close);
         if rank(&one.severity) > rank(&first.severity) {
             first.severity.clone_from(&one.severity);
+        }
+        if one.held.is_some() {
+            held.push(one);
+            continue;
         }
         let place = stands::<E>(&one);
         if place != stands::<E>(first) && !places.contains(place) {
@@ -109,6 +127,7 @@ pub fn add<E: Ends>(
     for (n, problem) in (1u32..).zip(problems) {
         let OneProblem {
             first: one,
+            held,
             places,
             close,
         } = problem;
@@ -120,7 +139,10 @@ pub fn add<E: Ends>(
             first_line(&lines, place)
         };
         let (line, code) = snippet(stands::<E>(&one));
-        let problem = E::problem(n, &one, line, code);
+        let mut problem = E::problem(n, &one, line, code);
+        if !held.is_empty() {
+            of_all::<E>(&mut problem, &one, &held);
+        }
         let fix = problem.fix.clone();
         for mut row in rows_of(&repo, &[problem], &adopted) {
             row.compared_with = E::other_place(&one.difference);
@@ -141,6 +163,35 @@ pub fn add<E: Ends>(
         }
     }
     added
+}
+
+/// Let the row of the first difference tell of all the `others` whose names, like its own, only
+/// their spelling sets apart.
+fn of_all<E: Ends>(
+    problem: &mut Problem,
+    first: &Confirmed<E::Difference>,
+    others: &[Confirmed<E::Difference>],
+) {
+    let all = || std::iter::once(first).chain(others);
+    let differences: Vec<&E::Difference> = all().map(|one| &one.difference).collect();
+    let spelled: Vec<Spelled> = differences.iter().map(|d| E::spelled(d)).collect();
+    let held = Held::of_all(all().filter_map(|one| one.held.as_ref()));
+    let held = held.in_words("Both sides of each");
+    let check = E::check(&differences);
+    let with = E::STEP.with;
+    problem.what = in_one_row(&spelled, with, &held, &check);
+    problem.why = format!(
+        "Where nothing changes the names on the way, {with} refuses the request, or the app shows \
+         nothing or a wrong value."
+    );
+    problem.fix = "When the check shows that the names do differ: write them in one way on both \
+                   sides, or change them in one place that every request goes through."
+        .to_string();
+    problem.unsure_why = format!(
+        "Only the spelling of the names differs, and the code cannot show that nothing on the way \
+         changes it. {check}"
+    );
+    problem.effort = "medium".to_string();
 }
 
 /// Where the row of a difference stands.

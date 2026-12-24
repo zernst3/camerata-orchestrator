@@ -10,6 +10,7 @@ use super::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
 use crate::app_server::entries::spells_name;
 use crate::two_ends::sheet::Reported;
+use crate::two_ends::spelling::Spelled;
 use crate::two_ends::Confirmed;
 
 /// Whether a text names what the difference is about.
@@ -41,6 +42,27 @@ pub fn other_place(d: &Difference) -> Option<ComparedWith> {
         path: there.place.path.clone(),
         line: there.place.line,
     })
+}
+
+/// Where a query writes a name in another way than the schema files, and both ways.
+pub fn spelled(d: &Difference) -> Spelled {
+    let there = d.schema.as_ref().map_or(String::new(), |s| {
+        format!(" (`{}`, line {})", s.place.path, s.place.line)
+    });
+    let other = d.other_spelling.as_deref().unwrap_or_default();
+    let of = match d.name {
+        Some(_) => format!(" of `{}`", d.of),
+        None => String::new(),
+    };
+    Spelled {
+        place: format!("`{}`, line {}", d.place.path, d.place.line),
+        names: format!("`{}`{of} and `{other}`{there}", name_of(d)),
+    }
+}
+
+/// The checks for several names at once.
+pub fn check() -> String {
+    format!("The live database may differ from these files. {CHECK}")
 }
 
 /// What the report calls such a problem.

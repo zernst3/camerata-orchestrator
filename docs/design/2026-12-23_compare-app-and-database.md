@@ -71,7 +71,7 @@ Every difference gets the second look, with a search for the name in all schema 
 
 **After the fourth review** (decided on the issue):
 
-- **The own project:** a host that `supabase/config.toml` names, or the one fixed address of an app beside its edge functions. Anything else with more than one address "may be another project".
+- **The own project:** a host that `supabase/config.toml` names (or `SUPABASE_URL`, or the developer's machine). Anything else with more than one address "may be another project", also a fixed address beside edge functions. With several `config.toml` files each host belongs to its own folder, and a name that only another project has stays open (fifth look).
 - **A join is compared in full only when the files show its way.** A hint without a key and two tables without a key are named as open.
 - **A required column that an insert leaves out** is a difference when the row shows all its names and nothing in the files may fill it.
 - **Still without a word before, now named:** a client handed to a package, `rest/v1` without a slash, `graphql/v1`, SQL through another package.
@@ -106,5 +106,5 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 ## As built, where it differs
 
 - **"They agree" never settles a difference.** With an app and its server an agent's list may be wrong, so the reviewer can correct it. Here code has read both sides. A reviewer who says that they agree disagrees with the code, and one of the two is wrong: the difference stays open with the reviewer's reason and place.
-- **A difference of spelling alone** is held for a person's decision, as for app and server (fourth review).
+- **A difference of spelling alone** is held for a person's decision, as for app and server (fourth review), all of them in one row (fifth look).
 - **A confirmed difference keeps its own row**; `covered_by` links the two rows.

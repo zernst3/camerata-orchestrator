@@ -226,7 +226,7 @@ async fn a_difference_of_spelling_is_held_for_a_decision() {
             assert!(row.detail.contains(words), "{words}: {}", row.detail);
         }
     }
-    // The line that changes it, read and named: no row, and open with that place.
+    // The line that the reviewer read and names stands in the row, and the row stays.
     let mut agent = reviewer(&camel, |all| {
         all[0]["answer"] = json!("agree");
         let at = json!({ "path": "1-shop/src/names.ts", "line": 1 });
@@ -235,9 +235,45 @@ async fn a_difference_of_spelling_is_held_for_a_decision() {
     .await;
     agent.first.insert(1, read("1-shop/src/names.ts"));
     let after = run(camel, agent, Vec::new()).await;
-    assert!(after.findings.iter().all(|f| f.line != 3));
-    let open = reasons_of(&after);
-    assert!(open[0].contains("`src/names.ts` line 1"), "{open:?}");
+    let row = after.findings.iter().find(|f| f.line == 3).unwrap();
+    let words = "as the one that changes it: `src/names.ts` line 1 in acme/shop.";
+    assert!(
+        row.needs_review && row.detail.contains(words),
+        "{}",
+        row.detail
+    );
+}
+
+/// One converter would change them all, so one row lists every query.
+#[tokio::test]
+async fn names_that_only_their_spelling_sets_apart_are_one_row() {
+    let camel = changed(APP, "id, sent_at", "id, shippedAt, Customer");
+    let again = "\nexport const again = () => db.from('orders').select('shippedAt, customer');\n";
+    let mut camel = camel;
+    camel[0].1.push_str(again);
+    let after = run(camel.clone(), reviewer(&camel, |_| {}).await, Vec::new()).await;
+    assert!(after.failed.is_empty(), "{:?}", after.failed);
+    let held: Vec<&Finding> = after.findings.iter().filter(|f| f.needs_review).collect();
+    let [row] = held.as_slice() else {
+        panic!("{held:?}");
+    };
+    for words in [
+        "in 2 places",
+        "`src/orders.ts`, line 3",
+        "`src/orders.ts`, line 11",
+        "`shippedAt`",
+        "`Customer`",
+        "`shipped_at`",
+        "The live database may differ",
+        "in the browser's network view",
+    ] {
+        assert!(row.detail.contains(words), "{words}: {}", row.detail);
+    }
+    let (_, lines) = noted(&after);
+    assert!(
+        lines[0].contains("3 of them only in the spelling"),
+        "{lines:?}"
+    );
 }
 
 /// A row of the review that says the same stays, and the two name each other.

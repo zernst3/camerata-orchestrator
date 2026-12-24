@@ -50,14 +50,9 @@ pub fn settle(
     } else {
         first
     };
-    let changed_at = held.as_ref().and_then(|held| held.changed_at.as_ref());
     match (shows(now, first, difference, &call), answer.answer) {
-        // A line that changes the names is no problem, and nothing that code can check either.
-        (Shows::Same(_), Verdict::Agree) if changed_at.is_some() => {
-            let at = changed_at.map_or("", String::as_str);
-            Ended::Open(format!("{}: {at}", reasons::SPELLING))
-        }
-        // Only the spelling differs: whatever the reviewer says, a person decides.
+        // Only the spelling differs: whatever the reviewer says, a person decides. A line that it
+        // names as the one that changes the names stands in the row.
         (Shows::Same(same), verdict) if verdict == Verdict::Differ || held.is_some() => {
             Ended::Confirmed(Box::new(Confirmed {
                 severity: severity(answer.severity.as_deref(), doubt(&same)),

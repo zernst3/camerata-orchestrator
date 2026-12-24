@@ -44,8 +44,18 @@ pub struct Held {
     read: Vec<String>,
     not_read: Vec<String>,
     more: usize,
-    /// The line that changes the names, when the reviewer read one and names it.
-    pub changed_at: Option<String>,
+    /// The lines that change the names, by the reviewer, who read them. Code can't tell whether they
+    /// do.
+    changed_at: Vec<String>,
+}
+
+/// One place of the app that writes names in another way than the other end does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spelled {
+    /// The call or the query, with its file and line.
+    pub place: String,
+    /// The names in both spellings, with the place of the other end.
+    pub names: String,
 }
 
 impl Spelling {
@@ -86,12 +96,32 @@ impl Spelling {
             read: shown(seen),
             not_read: shown(left),
             more: self.more,
-            changed_at,
+            changed_at: changed_at.into_iter().collect(),
         }
     }
 }
 
 impl Held {
+    /// What was read for several differences together.
+    pub fn of_all<'h>(all: impl IntoIterator<Item = &'h Held>) -> Held {
+        let mut whole = Held::default();
+        let add = |to: &mut Vec<String>, from: &[String]| {
+            for place in from {
+                if !to.contains(place) {
+                    to.push(place.clone());
+                }
+            }
+        };
+        for one in all {
+            add(&mut whole.read, &one.read);
+            add(&mut whole.not_read, &one.not_read);
+            add(&mut whole.changed_at, &one.changed_at);
+            whole.more = whole.more.max(one.more);
+        }
+        whole.not_read.retain(|place| !whole.read.contains(place));
+        whole
+    }
+
     /// What was read and what could change the names. `both` names the two places.
     pub fn in_words(&self, both: &str) -> String {
         let named = |places: &[String], more: usize| {
@@ -104,9 +134,14 @@ impl Held {
             }
         };
         let mut text = format!("{both} were read.");
-        if let Some(at) = &self.changed_at {
+        if !self.changed_at.is_empty() {
+            let (this, one) = match self.changed_at.len() {
+                1 => ("this line", "the one that changes"),
+                _ => ("these lines", "the ones that change"),
+            };
             text.push_str(&format!(
-                " The reviewer names a line that changes it: {at}."
+                " The reviewer names {this} as {one} it: {}. Look there first.",
+                named(&self.changed_at, 0)
             ));
         }
         if !self.read.is_empty() {
@@ -126,6 +161,38 @@ impl Held {
         }
         text
     }
+}
+
+/// The most places that the row about several differences lists.
+const MOST_LISTED: usize = 60;
+
+/// What the row about several differences says: every place, what was read and the check.
+pub fn in_one_row(all: &[Spelled], with: &str, held: &str, check: &str) -> String {
+    let mut by_place: Vec<(&str, Vec<&str>)> = Vec::new();
+    for one in all {
+        match by_place.iter_mut().find(|(place, _)| *place == one.place) {
+            Some((_, names)) => names.push(&one.names),
+            None => by_place.push((&one.place, vec![&one.names])),
+        }
+    }
+    let count = match by_place.len() {
+        1 => "1 place".to_string(),
+        n => format!("{n} places"),
+    };
+    let more = by_place.len().saturating_sub(MOST_LISTED);
+    let listed = by_place.iter().take(MOST_LISTED);
+    let mut listed: Vec<String> = listed
+        .map(|(place, names)| format!("{place}: {}", names.join(", ")))
+        .collect();
+    if more > 0 {
+        listed.push(format!("and {more} more, which the saved report lists"));
+    }
+    format!(
+        "The app and {with} write names in two ways, in {count}. {}. Only the spelling differs, and \
+         something on the way may change it. One such line usually changes all of them, so this is \
+         one row. {held} {check} A request that does not go the same way needs a look of its own.",
+        listed.join("; ")
+    )
 }
 
 /// Lines in words for the reviewer.

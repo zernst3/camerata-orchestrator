@@ -6,6 +6,7 @@ use camerata_api_types::app_server::{ComparedWith, Difference, What};
 use super::review::Confirmed;
 use super::stage::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
+use crate::two_ends::spelling::Spelled;
 
 pub mod about;
 
@@ -24,6 +25,40 @@ pub fn is_one_problem(a: &Difference, b: &Difference) -> bool {
         && a.compared_with == b.compared_with
 }
 
+/// Where a call writes names in another way than the server, and both ways.
+pub fn spelled(d: &Difference) -> Spelled {
+    let pairs = d.names.iter().zip(&d.other_spelling);
+    let pairs: Vec<String> = pairs.map(|(a, b)| format!("`{a}` and `{b}`")).collect();
+    let there = d.compared_with.as_ref().map_or(String::new(), |to| {
+        format!(" (`{}`, line {})", to.place.path, to.place.line)
+    });
+    let doubt = match d.worked_out_from {
+        Some(_) => ", a server that was worked out from the other calls of the app",
+        None => "",
+    };
+    Spelled {
+        place: format!("{} in `{}`, line {}", call(d), d.place.path, d.place.line),
+        names: format!("{}{there}{doubt}", pairs.join(", ")),
+    }
+}
+
+/// One check for what the app sends and one for what it reads: each has a way of its own.
+pub fn check(all: &[&Difference]) -> String {
+    let first = |what: What| all.iter().find(|d| d.what == what);
+    let checks = [What::NotGiven, What::NotSent]
+        .into_iter()
+        .filter_map(first);
+    let checks: Vec<String> = checks.map(|d| super::review::spelling::check(d)).collect();
+    checks.join(" ")
+}
+
+fn call(d: &Difference) -> String {
+    match &d.method {
+        Some(method) => format!("`{method} {}`", d.address),
+        None => format!("`{}`", d.address),
+    }
+}
+
 /// What the report calls such a problem.
 pub fn title(one: &Confirmed) -> &'static str {
     if one.held.is_some() {
@@ -40,10 +75,7 @@ pub fn title(one: &Confirmed) -> &'static str {
 pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem {
     let d = &one.difference;
     let stands = one.read_at.as_ref().unwrap_or(&d.place);
-    let call = match &d.method {
-        Some(method) => format!("`{method} {}`", d.address),
-        None => format!("`{}`", d.address),
-    };
+    let call = call(d);
     let names: Vec<String> = d.names.iter().map(|name| format!("`{name}`")).collect();
     let names = names.join(", ");
     let there = d.compared_with.as_ref();
