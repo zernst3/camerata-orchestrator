@@ -7911,8 +7911,9 @@ and every repository read, each difference gets a second look, and a confirmed o
   changes of a table, a request to `rest/v1` or `graphql/v1`, a client that goes into a package
   (`dataProvider(supabase)`), SQL through another package (`postgres`, `pg`), a client in another
   language or from a package of the company. Each is said with its line. For a component, `lazy()`,
-  `React.lazy()`, `dynamic()` and `memo()` are looked through to the import they wrap; when none is found,
-  the line says that the code does not show where the component comes from.
+  `React.lazy()`, `dynamic()` and `memo()` are looked through to the imports they wrap (`supabase_js/origin.rs`).
+  Every import of a loader and every name it takes counts. When none is found, or some come from a package and
+  some from the repository, the line says that the code does not show where the component comes from.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
   these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
   framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
@@ -7940,6 +7941,10 @@ and every repository read, each difference gets a second look, and a confirmed o
   function ... cascade`, `drop table`, `disable trigger` (one, `all`, `user`) and `enable replica trigger` end
   it, and making it or switching it on again brings it back. A statement that may not have run, or a script
   that names the trigger or the table while it runs, leaves the column open with the line of that statement.
+  A dropped function takes a trigger of a script along only when the script shows the function with its
+  schema. A file outside the folder of the migrations may run before or after every other one, so for
+  triggers alone what it takes away stays open whichever file is read first (`Triggers::taken`), unless the
+  same file makes the trigger again.
 * **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
   don't describe the database. A name the files never had is then held back and listed by name. One that
   the files themselves take away or rename is reported whatever the count. `Comparison::second_measure` counts what
@@ -7973,8 +7978,12 @@ from before the frame, so a change of the frame can't change them unseen.
 * **Every row says that the live database may differ** and names the one check that settles it.
   Differences of spelling alone are held for a person's decision, one row for each kind (tables, columns,
   functions, function arguments) of an app and one database, as for an app and its server. A database is the
-  folder its files stand in (`app_database/rows.rs::database`). Its row does not say that one place would
-  change all names, because nothing shows that.
+  folder its files stand in (`app_database/rows.rs::database`), and `Difference::databases` says which one the
+  query goes to. When the code does not show it, it names each one that has the name in the other spelling
+  (`compare/look/holders.rs`), also for a function or a table that was never made. Its row does not say that
+  one place would change all names, because nothing shows that.
+* **What a query does is part of its call** (`Query::does`, `Difference::used`): "read in `src/orders.ts`",
+  "insert in `src/orders.ts`". So a decision about a select covers no insert on the same name in the same file.
 * **What stays open** is written on the record of the rule and in the notes, never as clean.
 * **The estimate** counts the differences of each repository alone (`app_database::differences_of`) and
   adds one call for each 20 begun (`AgentFinderEstimate::with_database_calls`). When the SQL files stand
@@ -7983,7 +7992,9 @@ from before the frame, so a change of the frame can't change them unseen.
   the estimate.
 
 `crates/cli/tests/app_database_pair.rs` plays the whole of it with stored answers on a small app with six
-faults and on its correct twin. `crates/server/src/app_database/in_scan/tests.rs` holds the single steps.
+faults and on its correct twin. `crates/cli/tests/both_comparisons_off.rs` holds an inspection with both
+comparisons off to a record of the code before this one.
+`crates/server/src/app_database/in_scan/tests.rs` holds the single steps.
 
 `crates/checks/tests/app_database_shop.rs` runs it on the proof app with the renamed column, on its
 twin, and on the twin with every used name renamed in turn.
