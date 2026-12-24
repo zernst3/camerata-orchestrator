@@ -2563,10 +2563,36 @@ pub(crate) fn start_routine_scheduler(state: &AppState) -> Option<tokio::task::J
         })
 }
 
+/// The lock that makes this the one server of its data folder
+/// ([`camerata_api_types::server_lock`]). Ends the process when another server has it.
+fn only_server_or_exit() -> Option<std::fs::File> {
+    use camerata_api_types::server_lock;
+    let path = server_lock::path()?;
+    match server_lock::take(&path) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            eprintln!(
+                "camerata-server: another server already runs on this data folder ({}). Quit it \
+                 first, or set CAMERATA_DATA_DIR to another folder.",
+                path.display()
+            );
+            std::process::exit(server_lock::ALREADY_RUNNING_EXIT);
+        }
+        // A disk that knows no locks: go on as before there was one.
+        Err(e) => {
+            tracing::warn!("no lock on the data folder ({}): {e}", path.display());
+            None
+        }
+    }
+}
+
 /// Bind `addr` and serve. The same entry point runs locally and in the cloud. The
 /// provider is selected from the environment, so setting the GitHub vars switches the
 /// whole BFF onto a real repo with no code change.
 pub async fn serve(addr: &str) -> anyhow::Result<()> {
+    // Before anything is read, swept or started: two servers on one data folder would write over
+    // each other. Held until the process ends.
+    let _only_server = only_server_or_exit();
     // A `claude` call's system prompt file is removed when the call ends, or at shutdown
     // (`kill_inflight_claude`). A SIGKILL, a crash or a power cut skips both: remove what a dead
     // process left, so client data never outlives the process that wrote it. It is per call, so

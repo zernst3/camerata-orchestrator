@@ -1035,6 +1035,13 @@ html, body {
 /* Toast notifications (top-right overlay). */
 /* A separate top-layer overlay: fixed to the viewport, above everything, and
    click-through (pointer-events:none) except on the toasts themselves. */
+.server-line {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 2147483000;
+  display: flex; align-items: center; gap: 12px; max-width: min(720px, calc(100vw - 160px));
+  padding: 10px 14px; border: 1px solid var(--danger-color, #b42318); border-radius: 10px;
+  background: var(--surface); color: var(--ink); font-size: 13px; line-height: 1.45;
+  box-shadow: 0 8px 28px rgba(0,0,0,.18);
+}
 .toast-host { position: fixed; top: 14px; right: 14px; z-index: 2147483000; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 28px); pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 12px; line-height: 1.45; animation: toast-in .18s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
