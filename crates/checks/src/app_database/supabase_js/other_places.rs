@@ -4,10 +4,11 @@
 use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase};
 
 use super::chain::chain;
+use super::origin::{origin, package, From};
 use super::{client, reasons, STARTS};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{is_ecma, At, FileId, Outside, Program, Value};
+use crate::client_server::syntax::{is_ecma, At, FileId, Program};
 use crate::model_calls::skipped;
 
 type Files = [(String, String)];
@@ -236,9 +237,15 @@ pub(super) fn is_of_a_package(program: &Program<'_>, object: At) -> bool {
     package(program, object).is_some()
 }
 
+/// Whether nothing is said of a client that goes into the package: it asks nothing itself, or it is
+/// one of Supabase, whose calls are read.
+pub(super) fn is_silent(package: &str) -> bool {
+    client::is_supabase(package) || ONLY_KEEP_IT.contains(&bare(package))
+}
+
 /// The name of the package without its registry, its version and what it holds: `postgres` of
 /// `npm:postgres@3`, `pg` of `https://esm.sh/pg@8`, `drizzle-orm` of `drizzle-orm/node-postgres`.
-fn bare(specifier: &str) -> &str {
+pub(super) fn bare(specifier: &str) -> &str {
     let inside = specifier.rsplit("://").next().unwrap_or(specifier);
     let inside = match inside.len() < specifier.len() {
         true => inside.split_once('/').map_or("", |(_, path)| path),
@@ -298,8 +305,7 @@ pub(super) fn parts_of_packages<'s>(program: &Program<'s>, file: FileId) -> Vec<
     let of = |tag: &NodeId| {
         let name = tree.child(*tag, "name")?;
         let from = origin(program, At { file, node: name })?;
-        let is_silent = matches!(from, From::Package(from)
-            if client::is_supabase(from) || ONLY_KEEP_IT.contains(&bare(from)));
+        let is_silent = matches!(from, From::Package(from) if is_silent(from));
         let attributes = tree.children(*tag).filter(|a| tree.is(*a, "jsx_attribute"));
         let values = attributes.filter_map(|a| tree.child_of_kind(a, "jsx_expression"));
         let values = values.flat_map(|v| tree.children(v));
@@ -326,8 +332,7 @@ pub(super) fn package_called<'s>(program: &Program<'s>, call: At) -> Option<&'s 
             ..call
         },
     )?;
-    let is_silent = client::is_supabase(from) || ONLY_KEEP_IT.contains(&bare(from));
-    (!is_silent).then(|| tree.text(called))
+    (!is_silent(from)).then(|| tree.text(called))
 }
 
 /// An argument, or the values that stand in it when it is an object: `{ client: supabase }`.
@@ -343,118 +348,4 @@ pub(super) fn own_values(module: &Module<'_>, argument: NodeId) -> Vec<NodeId> {
         _ => None,
     };
     tree.children(argument).filter_map(of).collect()
-}
-
-/// Where an object that is not made in the repository comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum From<'s> {
-    Package(&'s str),
-    /// It is loaded or kept by a call, and the code does not show what.
-    NotShown,
-}
-
-/// The package an object comes from, or the one of the call that makes it.
-fn package<'s>(program: &Program<'s>, object: At) -> Option<&'s str> {
-    match origin(program, object)? {
-        From::Package(name) => Some(name),
-        From::NotShown => None,
-    }
-}
-
-/// `None` for an object of the repository, and for one that nothing is known of.
-fn origin<'s>(program: &Program<'s>, object: At) -> Option<From<'s>> {
-    let mut value = program.value(object);
-    let mut is_wrapped = false;
-    for _ in 0..6 {
-        let at = match value {
-            Value::Outside(outside) => return Some(From::Package(outside.specifier)),
-            Value::Code(at) => at,
-            _ => return is_wrapped.then_some(From::NotShown),
-        };
-        let module: &Module<'s> = program.module(at.file)?;
-        let node: NodeId = module.bare(at.node);
-        let here = |node| At {
-            file: at.file,
-            node,
-        };
-        let made = module.tree.child(node, "function");
-        let made = made.or_else(|| module.tree.child(node, "constructor"));
-        let Some(made) = made else {
-            // `memo(parts[kind])`
-            let is_open = is_wrapped && module.tree.is(node, "subscript_expression");
-            return is_open.then_some(From::NotShown);
-        };
-        let made = program.value(here(made));
-        value = match wrapped(&made) {
-            None => made,
-            Some(wraps) => {
-                is_wrapped = true;
-                let first = module.arguments(node).first().map(|a| here(*a));
-                let inside = first.and_then(|first| match wraps {
-                    Wraps::Value => Some(program.value(first)),
-                    Wraps::Import => imported(program, first),
-                });
-                inside.unwrap_or(Value::Unknown)
-            }
-        };
-    }
-    None
-}
-
-/// What a call that only keeps or loads a component gets first.
-enum Wraps {
-    /// `memo(Grid)`
-    Value,
-    /// `lazy(() => import("./grid"))`
-    Import,
-}
-
-fn wrapped(called: &Value<'_>) -> Option<Wraps> {
-    let last = match called {
-        Value::Outside(outside) if outside.specifier == "next/dynamic" => "dynamic",
-        Value::Outside(outside)
-            if matches!(bare(outside.specifier), "react" | "preact" | "solid-js") =>
-        {
-            outside.path.last()?
-        }
-        Value::Global(path) if path.first() == Some(&"React") => path.last()?,
-        _ => return None,
-    };
-    match last {
-        "memo" => Some(Wraps::Value),
-        "lazy" | "dynamic" => Some(Wraps::Import),
-        _ => None,
-    }
-}
-
-/// What the first `import()` in `loader`, or in the function it names, gives as a component.
-fn imported<'s>(program: &Program<'s>, loader: At) -> Option<Value<'s>> {
-    let at = match program.value(loader) {
-        Value::Code(at) => at,
-        // `dynamic(import("./grid"))`
-        _ => loader,
-    };
-    let module = program.module(at.file)?;
-    let tree = &module.tree;
-    let mut inside = tree.subtree(at.node);
-    let (specifier, call) = inside.find_map(|node| Some((module.required(node)?, node)))?;
-    let Some(file) = program.import(at.file, specifier) else {
-        let path = Vec::new();
-        return Some(Value::Outside(Outside { specifier, path }));
-    };
-    // `.then((m) => m.Grid)`: any name the loader takes may be the component, the default one last.
-    let is_name = |node: &NodeId| {
-        matches!(
-            tree.kind(*node),
-            "property_identifier" | "shorthand_property_identifier_pattern"
-        )
-    };
-    let after = tree.subtree(at.node).filter(|node| *node > call);
-    let names = after.filter(is_name).map(|node| tree.text(node));
-    // `({ default: m.Grid })` calls the component so for `lazy()`.
-    let mut given = names
-        .filter(|name| *name != "default")
-        .chain(["default"])
-        .map(|name| program.exported(file, name));
-    given.find(|value| matches!(value, Value::Outside(_) | Value::Code(_)))
 }

@@ -8,6 +8,7 @@ mod address;
 mod callers;
 mod chain;
 mod client;
+mod origin;
 mod other_places;
 mod query;
 mod rows;
@@ -228,6 +229,7 @@ impl<'s> Asking<'_, 's> {
             found.queries.push(Query {
                 database: None,
                 place,
+                does: chain.does(method),
                 asks,
                 all_columns: false,
                 open: Vec::new(),
@@ -256,6 +258,7 @@ impl<'s> Asking<'_, 's> {
             found.queries.push(Query {
                 database: database.clone(),
                 place: place.clone(),
+                does: chain.does(method),
                 asks: read.asks,
                 all_columns: read.all_columns,
                 open,

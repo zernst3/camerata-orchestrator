@@ -91,3 +91,39 @@ fn a_component_whose_import_is_not_found_is_said() {
         assert_eq!(found[0], why, "{made}");
     }
 }
+
+/// Another name that the loader uses is not the component, and one of two imports is not both.
+#[test]
+fn every_component_that_the_loader_may_give_counts() {
+    let mixed = (
+        "src/grid.tsx",
+        "export { Grid } from '@acme/grid';
+export function track() { return 1; }
+export { note } from '@acme/notes';
+export default function Page() { return null; }",
+    );
+    let plain = said("const Grid = Plain;", &[]);
+    let not_shown =
+        ["its client goes into `Grid`, and the code does not show where that comes from"];
+    for made in [
+        "const Grid = lazy(() => import('./grid').then((m) => { m.track(); return { default: m.Grid }; }));",
+        "const Grid = lazy(async () => { const { Grid } = await import('./grid'); return { default: Grid }; });",
+        "const Grid = lazy(() => wide ? import('./own') : import('@acme/grid'));",
+        "const Grid = lazy(() => wide ? import('@acme/grid') : import('./own'));",
+        "const Grid = dynamic(() => (wide ? import('./own') : import('./grid')).then((m) => m.Grid));",
+        "const Grid = lazy(() => wide ? import('./own') : import(path));",
+    ] {
+        let own = ("src/own.tsx", OWN.1);
+        let found = said(made, &[mixed, own]);
+        assert!(found == plain || found == not_shown, "{made} {found:?}");
+    }
+    for made in [
+        "const Grid = lazy(() => wide ? import('@acme/grid') : import('@acme/other'));",
+        "const Grid = dynamic(() => import('./grid').then((m) => m.note && m.Grid));",
+    ] {
+        assert_eq!(said(made, &[mixed]).len(), 1, "{made}");
+    }
+    let made = "const Grid = lazy(() => wide ? import('./own') : import('./small'));";
+    let own = [("src/own.tsx", OWN.1), ("src/small.tsx", OWN.1)];
+    assert!(said(made, &own).is_empty());
+}
