@@ -50,7 +50,8 @@ impl PieceFigures {
 /// [`super::find_repo`] uses, over the same redacted files. `model` is the finder's model.
 /// `rule_index` is the run's rule index setting (#787): with it on, each room is sized as the
 /// index plus every rule file, the most rule text a piece can be given, so the plan stays an
-/// upper bound on the rule text whichever rules the agent opens.
+/// upper bound on the rule text whichever rules the agent opens. `app_server_lists` is whether the
+/// brief asks for the calls and the addresses (#1776).
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn piece_figures(
@@ -61,6 +62,7 @@ pub fn piece_figures(
     force_pieces: Option<usize>,
     applies_to_routing: bool,
     rule_index: bool,
+    app_server_lists: bool,
     model: &str,
 ) -> Vec<PieceFigures> {
     let mut model_files = crate::onboard::redact::files_for_model(files);
@@ -107,7 +109,7 @@ pub fn piece_figures(
         let (first, peak) = api_agent::request_sizes(
             model,
             &room,
-            brief_text::PIECE_BRIEF,
+            &brief_text::piece_brief(app_server_lists),
             limits.max_turn_tokens,
         );
         out.push(PieceFigures {

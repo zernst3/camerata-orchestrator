@@ -1,0 +1,88 @@
+id = "UI-STALE-RESPONSE-1"
+version = 3
+title = "A search or a filter shows the answer to the latest question, never an older one that arrived late"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+# Showing the answer to an earlier question is never wanted, and the right ways differ from one
+# library to the next, so a mix of them is no finding: `defect`.
+kind = "defect"
+inspectable = true
+# The screen is wrong until the next search; nothing is lost on the server.
+max_severity = "medium"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro"] }
+qualifies = "Applies to browser code that sends the same request again when a search, a filter, a page or a selection changes. The fault is an answer that is shown without a check that it is still the latest one asked for. Not a fault: canceled requests, a number or a flag that is compared, a library whose key contains the value, a page that loads through the address and a control that is switched off meanwhile. Effects in React belong to another rule. When the code doesn't show what a shared hook does with an earlier request, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://react.dev/reference/react/useEffect"
+title = "React documentation: useEffect: an ignore flag keeps answers that arrive in another order from causing race conditions"
+
+[[sources]]
+url = "https://vuejs.org/guide/essentials/watchers.html"
+title = "Vue documentation: Watchers: a request that is already out of date is canceled in a cleanup function"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/AbortController"
+title = "MDN: AbortController: cancels a request that is still running"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/query-keys"
+title = "TanStack Query documentation: Query Keys: a value that the query depends on belongs in its key, so that each value has its own entry"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation"
+title = "TanStack Query documentation: Query Cancellation: each query function gets a signal that is aborted when the query is out of date"
+
+[[sources]]
+url = "https://angular.dev/guide/http/making-requests"
+title = "Angular documentation: Making requests: unsubscribing aborts the request, and with switchMap that cleans up requests that are out of date"
+
+[decision]
+question = "When someone types quickly, can an older answer replace the newer one?"
+default = "only-the-latest-answer-is-shown"
+why = "Answers don't always come back in the order in which they were asked for. Someone types \"ann\" and then \"anna\", the answer to \"ann\" takes longer and it replaces the right list. The search box says one thing and the list another, and the person opens or changes the wrong record."
+
+[[option]]
+id = "only-the-latest-answer-is-shown"
+label = "Only the answer to the latest search, filter or page is shown, and older ones are canceled or ignored"
+directive = "When the same request can start again while an earlier one is still running, only the answer to the latest one is shown. The fault is code that sends a request with a value that changes quickly (a search text, a filter, a sort order, a page number, the selected record) and puts whichever answer arrives into the same place on the screen, with nothing that cancels the earlier request or drops its answer: `onChange={async e => setResults(await search(e.target.value))}`, a `watch` in Vue without a cleanup, `mergeMap` or a new `subscribe` for each key press in Angular or a listener for `input` in plain JavaScript. A debounce alone doesn't close it, because a slow first request still overlaps. Name the request and the place that shows the answer. One search or list is one problem, medium when the person acts on what is shown (picking a customer, for example) and low otherwise. These are correct and not a fault: an `AbortController` whose `abort()` runs before the next request, or a signal that a library passes on; a number or a value that is compared before the answer is shown, or an `ignore` flag set in a cleanup; TanStack Query, SWR or another library that keeps answers by key, when the changing value is part of the key; `switchMap` in RxJS; a search that writes the text into the address and lets the framework load the page; a control that is switched off until the answer is there; a request that starts once when the page opens; a filter over rows that are already in the browser; answers kept under their own value, such as `results[query]`; an added page of a list, when a second request can't start before the first is done. When the code doesn't show what a shared hook or client does with an earlier request, the answer is \"not determined\". A request that a React effect starts again when a value changes belongs to JAVASCRIPT-REACT-EFFECT-CLEANUP-1."
+remediation = """
+At <path> cancel the earlier request before the next one starts. With fetch keep an
+`AbortController` for the search, call `abort()` on it, make a new one and pass its `signal`. Don't
+show the `AbortError` that follows as a failure. When the call can't be canceled, count the
+requests, remember the number of the latest and show an answer only if its number still fits. Check
+this for errors and for the loading state too, or an old failure hides the new list. With TanStack
+Query or SWR put the text into the key and let the library do it. In Vue, clean up inside the
+watcher (`onWatcherCleanup` from version 3.5). In Angular use `switchMap`. When the field is emptied, clear the list, stop
+a search that still waits in a debounce and cancel the running request, or raise the number so that
+a late answer no longer fits. Keep a debounce if there is one, because it saves
+requests. Cancel only reads this way: a canceled save may already have happened on the server.
+Verify in a test: let the first search answer after the second and confirm that the second result
+stays on the screen.
+"""
+effort = "low"
+why = "The list always fits the text in the search box, whatever order the answers arrive in."
+
+[[option]]
+id = "the-last-answer-to-arrive-wins"
+violates = true
+label = "Whichever answer arrives last is shown, also when it belongs to an earlier search or filter"
+directive = "Code sends a new request for each change of a search, a filter, a page or a selection and shows every answer in the same place without checking that it is still the one asked for."
+why = "On a slow connection the list belongs to an earlier search while the box shows the new one. The person picks or changes the wrong record and has no way to notice."
+remediation = """
+At <path> cancel the earlier request before the next one starts. With fetch keep an
+`AbortController` for the search, call `abort()` on it, make a new one and pass its `signal`. Don't
+show the `AbortError` that follows as a failure. When the call can't be canceled, count the
+requests, remember the number of the latest and show an answer only if its number still fits. Check
+this for errors and for the loading state too, or an old failure hides the new list. With TanStack
+Query or SWR put the text into the key and let the library do it. In Vue, clean up inside the
+watcher (`onWatcherCleanup` from version 3.5). In Angular use `switchMap`. When the field is emptied, clear the list, stop
+a search that still waits in a debounce and cancel the running request, or raise the number so that
+a late answer no longer fits. Keep a debounce if there is one, because it saves
+requests. Cancel only reads this way: a canceled save may already have happened on the server.
+Verify in a test: let the first search answer after the second and confirm that the second result
+stays on the screen.
+"""
+effort = "low"

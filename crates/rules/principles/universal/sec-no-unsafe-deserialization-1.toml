@@ -1,112 +1,100 @@
 id = "SEC-NO-UNSAFE-DESERIALIZATION-1"
-version = 5
-title = "Unsafe deserialization of untrusted data is never used in production code; tests that require it use a suppression with a reason"
+version = 11
+title = "Data that users or other systems can change is never loaded with a deserializer that can run code"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-502"]
 default = true
 verification = "grounded"
+qualifies = "Applies to code that turns stored or received data back into objects. A deterministic search finds PyYAML's yaml.load without SafeLoader or FullLoader, yaml.unsafe_load, pickle and its variants, PHP unserialize, Ruby Marshal.load and the .NET BinaryFormatter family. It can't tell where the data comes from or which library a yaml.load belongs to, so a match has to be checked against the directive. Java's readObject is found by review only. A match in test code is lowered and does not block."
 
 [[sources]]
-url = "docs/ENFORCEMENT.md"
-title = "docs/ENFORCEMENT.md: RULE_REGISTRY §SEC-NO-UNSAFE-DESERIALIZATION-1 (enforced gate rule)"
-
-[[sources]]
-url = "https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data"
-title = "OWASP: Deserialization of Untrusted Data"
+url = "https://cwe.mitre.org/data/definitions/502.html"
+title = "CWE-502: Deserialization of Untrusted Data"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html"
-title = "OWASP Deserialization Cheat Sheet"
+title = "OWASP Deserialization Cheat Sheet: unsafe calls in Python, PHP, Java and .NET, and signing data before it is loaded"
+
+[[sources]]
+url = "https://docs.python.org/3/library/pickle.html"
+title = "Python documentation: pickle: only unpickle data from sources you control, and sign data that could be tampered with"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/yaml/pyyaml/main/lib/yaml/__init__.py"
+title = "PyYAML source: only the safe loader resolves just the tags known to be safe for untrusted input"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/yaml/pyyaml/main/CHANGES"
+title = "PyYAML changes: 5.4 fixes CVE-2020-14343 in the full loader"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/nodeca/js-yaml/master/CHANGELOG.md"
+title = "js-yaml changelog: since 4.0.0 load is safe by default"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/dotnet/standard/serialization/binaryformatter-security-guide"
+title = "Microsoft: Deserialization risks in use of BinaryFormatter and related types"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/Top10/master/2025/docs/en/A08_2025-Software_or_Data_Integrity_Failures.md"
+title = "OWASP Top 10: A08:2025 Software or Data Integrity Failures"
+
+[[sources]]
+url = "https://docs.pytorch.org/docs/2.11/generated/torch.load.html"
+title = "PyTorch: torch.load (weights_only is True by default; never load data from an untrusted source with weights_only=False)"
 
 [decision]
-question = "When is it acceptable to deserialize untrusted data with an unsafe deserializer?"
+question = "Is data that users or other systems can change ever loaded with a deserializer that can run code?"
 default = "never-in-production"
 why = """
-Unsafe deserialization is a class of critical vulnerability (OWASP Top 10 A08:2021) that can
-lead to remote code execution with no additional preconditions. The affected sinks share one
-property: they reconstruct arbitrary object graphs from a byte stream, and the reconstruction
-itself executes code (constructors, destructors, magic methods, finalizers). If an attacker can
-influence the stream, they control what code runs.
-
-Match-set (gate-enforced):
-  Python:
-    - yaml.load( without SafeLoader or FullLoader. The default YAML loader executes
-      arbitrary Python constructors (!!python/object). The carve-out is precise: a line
-      containing SafeLoader or FullLoader alongside yaml.load( is safe and is NOT flagged.
-    - yaml.unsafe_load( is explicitly named unsafe; no safe variant.
-    - pickle.load( / pickle.loads( is Python's native serialization; trivially weaponizable.
-    - cPickle.load( / cPickle.loads( is a C-extension alias of pickle; same risk.
-    - _pickle.load( is a CPython internal alias; same risk.
-  PHP:
-    - unserialize( is PHP's native object deserialization. The PHP manual explicitly warns
-      that it must never be called on untrusted input. No safe alternative exists; use JSON.
-  Ruby:
-    - Marshal.load( / Marshal.restore( is Ruby's native serialization; untrusted input can
-      invoke arbitrary object methods during loading.
-  .NET:
-    - BinaryFormatter is deprecated in .NET 5+ specifically because of this vulnerability.
-    - NetDataContractSerializer has the same risk profile; same deprecation trajectory.
-    - LosFormatter is the ASP.NET ViewState serializer; the same object-graph reconstruction
-      vulnerability applies.
-    - ObjectStateFormatter is a companion to LosFormatter; same risk.
-
-Known gap for Java:
-  Java's ObjectInputStream.readObject() is the canonical unsafe-deser sink. However, it
-  fires on virtually every Java framework that uses serialization internally (Spring, Hibernate,
-  RMI, Java EE containers), producing a false-positive rate that would block legitimate commits
-  without AST context (specifically: whether the input stream originates from user-controlled
-  data). A regex cannot distinguish "reading a local trusted object graph" from "deserializing
-  a network payload". Java coverage is deferred to the semgrep tier, where AST-structural
-  taint-tracking rules are available and can express the "user-controlled source" constraint.
-
-SafeLoader / FullLoader carve-out:
-  yaml.load(data, Loader=yaml.SafeLoader) and yaml.load(data, Loader=yaml.FullLoader) are
-  both safe. The Rust regex crate has no lookahead, so the arm implements the carve-out by
-  inspecting each matched line at call time: if the line contains "SafeLoader" or "FullLoader",
-  the match is skipped. yaml.safe_load( is separately safe and does not match the regex at all.
-
-Test-scope policy: Waive.
-  Test code legitimately deserializes trusted fixtures (e.g. a test that round-trips a known
-  payload through pickle or yaml.load). A Waive policy means the gate does not block
-  #[cfg(test)] blocks or test-path files. If the suppression is needed outside a test scope,
-  use camerata:allow SEC-NO-UNSAFE-DESERIALIZATION-1: <reason>.
+Some formats describe not only values but also objects and the calls that build them. Python's
+pickle is the best known one. Whoever writes such data decides which code runs when it is loaded,
+before any check of the result can happen (OWASP Top 10 A08:2025). With data that only the app
+itself writes and that nobody else can change, this is no danger, which is why the source of the
+data decides. JSON and the safe YAML loaders only produce plain values.
+The usual calls: yaml.load without a safe loader, yaml.unsafe_load, pickle.load and pickle.loads in
+Python; unserialize in PHP; Marshal.load in Ruby; ObjectInputStream.readObject in Java;
+BinaryFormatter, SoapFormatter, NetDataContractSerializer, LosFormatter and ObjectStateFormatter in
+.NET. FullLoader of PyYAML could run code before version 5.4 (CVE-2020-14343), and PyYAML calls only
+its safe loader safe for untrusted input. A match in test code is lowered and does not block.
 """
 
 [[option]]
 id = "never-in-production"
-label = "Unsafe deserializers are never called on untrusted input in production code; tests that need them use an explicit suppression comment"
-directive = "yaml.load without SafeLoader/FullLoader, yaml.unsafe_load, pickle/cPickle/_pickle .load/.loads, PHP unserialize(), Ruby Marshal.load/restore and .NET BinaryFormatter/NetDataContractSerializer/LosFormatter/ObjectStateFormatter are never called on data whose origin is not fully trusted and sandboxed. The correct alternatives are: yaml.safe_load() or yaml.load(Loader=SafeLoader) for YAML; json / protobuf / msgpack for structured data that does not require arbitrary object reconstruction. When a test must call an unsafe deserializer on a controlled fixture, suppress that call with an explicit suppression comment that explains why the input is trusted."
+label = "Data from users or other systems is loaded only with formats and loaders that produce plain values"
+directive = "Data that users or other systems can change is never loaded with a deserializer that can run code. The fault is such data (an upload, a request body, a cookie, a message from another system, a file downloaded from a public place, a model file someone else published) handed to `pickle.load()` or `pickle.loads()` or a library that uses pickle underneath, to PyYAML's `yaml.load()` with any loader but `SafeLoader`, `CSafeLoader`, `BaseLoader` or `CBaseLoader`, or with no loader named unless PyYAML is 6.0 or later, which refuses that call, to `yaml.unsafe_load()`, to `jsonpickle.decode()`, to PHP's `unserialize()`, Ruby's `Marshal.load`, Java's `readObject()` or .NET's BinaryFormatter and its relatives. Whoever wrote the data can run their own code on the server, which is high at least. These are correct and not a fault: JSON, Protocol Buffers or MessagePack; `yaml.safe_load()` and `yaml.load()` with one of these four loaders, as long as the app adds no constructor to it that can run code; `load()` of the js-yaml library from version 4 on; ruamel.yaml with `typ='safe'`; pickle for data that the app writes itself and nobody else can change, such as its own cache or a model it trained; a config file that is part of the repository; data whose signature is checked before it is loaded; test data in test code. FullLoader on data from outside, also where PyYAML 5 takes it because no loader is named, is a fault too, but a lower one from PyYAML 5.4 on. PyTorch's `torch.load` with `weights_only=False` on a model file that the team didn't make can run code like `pickle` and is the same fault as that; `weights_only=True` (the default from PyTorch 2.6 on) and `safetensors` files are correct. When the code doesn't show where the data comes from or who can write to its storage, the answer is \"not determined\"."
 remediation = """
-Replace the unsafe deserializer call (yaml.load without a safe loader, pickle.load, PHP unserialize(), Ruby Marshal.load, .NET BinaryFormatter or similar) on untrusted input with its safe equivalent (SafeLoader, a schema-validated parser or a format that doesn't execute arbitrary code on load). If the input is genuinely from a fully trusted, sandboxed source, keep the unsafe call only behind an explicit, reviewed suppression comment documenting that trust boundary. Verify by feeding the deserializer a crafted malicious payload and confirming it is rejected or safely parsed rather than executing arbitrary code.
+First find out what is stored already in the old format: sessions, cached values, waiting jobs,
+columns in the database, files of customers. A new loader can't read them. Let a cache or sessions
+run out or clear them at a quiet time, knowing that cleared sessions sign people out. Let waiting
+jobs finish before you switch. Convert data you must keep once, with a script that runs apart from
+the app, after a backup and only on data that you know nobody else could change.
+Then switch the format. For YAML use `yaml.safe_load()`. It refuses Python-specific tags, so load
+your existing files with it once before the release. For Python objects, write plain fields as JSON
+and check them against a schema when you read them. If pickle has to stay for your own data, keep
+the storage closed to others or sign the data with a secret key and check the signature before
+loading.
+Verify on a test copy with harmless input: `yaml.safe_load('!!python/object/apply:builtins.print
+["ran"]')` must end with an error and must not print `ran`. Then load one normal file of each kind
+and compare the result.
 """
 effort = "medium"
 finding_headline = "Your `<path>` file deserializes data using a function that can run arbitrary code."
 finding_detail = """
-Certain deserializers reconstruct objects in a way that can execute attacker-controlled code the moment the data is loaded: before any validation of the result ever runs. If the input this call reads in `<path>` can ever come from outside your own trusted backend, switch to a safe format (JSON, or a safe YAML loader) or validate the source before it reaches this call.
+Some loaders build objects from the data they read and run code while doing so, before any check of
+the result. If anyone outside your own backend can change what `<path>` reads, they can run their
+own code on your server. Switch to JSON or a safe YAML loader, or check a signature before loading.
 """
-why = """
-Every unsafe deserializer in the match-set reconstructs an arbitrary object graph from the
-byte stream, executing code during reconstruction. There is no safe way to call them on
-untrusted input regardless of input validation upstream. By the time the attack payload
-reaches the deserializer, the execution has already begun. The safe alternatives (json,
-yaml.safe_load, protobuf) impose a schema that prevents arbitrary code paths from being
-invoked. The gate enforces the safe default and requires the code author to document a
-justification via the suppression comment when a genuine exception exists.
-"""
+why = "A format that only knows plain values can't name code to run. With the others, the attack has already happened when the loader returns."
 
 [[option]]
 id = "allow-on-trusted-input"
 violates = true
-label = "Allow unsafe deserializers when the input source is known-trusted and sandboxed"
-directive = "Unsafe deserializers may be called when the input is proven to originate from a trusted internal source with no user control; the call must carry an explicit suppression comment documenting the trust boundary"
-why = """
-Rejected as the default: 'proven trusted' is an architectural claim that cannot be verified
-at the call site by a reviewer or the gate. 'Internal source' is routinely violated by
-dependency injection, message queues and inter-service protocols that later accept external
-input. The suppression-with-reason pattern gives the same flexibility while requiring a
-documented justification that can be audited. The safe-alternative option is strictly stronger.
-"""
+label = "A deserializer that can run code is called on data that users or other systems can change"
+directive = "Data that came from outside or that others can change is loaded with pickle, an unsafe YAML loader or a similar deserializer, on the assumption that it can be trusted."
+why = "Whoever can change this data can run their own code on the server at the moment it is loaded. The assumption that a source is internal often stops being true without anyone noticing, for example when a queue or a storage folder later also takes data from outside."

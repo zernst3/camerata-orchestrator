@@ -98,6 +98,7 @@ fn full_rule() -> Rule {
     });
     r.opt_in_only = true;
     r.layer3_only = true;
+    r.security = true;
     r.stack_exceptions = vec![StackException {
         framework: "Supabase".to_string(),
         path_glob: "supabase/**".to_string(),
@@ -283,6 +284,7 @@ fn every_field_of_the_rule_except_version_and_last_reviewed_changes_the_hash() {
         verified: _,
         opt_in_only: _,
         layer3_only: _,
+        security: _,
         stack_exceptions: _,
         extra_domains: _,
         kind: _,
@@ -352,6 +354,7 @@ fn every_field_of_the_rule_except_version_and_last_reviewed_changes_the_hash() {
         ("verified (removed)", |r| r.verified = None),
         ("opt_in_only", |r| r.opt_in_only = false),
         ("layer3_only", |r| r.layer3_only = false),
+        ("security", |r| r.security = false),
         ("stack_exceptions.framework", |r| {
             r.stack_exceptions[0].framework.push('X')
         }),
@@ -488,6 +491,7 @@ fn default_valued_fields_are_omitted_from_the_canonical_form() {
     for absent in [
         "opt_in_only",
         "layer3_only",
+        "security",
         "options",
         "sources",
         "frameworks",
@@ -856,8 +860,23 @@ fn regeneration_with_no_existing_lock_locks_everything() {
         Some(&LockEntry {
             version: 7,
             hash: after.get_by_id("B-1").expect("present").content_hash(),
+            security: false,
         })
     );
+}
+
+/// The lock says which rules are about security, so the engine knows it with no rule file at hand.
+/// It is written only where it is true, and the lock reads back as it was written.
+#[test]
+fn the_lock_names_the_security_rules_and_only_them() {
+    let mut security = versioned("A-1", 1);
+    security.security = true;
+    let lock = locked(&set_of(vec![security, versioned("B-1", 1)]));
+    let text = lock.render();
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("-1\" = ")).collect();
+    assert!(lines[0].ends_with(", security = true }"), "{text}");
+    assert!(!lines[1].contains("security"), "{text}");
+    assert_eq!(CorpusLock::parse(&text).expect("parses"), lock);
 }
 
 #[test]
@@ -1077,4 +1096,31 @@ async fn req_the_corpus_version_is_the_digest_of_the_bundled_lock_content() {
             .collect::<String>()
     );
     assert_eq!(corpus_version(&set), expected);
+}
+
+/// The mark is true or false. A word or a number in its place stops the load, so a slip can't
+/// quietly take a rule out of the security class.
+#[tokio::test]
+async fn the_security_mark_of_a_rule_file_is_true_or_false() {
+    for (value, expected) in [
+        ("security = true", Some(true)),
+        ("security = false", Some(false)),
+        ("", Some(false)),
+        ("security = \"yes\"", None),
+        ("security = \"true\"", None),
+        ("security = 1", None),
+    ] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let folder = dir.path().join("universal");
+        std::fs::create_dir(&folder).expect("a folder");
+        let text = format!(
+            "id = \"FIX-1\"\nversion = 1\ntitle = \"t\"\nenforcement = \"structured\"\n{value}\n"
+        );
+        std::fs::write(folder.join("fix-1.toml"), text).expect("written");
+        let loaded = camerata_rules::load_corpus(dir.path()).await;
+        let read = loaded
+            .ok()
+            .map(|set| set.get_by_id("FIX-1").expect("the rule").security);
+        assert_eq!(read, expected, "{value}");
+    }
 }

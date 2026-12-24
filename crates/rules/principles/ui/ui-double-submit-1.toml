@@ -1,0 +1,96 @@
+id = "UI-DOUBLE-SUBMIT-1"
+version = 2
+title = "Pressing a button twice creates one order, one booking or one invitation"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+# A second record can be wanted or harmless, so the correct form has exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# A second record in the app's own database can be removed. A second charge belongs to the rule on
+# repeated payments.
+max_severity = "medium"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro"] }
+qualifies = "Applies to forms and buttons that create a record in the app's own database. The fault is a control that can be pressed again while the request runs, when the server creates another record each time. Not a fault: a server that recognizes the repeat, a button that is switched off for records of little weight, edits, deletes and controls meant to be pressed several times. Charges and orders at another service belong to another rule. When the server's side isn't in the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://web.dev/articles/payment-and-address-form-best-practices"
+title = "web.dev: Payment and address form best practices: many people press repeatedly, so a submit button is switched off after the first press"
+
+[[sources]]
+url = "https://react.dev/reference/react-dom/hooks/useFormStatus"
+title = "React documentation: useFormStatus: pending says that a form is being sent, and the button is switched off with it"
+
+[[sources]]
+url = "https://react.dev/reference/react/useActionState"
+title = "React documentation: useActionState: several calls are queued and carried out in order"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/server-actions"
+title = "Next.js documentation: Server Actions: the browser sends actions one after another, and the server runs each one that arrives"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+title = "PostgreSQL documentation: Constraints: a unique constraint refuses a second row with the same values"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL documentation: CREATE INDEX: CONCURRENTLY builds an index without blocking writes, and a failed build leaves an invalid index"
+
+[decision]
+question = "What happens when someone presses the button twice because nothing seems to happen?"
+default = "a-second-press-creates-nothing-new"
+why = "Many people press a button again when nothing happens for a second. If the page lets them and the server doesn't notice, there are two orders, two bookings or two invitations. Someone has to find them, delete one and explain it to the customer."
+
+[[option]]
+id = "a-second-press-creates-nothing-new"
+label = "A second press while the first request runs creates no second record, because the server recognizes it or the button is switched off"
+directive = "A form or a button that creates something in the app's own database (an order, a booking, an invitation, a post) doesn't create it twice when it is pressed twice. The fault is a control that stays usable while its request runs, when the server creates a new record for each request that arrives. Show the control and the insert. It is medium for an order, a booking, an invitation, a paid seat or a message to another person and low for any other record. It is also a fault, at low, when the button is switched off but the server doesn't recognize a repeated order, booking or paid seat, because a second tab, a reload or a lost connection sends the request again. One form is one problem. These are correct and not a fault: a server that recognizes the repeat, by a unique constraint, an upsert, a key that the page made before sending or a status that only one request can change, also when the button stays usable, and also when the second of two equal requests gets a 409 because a constraint or such a status refuses it; for any other record, a control that is switched off or a handler that returns early while the request runs (`disabled={pending}`, `isPending`, `isSubmitting` or a flag set before the call); a form that a framework keeps from being sent twice; a dialog that closes or a page that moves on at the press; an edit, a delete, a like or a switch that ends in the same state; a search or a filter; a control that is meant to be pressed several times, such as \"add one more\" or a message in a chat. `useActionState` alone is no protection: it queues the presses and carries out each one. When the server's side, the table's constraints or a shared button aren't in the code you see, the answer is \"not determined\". A press that charges a card, moves a balance or places an order at another service belongs to ARCH-IDEMPOTENCY-KEYS-1, and a server that looks for the record first and then creates it with no constraint behind it to ARCH-ATOMIC-UPDATE-1."
+remediation = """
+At <path> switch the button off as soon as it is pressed and show that work is going on:
+`disabled={pending}` with `useFormStatus` in a form with an action, `isPending` of the mutation or a
+flag of your own. Switch it on again when the request fails, or the person is stuck. Then let the
+server recognize the repeat, because the button can't stop a reload or a second tab. Often a rule of
+the business is enough, such as one invitation for each address in a team: add a unique constraint
+and answer the second request with the record that is already there. When the same person may order
+the same thing twice on purpose, make a random key when the form is opened, send it along and save
+it with the order under a unique constraint together with the user. Make a new key after each order
+that was saved, or the next real order from the same page is taken for a repeat. Before you add a
+constraint, look for rows that already break it. Decide with a person which of them stay, because
+some may be real orders, and delete none automatically. In PostgreSQL build the unique index with
+`create unique index concurrently` so that customers can go on writing, and check that it is valid
+afterward. Verify in a test: send the same request twice at the same moment. Confirm that there is
+one record, and that the second answer names it or says that the request is a repeat or still being
+worked on. Send it once more afterward and confirm that there is still one record. Then confirm that
+a second real order still works.
+"""
+effort = "medium"
+why = "An impatient second press does no harm, and nobody has to clean up doubled records."
+
+[[option]]
+id = "every-press-creates-another-record"
+violates = true
+label = "Each press of the button sends a request, and the server creates another record for it"
+directive = "A control that creates an order, a booking, an invitation or another record can be used again while its request runs, and nothing on the server recognizes the second request."
+why = "An impatient double click creates two orders, two bookings or two invitations. The customer sees both, and someone has to find out which one is real."
+remediation = """
+At <path> switch the button off as soon as it is pressed and show that work is going on:
+`disabled={pending}` with `useFormStatus` in a form with an action, `isPending` of the mutation or a
+flag of your own. Switch it on again when the request fails, or the person is stuck. Then let the
+server recognize the repeat, because the button can't stop a reload or a second tab. Often a rule of
+the business is enough, such as one invitation for each address in a team: add a unique constraint
+and answer the second request with the record that is already there. When the same person may order
+the same thing twice on purpose, make a random key when the form is opened, send it along and save
+it with the order under a unique constraint together with the user. Make a new key after each order
+that was saved, or the next real order from the same page is taken for a repeat. Before you add a
+constraint, look for rows that already break it. Decide with a person which of them stay, because
+some may be real orders, and delete none automatically. In PostgreSQL build the unique index with
+`create unique index concurrently` so that customers can go on writing, and check that it is valid
+afterward. Verify in a test: send the same request twice at the same moment. Confirm that there is
+one record, and that the second answer names it or says that the request is a repeat or still being
+worked on. Send it once more afterward and confirm that there is still one record. Then confirm that
+a second real order still works.
+"""
+effort = "medium"

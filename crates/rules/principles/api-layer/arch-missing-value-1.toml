@@ -1,0 +1,89 @@
+id = "ARCH-MISSING-VALUE-1"
+version = 2
+title = "A result that can be missing is checked before it is used"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+cwe = ["CWE-476"]
+verification = "grounded"
+qualifies = "Applies to results that can be absent while everything works as designed: a search in a list, a query for a record that may not exist, a pattern that may not match, an entry in a dictionary or a map. The fault is code that uses such a result with no check, so that it stops with an error or goes on with an empty value. A check in any form, a function that raises and whose error is handled and a value that the code has just made sure of are not a fault. All places are one problem for the project. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/find"
+title = "MDN: Array.prototype.find(): returns undefined when no element satisfies the test"
+
+[[sources]]
+url = "https://www.typescriptlang.org/tsconfig/strictNullChecks.html"
+title = "TypeScript documentation: strictNullChecks: with it a value that may be undefined is an error until it is checked"
+
+[[sources]]
+url = "https://www.typescriptlang.org/tsconfig/noUncheckedIndexedAccess.html"
+title = "TypeScript documentation: noUncheckedIndexedAccess: adds undefined to the type of a field that isn't declared"
+
+[[sources]]
+url = "https://docs.python.org/3/library/re.html"
+title = "Python documentation: re: match and search return None when nothing matches"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/ref/models/querysets/"
+title = "Django documentation: QuerySet API: first returns None and get raises DoesNotExist when there is no record"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/maybesingle"
+title = "Supabase JavaScript reference: maybeSingle: the result is zero or one row"
+
+[[sources]]
+url = "https://react.dev/reference/react/Component"
+title = "React documentation: Component: an error thrown during rendering removes the user interface from the screen unless an error boundary catches it"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/476.html"
+title = "CWE-476: NULL Pointer Dereference"
+
+[decision]
+question = "What happens when the record or the entry that the code looks for isn't there?"
+default = "missing-results-are-checked-before-use"
+why = "A search can find nothing. The customer was deleted, the link is old, the list is empty on the first day. Code that takes the result for granted then stops in the middle, and the person sees a blank page or \"500\". In testing the record is always there, so nobody notices. The better code says what should happen: a \"not found\" page, a refusal or a sensible default."
+
+[[option]]
+id = "missing-results-are-checked-before-use"
+label = "A result that can be missing is checked before the code uses it"
+directive = "A result that can be absent in normal use is checked before a field or a method of it is used. Such results are `find()` on a list, the first row of a query (`rows[0]`, `.first()`, `findUnique`, `findFirst`, `.maybeSingle()`), a match of a pattern (`re.match(...)`, `text.match(...)`), an entry of a map or a dictionary (`map.get(id)`, `prices.get(code)`) or a stored value in the browser (`localStorage.getItem`). The fault is code that uses the result as if it were always there, such as `users.find(u => u.id === id).name`, `rows[0].total`, `User.objects.filter(email=email).first().id` or `re.search(p, text).group(1)`, although the id, the text or the data comes from a request, from a person or from a table that can be empty. The action then stops with an error or a page goes blank. It is the same fault when a call that raises, such as Django's `Order.objects.get(pk=pk)`, stands in a view and nothing turns its error into a proper answer, because the person then sees a server error instead of \"not found\". It is the same fault when a missing number becomes a wrong one that is saved or charged (`price?.amount * quantity`). It is medium when a page that people reach by a link or a main action fails and low for a detail or an internal tool. All places are one problem for the project, with the worst named first. These are correct and not a fault: a check in any form (`if (!user) return notFound()`, `if row is None:`, an early return, a guard in the function that calls it); `?.` or a default when the empty result is shown or handled as such; a function that raises when nothing is found, such as `get_object_or_404`, `findUniqueOrThrow` or Django's `get()`, when the error leads to a proper answer; `.single()` of Supabase, which returns `data: null` with an `error`, when the code stops at that error before it uses `data` (only logging it isn't enough); `dict[\"key\"]` for a key that the code itself has put there; a lookup in a fixed list of the code with a value of that list; a result of a query that always returns a row, such as a count; a record that the code has created or found a few lines before; a TypeScript project with strict checks on, where the compiler refuses the unchecked use (for `rows[0]` only with `noUncheckedIndexedAccess`, and never for a value of the type `any`, such as a row from `pg`, the result of `await res.json()` or a row from `select('*')` of a Supabase client without generated types); tests, seeds and scripts that a developer runs by hand. When the code doesn't show whether the result can be missing, or whether a caller has checked it, the answer is \"not determined\" and no fault is asserted. The `!` operator on such a value is covered by JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1, a call whose error is never read by ARCH-FAILED-CALL-HANDLED-1, a value from outside that was never checked for its shape by ARCH-BOUNDARY-VALIDATION-1 and a missing setting by ARCH-CONFIG-CHECKED-AT-START-1. Where these rules are in your list, a result that is empty because an error was caught and dropped belongs to ARCH-OBSERVABILITY-SILENT-FAILURE-1, a stored field that the model calls required and the schema leaves optional to ARCH-APP-DATABASE-AGREE-1, a stored id with no foreign key whose record is read as always there to SQL-INVARIANTS-CONSTRAINTS-1 and an action that goes on without a signed-in person to ARCH-SERVER-AUTHZ-1. None of these is reported here."
+remediation = """
+Decide for each place at <path> what a missing result means before you change the code. An address
+that names a record which doesn't exist gets a "not found" answer (404), the same one for a record
+that belongs to somebody else. A record that must exist, such as the customer of an order, stops the
+action with an error that names what is missing, before anything is written. A value that may
+rightly be absent gets a visible empty state. Don't hide the case with `?.` or a default of 0 where
+money, rights or saved data depend on it, because a wrong value is then saved with no error. In
+TypeScript turn on `strictNullChecks` afterwards and correct what it finds, folder by folder. Look
+in the live data for old rows where the value is missing already and check that they still open.
+Verify by opening the page or calling the endpoint with an id that doesn't exist and with an account
+that has no data yet, and confirm a clear answer and no error in the log.
+"""
+effort = "low"
+why = "The code says what a missing record means, so an old link or an empty account gives a clear answer and not an error."
+
+[[option]]
+id = "missing-results-are-used-unchecked"
+violates = true
+label = "A result that can be missing is used as if it were always there"
+directive = "Code takes a field or calls a method of the result of a search, a query, a match or a lookup that can find nothing, and nothing before it checks the result."
+remediation = """
+Decide for each place at <path> what a missing result means before you change the code. An address
+that names a record which doesn't exist gets a "not found" answer (404), the same one for a record
+that belongs to somebody else. A record that must exist, such as the customer of an order, stops the
+action with an error that names what is missing, before anything is written. A value that may
+rightly be absent gets a visible empty state. Don't hide the case with `?.` or a default of 0 where
+money, rights or saved data depend on it, because a wrong value is then saved with no error. In
+TypeScript turn on `strictNullChecks` afterwards and correct what it finds, folder by folder. Look
+in the live data for old rows where the value is missing already and check that they still open.
+Verify by opening the page or calling the endpoint with an id that doesn't exist and with an account
+that has no data yet, and confirm a clear answer and no error in the log.
+"""
+effort = "low"
+why = "An old link, a deleted record or an empty account makes the page go blank or the action stop with an error, and a missing number can be saved as a wrong one."

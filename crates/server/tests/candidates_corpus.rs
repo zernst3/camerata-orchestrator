@@ -89,13 +89,6 @@ const REVIEWED: &[(&str, CandidateLocator, &str, usize)] = &[
         3,
     ),
     (
-        "SQL-MONEY-FLOAT-1",
-        CandidateLocator::SqlTables,
-        "create table invoices (id bigint);\n\
-         alter table invoices add column amount double precision;\n",
-        2,
-    ),
-    (
         "SQL-ENUM-TEXT-CONSTRAINT-1",
         CandidateLocator::SqlTables,
         "create table orders (\n  id bigint,\n  status text\n);\n",
@@ -125,19 +118,6 @@ const EXTRA_SHAPES: &[(&str, CandidateLocator, &str, usize)] = &[
         "SQL-TIMESTAMPTZ-1",
         CandidateLocator::SqlTables,
         "create view recent as\n  select created_at::timestamp as created_at from events;\n",
-        2,
-    ),
-    (
-        "SQL-MONEY-FLOAT-1",
-        CandidateLocator::SqlTables,
-        "create materialized view revenue as\n  select sum(amount)::double precision as total from invoices;\n",
-        2,
-    ),
-    (
-        "SQL-MONEY-FLOAT-1",
-        CandidateLocator::SqlTables,
-        "insert into invoices values (1, 2.5);\n\
-         select id, amount::float8 as amount into invoice_copy from invoices;\n",
         2,
     ),
     (
@@ -297,8 +277,6 @@ async fn no_absence_or_cross_statement_rule_is_given_candidates() {
     const ABSENCE_RULES: &[&str] = &[
         "SUPABASE-RLS-ENABLED-1",
         "SUPABASE-RLS-NO-POLICY-1",
-        "SUPABASE-RLS-POLICY-DISABLED-1",
-        "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
         "SQL-AUDIT-COLUMNS-1",
         "SQL-DB-INDEX-1",
         "SQL-INVARIANTS-CONSTRAINTS-1",

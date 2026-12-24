@@ -267,6 +267,17 @@ pub fn parse_eslint_json(repo: &str, json: &str) -> anyhow::Result<(Vec<Finding>
     Ok((out, shape))
 }
 
+/// Every file eslint read, as it names them (absolute paths), with or without a message.
+pub(super) fn eslint_file_paths(json: &str) -> Vec<String> {
+    let files: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    files
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f.get("filePath")?.as_str().map(str::to_string))
+        .collect()
+}
+
 /// Parse `ruff check --output-format json` into preview [`Finding`]s. Ruff emits a
 /// flat JSON array of diagnostics: `code`, `message`, `filename`, `location.row`.
 pub fn parse_ruff_json(repo: &str, json: &str) -> anyhow::Result<Vec<Finding>> {

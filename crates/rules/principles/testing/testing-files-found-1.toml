@@ -1,0 +1,84 @@
+id = "TESTING-FILES-FOUND-1"
+version = 1
+title = "Every test file is found by a test command of the project"
+domain = "testing"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to files that hold tests, in a project with a test runner. The fault is a test file that no test command and no setting of the project picks up, because of its folder, its name or an exclude list, while the run is green. Files that another command of the project runs, helpers, samples and names that the settings allow are not a fault. When the runner or its settings can't be seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://jestjs.io/docs/configuration"
+title = "Jest documentation: Configuring Jest: testMatch lists the file names that are tests, by default the __tests__ folder and names with .test or .spec"
+
+[[sources]]
+url = "https://vitest.dev/config/include.html"
+title = "Vitest documentation: include: the default patterns, which a setting of the project replaces"
+
+[[sources]]
+url = "https://vitest.dev/config/exclude.html"
+title = "Vitest documentation: exclude: patterns for files that are left out"
+
+[[sources]]
+url = "https://nodejs.org/api/test.html"
+title = "Node.js documentation: Test runner: the file patterns that node --test runs when none are given"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/reference/reference.html"
+title = "pytest documentation: API Reference: testpaths names the folders that are searched when no path is given"
+
+[[sources]]
+url = "https://jestjs.io/docs/cli"
+title = "Jest documentation: Jest CLI Options: listTests lists the test files that Jest would run"
+
+[[sources]]
+url = "https://vitest.dev/guide/cli.html"
+title = "Vitest documentation: Command Line Interface: vitest list prints all matching tests"
+
+[decision]
+question = "Does every test that somebody wrote really run?"
+default = "every-test-file-is-found"
+why = "A test runner looks for files by name and by folder. A test in another place is skipped without a word, and the result is still green. Everyone then believes that this part of the app is checked. A mistake there goes live although a test for it exists. Which names and folders a project uses is its own choice. What counts is that the runner and the files agree."
+
+[[option]]
+id = "every-test-file-is-found"
+label = "Every file with tests lies where a test command of the project finds it"
+directive = "Every file that holds tests is picked up by a test command of the project. The fault is a file with test cases that never runs, because its name or its folder fits none of the patterns that the project uses: `checkout.tests.ts` or `test-checkout.ts` with the default patterns of Jest or Vitest, `tests/checkout.ts` with Vitest's default pattern, `src/pay.test.ts` when `include` is only `['tests/**/*.test.ts']`, a file in a folder that `exclude`, `testPathIgnorePatterns` or `roots` leaves out, `cart.spec.ts` with `node --test`, or a file in a package of a monorepo that has no test command and that no other command reaches. In Python it is a `test_*.py` file outside the folders in `testpaths` when no command names its folder. The default patterns are: for Jest `.test` or `.spec` before the ending and every script in a `__tests__` folder; for Vitest `.test` or `.spec` before the ending; for `node --test` `.test`, `-test` or `_test` before the ending, names that begin with `test-`, files named `test` and every script in a folder named `test`. For another runner its own patterns count. Settings and test commands of the project replace them, so look at those first, in each package. It is medium when the file is the only test for sign-in, rights, payment or another main action and low otherwise. All such files are one problem for the project. These are correct and not a fault: a file that another command in `package.json` or in CI runs, such as browser tests for Playwright that Jest leaves out; tests in any place and under any name that the settings find; helpers, fixtures, mocks and page objects without test cases, such as `setup.ts`, `conftest.py` or `factories.ts`; stories and type checks; a script that people start by hand; tests in a folder of examples, templates or copied-in code; a slow group of tests that is left out of the normal run on purpose and has its own command. When the settings or the command of the runner can't be seen, the answer is \"not determined\" and no fault is asserted. Names that Python's runner doesn't collect are covered by PYTHON-TESTING-FILE-NAMING-1, a test that is switched off or runs alone by JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1 and a main action with no test at all by another convention on tests. None of these is reported here."
+remediation = """
+List the files that the runner finds and compare them with the test files in the repository: `npx
+jest --listTests`, `npx vitest list` or `pytest --collect-only -q`. For each file at <path> that is
+missing, either rename or move it to where the runner looks, or widen the pattern in the settings.
+In Vitest a pattern of the project's own replaces the default ones, so keep those
+(`configDefaults.include`). Then run the newly found tests by themselves before you merge. They may
+never have passed, and some may need a database: point them at a test database and never at the live
+one. Correct a test that is out of date, and correct the app where the test is right. Delete a test
+only when what it checks no longer exists. Verify that the number of test files in the output has
+grown by the ones that were missing and that a test in one of them fails when you break the code it
+checks.
+"""
+effort = "low"
+why = "A test that the runner finds can fail, and only a test that can fail protects the app."
+
+[[option]]
+id = "some-test-files-are-never-found"
+violates = true
+label = "Some files with tests lie where no test command of the project looks"
+directive = "A file with test cases has a name or a folder that the patterns of the test runner don't match, or an exclude list leaves it out, and no other command of the project runs it."
+remediation = """
+List the files that the runner finds and compare them with the test files in the repository: `npx
+jest --listTests`, `npx vitest list` or `pytest --collect-only -q`. For each file at <path> that is
+missing, either rename or move it to where the runner looks, or widen the pattern in the settings.
+In Vitest a pattern of the project's own replaces the default ones, so keep those
+(`configDefaults.include`). Then run the newly found tests by themselves before you merge. They may
+never have passed, and some may need a database: point them at a test database and never at the live
+one. Correct a test that is out of date, and correct the app where the test is right. Delete a test
+only when what it checks no longer exists. Verify that the number of test files in the output has
+grown by the ones that were missing and that a test in one of them fails when you break the code it
+checks.
+"""
+effort = "low"
+why = "The run is green although these tests never ran. People rely on a check that doesn't exist, and a mistake that the test would have caught goes live."

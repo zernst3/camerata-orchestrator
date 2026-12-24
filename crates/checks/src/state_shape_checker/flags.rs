@@ -14,15 +14,24 @@ use tree_sitter::Node;
 
 use super::{component_label, join_words, setter_calls, Component, RULE_STATE_SHAPE};
 use crate::arch_checker::{ArchViolation, ViolationGrade, SEVERITY_MEDIUM};
-use crate::extract::ecma_walk::{line, named_children};
+use crate::extract::ecma_walk::{is_function_like, line, named_children};
+
+/// One literal call of a flag's setter.
+struct Call {
+    value: bool,
+    /// The statement list holding the call, when it is a statement of one.
+    list: Option<usize>,
+    /// How many places before the call, in the same list, let time pass or leave the function
+    /// (`await`, `return`, `throw`).
+    breaks_before: usize,
+}
 
 /// One boolean flag and the literal calls of its setter.
 struct Flag {
     value: String,
     line: usize,
     initial: bool,
-    /// `(value set, the statement list holding the call when it is a statement of one)`.
-    calls: Vec<(bool, Option<usize>)>,
+    calls: Vec<Call>,
     /// Lines of the calls that set it to `true`.
     on_lines: Vec<usize>,
 }
@@ -45,7 +54,11 @@ pub(super) fn check(path: &str, source: &str, component: &Component<'_>) -> Vec<
                 if value {
                     on_lines.push(line(call));
                 }
-                read.push((value, statement_list(call)));
+                read.push(Call {
+                    value,
+                    list: statement_list(call),
+                    breaks_before: breaks_before(call),
+                });
             }
             Some(Flag {
                 value: state.value.clone(),
@@ -115,24 +128,42 @@ fn exclusive(a: &Flag, b: &Flag) -> bool {
     if a.initial && b.initial {
         return false;
     }
-    let turned_on = |x: &Flag| x.calls.iter().any(|(v, _)| *v);
+    let turned_on = |x: &Flag| x.calls.iter().any(|c| c.value);
     turned_on(a) && turned_on(b) && paired(a, b) && paired(b, a)
 }
 
 /// Every `true` call of `on` is a statement of a list that sets `off` to `false` and never to
-/// `true`.
+/// `true`, with no wait and no way out between the two: both flags are true during a wait.
 fn paired(on: &Flag, off: &Flag) -> bool {
-    on.calls.iter().filter(|(v, _)| *v).all(|(_, list)| {
-        let Some(list) = list else {
+    on.calls.iter().filter(|c| c.value).all(|turn_on| {
+        if turn_on.list.is_none() {
             return false;
-        };
-        let in_list = |want: bool| {
-            off.calls
-                .iter()
-                .any(|(v, l)| *v == want && *l == Some(*list))
-        };
-        in_list(false) && !in_list(true)
+        }
+        let mut in_list = off.calls.iter().filter(|c| c.list == turn_on.list);
+        let mut turned_off = false;
+        in_list.all(|c| {
+            turned_off |= !c.value && c.breaks_before <= turn_on.breaks_before;
+            !c.value
+        }) && turned_off
     })
+}
+
+/// See [`Call::breaks_before`]. A nested function that waits does not make this one wait.
+fn breaks_before(call: Node<'_>) -> usize {
+    let mut count = 0;
+    let mut sibling = call.parent().and_then(|statement| statement.prev_sibling());
+    while let Some(node) = sibling {
+        count += usize::from(waits_or_leaves(node));
+        sibling = node.prev_sibling();
+    }
+    count
+}
+
+fn waits_or_leaves(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "await_expression" | "return_statement" | "throw_statement"
+    ) || (!is_function_like(node) && named_children(node).into_iter().any(waits_or_leaves))
 }
 
 fn violation(path: &str, component: &Component<'_>, members: &[&Flag]) -> ArchViolation {

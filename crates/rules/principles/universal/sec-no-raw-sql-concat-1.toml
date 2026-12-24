@@ -1,18 +1,16 @@
 id = "SEC-NO-RAW-SQL-CONCAT-1"
-version = 7
-title = "SQL queries are never built by string concatenation or format-string interpolation; use parameterized queries or a query builder"
+version = 13
+title = "Values from outside are never pasted into the text of a SQL statement; they are bound as parameters"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
-kind = "decision"
+kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-89"]
 default = true
 verification = "grounded"
-
-[[sources]]
-url = "docs/ENFORCEMENT.md"
-title = "docs/ENFORCEMENT.md: RULE_REGISTRY §SEC-NO-RAW-SQL-CONCAT-1 (enforced gate rule)"
+qualifies = "Applies to every SQL statement in the code. A deterministic search finds a string with SELECT, INSERT, UPDATE or DELETE and a matching clause that is joined with a value or contains an interpolation, tagged templates included. It can't tell a tag that binds its values from one that doesn't or a constant from an outside value, so a match has to be checked against the directive. Dynamic SQL inside a database function belongs to SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 where that rule is selected."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/89.html"
@@ -20,38 +18,162 @@ title = "CWE-89: Improper Neutralization of Special Elements used in an SQL Comm
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
-title = "OWASP SQL Injection Prevention Cheat Sheet"
+title = "OWASP SQL Injection Prevention Cheat Sheet: bind values, choose table names, column names and sort order from a fixed list, manual escaping is strongly discouraged"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/porsager/postgres/master/README.md"
+title = "Postgres.js documentation: values in the sql tagged template are sent as parameters, sql.unsafe can lead to SQL injection"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/drizzle-team/drizzle-orm/main/drizzle-orm/src/sql/sql.ts"
+title = "Drizzle ORM source: sql binds values as parameters, sql.raw makes a query from a raw string, and sql.identifier offers no protection against SQL injection"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/queries.mdx"
+title = "node-postgres documentation: Queries: parameterized query"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psycopg/psycopg/master/docs/basic/params.rst"
+title = "Psycopg documentation: Passing parameters to SQL queries: never put values into the query with string formatting"
 
 [decision]
-question = "How does a query's text get built when part of it comes from outside the code that writes the query?"
+question = "How does a value from outside get into a SQL statement?"
 default = "parameterized-queries"
 why = """
-A DML statement (SELECT/INSERT/UPDATE/DELETE) string that is built by concatenating a variable
-into it, or by interpolating a value into a format string (`{}`/`{name}` inside the quoted SQL,
-or a closing quote immediately followed by `+`), lets whatever supplied that value influence the
-query's GRAMMAR, not just its data. This is CWE-89 (SQL Injection): a query that reads
-"SELECT * FROM users WHERE id = " + user_input executes ATTACKER-CHOSEN SQL the moment the
-input contains SQL syntax rather than a plain id. Parameterized queries (bound placeholders:
-`$1`/`?`/named parameters) or a query builder that emits them keep every external value in the
-DATA channel, never the grammar channel, regardless of what characters it contains. The database driver, not string formatting, decides where the value's boundaries are.
+A SQL statement is a text the database reads as a command. When a value is pasted into that text,
+the value can carry SQL of its own: another user's rows, a sign-in without a password, a deleted
+table (CWE-89). A bound parameter travels separately from the text, so the database never reads it
+as SQL. Many libraries do this behind a template tag: the code looks like pasting, but the tag
+receives the values separately and binds them. Table names, column names and the sort direction
+can't be bound. They come from a fixed list in the code.
 """
 
 [[option]]
 id = "parameterized-queries"
-label = "Parameterized queries / a query builder: external values are always bound, never concatenated"
-directive = "A SQL statement string containing a DML keyword (SELECT/INSERT/UPDATE/DELETE) plus a confirming clause (FROM/INTO/SET/VALUES/JOIN/WHERE) is never built via string concatenation (`\"...\" + value`) or format-string interpolation (`{}`/`{name}` inside the quoted SQL). External values are passed as bound parameters ($1/?/named placeholders) or through a query-builder API that emits them, so the database driver, not string formatting, decides the value's boundary. The gate enforces this with a string-literal heuristic (DML keyword + clause + concatenation/interpolation signal inside the same quoted string); it complements, not replaces, a parameterized-query lint and also catches a backtick template literal with `${}`, a single-quoted f-string or `.format` query, and a tagged template (the tag name followed by a backtick literal with `${}`) is also reported; it does not catch raw string literals or other interpolation styles. Severity guide: critical when a string placed inside SQL quotes, or a column name or fragment, comes from a request; high for a bare value whose type is not enforced at run time; medium for a value validated as a number or read from the database. Not a problem: a parameterized call ($1 or ?) and a concatenation of constants only."
+label = "Values are bound as parameters, directly or through a library, and names of tables and columns come from a fixed list"
+directive = "A value from outside the code never becomes part of the text of a SQL statement. The fault is a value pasted into the text by joining strings, by a template literal without a binding tag, by an f-string, by `%` or by `.format()`, or handed to a raw function of a library as part of the text (`sql.raw`, `sql.unsafe`, `Prisma.raw`, `$queryRawUnsafe`, SQLAlchemy's `text()`, a filter or a sort order that takes raw SQL, Psycopg's `sql.SQL()`, Django's `raw()`, `RawSQL`, `.extra()` or a `Func` template). Whoever controls the value can then read, change or delete data the query was never meant to reach. It is the same fault when the value passes through a function argument first, when it is only escaped by hand, when the placeholder stands inside quotes (`'%s'`) and when a table name, a column name or a sort order from outside is written in without a fixed list. In code of the live app it is medium at least. These are correct and not a fault: placeholders with the values passed separately (`$1`, `?`, `%s` or `:name`), also with a raw function (`sql.unsafe('... where id = $1', [id])`, `text(\"... WHERE id = :id\")`, `.extra()` with fixed text); a tagged template of a library that binds its values, such as `sql` in Postgres.js and Drizzle, `Prisma.sql` and `$queryRaw` in Prisma or a Python `t\"...\"` string given to a Psycopg cursor; Psycopg's `sql.SQL` with fixed text and `Identifier`, `Literal` or `Placeholder` for the rest; a query builder or ORM; a stored procedure called with parameters, unless its own code is in the repository and joins its arguments into SQL that it executes without PostgreSQL's own quoting in its place (`quote_literal`, `quote_nullable` or `%L` around a value, `quote_ident` or `%I` around a name) (in a Supabase project SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 reports that where it is on your list); a generated list of placeholders (`ids.map(() => '?').join(',')`, `\", \".join([\"%s\"] * len(ids))`); conditions that are added by `if`, each with its placeholder; a table name, column name or sort direction that comes from the code itself, such as `Model._meta.db_table`, or is chosen from a fixed list; a statement joined from constants only; a value that the code has converted to a number, for example with `int()`, or checked against a strict format at run time. A whole statement that a model wrote belongs to AI-APP-MODEL-OUTPUT-CHECKED-1 alone where that rule is in your list; a value or a name from a model that is pasted into SQL of the app stays here. How serious it is: critical when a text or a column name from a request, a file, a message or another outside source reaches the statement; high for another value from outside whose type is not checked at run time (a TypeScript type is no check); medium for a text that comes from the app's own database. When the code doesn't show where the value or a piece of the text comes from or what a home-made template tag does with its values, the answer is \"not determined\"."
 remediation = """
-Rewrite the query in the affected file to use a parameterized placeholder ($1/?/a named parameter) or a query-builder method instead of concatenating or interpolating the value directly into the SQL string. Pass the external value as a bound argument to the query call rather than as part of the string. Verify by feeding the affected input a value containing SQL syntax (e.g. a quote character or a SQL keyword) and confirming it is treated as literal data, not executed as part of the query.
+Replace each pasted value with a placeholder and pass the value separately: `db.query('SELECT * FROM
+users WHERE email = $1', [email])` in node-postgres, `cur.execute('SELECT ... WHERE email = %s',
+(email,))` in Psycopg and Django, `?` in sqlite3, `text('... WHERE email = :email')` with `{'email':
+email}` in SQLAlchemy. With Postgres.js, Drizzle or Prisma use the library's own tagged template and
+not its raw function. In Django use the ORM where it can express the query, and replace `.extra()`
+with `annotate()`, `filter()` or `RawSQL` with parameters. Remove quotes that stood around the value
+and any escaping done by hand, or the extra characters are stored with it.
+
+Watch these cases. In a LIKE search the percent signs belong in the value (`'%' + q + '%'`) and not
+in the statement. In Psycopg and Django a percent sign that belongs to the SQL is written `%%` once
+values are passed. For a list of ids, create one placeholder per id or use the list form of your
+library (`= ANY(%s)` in Psycopg 3, `bindparam('ids', expanding=True)` in SQLAlchemy), and handle the
+empty list, which is an error in most databases. PostgreSQL's `SET` takes no parameters: use `SELECT
+set_config('app.user_id', $1, true)` in the same transaction as the queries that need it, because it
+ends with the transaction. A table name, a column name or a sort order can't be bound: choose it
+from a fixed list in the code and refuse everything else. Escaping or quoting the name isn't enough.
+
+If the value could come from outside, release the change at once and look through the logs for
+strange input. Verify in a test database, never on live data: `O'Brien` is stored and found as plain
+text, and the search value `x' OR '1'='1` finds nothing. Then compare the result of the normal case
+with the one from before, because some databases check the type of a bound value more strictly.
 """
 effort = "low"
 finding_headline = "Your `<path>` file builds a SQL query by pasting a value directly into the query text."
 finding_detail = """
-When part of a query's text comes from outside input pasted straight into the SQL string, an attacker can rewrite the query itself: reading other users' data, bypassing a login check or changing and deleting records (a SQL injection). Rewrite the query in `<path>` to use a parameterized placeholder or a query-builder method, so untrusted values are always passed as data, never as part of the query text.
+When a value from outside becomes part of the query's text, an attacker can rewrite the query
+itself: read other users' data, get past a sign-in check or change and delete records (SQL
+injection). Change the query in `<path>` so that values are passed separately, with placeholders or
+through your library.
 """
-why = "Bound parameters are the industry-standard defense (OWASP's #1 SQL-injection prevention) because they remove the ambiguity entirely: the database driver receives the query grammar and the data values through separate channels, so no value, regardless of its content, can ever be interpreted as part of the grammar. String concatenation and format interpolation put both in the SAME channel, so escaping is the only defense, and escaping is routinely incomplete (encoding edge cases, a forgotten call site, a new special character in a future DB version)."
+why = "A bound value reaches the database separately from the statement, so no character in it can be read as SQL. That holds for every value and needs no list of dangerous characters."
 
 [[option]]
 id = "escape-then-concatenate"
-label = "Escape special characters, then concatenate as before"
-directive = "external values are escaped (quotes/special characters neutralized) before being concatenated into the SQL string, rather than passed as bound parameters"
-why = "Rejected: escaping is a per-database, per-encoding, per-context correctness problem (a driver upgrade, an unusual client encoding, or a missed special character re-opens the hole), and every call site must remember to do it correctly and consistently. Parameterized queries make the class of bug structurally impossible instead of relying on a human getting every escape right every time."
+label = "Values are pasted into the SQL text, with or without escaping by hand"
+directive = "A value or a name from outside is joined into the text of the SQL statement, as it is or after the app's own code has escaped or removed quotes and other special characters."
+remediation = """
+Replace each pasted value with a placeholder and pass the value separately: `db.query('SELECT * FROM
+users WHERE email = $1', [email])` in node-postgres, `cur.execute('SELECT ... WHERE email = %s',
+(email,))` in Psycopg and Django, `?` in sqlite3, `text('... WHERE email = :email')` with `{'email':
+email}` in SQLAlchemy. With Postgres.js, Drizzle or Prisma use the library's own tagged template and
+not its raw function. In Django use the ORM where it can express the query, and replace `.extra()`
+with `annotate()`, `filter()` or `RawSQL` with parameters. Remove quotes that stood around the value
+and any escaping done by hand, or the extra characters are stored with it.
+
+Watch these cases. In a LIKE search the percent signs belong in the value (`'%' + q + '%'`) and not
+in the statement. In Psycopg and Django a percent sign that belongs to the SQL is written `%%` once
+values are passed. For a list of ids, create one placeholder per id or use the list form of your
+library (`= ANY(%s)` in Psycopg 3, `bindparam('ids', expanding=True)` in SQLAlchemy), and handle the
+empty list, which is an error in most databases. PostgreSQL's `SET` takes no parameters: use `SELECT
+set_config('app.user_id', $1, true)` in the same transaction as the queries that need it, because it
+ends with the transaction. A table name, a column name or a sort order can't be bound: choose it
+from a fixed list in the code and refuse everything else. Escaping or quoting the name isn't enough.
+
+If the value could come from outside, release the change at once and look through the logs for
+strange input. Verify in a test database, never on live data: `O'Brien` is stored and found as plain
+text, and the search value `x' OR '1'='1` finds nothing. Then compare the result of the normal case
+with the one from before, because some databases check the type of a bound value more strictly.
+
+Where values were escaped by hand, remove the escaping in the same change. Values stored earlier may
+contain added backslashes or doubled quotes. Look for them and correct them in a separate step,
+after a backup.
+"""
+effort = "low"
+why = "Whoever controls the value can change the statement. Escaping by hand doesn't end that: one forgotten character or one forgotten place is enough. What has to be escaped depends on the database, the character set and the position in the statement, and a value without quotes around it needs no special character at all."
+violates = true
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psycopg/psycopg/master/docs/api/sql.rst"
+title = "Psycopg 3 documentation: SQL string composition: sql.SQL(...).format() with sql.Identifier"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psycopg/psycopg/master/docs/basic/tstrings.rst"
+title = "Psycopg 3 documentation: Template string queries (since 3.3)"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psycopg/psycopg/master/docs/basic/from_pg2.rst"
+title = "Psycopg 3 documentation: Differences from psycopg2: = ANY() for lists and set_config() instead of SET"
+
+[[sources]]
+url = "https://docs.python.org/3/library/sqlite3.html"
+title = "Python documentation: sqlite3: always use placeholders to bind values"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/"
+title = "Ruff S608: suspicious-sql-string-construction"
+linter = "Ruff: S608"
+
+[[sources]]
+url = "https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html"
+title = "Bandit B608: hardcoded_sql_expressions"
+linter = "Bandit: B608"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/topics/db/sql/"
+title = "Django documentation: Performing raw SQL queries: params, no string formatting and no quotes around placeholders"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/ref/models/expressions/"
+title = "Django documentation: Query expressions: RawSQL with params"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/ref/models/querysets/"
+title = "Django documentation: QuerySet API: extra() is an old API, its params and the equal RawSQL"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/django-extra/"
+title = "Ruff S610: django-extra: no injection is possible when all arguments are literal"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/django-raw-sql/"
+title = "Ruff S611: django-raw-sql"
+
+[[sources]]
+url = "https://bandit.readthedocs.io/en/latest/plugins/b610_django_extra_used.html"
+title = "Bandit B610: django_extra_used"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/core/sqlelement.html"
+title = "SQLAlchemy documentation: Column Elements: text() with bind parameters, and bindparam with expanding"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/tutorial/blog/"
+title = "Flask tutorial: Blog Blueprint: db.execute with ? placeholders"

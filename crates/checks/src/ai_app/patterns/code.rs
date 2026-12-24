@@ -269,7 +269,7 @@ fn binding_equals(bytes: &[u8], from: usize) -> Option<usize> {
 
 /// The end of the statement that starts at `start`: the first `;`, or the first line end with
 /// content before it, outside any bracket.
-fn statement_end(bytes: &[u8], start: usize) -> usize {
+pub fn statement_end(bytes: &[u8], start: usize) -> usize {
     let mut depth = 0i32;
     let mut seen = false;
     for (i, b) in bytes.iter().enumerate().skip(start) {

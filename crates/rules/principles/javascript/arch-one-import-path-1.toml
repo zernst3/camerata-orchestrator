@@ -1,56 +1,66 @@
 id = "ARCH-ONE-IMPORT-PATH-1"
-version = 4
-title = "A symbol has one import path: code outside a barrel imports it from one home, not from both the barrel and the file that defines it"
+version = 7
+title = "Code outside a folder imports a symbol by one path, not at times from the barrel and at times from the file that defines it"
 domain = "javascript"
 layer = "language"
 enforcement = "architectural"
-kind = "defect"
+# One path is right unless a direct import has a reason (bundle size, server code, a test), so this
+# is a rule with exceptions and not a defect.
+kind = "default_with_exceptions"
 inspectable = true
-# Severity ceiling, transcribed from the rule's own framing: a split import path is a consistency
-# problem that makes later moves and renames harder, not a live fault in current behavior. The
-# deterministic check emits at medium (a checker never emits low directly); this ceiling brings
-# the exported finding down to low.
+# Severity ceiling: a split import path makes later moves and renames harder. It is no live fault.
 max_severity = "low"
 default = true
-# `policy`, not `grounded`: the convention that a symbol has one import path is deliberate project
-# policy, and no external authority states it. Related controls (not citations, and deliberately
-# not in `[[sources]]`): MDN Web Docs "export" (re-exporting / aggregating modules) establishes the
-# mechanism only, that an export-from gives a binding a second import path; eslint-plugin-import
-# `no-internal-modules` limits reaching into a module by path pattern but does not compare the
-# paths used for one symbol across files. Only the owner sets `verified`.
+# `policy`, not `grounded`: that a symbol has one import path is a convention, and no outside
+# authority states it. The sources below explain what a barrel is and what an import through it
+# costs. Only the owner sets `verified`.
 verification = "policy"
-qualifies = "Deterministically checkable from the repository's module graph, with no judgment involved: the check follows every named and default import through the re-exports (including aliased and star re-exports) to the file that actually defines the symbol, then reports a symbol only when code outside the re-exporting module's own folder reaches it through two or more different files. An index barrel is a barrel like any other: a split between the defining file and an index file's re-export is exactly what this rule reports, and being an index file earns no exemption. Files inside a barrel's folder, and siblings of the defining file, importing directly; test, fixture, mock, end-to-end and story files; two spellings of the same file (a relative path versus a configured path alias); compiled output sitting beside its source; and names that a type-only re-export covers are not splits and are never reported. Namespace imports, dynamic imports and require calls are not followed, and a symbol whose re-export chain is ambiguous or circular is skipped, so a split they hide goes unreported rather than guessed at. A re-export that sits in the repository's root folder covers the whole repository and so suppresses the check for that symbol. No off-the-shelf linter rule detects a symbol reachable by two paths: rules that restrict which folders may be imported from limit reaching into a module, but do not compare the paths used for one symbol across files."
+qualifies = "Applies to JavaScript and TypeScript projects in which a barrel (an index file or another file that re-exports) makes a symbol reachable by two paths. It is a convention for tidy code and no fault in how the app runs. Reported is a symbol that application code outside the barrel's folder imports by both paths with no visible reason. Not reported: files inside the barrel's folder, tests, stories, mocks, type-only imports, dynamic imports, two spellings of the same file, and a direct import that keeps a bundle small or server code out of the browser. The imports can be compared across files without judgment; whether a direct import has a reason is read from the code."
 
 [[sources]]
-url = "docs/design/2026-10-21_w29-detector-implementation.md"
-title = "Design notes: how the check follows imports and re-exports to the file that defines a symbol, and the cases it must not report"
+url = "https://vite.dev/guide/performance"
+title = "Vite documentation: Performance: Avoid barrel files and import the individual APIs directly, because every file of the barrel is loaded"
 
 [[sources]]
-url = "CORPUS_WORK_ORDER_CONSISTENCY_RULES.md"
-title = "Project policy: a symbol has one import path"
-
-[[sources]]
-url = "docs/decisions/2026-10-28_consistency_rules_scope.md"
-title = "Decision record: a split between a symbol's defining file and an index barrel is a violation"
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export"
+title = "MDN: export: re-exporting and aggregating, how one module passes on what others define"
 
 [decision]
-question = "When a symbol is both defined in one file and re-exported from a barrel, including an index file, which import path does the code outside that barrel's folder use for it?"
+question = "When a barrel re-exports a symbol, which path does the code outside that folder use for it?"
 default = "one-import-home-per-symbol"
-why = "A symbol that outside code imports from two different files has two public addresses. A rename, a move or a split of the symbol must then be chased through both paths, callers drift to whichever path they last copied, and the barrel stops being the public surface because other code reaches around it. An index barrel is no exception: a split between the defining file and an index file's re-export is exactly this problem. Files inside the barrel's own folder importing their siblings directly is the normal way to avoid import cycles and is not part of it; the problem is outside callers disagreeing with each other about where a symbol lives."
+why = "A barrel is a file that passes on what other files define, so a symbol in it can be imported by two paths. When some files use one path and some the other, a rename or a move has to be followed on both, and new code copies whichever it saw last. That costs time and breaks nothing. Both paths are fine: a barrel gives a folder one public face, and a direct import loads less code. The gain comes from choosing one for each symbol."
 
 [[option]]
 id = "one-import-home-per-symbol"
-label = "Code outside a barrel's folder imports each symbol from one home, either the file that defines it or the barrel, never both"
-directive = "Import each symbol from one home: either the file that defines it or a single barrel that re-exports it. An index barrel is no exception to this. Code outside a barrel's own folder uses the same path for a given symbol everywhere, while files inside the barrel's folder may import their siblings directly. When a symbol is reachable by both its defining file and a barrel, choose one home: if it is the barrel, route every outside importer through it; if it is the defining file, remove the re-export."
+label = "Code outside a barrel's folder imports each symbol by one path, except where a direct import has a reason"
+directive = "Application code outside a barrel's folder imports a given symbol by one path: from the barrel or from the file that defines it. Reported, always at low severity: a symbol that such code imports by both paths with no visible reason. This is a convention that makes renames and moves easier; the app runs the same either way. Make one finding for each symbol, with its places. These are correct and not a fault: files inside the barrel's folder that import each other directly; tests, stories, fixtures and mocks; type-only imports and dynamic imports; a relative path and a path alias to the same file; a direct import that keeps a bundle small, keeps a client component out of server code or keeps server code out of the browser; a direct import that avoids an import cycle; the entry point of a package that other packages or outside users import; different symbols of one folder that are imported by different paths; a symbol that is imported only from its inner file. An import that the repository itself forbids belongs to ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 alone where that rule is in your list. When you haven't seen the barrel and both imports, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Pick one home for the symbol: the file that defines it, or one barrel. If you choose the barrel, change every import of the symbol from outside that folder to go through it. If you choose the defining file, remove the barrel's re-export of the symbol and import it from the file. Verify by confirming every import of the symbol from outside the barrel's folder now names the same file, and that the project still builds and its tests pass.
+Choose one path for the symbol and change the imports outside the folder to it. The file that
+defines it is the safer choice when the barrel also exports server code, client components or heavy
+modules or when it imports the caller. Sending those imports through the barrel could pull a
+database module into the browser's code or create an import cycle. If you choose the barrel, change
+only the imports outside its folder. Remove a re-export only after a search shows that nobody uses
+it, and leave it in place when the file is the entry point of a package that others import. Verify
+by running the type check, the build and the tests, and by confirming that the browser bundle hasn't
+grown.
 """
 effort = "low"
-why = "The fix is a mechanical edit of import lines or a one-line removal, so the cost is small and the result is a single address for the symbol that later renames and moves can follow."
+why = "One path for each symbol means that a rename or a move is followed in one place."
 
 [[option]]
 id = "a-symbol-is-imported-from-both-its-barrel-and-its-defining-file"
 violates = true
-label = "A symbol is imported from both a barrel that re-exports it and the file that defines it"
-directive = "Callers outside a barrel's folder may import a re-exported symbol from either the barrel or the file that defines it, whichever they prefer."
-why = "Two import paths to one symbol mean a rename, move or split of that symbol has to be chased through both, and a path left unchanged breaks only the callers that happened to use it. The barrel stops being the public surface because other code reaches around it, and each new caller copies whichever path it saw last, so the split widens over time."
+label = "Application code imports the same symbol at times from the barrel and at times from the file that defines it, with no visible reason"
+directive = "Files outside the barrel's folder import one symbol by two paths, with nothing in the code that explains the difference."
+why = "A rename or a move of this symbol has to be followed on two paths, and new code copies whichever path it saw last. The app runs correctly; the cost is time when the code is changed."
+remediation = """
+Choose one path for the symbol and change the imports outside the folder to it. The file that
+defines it is the safer choice when the barrel also exports server code, client components or heavy
+modules or when it imports the caller. Sending those imports through the barrel could pull a
+database module into the browser's code or create an import cycle. If you choose the barrel, change
+only the imports outside its folder. Remove a re-export only after a search shows that nobody uses
+it, and leave it in place when the file is the entry point of a package that others import. Verify
+by running the type check, the build and the tests, and by confirming that the browser bundle hasn't
+grown.
+"""
+effort = "low"

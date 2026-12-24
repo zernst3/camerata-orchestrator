@@ -1,34 +1,79 @@
 id = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
-version = 5
-title = "Use interceptors for cross-cutting concerns like logging, tracing and response transformation"
+version = 7
+title = "Logging, tracing and response shaping of a NestJS app sit in shared code, and a shared cache keeps users apart"
 domain = "javascript:nest"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+security = true
+# Where logging and response shaping live is a habit with no harm, so a mix of the ways is never
+# more than low. The marked fault about shared cached answers belongs to ARCH-CACHE-SCOPE-1 and is kept here
+# only for a project that has switched that rule off. It isn't a deviation and isn't capped.
+deviation_ceiling = "low"
 default = true
 verification = "grounded"
 
 [[sources]]
 url = "https://docs.nestjs.com/interceptors"
-title = "NestJS Docs: Interceptors: cross-cutting concerns"
+title = "NestJS documentation: Interceptors: extra logic before and after a handler, and no response mapping for handlers that use @Res()"
+
+[[sources]]
+url = "https://docs.nestjs.com/faq/request-lifecycle"
+title = "NestJS documentation: Request lifecycle: middleware and guards run before interceptors"
+
+[[sources]]
+url = "https://docs.nestjs.com/middleware"
+title = "NestJS documentation: Middleware: a logger as middleware"
+
+[[sources]]
+url = "https://docs.nestjs.com/data/caching"
+title = "NestJS documentation: Caching: CacheInterceptor stores answers under the request address, and trackBy adds other factors such as the Authorization header"
 
 [decision]
 question = "Where does cross-cutting logic such as logging, tracing, and response transformation live in the NestJS application?"
 default = "interceptors-for-cross-cutting"
-why = "NestJS interceptors are functions that run before and after a controller method, implemented via the RxJS-based NestInterceptor interface. They can log requests and responses, add tracing headers, measure execution time, transform the response shape, implement caching and more. When these cross-cutting concerns (logging, tracing, response shaping) live inside controllers or services, they are duplicated and inconsistent. Interceptors centralize these concerns and apply them consistently across all routes. An interceptor can measure how long a request takes and log it; this is not specific to any business logic and applies globally. If logging lives in each controller, a developer might forget to add it to a new endpoint or log the wrong format. Interceptors are not Nest's mechanism for exception handling: mapping a thrown exception (or an HttpException subtype) to an HTTP status and response body is the job of Exception Filters (@Catch(), implementing ExceptionFilter, applied via @UseFilters() or the global APP_FILTER provider). An interceptor's handle() method can observe a stream and use RxJS's catchError to react to an error passing through it, but centralized exception-to-response mapping across the app belongs to a filter, not an interceptor. The two are separate, complementary NestJS concepts (interceptor = wrap around a call for cross-cutting behavior; filter = catch a thrown exception and shape the error response) that are sometimes confused because both can technically observe an error."
+why = "Work that is the same for many routes, such as a log line for each request, a trace or a common response shape, can live in one place: an interceptor, a middleware or a tracing library. Middleware runs first, so it also sees requests that a guard refuses. An interceptor sees the result of the handler. Doing it in each handler works too and takes more code. This is a question of habit. One part of it isn't: NestJS's cache interceptor stores an answer under its address alone, so an answer that differs for each user must not be stored that way."
 
 [[option]]
 id = "interceptors-for-cross-cutting"
-label = "Use interceptors for cross-cutting concerns"
-directive = "Logging, tracing, response transformation, caching and other cross-cutting concerns that span multiple routes are implemented as NestJS interceptors. Interceptors are applied via @UseInterceptors() decorators or registered globally. Centralized exception-to-HTTP-response mapping is implemented as Exception Filters (@Catch(), ExceptionFilter, @UseFilters() or a global APP_FILTER), not as interceptor logic. Controllers and services do not contain duplicate logging, transformation or ad hoc exception-to-response mapping logic."
+label = "Interceptors, middleware or a tracing library do the work that all routes share"
+directive = "Work that many routes share, such as a log line for each request, tracing, timing and a common response shape, sits in one place: an interceptor, a middleware, a logging module or a tracing library. Errors become responses in exception filters. Where this work lives is a habit and no fault in either way. At most a low note is due when one app does the same work in both ways and the results differ, for example when half of the controllers wrap their response by hand and the rest get another shape from an interceptor. These are correct and not a fault: request logging in middleware or through a logging module; tracing set up at the start of the program; a log line about a business event in a handler or a service, such as a paid order; a handler that shapes its own response; a handler that uses @Res() for a file or a stream; try/catch that turns an expected failure into an HTTP exception. A shared cache that mixes up users belongs to ARCH-CACHE-SCOPE-1 alone where that rule is in your list, and nothing else here is a fault. Without that rule it is the fault here: NestJS's CacheInterceptor, or one of the app's own, stores the answer of a route under its address alone although the answer depends on who is signed in. The next user who calls the same address then gets the first user's data, because guards run before the interceptor and let that user in. That is high, and critical for private data. It is correct when the answer is the same for everyone, when the key contains the user or the tenant (a trackBy of its own), when the user's id is part of the address and checked, or when the data is cached in a service under a key with the user in it. When you can't see how the key is built, the answer is \"not determined\"."
 remediation = """
-Move the logging, tracing or response-transformation logic duplicated in the controller method into a NestJS interceptor applied via @UseInterceptors() or registered globally and remove the inline copy from the controller. Verify by confirming the controller method no longer contains that logic and the concern still applies after moving it to the interceptor.
+For a cache that mixes up users: take the interceptor off the routes at <path> whose answer depends on
+the user and deploy that without waiting. When all instances run the new version, delete the stored
+answers of these routes, because they stay until they expire. Delete only those entries: the same
+store may also hold sessions, jobs or limits. If a global interceptor caches everything, bind it only
+to the routes that are the same for everyone. If the routes need a cache, put the user's or the
+tenant's id in the key afterwards. Without the cache the database gets more calls, so watch its load.
+Find out whose data could reach others. Verify on a test copy by calling the route as two users one
+after the other and confirming that each gets their own data.
+For logging or a response shape that is repeated by hand: move it to one interceptor or middleware,
+one controller at a time, and remove the copy in the same step, or the line is logged twice and the
+response is wrapped twice. The response that clients get must stay the same. This part is optional.
 """
-why = "Interceptors centralize cross-cutting logic (logging, tracing, response shaping, caching) and ensure consistent application; exception-to-response mapping is a related but distinct concern owned by Nest's Exception Filter mechanism."
+effort = "medium"
+why = "One place gives every route the same log line and the same response shape, and new routes get it without extra code."
 
 [[option]]
 id = "cross-cutting-logic-in-controllers"
-label = "Implement cross-cutting logic in controllers"
-directive = "Each controller method handles logging, tracing, error handling and response transformation explicitly."
-why = "Implementing logging, tracing, and response transformation directly in each controller method duplicates the same cross-cutting concerns across every route: a developer adding a new endpoint must remember to include the logging call, and a change to the log format or tracing strategy requires updating every controller method individually. This approach produces inconsistent telemetry, clutters controller code with concerns unrelated to business logic, and scales poorly as the number of routes grows. Ad hoc per-controller error handling has the same problem regardless of whether the centralized alternative is an interceptor or (correctly) an exception filter."
+label = "Each handler does its own logging and shapes its own response"
+directive = "Handlers write their own log lines and shape their own responses, in the same way across the app. That takes more code and isn't a fault."
+why = "A legitimate choice for a small app or where the routes have little in common."
+
+[[option]]
+id = "cached-answers-of-one-user-go-to-another"
+violates = true
+label = "A shared cache gives one user's answer to another"
+directive = "An interceptor stores the answer of a route under its address alone, and the answer depends on who is signed in. The key holds neither the user nor the tenant."
+why = "The first signed-in user who opens the address fills the cache, and everyone who opens it before it expires gets that user's data. The sign-in check doesn't help, because it lets every signed-in user through and never looks at what the cache holds."
+remediation = """
+Take the caching interceptor off the routes at <path> whose answer depends on the user and deploy
+that without waiting. When all instances run the new version, delete the stored answers of these
+routes, because they stay until they expire. Delete only those entries: the same store may also hold
+sessions, jobs or limits. If the routes need a cache, put the user's or the tenant's id in the key
+afterwards. Watch the load on the database. Find out whose data could reach others. Verify on a test
+copy by calling the route as two users one after the other and confirming that each gets their own
+data.
+"""
+effort = "low"

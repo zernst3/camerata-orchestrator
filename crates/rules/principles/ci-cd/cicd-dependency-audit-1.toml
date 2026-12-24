@@ -1,13 +1,13 @@
 id = "CICD-DEPENDENCY-AUDIT-1"
-version = 4
-title = "Scan dependencies for known vulnerabilities (osv-scanner)"
+version = 7
+title = "The project's packages are compared with the list of known security problems"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "decision"
 inspectable = true
-# No adopted default: the cadence (when/how often the scan runs) is a project
-# decision — weekly CI job, per-PR, in-loop, or on-demand. Selecting this rule
+# No adopted default: the cadence (when/how often the check runs) is a project
+# decision: weekly CI job, per-PR, in-loop or on-demand. Selecting this rule
 # forces a conscious cadence choice.
 default = false
 # Opt-in only: a DevOps engineer wires this; it must never be auto-recommended /
@@ -17,161 +17,108 @@ opt_in_only = true
 # no full program build), so it is NOT layer-3-only.
 layer3_only = false
 verification = "grounded"
-qualifies = """
-How the engine tracks this: once the team picks a cadence, register osv-scanner in the project's `.camerata/checks.toml` manifest so the engine enforces the check and pins the tool version:
-
-[[check]]
-id       = "CICD-DEPENDENCY-AUDIT-1"
-name     = "dependency vulnerability scan"
-tool     = "osv-scanner"
-version  = "<x.y.z>"          # EXACT pinned version. No ranges
-install  = "curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner && chmod +x osv-scanner && sudo mv osv-scanner /usr/local/bin/"
-command  = "osv-scanner -r ."
-severity = "high"
-in_loop  = false              # CI-only cadences (weekly, per-PR, manual); set true for the every-pass option
-
-The `in_loop` flag maps the chosen cadence onto the engine's layers: in_loop = false runs the check in CI only (Layer 3); in_loop = true additionally runs it in the Camerata Layer-2 in-loop dev gate after each agent task, which is what the every-pass option selects. The Layer-2 runner picks up in_loop = true automatically from the manifest, and findings fold into Camerata triage with stable rule ids.
-"""
+# For the engine, not for a client: an entry in the project's checks manifest makes the engine run the check.
+#   [[check]]
+#   id       = "CICD-DEPENDENCY-AUDIT-1"
+#   tool     = "osv-scanner"
+#   version  = "<x.y.z>"          (exact version, no ranges)
+#   command  = "osv-scanner scan source -r ."
+#   in_loop  = false              (true for the option dep-audit-every-pass)
+qualifies = "A choice of rhythm and not of tool. New security problems are published every day for versions that are already in use, so a check that runs again and again finds what a single one misses. Alerts that are switched on in the settings of the code host do the same job and can't be seen in the repository."
 
 [[sources]]
-url = "https://google.github.io/osv-scanner/"
-title = "OSV-Scanner: dependency vulnerability scanner by Google"
+url = "https://google.github.io/osv-scanner/usage/scan-source"
+title = "OSV-Scanner documentation: Scanning source: reads lock files and compares them with the OSV database"
 linter = "osv-scanner"
 
 [[sources]]
-url = "https://github.com/google/osv-scanner"
-title = "OSV-Scanner GitHub repository (Apache-2.0)"
-linter = "osv-scanner"
+url = "https://google.github.io/osv-scanner/output/"
+title = "OSV-Scanner documentation: Output: exit code 1 when a known vulnerability is found, 128 when no packages were found"
 
 [[sources]]
-url = "https://osv.dev/"
-title = "OSV (Open Source Vulnerabilities): the database osv-scanner queries"
+url = "https://google.github.io/osv-scanner/configuration/"
+title = "OSV-Scanner documentation: Configuration: ignoring one vulnerability with a reason and an end date"
 
 [[sources]]
-url = "https://google.github.io/osv-scanner/usage/"
-title = "OSV-Scanner usage: CLI flags, output formats, configuration"
+url = "https://raw.githubusercontent.com/npm/cli/latest/docs/lib/content/commands/npm-audit.md"
+title = "npm documentation: npm audit: ends with an error when a vulnerability is found, from the level given with --audit-level"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/npm/cli/latest/workspaces/config/lib/definitions/definitions.js"
+title = "npm source: option force: lets npm audit fix install versions outside the stated range, new major versions included"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pypa/pip-audit/main/README.md"
+title = "pip-audit documentation: exit code 1 when a known vulnerability is found"
+
+[[sources]]
+url = "https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts"
+title = "GitHub documentation: Dependabot alerts: sent when a new vulnerability becomes known, switched on by an administrator"
+
+[[sources]]
+url = "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+title = "GitHub documentation: Events that trigger workflows: schedules run on the default branch only and stop after 60 days without activity in a public repository"
 
 [decision]
-question = "Where and how often should dependency-vulnerability scanning run?"
-why = "Camerata does not build a scheduling or cadence engine. The cadence is a project decision: the team picks when the scan fires, and the developer implements the cadence (cron job, PR trigger, in-loop or on-demand) when wiring CI. Four options cover the common patterns. The recommended default is a weekly scheduled CI job: low noise, catches newly-disclosed CVEs without blocking every PR. Higher-friction teams choose per-PR; teams wanting in-loop enforcement choose every-pass; automation-heavy teams may prefer on-demand."
+question = "When are the project's packages compared with the list of known security problems?"
+why = "A package that was fine when it was added can have a known hole next month. The list changes, not the code, so somebody has to look again. Once a week finds new problems with little noise. A check on every pull request finds a bad package on the day it is added but says nothing while no code changes. Both together cover both cases. Checking by hand works as long as somebody does it."
 
 [[option]]
 id = "dep-audit-weekly-ci"
-label = "Scheduled weekly CI job (recommended: low noise, catches newly-disclosed CVEs)"
-directive = """Run osv-scanner in CI as a scheduled weekly job, NOT on every PR. The scan catches newly-disclosed CVEs that affect already-merged dependencies, which per-PR runs miss entirely. A weekly schedule is the standard cadence for dependency scanning: low noise, actionable findings, no per-PR friction. Pin an exact osv-scanner version (no ranges) and fail the job on findings at or above the chosen severity.
-
-Implementation (GitHub Actions example):
-
-```yaml
-# .github/workflows/dep-audit.yml
-name: Dependency Vulnerability Scan
-on:
-  schedule:
-    - cron: '0 3 * * 1'   # every Monday at 03:00 UTC, adjust to taste
-  workflow_dispatch:        # allow manual runs on demand
-
-jobs:
-  osv-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install osv-scanner
-        run: |
-          curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
-          chmod +x osv-scanner
-          sudo mv osv-scanner /usr/local/bin/
-      - name: Scan dependencies
-        run: osv-scanner --format json -r . | tee osv-results.json
-      - name: Fail on vulnerabilities
-        run: osv-scanner -r . 2>&1 || exit 1
-```
-
-Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the cron schedule and CI wiring."""
+label = "Packages are checked on a schedule, at least once a week"
+directive = "The project's packages are compared with the list of known security problems at least once a week, also when no code changes, and somebody is told about a finding. Any tool that compares the project's exact versions with a list of known problems counts, such as `npm audit`, `pnpm audit`, `pip-audit`, osv-scanner, Dependabot, Renovate or a paid service. These are correct and not a gap: a check that runs more often than chosen here, or at several moments; a check that fails only from a chosen severity on; a known problem that is accepted with a reason and a date, for example because no fix exists; no check for a repository without outside packages. When the repository shows no check, the answer is \"not determined\", because alerts that are switched on in the settings of the host can't be seen in the code, and nothing is reported. The one gap to point out is a check whose result reaches nobody, such as `npm audit || true` with no later step that passes the result on: it always ends as a success, whatever it finds. It is low."
 remediation = """
-Add a scheduled weekly CI job that runs osv-scanner against the project's dependency lock file, rather than running it on every PR. Verify by checking the CI history for a completed weekly dependency-scan run and confirming it would catch a dependency with a newly-disclosed CVE.
+Start with the alerts of your code host where it has them: on GitHub an administrator switches on Dependabot
+alerts in the settings, and no file is needed. Otherwise add a workflow with a weekly `schedule` that runs
+`npm audit --audit-level=high` for a JavaScript project, `pip-audit` for Python or osv-scanner for several
+languages, in a fixed version. A schedule on GitHub runs only on the default branch, and in a public
+repository it stops after 60 days without activity. The first run often finds many old problems. Go through
+them one package at a time, on a branch and with your tests. Don't run `npm audit fix --force` on the app that
+is live, because it can install new major versions. Write down an accepted finding with a reason and a date.
+Verify in an empty test folder with one package version that has a known problem of high severity: a command
+that is meant to block ends with an error there, and a check that only reports delivers its message. Then
+delete the folder. For the alerts of the code host, confirm in the settings that they are on and who gets them.
 """
-effort = "medium"
-why = "A weekly scheduled CI job is the industry-standard cadence for dependency scanning: it catches newly-disclosed CVEs (which per-PR scans miss) without adding per-PR friction. It is the right trade for most teams. The developer implements the cron schedule in CI; Camerata carries the rule and the manifest entry as guidance."
+effort = "low"
+why = "Finds new problems in packages that are already in use, without slowing down the daily work."
 
 [[option]]
 id = "dep-audit-per-pr"
-label = "Run in CI on every pull request / push"
-directive = """Run osv-scanner in CI on every pull_request and push event. This catches a vulnerable dependency the moment it is introduced in a PR, at the cost of added per-PR latency. Best for teams with a low-tolerance security posture or regulated environments. Pin an exact osv-scanner version (no ranges) and fail the job on findings at or above the chosen severity.
-
-Implementation (GitHub Actions example):
-
-```yaml
-# .github/workflows/dep-audit.yml
-name: Dependency Vulnerability Scan
-on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-jobs:
-  osv-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install osv-scanner
-        run: |
-          curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
-          chmod +x osv-scanner
-          sudo mv osv-scanner /usr/local/bin/
-      - name: Scan dependencies
-        run: osv-scanner -r . 2>&1 || exit 1
-```
-
-Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the trigger wiring in the CI workflow."""
+label = "Packages are checked on every pull request"
+directive = "Every pull request that changes the project's packages is compared with the list of known security problems before it is merged. Any tool that compares the project's exact versions with a list of known problems counts, such as `npm audit`, `pnpm audit`, `pip-audit`, osv-scanner, Dependabot, Renovate or a paid service. These are correct and not a gap: a check that runs more often than chosen here, or at several moments; a check that fails only from a chosen severity on; a known problem that is accepted with a reason and a date, for example because no fix exists; no check for a repository without outside packages. When the repository shows no check, the answer is \"not determined\", because alerts that are switched on in the settings of the host can't be seen in the code, and nothing is reported. The one gap to point out is a check whose result reaches nobody, such as `npm audit || true` with no later step that passes the result on: it always ends as a success, whatever it finds. It is low."
 remediation = """
-Wire osv-scanner into CI to run on every pull request and push, so a vulnerable dependency is caught the moment it is introduced. Verify by opening a PR that introduces a known-vulnerable dependency version and confirming the CI check fails on it.
+Add the check to the workflow for pull requests, in a fixed version: `npm audit --audit-level=high`,
+`pip-audit` or osv-scanner's workflow for pull requests, which reports only what the pull request adds. Before
+you make it required, go through the problems that exist already, or every pull request is blocked from the
+first day, an urgent fix included. A pull request check says nothing while no code changes, so switch on a
+weekly run or the alerts of your code host as well. Verify with a pull request on a test branch that adds a
+package version with a known problem of high severity: the check fails. Close it without merging.
 """
-effort = "medium"
-why = "Per-PR scanning catches vulnerabilities the moment they are introduced. Appropriate for high-security-posture or regulated teams that can accept the added PR latency. The developer implements the trigger; Camerata carries the rule."
+effort = "low"
+why = "Stops a package with a known problem on the day somebody adds it."
 
 [[option]]
 id = "dep-audit-every-pass"
-label = "Run both locally during development AND in CI: highest coverage"
-directive = """Run osv-scanner both in CI and continuously during development: locally on every change (for example as a pre-commit or pre-push hook, or a file-watch task) AND in CI on a schedule or per-PR. This is the highest-coverage option: every local change AND every CI run is gated. It adds latency to the local dev cycle; accept that trade only if the security posture demands it.
-
-osv-scanner is fast (it reads lock files, not a full build), so the local overhead is typically a few seconds per run. Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity in both places. The team wires the local hook and the CI cadence (weekly cron, per-PR or both)."""
+label = "Packages are checked on the developer's machine and in the build"
+directive = "The project's packages are compared with the list of known security problems on the developer's machine, for example before a push and again in the build. Any tool that compares the project's exact versions with a list of known problems counts, such as `npm audit`, `pnpm audit`, `pip-audit`, osv-scanner, Dependabot, Renovate or a paid service. These are correct and not a gap: a check that runs more often than chosen here, or at several moments; a check that fails only from a chosen severity on; a known problem that is accepted with a reason and a date, for example because no fix exists; no check for a repository without outside packages. When the repository shows no check, the answer is \"not determined\", because alerts that are switched on in the settings of the host can't be seen in the code, and nothing is reported. The one gap to point out is a check whose result reaches nobody, such as `npm audit || true` with no later step that passes the result on: it always ends as a success, whatever it finds. It is low."
 remediation = """
-Wire osv-scanner into both the in-loop development gate (set in_loop = true in the manifest) and CI, so every agent task and every CI run is scanned. Verify by confirming a vulnerable dependency is caught both during local/agent development and again in the CI run.
+Run the same tool in the same fixed version in two places: in a hook before a push, and in the build on a
+schedule or on pull requests. The build counts, because a hook can be skipped. Before the build refuses
+anything, go through the problems that exist already, or an urgent fix is blocked too. Verify on a test branch
+with a package version that has a known problem: the hook and the build both report it. Delete the branch.
 """
 effort = "medium"
-why = "The every-pass option maximizes coverage by running at both Layer 2 (in-loop dev gate) and Layer 3 (CI), because osv-scanner is lightweight enough to run locally. Best for teams with strict security requirements; accept the in-loop latency in exchange for the tightest possible gate."
+why = "The author sees the problem before anybody else does, and the build catches what a skipped hook misses."
 
 [[option]]
 id = "dep-audit-manual"
-label = "Manual / on-demand only (workflow_dispatch)"
-directive = """Run osv-scanner as a manual, on-demand workflow only (workflow_dispatch). No scheduled or PR-triggered runs; the team fires the scan deliberately when they choose (before a release, after a dependency bump, etc.). Use this when automated scanning is not yet appropriate (early-stage project, no CI budget, explicit opt-in culture). Pin an exact osv-scanner version (no ranges) and fail on findings at or above the chosen severity.
-
-Implementation (GitHub Actions example):
-
-```yaml
-# .github/workflows/dep-audit.yml
-name: Dependency Vulnerability Scan (manual)
-on:
-  workflow_dispatch:
-
-jobs:
-  osv-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install osv-scanner
-        run: |
-          curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
-          chmod +x osv-scanner
-          sudo mv osv-scanner /usr/local/bin/
-      - name: Scan dependencies
-        run: osv-scanner -r . 2>&1 || exit 1
-```
-
-Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the decision of when to fire the workflow, and can upgrade to a scheduled or per-PR cadence as the project matures."""
+label = "Packages are checked by hand, for example before a release"
+directive = "Somebody starts the comparison with the list of known security problems by hand, for example before a release or after new packages were added. Any tool that compares the project's exact versions with a list of known problems counts, such as `npm audit`, `pnpm audit`, `pip-audit`, osv-scanner, Dependabot, Renovate or a paid service. These are correct and not a gap: a check that runs more often than chosen here, or at several moments; a check that fails only from a chosen severity on; a known problem that is accepted with a reason and a date, for example because no fix exists; no check for a repository without outside packages. When the repository shows no check, the answer is \"not determined\", because alerts that are switched on in the settings of the host can't be seen in the code, and nothing is reported. The one gap to point out is a check whose result reaches nobody, such as `npm audit || true` with no later step that passes the result on: it always ends as a success, whatever it finds. It is low."
 remediation = """
-Add a manual, on-demand osv-scanner workflow (workflow_dispatch) with no scheduled or PR-triggered runs and have the team run it deliberately before releases or after dependency bumps. Verify by manually triggering the workflow and confirming it reports known vulnerabilities in the current lock file.
+Write the command down where the team looks before a release, for example as a step in the release list or as
+a workflow that is started by hand, with the tool in a fixed version. Name who looks at the result. Switch on
+the alerts of your code host too where it has them: they cost no work and tell you about new problems between
+two releases. Verify by running the command once and reading its result.
 """
-effort = "medium"
-why = "Manual-only scanning is appropriate for early-stage projects or teams not ready for automated scanning. It documents the decision and the tool, and is easily upgraded to an automated cadence later."
+effort = "low"
+why = "Fits a young project with few releases. It works only as long as somebody remembers it."

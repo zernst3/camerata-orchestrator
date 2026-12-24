@@ -1,44 +1,18 @@
 id = "PYTHON-NO-BARE-EXCEPT-1"
-version = 3
-title = "Exception handlers catch specific types; bare except is forbidden"
+version = 7
+title = "A broad `except` never hides an error that nobody planned for"
 domain = "python"
 layer = "language"
 enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Enforced by a linter rule (Ruff E722 / flake8 bare-except, plus BLE001 for blind `except Exception`) at error severity. Conformance holds when the rule runs in CI and a `except:` or unjustified `except Exception:` fails the build; it fails when the rule is absent or only warns."
 verification = "grounded"
-
-[[sources]]
-url = "https://docs.astral.sh/ruff/rules/blind-except/"
-title = "Ruff: blind-except (BLE001)"
+qualifies = "Applies to `except:`, `except BaseException:` and `except Exception:`. The fault is an error that disappears or a step that counts as done although it failed. A broad handler that logs, raises or returns a failure is correct, and so is one around a call that the action doesn't need. Ruff's E722 and BLE001 find candidates. They don't know whether the caller notices the failure."
 
 [[sources]]
 url = "https://peps.python.org/pep-0008/#programming-recommendations"
-title = "PEP 8: Programming Recommendations (bare except discouraged)"
-
-[decision]
-question = "What may an exception handler catch?"
-default = "catch-specific"
-why = "A bare `except:` catches everything, including KeyboardInterrupt and SystemExit, which means it swallows the signals that are supposed to stop the program and turns a Ctrl-C or a shutdown into a silently ignored event. It also masks the exact failure the author never anticipated, so a typo-induced NameError or a genuine bug gets caught, logged as a generic error or silently dropped, and the real cause is lost. Catching the specific exception types a block can actually recover from keeps every other failure propagating to where it can be seen and fixed. A blind `except Exception` is narrower than bare except but still hides the distinction between the one error you planned for and every bug you did not, so it is allowed only at a top-level boundary that re-raises or logs with the full traceback."
-
-[[option]]
-id = "catch-specific"
-label = "catch specific exception types only"
-directive = "Exception handlers name the specific exception type(s) they can recover from. Bare `except:` is forbidden everywhere. A blind `except Exception:` is permitted only at a process or request top-level boundary that logs the full traceback and re-raises or converts the error into a structured response; it must never silently swallow. Every handler either handles, re-raises or chains with `raise ... from`."
-remediation = """
-Replace the bare except: (or unconditional except Exception:) with the specific exception type(s) the code can actually recover from. If a broad except Exception is genuinely needed, restrict it to a top-level process or request boundary that logs the full traceback and re-raises or converts it. Verify by triggering an unrelated exception type in the same block and confirming it now propagates instead of being silently caught.
-"""
-effort = "medium"
-why = "Specific handlers recover from what they planned for and let every unanticipated failure surface where it can be diagnosed."
-
-[[option]]
-id = "allow-broad-catch"
-violates = true
-label = "allow bare except / blind except Exception anywhere"
-directive = "Handlers may use bare `except:` or `except Exception:` anywhere to keep the code running through unexpected failures."
-why = "A bare or broad except swallows KeyboardInterrupt, SystemExit and genuine programming errors alongside the failure it was written for, so the process continues in a state the code never anticipated and the original fault never reaches a log or an error tracker. The code looks more robust while making its failures undiagnosable."
+title = "PEP 8: Programming Recommendations: a bare except also catches SystemExit and KeyboardInterrupt, and its two accepted uses"
 
 [[sources]]
 url = "https://docs.astral.sh/ruff/rules/bare-except/"
@@ -46,10 +20,70 @@ title = "Ruff E722: bare-except"
 linter = "Ruff: E722"
 
 [[sources]]
-url = "https://docs.astral.sh/ruff/rules/blind-exception/"
-title = "Ruff BLE001: blind-exception (flake8-blind-except)"
+url = "https://docs.astral.sh/ruff/rules/catch-exception-or-base-exception/"
+title = "Ruff BLE001: catch-exception-or-base-exception: errors that are raised again or logged with exc_info are not flagged"
 linter = "Ruff: BLE001"
 
 [[sources]]
-url = "https://peps.python.org/pep-0008/#exception-handling"
-title = "PEP 8: Exception Handling (bare except clause)"
+url = "https://docs.python.org/3/tutorial/errors.html"
+title = "Python tutorial: Errors and Exceptions: be as specific as possible and let unexpected exceptions go on"
+
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-exceptions.html"
+title = "Python documentation: asyncio Exceptions: CancelledError is a BaseException and almost always has to be raised again"
+
+[decision]
+question = "What happens to an error that an exception handler didn't expect?"
+default = "catch-specific"
+why = "A handler that names its type deals with what it was written for and lets everything else be seen. A bare `except:` also catches Ctrl+C, the end of the process and the cancellation of an async task. A broad `except` that drops the error makes a typing mistake look like an empty result. Broad handlers still have their place: at the outer edge of a request or a job, around one item of a batch and around a call that the action doesn't need, as long as the error is recorded."
+
+[[option]]
+id = "catch-specific"
+label = "Handlers name the errors they deal with, and a broad `except` logs the error or passes it on"
+directive = "An `except` that catches everything doesn't hide a failure that nobody planned for. There are three faults. A bare `except:` or `except BaseException:` that doesn't raise again: it also catches Ctrl+C, the end of the process and the cancellation of an async task. An `except Exception:` that drops the error (`pass`, `continue`, `return None`) with no log, no report, no comment that says why and no sign to the caller: a typing mistake in the code then looks like \"nothing found\". A broad `except` around a step that the action needs, after which the code goes on as if the step had worked, even when it logs the error, such as \"order saved\" after the save failed. This third fault is high when a payment or an order is lost for good that way, medium when the app then does the wrong thing and low otherwise. These are correct and not a fault: `except Exception` that logs the error (a `print` to the server's output counts) or sends it to an error tracker and then answers with an error, raises (`raise`, `raise ... from error`) or returns a result that says it failed; the outermost handler of a request, a worker or a scheduled job; a loop that logs a failed item and goes on with the next; a call that the action doesn't need (analytics, a cache, a notice, clean-up) whose failure is logged or explained in a comment; a bare `except:` that cleans up and raises again; a retry that raises at the end; a named type that is dropped on purpose, such as `except FileNotFoundError: pass` or `contextlib.suppress(KeyError)`; test code. A log line without the traceback is no fault. A failure that is hidden this way is reported here when this rule covers the place, so ARCH-FAILED-CALL-HANDLED-1, ARCH-OBSERVABILITY-SILENT-FAILURE-1 and ARCH-STRUCTURED-ERRORS-1 don't report it again. A handler that logs the error and answers with the wrong error status, such as 400 for a failure of the server, belongs to ARCH-STRUCTURED-ERRORS-1. One that answers with a success status is judged here. When the code doesn't show whether the caller learns of the failure, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Do this in two steps, because an error that was hidden until now may happen every day. First make it
+visible and change nothing else: replace `except:` with `except Exception:` and log the error with
+its traceback (`logger.exception("...")`), without passwords, tokens or personal data in the message
+(for a database error log only its code, the name of the constraint and the stack, because its text
+can repeat a customer's value). Only where the code reports success although the step failed,
+correct that right away.
+
+Watch the log of the live app for some days. Then name the types that really occur and that the code
+can handle, and let the rest go up to the outermost handler. Keep a broad handler that logs and goes
+on around the single item of a worker loop or a batch, or one bad item stops all the others. After a
+charge or a sent message, don't simply raise: the caller would try again and charge or send twice.
+Record what was done first. In a FastAPI endpoint, put `except HTTPException: raise` before
+`except Exception`, or a 404 turns into something else.
+
+Verify in a test: make the step raise an error that nobody expects and confirm that it is logged and
+that the caller sees a failure. Then confirm that the expected error is still handled as before.
+"""
+effort = "medium"
+why = "The handler deals with what it was written for, and every other failure is seen by someone who can repair it."
+
+[[option]]
+id = "allow-broad-catch"
+violates = true
+label = "A broad `except` hides errors or lets a failed step count as done"
+directive = "A bare `except:` doesn't raise again, or a broad `except` drops the error with no trace or goes on as if a needed step had worked."
+remediation = """
+Do this in two steps, because an error that was hidden until now may happen every day. First make it
+visible and change nothing else: replace `except:` with `except Exception:` and log the error with
+its traceback (`logger.exception("...")`), without passwords, tokens or personal data in the message
+(for a database error log only its code, the name of the constraint and the stack, because its text
+can repeat a customer's value). Only where the code reports success although the step failed,
+correct that right away.
+
+Watch the log of the live app for some days. Then name the types that really occur and that the code
+can handle, and let the rest go up to the outermost handler. Keep a broad handler that logs and goes
+on around the single item of a worker loop or a batch, or one bad item stops all the others. After a
+charge or a sent message, don't simply raise: the caller would try again and charge or send twice.
+Record what was done first. In a FastAPI endpoint, put `except HTTPException: raise` before
+`except Exception`, or a 404 turns into something else.
+
+Verify in a test: make the step raise an error that nobody expects and confirm that it is logged and
+that the caller sees a failure. Then confirm that the expected error is still handled as before.
+"""
+effort = "medium"
+why = "A failure leaves no trace, so a bug looks like an empty result and a lost order looks like a saved one. You learn of it from a customer, and the log has nothing that shows the cause."

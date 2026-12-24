@@ -79,6 +79,28 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
         &format!("parseInt(document.querySelector('.review-shown').textContent.replace(/,/g, ''), 10) < {loaded}"),
     );
     stack.click("[data-tab=\"all\"]", "");
+    stack.wait_for(
+        "every row again on the All tab",
+        &format!("parseInt(document.querySelector('.review-shown').textContent.replace(/,/g, ''), 10) === {loaded}"),
+    );
+    // Twenty stops below the first need more than twenty rows. The generated sites use the first
+    // rules of the library, so how many rules the first group holds changes with the library:
+    // open one more group at a time until there are enough.
+    let stop_count = "[...document.querySelectorAll('.review-table tr')].filter(tr => tr.querySelector('.tree-node') || tr.classList.contains('site-row')).length";
+    let closed = "[...document.querySelectorAll('tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle[aria-expanded=\"false\"]')]";
+    loop {
+        // read at once: every pass starts after a wait that saw the rows drawn.
+        let stops = stack.js(stop_count).as_u64().expect("a number of stops");
+        if stops > 20 {
+            break;
+        }
+        stack.wait_for("one more group to open", &format!("{closed}.length > 0"));
+        stack.js(&format!("{closed}.at(-1).click()"));
+        stack.wait_for(
+            "the rows of one more group",
+            &format!("{stop_count} > {stops}"),
+        );
+    }
     // A run of Down presses moves the cursor twenty stops.
     stack.click(".tree-node .tree-label", "");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");

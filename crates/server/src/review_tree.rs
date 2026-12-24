@@ -628,6 +628,8 @@ mod fixes_tests;
 #[cfg(test)]
 mod head_tests;
 #[cfg(test)]
+mod layer_rules_tests;
+#[cfg(test)]
 mod one_grouping_tests;
 #[cfg(test)]
 mod outlier_tests;

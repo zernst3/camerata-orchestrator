@@ -1,39 +1,77 @@
 id = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
-version = 3
-title = "Protected routes are guarded by canActivate guards, not checked in component ngOnInit"
+version = 5
+title = "Access to protected Angular routes is decided by a guard in the route configuration, not inside the component"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
+# A guard runs in the browser and only controls navigation. Private data is protected by the server,
+# and a missing check there is reported by ARCH-SERVER-AUTHZ-1 with its own severity. What is left
+# here is a page shell that shows for a moment and setup work that runs for nothing.
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to Angular apps with routes that need a signed-in user or a role. The fault is a component that decides itself whether the user may open the route, or a protected route with no guard at all. Not a fault: any of canActivate, canActivateChild and canMatch, on the route or on a parent, and showing or hiding single controls by role. The check on the server is a separate matter, see ARCH-SERVER-AUTHZ-1."
 
 [[sources]]
 url = "https://angular.dev/guide/routing/route-guards"
-title = "Angular: Route guards: CanActivateFn"
+title = "Angular: Control route access with guards (CanActivate, CanActivateChild, CanMatch, return types, never the sole source of access control)"
 
 [[sources]]
-url = "https://angular.dev/api/router/CanActivateFn"
-title = "Angular API: CanActivateFn"
+url = "https://angular.dev/api/router/CanMatchFn"
+title = "Angular API: CanMatchFn"
+
+[[sources]]
+url = "https://angular.dev/guide/ssr"
+title = "Angular: Server-side and hybrid rendering (browser APIs aren't available on the server, the REQUEST token)"
 
 [decision]
 question = "Where is access to protected Angular routes checked?"
 default = "protected-routes-are-guarded-by-canactivate-guards"
-why = "A canActivate route guard is evaluated before the route activates, making the authorization decision at the boundary. If the guard denies access, the component is never instantiated, and no setup work (subscriptions, state initialization, data fetching) occurs. If authorization is checked inside ngOnInit or a component method, the component is already loaded, its lifecycle is running, and the user might see a partial view before being redirected. This is an authorization bypass that is invisible: the component is in memory, rendering is underway, and only after initialization does the check run and redirect away. The correct pattern is to attach a guard to the route in the routing configuration, have the guard check permissions, and return true (allow) or false/UrlTree (deny). The component is never instantiated if the guard denies access. The rule is: all protected routes must have a canActivate guard; checking authorization inside a component is forbidden."
+why = "A guard decides before the route opens, so a user without access never sees the page and its setup work doesn't start. A check inside the component runs after the component was created: the page can show for a moment, its requests may already be on their way, and every new component has to repeat the check. A guard is code in the browser that the user can change. It controls navigation and never replaces the check on the server."
 
 [[option]]
 id = "protected-routes-are-guarded-by-canactivate-guards"
-label = "Protected routes are guarded by canActivate guards, not checked in component ngOnInit"
-directive = "All routes that require authentication or authorization are protected by a canActivate guard attached to the route configuration in the routing module. The guard checks permissions and returns true (allow navigation) or false / UrlTree (deny and redirect). Components do not check authorization in ngOnInit or component methods; the guard is the sole authorization boundary. A component loaded via a route without a guard cannot assume the user is authenticated or has permission to view it."
+label = "Protected routes are guarded in the route configuration"
+directive = "A route that needs a signed-in user or a role has a guard in the route configuration. The fault is a component that decides itself whether the user may open the route, for example by reading the user in its constructor, in ngOnInit or in another method and redirecting to the login page, or a protected route that has no guard on itself or on a parent. The page can then show for a moment and its setup runs for a user without access. These are correct and not a fault: `canActivate`, `canActivateChild` or `canMatch`, also as a class; a guard on a parent route that covers its children; a guard that returns a UrlTree or a RedirectCommand, or a promise or an observable of the result; two routes with the same path and different `canMatch` guards; a component that shows or hides a button or a section by role; a component that handles a refused request, such as \"not found\" for a record of another user; an interceptor or a service that redirects to the login page when the session ends; a component on a guarded route that reads the current user. A guard only controls navigation in the browser and doesn't protect the data. A missing check on the server belongs to ARCH-SERVER-AUTHZ-1 and isn't reported here. When a guard may stand on a parent route or in a route file that isn't visible, or when nothing shows that the route is protected at all, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Move the authorization check out of the component's ngOnInit (or other lifecycle hook) and into a canActivate guard attached to the route configuration. Verify by navigating directly to the route's URL as an unauthorized user and confirming navigation is blocked or redirected before the component ever initializes.
+Write a guard for the check that the component at <path> makes and attach it to the route or to the
+parent route of the whole section. If the session is restored when the app starts, the guard has to
+wait for that: return a promise or an observable that gives a value once the user is known.
+Otherwise every signed-in user who reloads the page is sent to the login page. To redirect, return
+a UrlTree or a RedirectCommand and don't navigate inside the guard. With canMatch, `false` makes
+the router try the next matching route. Keep the login page and the access-denied page outside the
+guarded part, or the redirect runs in a circle. If the app is rendered on the server, localStorage
+doesn't exist there: read the session from the cookies of the request, or let these routes render
+only in the browser (`RenderMode.Client`). Remove the redirect from the component last, once
+the guard is in place. Verify in four cases: signed out, signed in without the role, signed in with
+the role and a reload of the page while signed in. Then send the requests of the page to a test
+server as a user without access and confirm that the server refuses them, because a guard in the
+browser can be bypassed.
 """
-why = "Route guards authorize at the boundary before the component instantiates, preventing partial renders and wasted initialization for unauthorized users."
+effort = "medium"
+why = "A guard decides before the component exists. It doesn't protect the data: the server checks each request."
 
 [[option]]
 id = "authorization-is-checked-in-component-oninitonaf"
 violates = true
-label = "Check in component lifecycle"
-directive = "authorization checks are performed inside component lifecycle hooks (ngOnInit) or component methods, redirecting to a login or access-denied page if the user lacks permission"
-why = "Checking authorization inside ngOnInit or component methods means the component is already loaded and its lifecycle is already running when the authorization decision is made: the user may see a partial render before being redirected, and the component's subscriptions and state initialization have already executed for an unauthorized user. A wrong or missing check in one ngOnInit cannot be caught structurally; every new component must independently remember to include the check."
+label = "The component decides after it was opened whether the user may see the route"
+directive = "A component reads the user or the role in its constructor, in ngOnInit or in another method and redirects a user who may not open the route, or a route that needs a signed-in user or a role has no guard on itself or on a parent."
+why = "The component already exists when the check runs, so a user without access can see the page for a moment and its setup work starts for nothing. Each new page has to repeat the check, and a page where it was forgotten opens for everyone."
+remediation = """
+Write a guard for the check that the component at <path> makes and attach it to the route or to the
+parent route of the whole section. If the session is restored when the app starts, the guard has to
+wait for that: return a promise or an observable that gives a value once the user is known.
+Otherwise every signed-in user who reloads the page is sent to the login page. To redirect, return
+a UrlTree or a RedirectCommand and don't navigate inside the guard. With canMatch, `false` makes
+the router try the next matching route. Keep the login page and the access-denied page outside the
+guarded part, or the redirect runs in a circle. If the app is rendered on the server, localStorage
+doesn't exist there: read the session from the cookies of the request, or let these routes render
+only in the browser (`RenderMode.Client`). Remove the redirect from the component last, once
+the guard is in place. Verify in four cases: signed out, signed in without the role, signed in with
+the role and a reload of the page while signed in. Then send the requests of the page to a test
+server as a user without access and confirm that the server refuses them, because a guard in the
+browser can be bypassed.
+"""
+effort = "medium"

@@ -1,18 +1,37 @@
 id = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"
-version = 4
-title = "The compiler runs in strict mode"
+version = 7
+title = "The TypeScript compiler checks the app's code in strict mode, and a type error stops the build"
 domain = "javascript:typescript"
 layer = "language"
 enforcement = "prose"
 kind = "default_with_exceptions"
 inspectable = true
+# Severity ceiling: with strict off the compiler misses faults, but nothing in the running app is
+# wrong because of it.
+max_severity = "medium"
 default = true
-qualifies = "Enforced by tsconfig.json with \"strict\": true (which enables strictNullChecks, noImplicitAny, strictFunctionTypes, and the rest of the strict family) and a tsc --noEmit type-check wired into the build/CI. Conformance holds when strict is on and the type-check is a required gate that fails the build on a type error; it fails when strict is off, individual strict flags are disabled, or tsc is not run in CI. No ESLint/linter rule enforces the presence of strict: true in tsconfig; enforcement is via the TypeScript compiler itself."
+qualifies = "Applies to the tsconfig files that compile the app's own TypeScript. Strict is on when it is set there, comes through extends or is the default of the installed version (from TypeScript 6.0). A root file that only lists references holds no options of its own. No lint rule checks this; the TypeScript compiler does."
 verification = "grounded"
 
 [[sources]]
 url = "https://www.typescriptlang.org/tsconfig#strict"
 title = "TypeScript tsconfig reference: strict option"
+
+[[sources]]
+url = "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html"
+title = "TypeScript 6.0 release notes: strict is true by default"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/vitejs/vite/main/packages/create-vite/template-react-ts/tsconfig.json"
+title = "Vite template react-ts: a root tsconfig that holds only references"
+
+[[sources]]
+url = "https://vite.dev/guide/features.html#transpile-only"
+title = "Vite: Features: Vite only transpiles TypeScript and does not check types"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/config/typescript"
+title = "Next.js: TypeScript: the build checks types unless ignoreBuildErrors is set"
 
 [decision]
 question = "How is the TypeScript compiler's strict mode configured across the tsconfig files?"
@@ -21,16 +40,39 @@ why = "The single most consequential of the strict flags is strictNullChecks: wi
 
 [[option]]
 id = "the-compiler-runs-in-strict-mode"
-label = "The compiler runs in strict mode"
-directive = "tsconfig sets \"strict\": true at the root, enabling the full strict family (strictNullChecks, noImplicitAny, strictFunctionTypes, strictBindCallApply and the rest). A tsc type-check (tsc --noEmit or equivalent) is a required build/CI gate. Disabling individual strict flags to silence errors is forbidden; the error is fixed at its source instead."
+label = "The app's code is compiled in strict mode, and a type error stops the build"
+directive = "Every tsconfig that compiles the app's own code has the strict checks on. Before TypeScript 6.0 that needs `\"strict\": true`, set there or inherited through `extends`. From TypeScript 6.0 strict is the default, so a missing line is fine. The fault is `\"strict\": false`, a version before 6.0 with no strict line anywhere, or `strictNullChecks` or `noImplicitAny` switched off: the compiler then doesn't report a value that can be missing, or a parameter it knows nothing about. Any other single check of the family that is off is low severity. A type check also runs before code goes live, as part of the build or the pipeline. These are correct and not a fault: a root tsconfig that only lists `references`; `next build`, which checks types unless `ignoreBuildErrors` is set; a build script that starts with `tsc` or `tsc -b`; `strictPropertyInitialization` off where a framework or a database library fills the class fields; looser settings for tests or scripts alone; a project in plain JavaScript. If the inherited file or the TypeScript version isn't in the repository, or no pipeline and no build script shows a type check, that point is \"not determined\" and no fault is asserted. `vite build` alone checks no types."
 remediation = """
-Set "strict": true at the root of tsconfig, and fix the type errors that surface (implicit any, possibly-null values used without a check) rather than disabling individual strict flags to suppress them. Make tsc --noEmit a required CI gate. Verify by confirming the project builds clean under full strict mode with no per-file or per-flag suppressions.
+Turn strict on in a branch and not on the live line first, because an existing app can show hundreds
+of errors and a build that checks types would then stop every release. Set `"strict": true` in each
+tsconfig that compiles the app's code, or in the file they inherit from. From TypeScript 6.0 it is
+enough to remove `"strict": false` and the switched off checks. With many errors, turn on
+`noImplicitAny` first and `strictNullChecks` next, and release in between. Fix an error by handling
+the missing value or by writing the real type. Don't silence it with `any`, `!` or `@ts-ignore`,
+because the fault then stays in the code.
+
+When the code is clean, make the type check part of the build or the pipeline. If the root tsconfig
+only lists `references`, use `tsc -b`: `tsc --noEmit` checks nothing there and still succeeds. In
+Next.js remove `ignoreBuildErrors`.
+
+Verify by adding a line with a wrong type in a branch and confirming that the build fails, then
+remove it.
 """
-why = "With strictNullChecks off, null and undefined are assignable to every type, so the type system silently tolerates exactly the null-dereference bugs that are most common and most expensive at runtime."
+effort = "high"
+why = "The compiler then reports a missing value or an unknown type before the code goes live."
 
 [[option]]
 id = "the-compiler-runs-with-strict-mode-off-or-with-i"
 violates = true
-label = "Compiler runs with strict mode off"
-directive = "the compiler runs with strict mode off, or with individual strict flags such as strictNullChecks or noImplicitAny disabled, rather than enabling the full strict family and keeping it on"
-why = "Running with strict mode off, or cherry-picking individual strict flags, buys a smaller initial migration diff at the cost of a type system that claims to verify code it does not actually verify: with strictNullChecks off, null and undefined are assignable to every type and the compiler reports nothing on the null-dereference bugs that are most common at runtime; with noImplicitAny off, an un-annotated parameter becomes any and disables checking for everything downstream. Retrofitting strict onto a large untyped-by-default codebase later is far more expensive than starting strict and never accumulating the debt."
+label = "The app's code is compiled with strict mode, strictNullChecks or noImplicitAny off"
+directive = "The app's own code is compiled with strict mode off (`\"strict\": false`, or no strict line anywhere before TypeScript 6.0) or with strictNullChecks or noImplicitAny switched off."
+remediation = """
+Turn strict on in a branch and not on the live line first, because an existing app can show hundreds
+of errors. With many errors, turn on `noImplicitAny` first and `strictNullChecks` next, and release
+in between. Handle the missing value or write the real type, and don't silence an error with `any`,
+`!` or `@ts-ignore`. If the root tsconfig only lists `references`, check with `tsc -b`, because `tsc
+--noEmit` checks nothing there. Verify by adding a line with a wrong type in a branch and confirming
+that the build fails, then remove it.
+"""
+effort = "high"
+why = "With strictNullChecks off, the compiler accepts a missing value everywhere and doesn't report the most common kind of crash. With noImplicitAny off, a parameter with no type is not checked, and neither is anything made from it. The code looks checked and isn't, and catching up gets harder the more code there is."

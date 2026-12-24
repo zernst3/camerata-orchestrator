@@ -155,6 +155,91 @@ pub fn ai_rules() -> BTreeMap<String, AiRule> {
         .collect()
 }
 
+/// The AI rules that no check answers in version 1. The AI reviewer alone judges them by their text
+/// (#369), so they can't be planted in a sample app that only checks read. Each one has a faulty and
+/// a correct piece of code in the rule library's tests instead.
+pub const JUDGED_BY_THE_REVIEWER: [&str; 13] = [
+    "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+    "AI-APP-ENDPOINT-CALLER-CHECK-1",
+    "AI-APP-FAILURE-HANDLED-1",
+    "AI-APP-MODEL-OUTPUT-CHECKED-1",
+    "AI-APP-MODEL-USE-BOUNDED-1",
+    "AI-APP-NO-DANGEROUS-SETTINGS-1",
+    "AI-APP-OUTSIDE-TEXT-IS-DATA-1",
+    "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
+    "AI-APP-PROMPT-DATA-MINIMAL-1",
+    "AI-APP-SEARCH-SCOPED-1",
+    "AI-APP-THREE-RISKS-APART-1",
+    "AI-APP-TOOLS-ACT-AS-USER-1",
+    "AI-APP-TOOLS-ASK-FIRST-1",
+];
+
+/// The pair of code cases of one rule: the texts of its two files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeCase {
+    pub rule: String,
+    pub right: String,
+    pub faulty: String,
+}
+
+/// The pairs of the AI rules, read from the rule library's own test: its list of cases names each
+/// rule, the name of its files and their ending. A file that is missing reads as empty.
+pub fn code_cases() -> Vec<CodeCase> {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rules/tests");
+    let list = std::fs::read_to_string(tests.join("ai_app_and_behavior_code_cases.rs"))
+        .expect("the list of code cases reads");
+    let value = |block: &str, field: &str| -> Option<String> {
+        let start = block.find(&format!("{field}: \""))? + field.len() + 3;
+        Some(block[start..].split('"').next()?.to_string())
+    };
+    list.split("Case {")
+        .filter_map(|block| {
+            let rule = value(block, "rule").filter(|id| id.starts_with(AI_ID_PREFIX))?;
+            let (name, ext) = (value(block, "name")?, value(block, "ext")?);
+            let read = |kind: &str| {
+                let file = format!("fixtures/corpus_fix_ai_app/{name}_{kind}.{ext}");
+                std::fs::read_to_string(tests.join(file)).unwrap_or_default()
+            };
+            Some(CodeCase {
+                rule,
+                right: read("right"),
+                faulty: read("unsafe"),
+            })
+        })
+        .collect()
+}
+
+/// What keeps `rule` from standing on [`JUDGED_BY_THE_REVIEWER`]: it isn't in the library, a check
+/// answers it or it has no pair of code cases.
+pub fn reviewer_rule_failures(rule: &AiRule, cases: &[CodeCase]) -> Vec<String> {
+    let id = rule.id.as_str();
+    let mut out = Vec::new();
+    if rule.corpus.is_none() {
+        out.push(format!(
+            "{id}: is not a rule of the corpus's {AI_DOMAIN} domain"
+        ));
+    }
+    if rule.checker || rule.map_check {
+        out.push(format!(
+            "{id}: a check answers it now ({}). Take it off the list and plant its cases in \
+             acme-ai-sample",
+            rule.answered_by().join(", ")
+        ));
+    }
+    let paired = cases.iter().any(|c| {
+        c.rule == id
+            && !c.right.trim().is_empty()
+            && !c.faulty.trim().is_empty()
+            && c.right != c.faulty
+    });
+    if !paired {
+        out.push(format!(
+            "{id}: has no pair of code cases in crates/rules/tests/ai_app_and_behavior_code_cases.rs"
+        ));
+    }
+    out
+}
+
 /// What a planted case says the run must produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expect {

@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-DELETION-PROTECTION-1"
-version = 1
+version = 2
 title = "Production databases defined in Terraform have deletion protection turned on and keep a final snapshot"
 domain = "iac:terraform"
 layer = "platform"
@@ -15,19 +15,35 @@ applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.j
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to managed databases that serve production. A database is production when its name, workspace, variables or directory say so. One marked as development, test, preview or otherwise disposable is outside the rule. Where the configuration does not state the environment, the database is not assumed to be production: a finding on it is rated low and says that the environment was not stated. For a stated production database the rating follows AWS Security Hub: medium for an RDS cluster and low for a single RDS instance. An unset `deletion_protection` argument is a fault only on AWS, where it defaults to off. Google Cloud SQL defaults it to on, so only an explicit `false` counts there. A shared module that takes deletion protection as a variable is judged by the value its production callers pass. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to managed databases that serve production. A database is production when its name, workspace, variables or directory say so. Development, test, preview and other disposable databases are outside the rule. Where the environment isn't stated, a finding is low and says so. For a stated production database the rating follows AWS Security Hub: medium for an RDS cluster and low for a single RDS instance. Read replicas and the instances of an Aurora cluster are outside the rule. A shared module is judged by the value its production caller passes. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html"
 title = "Amazon RDS User Guide: Deleting a DB instance (deletion protection and final snapshots)"
 
 [[sources]]
+url = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html"
+title = "Amazon RDS User Guide: Settings for DB instances (deletion protection changes immediately and without downtime)"
+
+[[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
 title = "AWS Security Hub controls for Amazon RDS: RDS.7 (RDS clusters should have deletion protection enabled, medium severity) and RDS.8 (RDS DB instances should have deletion protection enabled, low severity)"
 
 [[sources]]
-url = "https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle"
-title = "HashiCorp Terraform documentation: lifecycle meta-argument reference (prevent_destroy)"
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/db_instance.html.markdown"
+title = "Terraform AWS provider: aws_db_instance (deletion_protection defaults to false, no final snapshot identifier when deleting a read replica)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/rds_cluster.html.markdown"
+title = "Terraform AWS provider: aws_rds_cluster (deletion_protection defaults to false)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/sql_database_instance.html.markdown"
+title = "Terraform Google provider: google_sql_database_instance (deletion_protection guards within Terraform, settings.deletion_protection_enabled at the cloud)"
+
+[[sources]]
+url = "https://github.com/hashicorp/web-unified-docs/blob/main/content/terraform/v1.14.x/docs/language/meta-arguments/lifecycle.mdx"
+title = "HashiCorp Terraform documentation: lifecycle meta-argument (prevent_destroy doesn't hold once the resource is removed from the configuration)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/693.html"
@@ -37,48 +53,78 @@ title = "CWE-693: Protection Mechanism Failure"
 question = "What stops a single Terraform run from deleting a production database and its data?"
 default = "production-databases-protected-from-deletion"
 why = """
-Terraform will destroy a database as readily as it creates one. Renaming a resource, changing an
-argument that forces replacement or running `terraform destroy` in the wrong workspace all produce
-a plan that deletes the database. With `skip_final_snapshot = true` nothing is kept. The
-provider's deletion protection flag makes the cloud service itself refuse the delete until someone
-turns the flag off on purpose, which turns a one step accident into a deliberate two step change.
-On AWS it is off by default, so an RDS database that does not set it is unprotected.
+Terraform destroys a database as readily as it creates one. A renamed resource, an argument that
+forces a replacement or `terraform destroy` in the wrong workspace all give a plan that deletes
+it. With `skip_final_snapshot = true` no last copy is made. With deletion protection on, Amazon
+RDS itself refuses the delete until someone turns the setting off, so an accident in one step
+becomes a deliberate change in two. A database created through Terraform has it off unless the
+configuration turns it on.
 """
 
 [[option]]
 id = "production-databases-protected-from-deletion"
 label = "Production databases set deletion protection and take a final snapshot before any delete"
 directive = """
-Every production database declared in Terraform has deletion protection on. `aws_db_instance` and
-`aws_rds_cluster` resources set `deletion_protection = true`, because AWS leaves it off when the
-argument is unset. On clouds where protection defaults to on, such as Google Cloud SQL, it is
-never set to `false`. Production databases name a `final_snapshot_identifier` and do not set
-`skip_final_snapshot = true`, so a deliberate delete still leaves a recoverable copy. A
-`lifecycle` block with `prevent_destroy = true` is a welcome second guard but does not replace the
-provider flag, because it only protects against deletes that go through this configuration.
-Development and disposable environments can leave protection off. A database whose environment
-the configuration does not state is not assumed to be production.
+A production database declared in Terraform can't be deleted by one mistaken run. The fault is a
+production `aws_db_instance` or `aws_rds_cluster` with `deletion_protection` not set or `false`,
+because it's off by default there, or a production database on another cloud with
+`deletion_protection = false` written out. A renamed resource, a change that forces a replacement
+or a destroy in the wrong workspace then deletes it with its data. A smaller fault, always low, is
+`skip_final_snapshot = true` on a production database that has protection: a later delete on
+purpose keeps no last copy. An unprotected production cluster is medium, a single instance low.
+These are correct and not a fault: a read replica (`replicate_source_db` or
+`replicate_source_db_cluster`) without protection and with `skip_final_snapshot = true`, because
+its data is a copy and no final snapshot is taken of one; an `aws_rds_cluster_instance`, because
+both settings belong to its cluster; a missing `final_snapshot_identifier` while
+`skip_final_snapshot` isn't `true`, because Terraform then stops with an error and doesn't delete;
+Google Cloud SQL with `deletion_protection` not set, which is on by default, or set to `false`
+next to `settings.deletion_protection_enabled = true`; `skip_final_snapshot = true` where the
+configuration declares separate backups that stay after a delete; a database marked as
+development, test, preview or disposable; a shared module that takes the setting through a
+variable, which is judged by what its production caller passes. `prevent_destroy = true` is a good
+second guard but doesn't replace protection: it stops working when the resource block is removed,
+and it doesn't stop a delete in the console.
+When the configuration doesn't state the environment, the finding is low and says so. When the
+value comes from outside the visible files, the answer is "not determined" and no fault is
+asserted.
 """
 remediation = """
-Set `deletion_protection = true` on the production database in `<path>`, remove
-`skip_final_snapshot = true` and set a `final_snapshot_identifier`. If the values come from
-variables, set them in the production variables file and leave development environments as they
-are. Verify by running `terraform plan` and confirming the argument changes in place, then confirm
-the database shows deletion protection as enabled in the provider console or command line.
+Set `deletion_protection = true` on the production database in `<path>`. For Aurora and other
+clusters set it on the `aws_rds_cluster` and not on its instances. Remove `skip_final_snapshot =
+true` and set `final_snapshot_identifier` to a name that no snapshot has yet. If the values come
+from variables, change only the production values. Apply this on its own, before any other change
+to the database, because Terraform deletes with the values from the last apply. On an Amazon RDS
+instance protection takes effect at once and without downtime. On Google Cloud SQL set
+`settings.deletion_protection_enabled = true` as well, so the cloud refuses the delete and not
+only Terraform. From then on a plan that deletes or replaces the database fails until someone
+turns protection off on purpose, so tell the people who run Terraform. Verify that `terraform
+plan` shows a change in place with nothing to destroy or replace, then look in the console that
+deletion protection is on. Don't test it by deleting the database.
 """
 effort = "low"
-why = "With deletion protection on, the cloud service refuses to delete the database until someone deliberately turns the flag off, so a mistaken plan cannot destroy production data in one step."
+why = "With deletion protection on, the database service refuses the delete until someone turns the setting off, so a mistaken plan can't destroy production data in one step."
 
 [[option]]
 id = "production-database-can-be-deleted-in-one-step"
 violates = true
 label = "A production database has deletion protection off or skips its final snapshot"
-directive = "A production database on AWS is declared with `deletion_protection` unset or set to `false`. On other clouds the fault is `deletion_protection` set to `false`. The same fault covers a production database declared with `skip_final_snapshot = true`."
+directive = """
+A production `aws_db_instance` or `aws_rds_cluster` has `deletion_protection` not set or `false`,
+a production database on another cloud sets it to `false` with no other guard, or a production
+database that isn't a read replica sets `skip_final_snapshot = true` with no separate backup.
+"""
 remediation = """
-Set `deletion_protection = true` on the production database in `<path>`, remove
-`skip_final_snapshot = true` and set a `final_snapshot_identifier`. Verify by running
-`terraform plan` and confirming the argument changes in place, then confirm the database shows
-deletion protection as enabled in the provider console or command line.
+Set `deletion_protection = true` on the production database in `<path>`. For Aurora and other
+clusters set it on the `aws_rds_cluster` and not on its instances. Remove `skip_final_snapshot =
+true` and set `final_snapshot_identifier` to a name that no snapshot has yet. If the values come
+from variables, change only the production values. Apply this on its own, before any other change
+to the database, because Terraform deletes with the values from the last apply. On an Amazon RDS
+instance protection takes effect at once and without downtime. On Google Cloud SQL set
+`settings.deletion_protection_enabled = true` as well, so the cloud refuses the delete and not
+only Terraform. From then on a plan that deletes or replaces the database fails until someone
+turns protection off on purpose, so tell the people who run Terraform. Verify that `terraform
+plan` shows a change in place with nothing to destroy or replace, then look in the console that
+deletion protection is on. Don't test it by deleting the database.
 """
 effort = "low"
-why = "One mistaken apply, a resource rename that forces replacement or a destroy run in the wrong workspace deletes the production database. With the final snapshot skipped, the data is gone with it and recovery depends on whatever separate backups exist."
+why = "Without protection one mistaken run, a renamed resource or a destroy in the wrong workspace deletes the production database. When the final snapshot is skipped too, recovery depends on whatever other backups exist."

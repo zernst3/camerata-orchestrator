@@ -3,11 +3,13 @@
 //! The text names every miss and every wrong report with its run and its place, so a person can
 //! open the file. It reads as plain words with no dashes: an owner may paste it into a note.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde_json::{json, Value};
 
 use super::judge::{Bar, RangeFrom, RuleVerdict, RunResult, Verdict, Wrong, WrongAt};
+use super::key::ResolvedKey;
 
 fn wrong_place(w: &Wrong) -> String {
     let at = match &w.at {
@@ -23,6 +25,7 @@ fn verdict_words(v: &Verdict) -> String {
         Verdict::Passes => "passes the bar".to_string(),
         Verdict::Below(reasons) => format!("below the bar: {}", reasons.join("; ")),
         Verdict::NotEnoughRuns { judged, bar } => format!("not enough runs: {judged} of {bar}"),
+        Verdict::NotInspected => "not inspected in these runs".to_string(),
     }
 }
 
@@ -31,6 +34,7 @@ fn short_verdict(v: &Verdict) -> &'static str {
         Verdict::Passes => "passes",
         Verdict::Below(_) => "below the bar",
         Verdict::NotEnoughRuns { .. } => "not enough runs",
+        Verdict::NotInspected => "not inspected",
     }
 }
 
@@ -39,6 +43,39 @@ fn range_from(from: RangeFrom) -> &'static str {
         RangeFrom::Corpus => "from the rule library",
         RangeFrom::Story => "from the story",
     }
+}
+
+/// The apps of the keys that no run inspected together with their twins, by name.
+fn not_inspected(verdicts: &[RuleVerdict]) -> BTreeSet<&str> {
+    verdicts
+        .iter()
+        .flat_map(|v| v.not_inspected.iter().map(String::as_str))
+        .collect()
+}
+
+/// What keeps the runs from covering every key: each app of `keys` that no run inspected together
+/// with its twin, and each run that read only one of the two.
+pub fn not_complete(runs: &[RunResult], keys: &[ResolvedKey]) -> Vec<String> {
+    let mut out: Vec<String> = keys
+        .iter()
+        .filter(|k| runs.iter().all(|r| r.apps_not_in_run.contains(&k.app)))
+        .map(|k| format!("no run inspected {} together with its twin", k.app))
+        .collect();
+    out.extend(runs.iter().flat_map(|r| {
+        r.half_pairs
+            .iter()
+            .map(|(read, left_out)| format!("{} inspected {read} without {left_out}", r.run))
+    }));
+    out
+}
+
+/// How many rules pass the bar, and how many were judged at all.
+fn passing(verdicts: &[RuleVerdict]) -> (usize, usize) {
+    let count = |of: fn(&Verdict) -> bool| verdicts.iter().filter(|v| of(&v.verdict)).count();
+    (
+        count(|v| *v == Verdict::Passes),
+        count(|v| *v != Verdict::NotInspected),
+    )
 }
 
 /// The result as text: one block per rule with what was found, missed and wrongly reported, the
@@ -55,6 +92,11 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
     );
     for v in verdicts {
         let _ = writeln!(out);
+        if v.verdict == Verdict::NotInspected {
+            let words = verdict_words(&v.verdict);
+            let _ = writeln!(out, "{} (story {}): {words}", v.rule, v.story);
+            continue;
+        }
         let _ = writeln!(
             out,
             "{} (story {}), judged in {}: {}",
@@ -69,7 +111,7 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
                 "  {} found in {} of {} ({})",
                 c.case,
                 c.found,
-                super::runs(v.runs_judged),
+                super::runs(c.runs),
                 c.class.words()
             );
         }
@@ -86,6 +128,13 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
                     let _ = writeln!(out, "  missed: {} in {run} at {} {}", m.case, m.app, m.at);
                 }
             }
+        }
+        for (run, m) in &v.silent {
+            let _ = writeln!(
+                out,
+                "  said nothing: {} in {run} at {} {}",
+                m.case, m.app, m.at
+            );
         }
         for (run, w) in &v.wrong {
             let _ = writeln!(out, "  wrongly reported: {run} at {}", wrong_place(w));
@@ -143,16 +192,33 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             outside.join("; ")
         );
     }
-    for r in runs {
+    // A run of one app beside the keys of others is how the proof is run. A run that inspected no
+    // app of any key together with its twin is a mistake, so it is named with each of them.
+    for r in runs.iter().filter(|r| r.rules.iter().all(|x| !x.judged)) {
         for app in &r.apps_not_in_run {
             let _ = writeln!(out, "{} did not inspect both {app} and its twin", r.run);
         }
     }
-    let passing = verdicts
-        .iter()
-        .filter(|v| v.verdict == Verdict::Passes)
-        .count();
-    let _ = writeln!(out, "{passing} of {} rules pass the bar", verdicts.len());
+    let unseen = not_inspected(verdicts);
+    for app in &unseen {
+        let _ = writeln!(
+            out,
+            "{app}: not inspected in these runs, so they prove nothing of its cases"
+        );
+    }
+    let (passing, judged) = passing(verdicts);
+    let _ = write!(out, "{passing} of {judged} rules pass the bar");
+    if !unseen.is_empty() {
+        let _ = write!(out, " in the apps inspected");
+    }
+    match verdicts.len() - judged {
+        0 => {}
+        1 => out.push_str(", 1 rule was not inspected"),
+        n => {
+            let _ = write!(out, ", {n} rules were not inspected");
+        }
+    }
+    out.push('\n');
     out
 }
 
@@ -166,7 +232,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
             .map(|c| {
                 (
                     c.case.clone(),
-                    json!({ "found": c.found, "class": c.class.words() }),
+                    json!({ "found": c.found, "runs": c.runs, "class": c.class.words() }),
                 )
             })
             .collect();
@@ -181,6 +247,11 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 }
                 one
             })
+            .collect();
+        let silent: Vec<Value> = v
+            .silent
+            .iter()
+            .map(|(run, m)| json!({ "run": run, "case": m.case, "app": m.app, "at": m.at }))
             .collect();
         let wrong: Vec<Value> = v
             .wrong
@@ -199,8 +270,10 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 "verdict": short_verdict(&v.verdict),
                 "detail": verdict_words(&v.verdict),
                 "runs_judged": v.runs_judged,
+                "not_inspected": v.not_inspected,
                 "cases": cases,
                 "missed": missed,
+                "said_nothing": silent,
                 "wrong": wrong,
                 "not_assessed": not_assessed,
                 "severity_range": v.range.words(),
@@ -214,13 +287,17 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
         "bar": bar.runs.max(1),
         "sealed_share": bar.sealed_share,
         "minor_share": bar.minor_share,
+        "every_app": bar.every_app,
         "runs": runs.iter().map(|r| r.run.clone()).collect::<Vec<_>>(),
         "rules": rules,
-        "passing": verdicts.iter().filter(|v| v.verdict == Verdict::Passes).count(),
+        "passing": passing(verdicts).0,
+        "not_inspected": not_inspected(verdicts),
     })
 }
 
-/// Whether every rule passes the bar. No rule at all is not a pass.
+/// Whether every rule that was inspected passes the bar. A rule no run inspected is no pass and
+/// the text names it; runs that inspected no rule at all do not pass.
 pub fn all_pass(verdicts: &[RuleVerdict]) -> bool {
-    !verdicts.is_empty() && verdicts.iter().all(|v| v.verdict == Verdict::Passes)
+    let (passing, judged) = passing(verdicts);
+    passing > 0 && passing == judged
 }

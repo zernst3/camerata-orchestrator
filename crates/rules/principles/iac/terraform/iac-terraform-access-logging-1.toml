@@ -1,6 +1,6 @@
 id = "IAC-TERRAFORM-ACCESS-LOGGING-1"
-version = 1
-title = "Application and Classic load balancers and data buckets defined in Terraform have access logging turned on"
+version = 2
+title = "Internet facing Application and Classic load balancers and buckets with customer data have access logging turned on"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
@@ -15,11 +15,23 @@ applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.j
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to internet facing Application and Classic load balancers and to storage buckets that hold application or customer data. Network and Gateway load balancers are outside the rule. The bucket that receives the logs is outside the rule, because logging a log bucket to itself creates a loop. Buckets that hold only build artifacts or public static assets are outside the rule. Development and short lived test environments are judged leniently. The logging resource can sit in a different file or module from the bucket or load balancer, so the whole configuration is read before one is judged unlogged. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to internet facing Application and Classic load balancers on AWS and to Amazon S3 buckets that the configuration shows to hold customer or personal data. Network and Gateway load balancers, internal load balancers, log buckets, buckets with build files or public assets and development or test environments are outside the rule. Logs through CloudWatch Logs or CloudTrail data events count. The logging resource can sit in another file or module, so the whole configuration is read first. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html"
-title = "Elastic Load Balancing User Guide: Access logs for your Application Load Balancer"
+title = "Elastic Load Balancing User Guide: Access logs for your Application Load Balancer (disabled by default)"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/enable-access-logging.html"
+title = "Elastic Load Balancing User Guide: Enable access logs for your Application Load Balancer (bucket policy, region and encryption)"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-logs.html"
+title = "Elastic Load Balancing User Guide: CloudWatch Logs for your Application Load Balancer"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/enable-access-logs.html"
+title = "Elastic Load Balancing User Guide: Enable access logs for your Classic Load Balancer"
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/elb-controls.html"
@@ -30,57 +42,102 @@ url = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/ServerLogs.html"
 title = "Amazon S3 User Guide: Logging requests with server access logging"
 
 [[sources]]
+url = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html"
+title = "Amazon S3 User Guide: Enabling Amazon S3 server access logging (permissions for log delivery)"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/logging-with-S3.html"
+title = "Amazon S3 User Guide: Logging options for Amazon S3 (CloudTrail and server access logs)"
+
+[[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html"
 title = "AWS Security Hub controls for Amazon S3: S3.9, S3 general purpose buckets should have server access logging enabled"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/lb.html.markdown"
+title = "Terraform AWS provider: aws_lb (access_logs is off unless enabled is true)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/778.html"
 title = "CWE-778: Insufficient Logging"
 
 [decision]
-question = "Do the load balancers and data buckets in this Terraform configuration record who accessed them?"
+question = "Do the load balancers and the buckets with customer data in this Terraform configuration record who accessed them?"
 default = "load-balancers-and-data-buckets-log-access"
 why = """
-Access logs are the record of who requested what and when. They are off by default on load
-balancers and storage buckets, and they cannot be produced after the fact: when an incident or a
-customer question arrives, either the logs were being written or the answer is unknown. Without
-them a team cannot tell whether exposed data was actually downloaded, which addresses an attack
-came from or how long it went on. Turning them on is a few lines of Terraform and a bucket to hold
-them, with a retention period so the cost stays bounded.
+Access logs are the record of who requested what and when. They are off by default on Application
+Load Balancers and on Amazon S3 buckets, and they can't be made after the fact. When an incident
+or a customer's question arrives, the logs were either being written or the answer is unknown:
+whether exposed data was downloaded, which address an attack came from and how long it went on.
+Turning them on takes a few lines of Terraform and a bucket for the logs, with an expiry so the
+cost stays small.
 """
 
 [[option]]
 id = "load-balancers-and-data-buckets-log-access"
-label = "Internet facing Application and Classic load balancers and data buckets write access logs to a dedicated log bucket"
+label = "Internet facing Application and Classic load balancers and buckets with customer data keep access logs"
 directive = """
-Every internet facing Application or Classic load balancer declared in Terraform writes access
-logs: `aws_lb` resources of the application type and `aws_elb` resources carry an `access_logs`
-block with `enabled = true` and a target bucket. Network load balancers are not covered. Every
-storage bucket that
-holds application or customer data has an `aws_s3_bucket_logging` resource that sends server access
-logs to a separate log bucket. Other clouds follow the same commitment with their own logging
-arguments. The log bucket is private, is not its own logging target and has a lifecycle rule that
-sets how long logs are kept.
+Load balancers that face the internet and buckets that hold customer data keep a record of who
+requested what. The fault is an internet facing load balancer of the application type with no
+access logs (`aws_lb` or `aws_alb`, also with no `load_balancer_type`, because application is the
+default), one whose `access_logs` block doesn't set `enabled = true`, because it's off by default
+there, or a Classic one (`aws_elb`) with no `access_logs` block or with `enabled = false`. It's
+the same fault when a bucket that the configuration shows to hold customer or personal data, by
+its name, tags, comments or use, has no access log of any kind. After an incident nobody can then
+say what was requested and by whom.
+These are correct and not a fault: an `access_logs` block on `aws_elb` without `enabled`, which is
+on by default there; load balancer logs sent through CloudWatch Logs; a content delivery network
+or a web application firewall in front whose own request log is turned on; for a bucket an
+`aws_s3_bucket_logging` resource, the older `logging` block, server access logs sent to CloudWatch
+Logs or a CloudTrail trail with data events for the bucket; a log bucket in another account or
+repository, whose policy and expiry can't be seen here; a log bucket without an expiry rule;
+Network and Gateway load balancers; internal load balancers (`internal = true`); the log bucket
+itself; a bucket for build files, Terraform state or public assets; anything the configuration
+marks as development, test or preview.
+When the configuration doesn't state its environment, the finding is low and says so. When it
+doesn't show what a bucket holds, or logging is set through a module or a variable whose value
+isn't visible, the answer is "not determined" and no fault is asserted. This covers AWS only.
 """
 remediation = """
-Add an `access_logs` block with `enabled = true` to the load balancer in `<path>`, or an
-`aws_s3_bucket_logging` resource for the bucket, pointing at a dedicated private log bucket with a
-lifecycle rule for retention. Verify by running `terraform plan` and confirming the logging
-configuration is created, then make a request and confirm a log object appears in the log bucket.
+Create a separate private bucket for logs in the same region as the load balancer or the data
+bucket, with S3 managed encryption (SSE-S3), because logs aren't delivered reliably to a bucket
+with a KMS key. First give the log service permission to write there: the bucket policy allows
+`s3:PutObject` to `logdelivery.elasticloadbalancing.amazonaws.com` for an Application Load
+Balancer or to `logging.s3.amazonaws.com` for a data bucket. For a Classic Load Balancer take the
+statement for your region from AWS's guide. A bucket has only one policy, so when it has one
+already, add the statement and don't replace it. Set how long logs are kept with an expiry rule on
+the log bucket only: on a data bucket the same rule would delete customer files. Then add
+`access_logs` with `enabled = true` to the load balancer in `<path>` or an `aws_s3_bucket_logging`
+resource for the data bucket. Logs hold IP addresses and requested addresses, so limit who can
+read them. Verify that `terraform plan` shows only additions and changes in place, apply it and
+open one ordinary page or file. A load balancer log appears within minutes, a bucket log can take
+a few hours.
 """
-effort = "low"
-why = "Access logs written from the start let the team answer who accessed what during an incident, which cannot be reconstructed afterward."
+effort = "medium"
+why = "Logs written from the start let the team answer who requested what during an incident, which can't be reconstructed afterward."
 
 [[option]]
 id = "no-access-logs-on-load-balancers-or-data-buckets"
 violates = true
-label = "An internet facing Application or Classic load balancer or a data bucket is declared with access logging off"
-directive = "An internet facing Application or Classic load balancer or a bucket holding application or customer data is declared with no access logging configuration or with logging explicitly disabled."
-remediation = """
-Add an `access_logs` block with `enabled = true` to the load balancer in `<path>`, or an
-`aws_s3_bucket_logging` resource for the bucket, pointing at a dedicated private log bucket with a
-lifecycle rule for retention. Verify by running `terraform plan` and confirming the logging
-configuration is created, then make a request and confirm a log object appears in the log bucket.
+label = "An internet facing Application or Classic load balancer or a bucket with customer data keeps no access log"
+directive = """
+An internet facing Application or Classic load balancer, or a bucket that the configuration shows
+to hold customer or personal data, has no access log of any kind or has it turned off.
 """
-effort = "low"
-why = "No record exists of who requested what, so after an incident the team cannot tell whether data was downloaded, where an attack came from or how long it lasted. That record cannot be recreated later."
+remediation = """
+Create a separate private bucket for logs in the same region as the load balancer or the data
+bucket, with S3 managed encryption (SSE-S3), because logs aren't delivered reliably to a bucket
+with a KMS key. First give the log service permission to write there: the bucket policy allows
+`s3:PutObject` to `logdelivery.elasticloadbalancing.amazonaws.com` for an Application Load
+Balancer or to `logging.s3.amazonaws.com` for a data bucket. For a Classic Load Balancer take the
+statement for your region from AWS's guide. A bucket has only one policy, so when it has one
+already, add the statement and don't replace it. Set how long logs are kept with an expiry rule on
+the log bucket only: on a data bucket the same rule would delete customer files. Then add
+`access_logs` with `enabled = true` to the load balancer in `<path>` or an `aws_s3_bucket_logging`
+resource for the data bucket. Logs hold IP addresses and requested addresses, so limit who can
+read them. Verify that `terraform plan` shows only additions and changes in place, apply it and
+open one ordinary page or file. A load balancer log appears within minutes, a bucket log can take
+a few hours.
+"""
+effort = "medium"
+why = "Nothing records who requested what, so after an incident the team can't tell whether data was downloaded, where an attack came from or how long it lasted. That record can't be made later."

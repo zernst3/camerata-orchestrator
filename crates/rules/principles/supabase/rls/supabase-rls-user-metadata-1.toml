@@ -1,10 +1,11 @@
 id = "SUPABASE-RLS-USER-METADATA-1"
-version = 7
-title = "An RLS policy predicate must never authorize against user_metadata / raw_user_meta_data"
+version = 9
+title = "No access policy decides by user_metadata, because users can change it themselves"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in
@@ -16,77 +17,87 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (the token sits in a policy predicate, or in a helper function or view that predicate reads); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_policies_routines_and_views" }
-# Severity floor. Rationale: user_metadata / raw_user_meta_data are writable by the user they
-# describe, through the standard update-user API. A policy authorizing on either lets any
-# authenticated account grant itself that privilege with one call — CWE-269 in its most literal
-# form, the actor setting their own privilege level. No benign counter-example exists, so this is
-# critical unconditionally rather than a needs_review carve-out.
-min_severity = "critical"
+# Severity floor. A role or tenant taken from user_metadata lets any user give it to themselves
+# (CWE-269), which is critical for an admin check. A policy that opens less, such as extra content
+# for a plan, is high. A value that a user may choose freely is no fault.
+min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a match over CREATE POLICY statement bodies: the literal tokens `user_metadata` or `raw_user_meta_data` appearing inside a policy's USING or WITH CHECK clause (whether reached via auth.jwt() or a join against auth.users) are flagged. This match is near-zero false-positive (there is no legitimate reason for a policy predicate to read user-editable profile data as an authorization input), which is why this rule is a floor-port candidate (mechanical, always-block-worthy) rather than merely advisory. Conformance holds when no policy predicate anywhere in the corpus references either token."
+qualifies = "Applies to access policies and to the functions, views and tables they rely on. The fault is a policy that grants something by `user_metadata` or `raw_user_meta_data`, directly or through a helper function, a view or a role column that a trigger fills from it. Users set these fields themselves at sign-up and later. Not a fault: `app_metadata`, a roles table that users can't write, a sign-up trigger that copies a name or picture and a value that a user may choose freely. An extra check in the app doesn't make it safe, because the API can be called directly."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
-title = "Supabase docs: Row Level Security guide, auth.jwt() helper: user_metadata / raw_user_meta_data is user-editable and unsafe for authorization"
+title = "Supabase docs: Row Level Security: raw_user_meta_data can be updated by the authenticated user, raw_app_meta_data can't, and a changed claim counts only after the token is refreshed"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/managing-user-data"
+title = "Supabase docs: User Management: users can edit their own metadata, so don't use it in RLS policies or authorization logic"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/database-advisors?lint=0015_rls_references_user_metadata"
+title = "Supabase Database Linter: 0015_rls_references_user_metadata (\"Security policy relies on user-editable data\")"
+linter = "splinter: rls_references_user_metadata"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/custom-claims-and-role-based-access-control-rbac"
+title = "Supabase docs: Custom Claims and RBAC: roles in a table that users can't write"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/sessions"
+title = "Supabase docs: User sessions: the access token lives 1 hour by default"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/269.html"
 title = "CWE-269: Improper Privilege Management"
 
 [decision]
-question = "May an RLS policy predicate ever authorize an action (e.g. an admin check) based on user_metadata or raw_user_meta_data?"
+question = "Does an access policy decide by user_metadata or raw_user_meta_data, directly or through something it relies on?"
 default = "never-authorize-on-user-metadata"
-why = """
-Supabase's own Row Level Security guide explicitly warns that relying on the `user_metadata` claim
-(and its underlying `raw_user_meta_data` column on auth.users) in an RLS policy "can create
-security issues" because that field is updatable by the authenticated user themselves via the
-standard update-user-metadata API. It is profile data, not a server-issued claim. A policy that
-reads `(auth.jwt() -> 'user_metadata' ->> 'is_admin')::boolean` or joins to
-`auth.users.raw_user_meta_data` for an authorization decision lets any authenticated user grant
-themselves that privilege with a single API call: this is CWE-269 (Improper Privilege Management)
-in its most literal form. The actor sets their own privilege level.
-
-The match-set is a single token check inside a CREATE POLICY body: `user_metadata` or
-`raw_user_meta_data` appearing anywhere in USING/WITH CHECK. There is no legitimate use of either
-field as an authorization input: Supabase's correct pattern is a separate, non-user-writable table
-(e.g. a `user_roles` table only service-role or an admin policy can write) or the JWT's
-`app_metadata` claim, which ordinary users cannot edit. Because the match has no known benign use
-and requires no cross-file replay (it is a fact about a single CREATE POLICY statement), it is a
-floor-port candidate: near-zero FP and always-block-worthy, pending the statement-splitter
-infrastructure the floor requires.
-"""
+why = "Users can write anything into their own `user_metadata`, at sign-up and later with one call, and Supabase doesn't check it. A policy that reads a role or a customer id from there lets every user pick it (CWE-269). `app_metadata` can be written only by the server and in the dashboard, and a roles table only by those whom its own policies allow. Both are safe places for the same information."
 
 [[option]]
 id = "never-authorize-on-user-metadata"
-label = "No RLS policy predicate reads user_metadata or raw_user_meta_data as an authorization input"
-directive = """
-Neither `user_metadata` nor `raw_user_meta_data` appears in any policy's `USING` or `WITH CHECK`
-clause, whether reached through `auth.jwt()` or a join against `auth.users`. Those fields are
-profile data: the authenticated user updates them about themselves through the ordinary
-update-user API. A predicate like
-`(auth.jwt() -> 'user_metadata' ->> 'is_admin')::boolean` therefore lets any account grant itself
-that privilege with a single call: the actor setting their own privilege level.
-
-Authorization-relevant claims live where the user cannot reach them: the JWT's `app_metadata`,
-which only a service_role client or the dashboard can write, or a dedicated roles table with its
-own RLS policy. An extra application-layer check does not rescue the unsafe predicate: RLS exists
-precisely so no code path that forgets, or gets it wrong, can bypass it.
-"""
+label = "Access policies take roles and memberships only from places that users can't change"
+directive = "Users can write anything into their own `user_metadata` (the column `raw_user_meta_data` in `auth.users`), at sign-up and later. The fault is an access policy that grants something by it, because every user can then give themselves the role, plan or customer id it asks for. It doesn't matter how the policy gets there: through `auth.jwt()`, through a join with `auth.users`, through a function or view that the policy uses or through a column, such as `profiles.role`, that a sign-up trigger fills from `raw_user_meta_data`. An extra check in the app doesn't help, because the API can be called directly. These are correct and not a fault: `auth.jwt() -> 'app_metadata'` and `raw_app_meta_data`; a table of roles or memberships that users can't write; a claim that a server-side hook adds from such a table; a sign-up trigger that copies a name, picture or language; code outside policies that shows `user_metadata`; a value that users may choose freely and that opens nothing they couldn't have anyway, such as buyer or seller at sign-up, when the trigger accepts only those values. When a policy calls a function whose text isn't in the code, the answer is \"not determined\"."
 remediation = """
-Rewrite the policy predicate to read `auth.jwt() -> 'app_metadata' ->> 'role'` (or an equivalent
-`app_metadata` claim) instead of `user_metadata` / `raw_user_meta_data`: `app_metadata` can only
-be written by a service_role client or the Supabase dashboard, never by the user themselves. If
-you need richer role logic, move it to a dedicated roles table with its own RLS policy instead.
-Verify by confirming that editing your own profile's metadata through the normal client SDK no
-longer changes what the policy grants you.
+Make a list of who should have which role, from a source you trust. Don't copy the roles out of
+`user_metadata`, because users may have changed them. Store them where users can't write: in
+`app_metadata`, set on the server with the secret key (`supabase.auth.admin.updateUserById`), or in
+a roles table with Row Level Security on and no policy that lets users write. A roles table counts
+at once. `app_metadata` counts for a user only when their access token is renewed, which takes up to
+one hour with the usual setting. So fill it first, wait that long or ask the admins to sign in
+again, and then change the policy to `(select auth.jwt()) -> 'app_metadata' ->> 'role'`, or people
+lose access that they should have. If the policy protects something serious, change it at once and
+accept that gap. If a policy reads the roles table directly, users need a policy to read their own
+row in it, or the check goes into a SECURITY DEFINER function in a schema that the API doesn't
+expose. When a trigger fills a role column, take the role out of the trigger, check the values
+already stored and make sure that users can't update that column. Verify on a test copy that a user
+who changes their own `user_metadata`, or signs up with a role in it, gets no extra access and that
+a real admin still has theirs.
 """
 effort = "medium"
-why = "user_metadata / raw_user_meta_data are user-writable by design; using either as an authorization input is a structural privilege-escalation vector with no legitimate counter-example, so an unconditional flag is correct rather than a needs_review carve-out."
+why = "A role that only the server can set can't be given away by the user it describes."
 
 [[option]]
 id = "allow-with-additional-server-side-validation"
 violates = true
-label = "Policy predicates authorize on user_metadata, with an application-layer check before privileged actions"
-directive = "Policies read `user_metadata` / `raw_user_meta_data` as an authorization input, and the application layer performs its own server-side check before treating the user as privileged."
-why = "Rejected: RLS is the database's OWN access-control layer specifically so that no code path (including one that forgets or gets the extra check wrong) can bypass it. Requiring a compensating server-side check to make an unsafe policy predicate 'safe' reintroduces exactly the footgun RLS exists to remove, and a static scan cannot verify the compensating check exists, is complete or survives the next refactor. The safe alternative (app_metadata or a dedicated roles table) provides the same capability with no such fragility."
+label = "An access policy decides by user_metadata, with or without a further check in the app"
+directive = "A policy grants access by `user_metadata` or `raw_user_meta_data`, directly or through a function, view or column that is filled from it, even if the app checks the user again before a privileged action."
+why = "Any signed-in user can change this field with one call and give themselves the role or customer id that the policy asks for. A second check in the app doesn't stop it, because the database can be reached directly through the API."
+remediation = """
+Make a list of who should have which role, from a source you trust. Don't copy the roles out of
+`user_metadata`, because users may have changed them. Store them where users can't write: in
+`app_metadata`, set on the server with the secret key (`supabase.auth.admin.updateUserById`), or in
+a roles table with Row Level Security on and no policy that lets users write. A roles table counts
+at once. `app_metadata` counts for a user only when their access token is renewed, which takes up to
+one hour with the usual setting. So fill it first, wait that long or ask the admins to sign in
+again, and then change the policy to `(select auth.jwt()) -> 'app_metadata' ->> 'role'`, or people
+lose access that they should have. If the policy protects something serious, change it at once and
+accept that gap. If a policy reads the roles table directly, users need a policy to read their own
+row in it, or the check goes into a SECURITY DEFINER function in a schema that the API doesn't
+expose. When a trigger fills a role column, take the role out of the trigger, check the values
+already stored and make sure that users can't update that column. Verify on a test copy that a user
+who changes their own `user_metadata`, or signs up with a role in it, gets no extra access and that
+a real admin still has theirs.
+"""
+effort = "medium"

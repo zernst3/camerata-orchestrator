@@ -1,6 +1,6 @@
 id = "SQL-FK-CASCADE-FINANCIAL-1"
-version = 6
-title = "A financial, audit or historical record is never deleted by a cascade from a user, session, cart or other routinely deleted row"
+version = 8
+title = "A payment, invoice, order or audit entry is never deleted by a cascade from a user, session, cart or other routinely deleted row"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
@@ -11,76 +11,64 @@ inspectable = true
 # can be its subject is a site (a foreign key and its ON DELETE action are declared in a CREATE or ALTER TABLE statement); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_tables" }
-# Severity floor, transcribed from this rule's own prose: "Flag as high severity:
-# 'Deleting a row in the table it points to would permanently destroy ...'". The sibling
-# "ambiguous table-name matches are `needs_review`" clause names no severity -- needs_review
-# is a confidence/routing qualifier in this pipeline, not a second severity branch.
+# High as the lowest severity: the record is gone for good. A table whose content can't be seen is
+# "not determined" and gets no finding, so an unclear name never ships at high.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over FOREIGN KEY declarations (REFERENCES clauses or the ORM's FK helper) for `ON DELETE CASCADE` where the REFERENCING table (the one holding the foreign key, whose rows the cascade deletes) has a name or column shape that suggests financial, audit or historical semantics (invoices, payments, transactions, orders, ledger_entries, audit_log, charges, receipts, statements) and the REFERENCED table (whose deleted row triggers the cascade) is a routine, user-mutable table (a user, a session, a cart, a profile). Conformance holds when such a relationship uses `ON DELETE RESTRICT` (or `NO ACTION`, or a nullable foreign key with `ON DELETE SET NULL`) instead. Not reported: a foreign key held by a routine table that points to a financial record, because deleting the routine row leaves that record in place, and a line item that belongs to its own parent record. A cascade whose table naming is ambiguous is `needs_review` rather than asserted."
+qualifies = "Applies to foreign keys with ON DELETE CASCADE. The fault is one held by a table whose records have to outlive the row they point to: an invoice, a payment, a ledger entry, a paid order or an audit entry that points to a user, a session, a cart or a profile. What the table holds decides, not its name alone. Not a fault: a key that uses `ON DELETE RESTRICT`, `NO ACTION` or `ON DELETE SET NULL`; a line item that belongs to its own parent record; a table that only sounds financial; a foreign key held by a routine table that points to a financial record, because deleting the routine row leaves that record in place. When the columns don't show what the table holds, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
-title = "PostgreSQL: Foreign Keys: ON DELETE CASCADE deletes the referencing row(s) automatically when the referenced row is deleted"
+title = "PostgreSQL: Foreign Keys: CASCADE deletes the referencing rows; it fits a component that cannot exist independently, and RESTRICT or NO ACTION fits independent objects"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL: ALTER TABLE: ADD FOREIGN KEY locks both tables, and NOT VALID skips the scan of existing rows"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-title = "OWASP Logging Cheat Sheet"
-relevance = "Authority note (author-facing): low authority — supports the general principle that records needed for accountability must remain available for audit/incident review; the specific financial/audit-table carve-out from ordinary cascade behavior is this rule's own judgment, not something the cheat sheet itself prescribes"
+title = "OWASP Logging Cheat Sheet: event data is protected from unauthorized deletion"
+relevance = "Authority note (author-facing): low authority: supports that records needed for accountability are protected from deletion; that this applies to payments and invoices is this rule's own judgment"
 
 [decision]
-question = "Does a foreign key held by a financial, audit or historical table and pointing to a routine, user-mutable table use ON DELETE CASCADE, so that deleting the routine row silently destroys the record?"
+question = "Does deleting a user, a session or a cart also delete payments, invoices, orders or audit entries?"
 default = "restrict-or-null-cascades-into-financial-records"
-why = """
-`ON DELETE CASCADE` deletes the rows that hold the foreign key when the row they point to is
-deleted. It is the right choice for genuinely dependent data: delete a blog post, cascade-delete
-its comments, because the comments have no meaning without the post. The same mechanism on a record
-that has to outlive the row it points to (a payment, invoice or audit entry that points to a user,
-session or cart and is deleted with it) turns an everyday, routine deletion (a cleanup job purging
-old sessions, a user closing their account) into an IRREVERSIBLE destruction of a financial or
-audit record that existed specifically to be the durable, after-the-fact evidence of what happened.
-Once a migration ships `ON DELETE CASCADE` in this direction, the loss happens silently, the moment
-the ordinary-course row is deleted by code that has no idea a financial record is wired to
-disappear with it. There is no error, no review, nothing in application logs pointing at the
-financial table at all.
-
-The fix is almost always `ON DELETE RESTRICT` (block the delete until the financial/audit record is
-dealt with explicitly, usually by archiving or reassigning it first) or, where the relationship is
-genuinely optional, `ON DELETE SET NULL` on a nullable FK column. Either way, the deletion of the
-routine row can no longer silently take the financial/audit record down with it.
-
-Detection necessarily relies on a naming heuristic (the referencing table's name suggesting
-financial/audit/historical semantics), since there is no syntactic marker in SQL distinguishing
-'data that must survive' from 'data that's fine to cascade': ambiguous names are `needs_review`,
-matching the same honesty standard this corpus applies to SUPABASE-STORAGE-PUBLIC-BUCKET-1's
-bucket-naming heuristic.
-"""
+why = "`ON DELETE CASCADE` deletes the rows that hold the foreign key when the row they point to is deleted. That is right for a part that has no meaning without its parent, such as the comments of a post. It is wrong for a record that has to outlive the row it points to (a payment, invoice or audit entry that points to a user, session or cart and is deleted with it): when someone closes an account or a job cleans up old sessions, the proof of what was paid is gone for good, with no error and no entry in a log. `ON DELETE RESTRICT` refuses such a delete until the record is dealt with, and `ON DELETE SET NULL` keeps the record without the link."
 
 [[option]]
 id = "restrict-or-null-cascades-into-financial-records"
-label = "Flag ON DELETE CASCADE on a foreign key held by a financial/audit/historical-named table; prefer RESTRICT or SET NULL"
-directive = """
-A foreign key held by a financial, audit or historical table (an invoice, payment, transaction,
-order, ledger entry, audit log, charge, receipt or statement) that points to a routine,
-user-mutable table (a user, session, cart or profile) never uses `ON DELETE CASCADE`. It uses `ON
-DELETE RESTRICT` or `NO ACTION`, or a nullable foreign key with `ON DELETE SET NULL`. Deleting the
-user or the session then either stops until the record is handled or leaves the record in place
-without the link.
-"""
+label = "Payments, invoices, orders and audit entries stay when the user, session or cart they point to is deleted"
+directive = "A record that has to outlive the row it points to is not deleted with it. The fault is a foreign key with `ON DELETE CASCADE` (in a data library `onDelete: Cascade` or `on_delete=models.CASCADE`) held by a table of invoices, payments, ledger entries, paid orders or audit entries that points to a row that is deleted in daily use, such as a user, a session, a cart or a profile: deleting that row also deletes the record. Judge by what the table holds, not by its name alone, and follow a cascade that runs through a table in between. These are correct and not a fault: `ON DELETE RESTRICT`, `NO ACTION` or `SET NULL`, or their form in the data library, but `SET NULL` for the actor of an audit entry only when the entry also keeps a value that names the actor in a column of its own (the former user's id is enough); a line item that goes with its own parent record; a table that only sounds financial, such as read receipts, a sort order or unpaid drafts; a routine row that points to a financial record and is itself deleted with it; profiles, posts, settings and memberships that go with their user; a copy or a personal activity list, when the lasting record is kept elsewhere, such as at the payment provider and the code shows it. When the columns don't show what the table holds, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the foreign key on `<referencing-table>` that points to `<referenced-table>` from `ON DELETE
-CASCADE` to `ON DELETE RESTRICT` or, where the link is optional, to a nullable column with `ON
-DELETE SET NULL`. If rows of `<referenced-table>` are deleted as routine cleanup, decide in that
-job what happens to the linked records first. Verify by deleting a row of `<referenced-table>` and
-confirming that the financial or audit row is still there or that the delete is refused.
+First change account deletion and cleanup jobs so that they handle the linked records, because
+RESTRICT refuses the delete from then on. Where a person asks to be erased, that usually means
+removing the personal data from the row and keeping the record. Before you choose SET NULL, copy
+what the record must still show, such as the customer's name on an invoice or the actor's id in an
+audit entry, into plain columns, also for the rows that exist already. On an audit table `SET NULL` changes the old entry, and the delete fails where a trigger forbids changes to the log: there keep the id in a column without a foreign key. Then replace the foreign key on `<referencing-table>` that points to `<referenced-table>`: in one transaction, with a short lock
+timeout, drop it and add it again with `ON DELETE RESTRICT`, or with `ON DELETE SET NULL` on a
+column that allows NULL, marked NOT VALID. Run VALIDATE CONSTRAINT as a separate step. Verify in a
+test database, never on real data, by deleting a row of `<referenced-table>` and confirming that the
+delete is refused or that the record is still there.
 """
 effort = "medium"
-why = "A cascading delete of a financial or audit row converts an everyday, often-automated row deletion into irreversible, silent destruction of exactly the records that exist to document what happened: RESTRICT/SET NULL costs nothing in the common case and forces a conscious decision in the rare case where the financial record genuinely should go away too."
+why = "The record stays, and code that deletes a user has to decide what happens to it."
 
 [[option]]
 id = "cascade-deletes-uniformly-regardless-of-referenced-table-semantics"
 violates = true
-label = "Apply ON DELETE CASCADE uniformly to every foreign key, regardless of what the referencing table represents"
-directive = "Use ON DELETE CASCADE as the default referential action for every foreign key relationship, including ones held by financial, audit or historical tables, without a naming-based or semantic carve-out."
-why = "Rejected: CASCADE is the correct default for genuinely dependent data, but applying it uniformly treats a financial or audit record as equally disposable as a comment or a cache row. The entire point of an audit or financial record is that it outlives the routine-course row it points to; a uniform cascade policy removes that guarantee silently, with no error at delete time pointing at what was actually destroyed."
+label = "Payments, invoices, orders or audit entries are deleted together with the user, session or cart they point to"
+directive = "Tables of invoices, payments, ledger entries, paid orders or audit entries hold a foreign key with `ON DELETE CASCADE` to a user, a session, a cart or another row that is deleted in daily use."
+remediation = """
+First change account deletion and cleanup jobs so that they handle the linked records, because
+RESTRICT refuses the delete from then on. Where a person asks to be erased, that usually means
+removing the personal data from the row and keeping the record. Before you choose SET NULL, copy
+what the record must still show, such as the customer's name on an invoice or the actor's id in an
+audit entry, into plain columns, also for the rows that exist already. On an audit table `SET NULL` changes the old entry, and the delete fails where a trigger forbids changes to the log: there keep the id in a column without a foreign key. Then replace the foreign key on `<referencing-table>` that points to `<referenced-table>`: in one transaction, with a short lock
+timeout, drop it and add it again with `ON DELETE RESTRICT`, or with `ON DELETE SET NULL` on a
+column that allows NULL, marked NOT VALID. Run VALIDATE CONSTRAINT as a separate step. Verify in a
+test database, never on real data, by deleting a row of `<referenced-table>` and confirming that the
+delete is refused or that the record is still there.
+"""
+effort = "medium"
+why = "Deleting one account or cleaning up old sessions also deletes the payments, invoices or audit entries that point to them. They are gone for good, no error appears, and nobody can show later what was paid or done."

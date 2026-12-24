@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID as CONTRACT;
+use camerata_rules::merged_ids::current_id;
 
 use crate::feature_flags::FeatureFlags;
 use crate::project::{ProjectRuleset, RuleSelection};
@@ -431,7 +432,8 @@ async fn complete_keeps_the_integration_contract_this_version_does_not_show() {
     assert_eq!(
         lines(&now.selections),
         [
-            format!("{CONTRACT}|none|me/api"),
+            // The library's rule goes on under the name it was merged into, the contract doesn't.
+            format!("{}|none|me/api", current_id(CONTRACT)),
             "RULE-A|loose|me/api".to_string()
         ]
     );

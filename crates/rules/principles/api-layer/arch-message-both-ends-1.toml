@@ -1,0 +1,76 @@
+id = "ARCH-MESSAGE-BOTH-ENDS-1"
+version = 4
+title = "Every message that is sent has code that handles it"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# Low to medium, from the work order (#1667). A name that is written differently on both sides
+# also breaks ARCH-SHARED-CONSTANT-1. That rule has a maximum too (low) and no minimum, so the
+# problem is reported here.
+min_severity = "low"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that sends or handles events, queue messages or jobs by name. The fault is a name that is sent and that no inspected code handles, or a handler for a name that nothing sends. Not a fault: a handler found through a table with the event names as keys, a handler for all names and an event that a component offers. An event that is sent and that nobody handles yet is a true finding of low severity. Not compared: a name built at run time, a job that is started from outside the code, an outside system and a repository that isn't part of the inspection. Coverage is by review of the code; there is no mechanical check. In a repository that is large enough to be read in parts, the two ends are compared within each part, and across parts only for a name that a reader noted as an open question."
+
+[[sources]]
+url = "https://nodejs.org/api/events.html"
+title = "Node.js documentation: Events: emit returns false when the event had no listeners, and nothing fails"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/rabbitmq/rabbitmq-website/main/docs/confirms.md"
+title = "RabbitMQ documentation: Consumer Acknowledgements and Publisher Confirms: a message that reaches no queue is confirmed to the publisher all the same"
+
+[decision]
+question = "Does every message that the code sends arrive somewhere?"
+default = "every-name-has-a-sender-and-a-handler"
+why = "Two pieces of code that talk through a name are connected only by the spelling of that name. When one side is renamed, removed or never written, nothing breaks: the message is sent, nobody listens and no error appears. The welcome email doesn't go out or the stock isn't updated, and it is found when a customer asks."
+
+[[option]]
+id = "every-name-has-a-sender-and-a-handler"
+label = "Every event, queue and job name that is sent is handled, and every handled name is sent"
+directive = "Every event, queue and job name that the code sends is handled by inspected code, and every handler listens to a name that something sends. The fault is a name that is sent and that no inspected code handles, or a handler for a name that nothing sends. It is medium when work that the app needs isn't done (an email, a change in stock) and low when the event only announces something. A handler that only a test sends to counts as one that nothing sends to. Compare the names as they are written, on the sending side (`emit`, `publish`, `dispatch`, `raise`, `produce`, `send`, `add`) and on the handling side (`on`, `subscribe`, `listen`, `addEventListener`, `process`, a decorator, a worker or a task, or a table of handlers with the event names as keys). Two names that differ only in spelling are one problem with both places. These are correct and not a fault: names that match, also through a shared constant; several handlers for one event; a handler for all names or for a pattern that fits; a name that the platform, the browser, the framework or a library sends or handles itself (such as `click`, `error` or `SIGTERM`); an event that a package or a component offers to those who use it (`emit` in Vue, `@Output()` in Angular). These can't be compared: a name that is built at run time, a job that is started from outside the code (a schedule kept in the database, the host's cron, an admin page, a console), an outside system on the other side (a payment provider, an analytics service, a mobile app) and a repository or a part of the code that you can't see. There the answer is \"not determined\" with the reason, and no fault is asserted."
+remediation = """
+Ask first which side is out of date. When the names were meant to be the same, write the name once
+as a shared constant and use it at both places, <path> and the other end. When the other side was
+removed, remove this one as well, after you made sure that nothing outside the code uses it. When it
+was never written, add it, or stop sending the message until something needs it.
+
+With a queue that stores its messages, look first at what still waits under the old name. Jobs that
+were never handled may be weeks old, and a new handler would run all of them at once, for example
+send every old email. Decide which of them still have to run, and remove the others only after you
+have saved a copy. When you rename, first deploy the side that handles both names, then the side
+that sends the new one, and drop the old name when nothing waits under it any more. Verify on a test
+copy: send the message once and confirm that each handler that is meant to get it runs exactly once and
+that no other one runs.
+"""
+effort = "medium"
+why = "A name with both ends in place is a connection that works, and a shared constant keeps it working through the next rename."
+
+[[option]]
+id = "a-name-has-only-one-end"
+violates = true
+label = "A message is sent that no code handles, or a handler waits for a name that nothing sends"
+directive = "The code sends an event, a queue message or a job under a name that no inspected code handles, or it handles a name that nothing sends."
+remediation = """
+Ask first which side is out of date. When the names were meant to be the same, write the name once
+as a shared constant and use it at both places, <path> and the other end. When the other side was
+removed, remove this one as well, after you made sure that nothing outside the code uses it. When it
+was never written, add it, or stop sending the message until something needs it.
+
+With a queue that stores its messages, look first at what still waits under the old name. Jobs that
+were never handled may be weeks old, and a new handler would run all of them at once, for example
+send every old email. Decide which of them still have to run, and remove the others only after you
+have saved a copy. When you rename, first deploy the side that handles both names, then the side
+that sends the new one, and drop the old name when nothing waits under it any more. Verify on a test
+copy: send the message once and confirm that each handler that is meant to get it runs exactly once and
+that no other one runs.
+"""
+effort = "medium"
+why = "The work behind the message never happens and nothing says so, because sending to nobody isn't an error."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/taskforcesh/bullmq/master/docs/gitbook/guide/queues/README.md"
+title = "BullMQ documentation: Queues: a job is stored and waits until some worker picks it up"

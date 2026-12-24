@@ -411,3 +411,41 @@ fn pair_runs_pairs_a_changed_quote_up_to_the_run_match_window_and_not_one_line_f
     assert!(p.by_site.is_empty(), "{p:?}");
     assert_eq!((p.only_first, p.only_second), (vec![0], vec![0]));
 }
+
+/// What was decided on a row of an earlier inspection stays with it when its rule was merged.
+#[test]
+fn a_row_under_a_merged_rule_id_pairs_with_the_rule_that_covers_it() {
+    let old = [
+        finding(
+            "PYTHON-ORM-EAGER-LOAD-1",
+            "a.py",
+            10,
+            "medium",
+            "o.customer.name",
+        ),
+        finding("SQL-MONEY-FLOAT-1", "b.sql", 3, "high", "price float"),
+        finding("SQL-MONEY-FLOAT-1", "c.sql", 3, "high", "price float"),
+    ];
+    let new = [
+        finding("SQL-DB-NPLUSONE-1", "a.py", 14, "medium", "o.customer.name"),
+        finding(
+            "ARCH-EXACT-DECIMALS-1",
+            "b.sql",
+            4,
+            "high",
+            "price double precision",
+        ),
+        finding("SQL-TIMESTAMPTZ-1", "c.sql", 3, "high", "price float"),
+    ];
+    let old: Vec<&Finding> = old.iter().collect();
+    let new: Vec<&Finding> = new.iter().collect();
+    let pairs = pair_runs(&old, &new);
+    assert_eq!(pairs.exact, [(0, 0)]);
+    assert_eq!(pairs.by_site, [(1, 1)]);
+    assert_eq!(
+        pairs.only_first,
+        [2],
+        "another rule at the same place is another finding"
+    );
+    assert_eq!(pairs.only_second, [2]);
+}

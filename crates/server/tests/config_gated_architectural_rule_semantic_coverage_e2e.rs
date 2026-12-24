@@ -1,5 +1,5 @@
 //! END-TO-END: a CI-tier architectural rule whose registered checker is CONFIG-GATED —
-//! `ARCH-HANDLER-NO-DB-1` (`crates/checks/src/handler_no_db_checker.rs`) needs
+//! `ARCH-STRICT-LAYERING-1` (`crates/checks/src/handler_no_db_checker.rs`) needs
 //! `.camerata/architecture.toml` to answer deterministically — must, on a repo with NO
 //! architecture config, be recorded by the ledger with an ACCURATE, honest disclosure (never
 //! the `NO_WIRED_DETECTOR_REASON` shape — a real checker IS registered for this id) AND still
@@ -29,7 +29,7 @@ use camerata_server::scan_ledger::{RuleTier, ScanLedger, NO_WIRED_DETECTOR_REASO
 /// The real corpus rule under test: declares `enforcement = "architectural"`, IS answered by a
 /// registered checker (`camerata_checks::handler_no_db_checker::HandlerNoDbChecker`), but that
 /// checker is config-gated — see `crates/checks/src/handler_no_db_checker.rs`'s module doc.
-const RULE_CONFIG_GATED: &str = "ARCH-HANDLER-NO-DB-1";
+const RULE_CONFIG_GATED: &str = "ARCH-STRICT-LAYERING-1";
 
 const HANDLER_PATH: &str = "src/routes/users.rs";
 // No embedded double quotes: this snippet is interpolated verbatim into a JSON string value by
@@ -159,6 +159,7 @@ fn minimal_report(
         patterns_across_services: Default::default(),
         system_map: None,
         architecture_review: None,
+        app_server: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/api".to_string()],
         stacks: Vec::new(),

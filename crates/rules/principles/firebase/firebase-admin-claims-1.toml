@@ -1,10 +1,11 @@
 id = "FIREBASE-ADMIN-CLAIMS-1"
-version = 3
-title = "Admin and role checks come from custom claims or from documents that no client can write"
+version = 5
+title = "No user can give themselves an admin right or another role"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-269"]
 max_severity = "high"
@@ -21,22 +22,80 @@ title = "Basic Security Rules"
 url = "https://firebase.google.com/docs/auth/admin/custom-claims"
 title = "Control Access with Custom Claims and Security Rules"
 
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/solutions/role-based-access"
+title = "Secure data access for users and groups: roles in documents, with separate rules for create, update and delete"
+
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/security/rules-fields"
+title = "Control access to specific fields"
+
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/manage-data/add-data"
+title = "Add data to Cloud Firestore: set overwrites the whole document unless merge is given"
+
+[[sources]]
+url = "https://firebase.google.com/docs/auth/admin/manage-sessions"
+title = "Manage User Sessions: ID tokens last for an hour"
+
+[[sources]]
+url = "https://firebase.google.com/docs/database/security/core-syntax"
+title = "Learn the core syntax of the Realtime Database Security Rules language: grants cascade"
+
 [decision]
-question = "Can a user write the field their own role is read from?"
+question = "Can a user set or raise the role that a rule reads for them?"
 default = "roles-come-from-claims-or-documents-no-client-can-write"
-why = "A role check that reads a document is only as strong as the rule protecting that document. If the same user can write their own document, they can write their own role. Custom claims are set only from a privileged server environment, which is why Firebase's guide recommends them for controlling access."
+why = "A role check that reads a document is only as strong as the rule protecting that document. If the same user can write the role in it, they can make themselves an admin. Custom claims are set only from a privileged server environment. Roles in documents are just as sound when nobody can raise their own, which is how Firebase's guide on roles for groups does it."
 
 [[option]]
 id = "roles-come-from-claims-or-documents-no-client-can-write"
-label = "Roles are read from custom claims or from documents that no client can write"
-directive = "Admin and role checks come from custom claims (request.auth.token.<claim>) set from a privileged server, or from documents that no client can write. A role stored in a document the user can edit is pinned in the owner's write rule so the owner cannot change it."
-remediation = "Stop letting users write the role field on `<path>`: pin it in the owner's write rule (`request.resource.data.role == resource.data.role`), or move roles to a collection with `allow write: if false` and set them from a server, or use custom claims set with the Admin SDK (`request.auth.token.admin == true`). Deploy and confirm in the emulator that a user cannot set their own role."
+label = "Admin and role checks read a custom claim or a document in which users can't raise their own role"
+directive = "A role that decides access is stored where its holder can't raise it. The fault is a rule that takes a role or an admin mark from a document or node which the same user may create or change without a limit on that field, for example a check of `users/{uid}.role` while each user may write their own `users/{uid}`. The user can then make themselves an admin, also at sign up when only updates are limited. These are correct and not a fault: a custom claim (`request.auth.token.admin == true`), which only a server can set; a document or node that no client can write, such as `admins/{uid}`; a role that only users who already are admins can write; a role field in the user's own document that is left out or fixed to the lowest role on create and can't change on update, by a comparison with the stored value, `affectedKeys()`, `hasOnly`, `hasAny` or a helper function; roles for one document that its owner gives out, where the creator becomes the owner (`resource.data.roles[request.auth.uid]`); a fixed user id or a verified email address in the rules; a role field that is only shown in the app and that no rule and no server reads. When the rule for the document that holds the role isn't in the code, the answer is \"not determined\". Other protected fields, such as credits or a plan, are covered by the convention on protected fields and not by this one."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. Close the gap on `<path>` first by
+splitting the owner's write rule. On create, refuse the field
+(`!('role' in request.resource.data)`) or allow only the lowest role. On update, refuse a change to
+it (`!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])`). Give delete a
+rule of its own. Don't put one comparison with the stored role on a whole `allow write`: on create
+no document is stored yet, so every sign up would be refused. Look at the app's code before you
+deploy. A sign up that writes a higher role, and a profile save that replaces the whole document
+and leaves the role out, are refused now, so save with `updateDoc` or with `merge`. If admins
+change roles in the app, keep a rule for them. In Realtime Database, move roles to a node that no
+client can write, because a child rule can't take back what the parent gives. Then go through the
+stored roles and take back every one that you didn't give, because anyone may have used the gap.
+Moving to custom claims is optional: set them on a server for all current admins together with the
+claims each user already has, because the call replaces them all, and change the rules only when
+those admins have a new ID token, which takes up to an hour or a new sign in. Verify in the
+emulator that a user can sign up and save their profile, that they can't set or change their role
+and that an admin still gets in.
+"""
 effort = "medium"
-why = "A role that only a server can change cannot be granted by the user who would benefit from it."
+why = "A role that its holder can't change can't be raised by the user who would benefit from it."
 
 [[option]]
 id = "a-role-is-stored-where-its-holder-can-write-it"
 violates = true
-label = "A role is stored in a document that its holder can write"
-directive = "Read a user's role from their own user document without restricting which fields the owner may write."
-why = "A user can set their own role to an admin value and gain every permission the role grants, because the rule that grants the permission trusts a field the same user may edit."
+label = "A role that decides access is stored in a document that its holder can write"
+directive = "A rule reads a user's role from a document that the same user may create or change with no limit on the role field."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. Close the gap on `<path>` first by
+splitting the owner's write rule. On create, refuse the field
+(`!('role' in request.resource.data)`) or allow only the lowest role. On update, refuse a change to
+it (`!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])`). Give delete a
+rule of its own. Don't put one comparison with the stored role on a whole `allow write`: on create
+no document is stored yet, so every sign up would be refused. Look at the app's code before you
+deploy. A sign up that writes a higher role, and a profile save that replaces the whole document
+and leaves the role out, are refused now, so save with `updateDoc` or with `merge`. If admins
+change roles in the app, keep a rule for them. In Realtime Database, move roles to a node that no
+client can write, because a child rule can't take back what the parent gives. Then go through the
+stored roles and take back every one that you didn't give, because anyone may have used the gap.
+Moving to custom claims is optional: set them on a server for all current admins together with the
+claims each user already has, because the call replaces them all, and change the rules only when
+those admins have a new ID token, which takes up to an hour or a new sign in. Verify in the
+emulator that a user can sign up and save their profile, that they can't set or change their role
+and that an admin still gets in.
+"""
+effort = "medium"
+why = "A user can set their own role to admin and gain every permission it gives, because the rule that gives the permission trusts a field the same user may edit."

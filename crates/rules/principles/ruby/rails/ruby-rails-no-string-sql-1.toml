@@ -1,5 +1,5 @@
 id = "RUBY-RAILS-NO-STRING-SQL-1"
-version = 4
+version = 5
 title = "ActiveRecord queries use placeholders or hash conditions; SQL is never built from interpolated strings"
 domain = "ruby:rails"
 layer = "framework"
@@ -11,6 +11,7 @@ layer = "framework"
 # mechanically enforced) until a real brakeman/Semgrep detector is wired.
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 qualifies = "Enforced by brakeman (SQL injection findings) and a Rubocop-Rails rule. Conformance holds when every `.where`, `.order`, `.joins`, `.group` and `.having` call either passes a hash condition or a string literal with `?`/named-bind placeholders (`where('active = ? AND role = ?', true, role)`), never an interpolated string (`where(\"role = '#{role}'\")`). Any site where a Ruby variable or expression is interpolated directly into a SQL fragment string fails."

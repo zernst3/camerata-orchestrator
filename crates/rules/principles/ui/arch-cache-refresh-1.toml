@@ -1,0 +1,101 @@
+id = "ARCH-CACHE-REFRESH-1"
+version = 1
+title = "After a save the screen shows the new state without a reload by hand"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+# A screen may show an old copy on purpose for a short time, so the correct form has exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# The data is saved; only the screen is behind.
+max_severity = "medium"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro"] }
+qualifies = "Applies to browser code that shows data and saves changes to it. The fault is a save after which nothing refreshes the copy that the current page shows. Not a fault: a query that is invalidated or updated, new state from the answer, a subscription, a full page load, a navigation that loads anew and a save whose result the page doesn't show. Copies on the server belong to another rule. When the code doesn't show what a shared client does after a save, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/invalidations-from-mutations"
+title = "TanStack Query documentation: Invalidations from Mutations: a change usually makes related queries out of date, and they are invalidated when it succeeds"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults"
+title = "TanStack Query documentation: Important Defaults: when queries load again by themselves and how staleTime changes that"
+
+[[sources]]
+url = "https://swr.vercel.app/docs/mutation"
+title = "SWR documentation: Mutation and Revalidation: mutate marks a key as old and loads it again"
+
+[[sources]]
+url = "https://redux.js.org/toolkit/rtk-query/usage/automated-refetching"
+title = "Redux Toolkit documentation: Automated Re-fetching: a mutation invalidates the tags that a query provides"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/server-actions"
+title = "Next.js documentation: Server Actions: an action that doesn't revalidate, refresh or change cookies leaves the current route as it was"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/refresh"
+title = "Next.js documentation: refresh: loads the current route again from a Server Action, and router.refresh does it from the browser"
+
+[[sources]]
+url = "https://reactrouter.com/start/framework/actions"
+title = "React Router documentation: Actions: all loader data on the page is loaded again after an action"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/revalidatePath"
+title = "Next.js documentation: revalidatePath: updates the page at once in a Server Function, while a Route Handler only marks the path for the next visit"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/revalidateTag"
+title = "Next.js documentation: revalidateTag: with the profile max the old content is served while new data loads, and a call from a Route Handler doesn't refresh an open page"
+
+[decision]
+question = "After someone saves a change, does the page they are on show it?"
+default = "a-save-refreshes-what-the-screen-shows"
+why = "People judge whether a save worked by what they see. When the list still shows the old name, they save again, create the record twice or write to support. The data was right all along and only the copy in the browser was old."
+
+[[option]]
+id = "a-save-refreshes-what-the-screen-shows"
+label = "A save refreshes the copies of the data that the browser shows"
+directive = "When a person saves a change, the page they are on shows the new state without a reload by hand. The fault is a save (create, change or delete) after which the copy on the screen stays as it was, because nothing refreshes it. That is a TanStack Query, SWR, RTK Query or Apollo entry that is neither invalidated nor updated, a list in a component's state that is neither changed nor loaded again or a Next.js Server Component on the current page. There a Server Action has to call `revalidatePath`, `updateTag`, `refresh`, `redirect` or `revalidateTag` that expires at once (`revalidateTag(tag, 'max')` serves the old copy once more), and a request to a Route Handler has to be followed by `router.refresh()` or a navigation, because `revalidatePath` in the handler doesn't reach the open page. Show the save and the place that stays old. One save is one problem, medium when the person can't tell that a main action such as an order, a booking or a delete worked and low otherwise. These are correct and not a fault: `invalidateQueries`, `mutate`, `setQueryData`, `refetch` or a tag, also in a shared helper, a default or a function from the parent; `useSWRMutation` with the key that the page shows, because it loads that key again by itself; new state from the answer or from what the person entered; a subscription or a poll every few seconds; a full page load; a navigation to a page that loads its data anew; an action in React Router; a Server Action that sets or deletes a cookie; a save whose result the page doesn't show, such as a contact form; a screen that says the change takes a while; a figure made once an hour; another person's screen; a list that isn't on the screen during the save and loads again when it is opened. When the code doesn't show the page or what a shared client does after a save, the answer is \"not determined\". A copy on the server that a save leaves old belongs to ARCH-HOT-READ-CACHE-1 and a change that is shown before it is saved to UI-OPTIMISTIC-UNDO-1."
+remediation = """
+At <path> refresh what the page shows after the save has succeeded and not before. With TanStack
+Query invalidate the keys that the change touches in `onSuccess`, with SWR call `mutate` for them
+and with RTK Query give the mutation the tags to invalidate. In a Next.js Server Action call
+`updateTag` or `revalidatePath` for cached data, or `refresh` when the page reads the data without a
+cache. On a version of Next.js without these two use `revalidatePath`. Call them before `redirect`.
+After a request to a Route Handler call `router.refresh()`. With plain component state, load the
+list again or put the record from the answer into it. Think of every place that shows the record:
+the list, the detail page, a count in the menu. Invalidate those keys and not the whole cache,
+because loading everything again after each save slows the page and the server down. When the server
+keeps a copy too, clear that one first, or the browser loads the old state again. Verify in the
+browser: change, create and delete a record and confirm without a reload that the list, the detail
+page and any count show the new state. Then make the save fail in a test and confirm that the page
+doesn't show the change as saved.
+"""
+effort = "low"
+why = "People see at once that their change was saved, so they don't do it a second time."
+
+[[option]]
+id = "the-screen-keeps-the-old-state"
+violates = true
+label = "After a save the browser goes on showing the old state until the page is reloaded"
+directive = "Code saves a change, and nothing refreshes or updates the copy of that data that the current page shows."
+why = "The person sees the old state after saving and thinks that it didn't work. They save again, which can create a second record, or they decide on data that is no longer true."
+remediation = """
+At <path> refresh what the page shows after the save has succeeded and not before. With TanStack
+Query invalidate the keys that the change touches in `onSuccess`, with SWR call `mutate` for them
+and with RTK Query give the mutation the tags to invalidate. In a Next.js Server Action call
+`updateTag` or `revalidatePath` for cached data, or `refresh` when the page reads the data without a
+cache. On a version of Next.js without these two use `revalidatePath`. Call them before `redirect`.
+After a request to a Route Handler call `router.refresh()`. With plain component state, load the
+list again or put the record from the answer into it. Think of every place that shows the record:
+the list, the detail page, a count in the menu. Invalidate those keys and not the whole cache,
+because loading everything again after each save slows the page and the server down. When the server
+keeps a copy too, clear that one first, or the browser loads the old state again. Verify in the
+browser: change, create and delete a record and confirm without a reload that the list, the detail
+page and any count show the new state. Then make the save fail in a test and confirm that the page
+doesn't show the change as saved.
+"""
+effort = "low"

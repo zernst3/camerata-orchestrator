@@ -1,40 +1,82 @@
 id = "PYTHON-EXPLICIT-IMPORTS-1"
-version = 3
-title = "Imports are explicit and module boundaries are intentional"
+version = 4
+title = "Ordinary modules name what they import and don't use `from module import *`"
 domain = "python"
 layer = "language"
 enforcement = "prose"
 kind = "defect"
 inspectable = true
+# A wildcard import is a small fault of upkeep, so the ceiling is medium. Medium is for the case
+# that the code shows: an imported name replaces another one that the file uses.
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to `from module import *` in ordinary modules whose code uses the names that came in. Not a fault: passing on names in an `__init__.py`, layered settings files, imports that register models or fixtures, notebooks, scripts and generated code. How much a package marks as internal is the team's choice and not part of this rule. Coverage is by review of the code. Ruff's F403 finds the imports but doesn't know these exceptions."
+
+[[sources]]
+url = "https://peps.python.org/pep-0008/#imports"
+title = "PEP 8: Imports: wildcard imports should be avoided, with republishing an interface as the one defensible use"
+
+[[sources]]
+url = "https://docs.python.org/3/tutorial/modules.html"
+title = "Python tutorial: Modules: importing * is considered bad practice in production code"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/star-import/"
+title = "Ruff F403: star-import"
+linter = "Ruff: F403"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/undefined-name/"
+title = "Ruff F821: undefined-name"
+linter = "Ruff: F821"
+
+[[sources]]
+url = "https://docs.python.org/3/library/tkinter.html"
+title = "Python documentation: tkinter: an example of a library whose guide shows a wildcard import"
 
 [decision]
-question = "How are imports and module boundaries managed?"
+question = "Do ordinary modules name what they import?"
 default = "explicit-imports"
-why = "A wildcard `from module import *` pulls an unknown set of names into the current namespace, so a reader cannot tell where any given name came from, a static checker cannot resolve it reliably, and a new export in the source module can silently shadow a local name. Explicit imports name exactly what is used, which makes every symbol's origin obvious, keeps tooling accurate, and turns an unused import into a removable, lint-detectable fact. Beyond the import line, module boundaries are a design decision: a package should expose a deliberate public surface and keep its internals private (by convention via leading underscores and a curated `__init__`), so that what other modules depend on is intentional rather than whatever happened to be importable. This is philosophy, surfaced as agent context rather than a hard gate, because the right boundary is judgment, but the wildcard-import prohibition within it is concrete."
+why = "A wildcard import brings in names that nobody sees in the file. A reader and many tools can't tell where a name comes from, and a name that the other module adds later can replace one that this file already uses. PEP 8 advises against it and names one good use: passing on an interface. How a package marks its internal names is a separate matter of taste."
 
 [[option]]
 id = "explicit-imports"
-label = "explicit imports; intentional, curated module surface"
-directive = "Imports name the specific symbols (or the module) they use; `from module import *` is avoided. Each package exposes a deliberate public surface and keeps internals private by convention, so cross-module dependencies are on intended exports rather than on whatever is importable. Treat module boundaries as a design choice, not an accident of file layout."
+label = "Ordinary modules name the modules or the names that they import"
+directive = "A module names what it imports (`import json`, `from app.users import get_user`). The fault is `from module import *` in an ordinary module whose code then uses the names that came in: a reader and many tools can't tell where a name is from, and a name that the other module adds later can silently replace one that this file already uses. It is a small fault of upkeep. It weighs more only where the code shows that an imported name replaces another one that the file uses, such as `open` after `from os import *`. All such imports in one app are one problem with its places. These are correct and not a fault: an `__init__.py` that passes on names of its own package, with or without `__all__`; another module that is there to pass on names; a settings file that builds on another (`from .base import *`, `from .local_settings import *`); an import that registers models, tasks or fixtures (models for migrations, fixtures in `conftest.py`); notebooks, one-off scripts and generated code; a library whose own guide shows this import, such as `from tkinter import *`. A package without `__all__`, without leading underscores or with an empty `__init__.py` is no fault either. When the code doesn't show whether the import is there to pass names on or to register something, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Replace the wildcard import (`from module import *`) with explicit named imports of the symbols actually used, and confirm the module's public surface is deliberate (documented exports) rather than everything defined at the top level. Verify by confirming the file's imports name specific symbols and a linter rule against wildcard imports passes.
+At <path>, list the names that the file really uses from the module and import exactly those
+(`from module import a, b`), or import the module and write `module.a`. When two modules bring in
+the same name, keep the one that counts today: the one that is imported or defined last.
+
+Then search the project for files that import a name from <path> that <path> only had through the
+wildcard. Point them at the module that defines the name. Look also for names that are used as text
+(a task name, a template, `getattr`), because no tool finds those.
+
+Check the changed files for undefined names (Ruff's F821 does this) and run the tests before you
+release. A missing name fails only when its line runs, so an error can hide in a path that is rarely
+used.
 """
-why = "Explicit imports keep symbol origins obvious and tooling accurate; a curated surface makes dependencies intentional."
+effort = "low"
+why = "With named imports everyone can see where a name comes from, and a new name in another module can't change this file."
 
 [[option]]
 id = "permissive-imports"
 violates = true
-label = "allow wildcard imports and implicit surface"
-directive = "Wildcard imports are permitted and modules expose whatever is defined at the top level as their de facto public surface."
-why = "A wildcard import makes it impossible to tell from the file where a name came from, so editor navigation and static analysis stop working, and an upstream module that adds an export can silently shadow a local name and change this file's behavior without this file changing at all."
+label = "Ordinary modules pull in names with `from module import *` and use them"
+directive = "An ordinary module has `from module import *` and its code uses names that came in that way."
+remediation = """
+At <path>, list the names that the file really uses from the module and import exactly those
+(`from module import a, b`), or import the module and write `module.a`. When two modules bring in
+the same name, keep the one that counts today: the one that is imported or defined last.
 
-[[sources]]
-url = "https://peps.python.org/pep-0008/#imports"
-title = "PEP 8: Imports (wildcard imports should be avoided)"
+Then search the project for files that import a name from <path> that <path> only had through the
+wildcard. Point them at the module that defines the name. Look also for names that are used as text
+(a task name, a template, `getattr`), because no tool finds those.
 
-[[sources]]
-url = "https://docs.astral.sh/ruff/rules/undefined-local-with-import-star/"
-title = "Ruff F403: undefined-local-with-import-star (wildcard import)"
-linter = "Ruff: F403"
+Check the changed files for undefined names (Ruff's F821 does this) and run the tests before you
+release. A missing name fails only when its line runs, so an error can hide in a path that is rarely
+used.
+"""
+effort = "low"
+why = "Nobody can see in this file where a name comes from, so readers search and editors and checkers lose track. A name that the other module adds later can silently replace one that this file already uses and change what the file does."

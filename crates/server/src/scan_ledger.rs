@@ -152,8 +152,8 @@ pub struct RuleLedgerEntry {
     /// `skip_reason` (which only ever means "why this rule did NOT run" and is cleared the
     /// moment `ran` becomes true), this field exists for a rule that DOES have a registered
     /// checker but did not get a credited deterministic verdict for THIS repo (today: a
-    /// config-gated architectural checker — `ARCH-HANDLER-NO-DB-1`, `ARCH-API-DTOS-1`,
-    /// `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` — with no
+    /// config-gated architectural checker — `ARCH-STRICT-LAYERING-1`,
+    /// `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` — with no
     /// `.camerata/architecture.toml` present). Set via [`ScanLedger::note_config_gated_rule`]
     /// BEFORE the rule's `ran` fact is known (the semantic phase settles that later), so a
     /// reader of a "ran=true, Semantic tier, healthy" row still learns this was really a
@@ -193,6 +193,12 @@ pub struct RuleLedgerEntry {
     /// [`ScanLedger::note_partial_rule`].
     #[serde(default)]
     pub partial_reason: Option<String>,
+    /// What comparing the app with its server left open on this repo (#1776): calls that could not
+    /// be compared, parts without a list, differences nobody checked yet. The rule ran, so this is
+    /// no failed part and does not hold the release, but it is never [`Self::verified_clean`]. Set
+    /// via [`ScanLedger::note_app_server_open`]. Written only when there is something open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_server_open: Option<String>,
     /// On the merged view ([`ScanLedger::rule`]): the repos of a multi-repo scan this rule was
     /// NOT run for, though it ran for others (a repo whose whole AI review failed, a repo that
     /// could not be read). Derived from the per-repo entries, which is why it is also set on the
@@ -368,6 +374,11 @@ impl RuleLedgerEntry {
                 reason: why.clone(),
             };
         }
+        if let Some(why) = &self.app_server_open {
+            return CellState::NotReviewed {
+                reason: why.clone(),
+            };
+        }
         // The agent finder looked and judged the rule's letter unmet but harmless. That is not
         // "checked and compliant", so the cell is never clean; and it is not a problem or an
         // absent concern either. The closest state the matrix and its release-gate check already
@@ -434,6 +445,7 @@ impl RuleLedgerEntry {
             && !self.not_applicable
             && !self.judged_not_a_problem
             && self.partial_reason.is_none()
+            && self.app_server_open.is_none()
     }
 }
 
@@ -3078,6 +3090,7 @@ impl ScanLedger {
                 not_applicable,
                 judged_not_a_problem,
                 partial_reason: None,
+                app_server_open: None,
                 repos_not_run: Vec::new(),
                 not_run_reason: None,
                 scope_coverage: None,
@@ -3125,6 +3138,17 @@ impl ScanLedger {
             Some(_) => {}
         }
         self.invalidate_merged();
+    }
+
+    /// Record what comparing the app with its server left open on `repo` (see
+    /// [`RuleLedgerEntry::app_server_open`]); a later call replaces it. A (rule, repo) the ledger
+    /// has no entry for is ignored: the rule was not part of the inspection.
+    pub fn note_app_server_open(&mut self, rule_id: &str, repo: &str, why: String) {
+        let key = (rule_id.to_string(), repo.to_string());
+        if let Some(entry) = self.rules.get_mut(&key) {
+            entry.app_server_open = Some(why);
+            self.invalidate_merged();
+        }
     }
 
     /// H10: record that `rule_id` was checked against `checked` of the `of` files `repo` handed
@@ -3263,6 +3287,7 @@ impl ScanLedger {
                     not_applicable: false,
                     judged_not_a_problem: false,
                     partial_reason: None,
+                    app_server_open: None,
                     repos_not_run: Vec::new(),
                     not_run_reason: None,
                     scope_coverage: None,
@@ -3513,6 +3538,7 @@ impl ScanLedger {
                 not_applicable,
                 judged_not_a_problem,
                 partial_reason: None,
+                app_server_open: None,
                 repos_not_run: Vec::new(),
                 not_run_reason: None,
                 scope_coverage: None,
@@ -3555,8 +3581,14 @@ impl ScanLedger {
 
     /// The rule as one entry merged over its repos (see [`Self::rules_merged`]), or `None` when
     /// no repo recorded it.
+    ///
+    /// An id from before a merge of rules finds the entry of the rule that covers it now, unless
+    /// this record is from before the merge as well.
     pub fn rule(&self, rule_id: &str) -> Option<&RuleLedgerEntry> {
-        self.merged_rules().get(rule_id)
+        let rules = self.merged_rules();
+        rules
+            .get(rule_id)
+            .or_else(|| rules.get(camerata_rules::merged_ids::current_id(rule_id)))
     }
 
     /// The state of the (rule, repo) cell. A repo with no entry for the rule is
@@ -3834,8 +3866,8 @@ pub const CORPUS_LOAD_FAILED_NOTE: &str =
 
 /// The honest [`RuleLedgerEntry::coverage_note`] text for a CI-tier rule whose registered
 /// architectural checker is CONFIG-GATED and could not produce a deterministic verdict for
-/// this repo because `.camerata/architecture.toml` is absent — `ARCH-HANDLER-NO-DB-1`,
-/// `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today. This
+/// this repo because `.camerata/architecture.toml` is absent —
+/// `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today. This
 /// is NOT the `NO_WIRED_DETECTOR_REASON` shape — a real checker exists and is registered
 /// (`camerata_checks::arch_checker::any_registered_checker_answers` confirms it); it just
 /// didn't run for THIS repo. Set via [`ScanLedger::note_config_gated_rule`] /
@@ -4312,6 +4344,17 @@ fn merge_rule_entries(
         // verified clean: it is not checked and compliant everywhere.
         judged_not_a_problem: entries.iter().any(|e| e.judged_not_a_problem),
         partial_reason: (!parts.is_empty()).then(|| parts.join("; ")),
+        app_server_open: {
+            let open: Vec<String> = entries
+                .iter()
+                .filter_map(|e| Some((e, e.app_server_open.as_deref()?)))
+                .map(|(e, why)| match several {
+                    true => format!("{}: {why}", repo_label(&e.repo)),
+                    false => why.to_string(),
+                })
+                .collect();
+            (!open.is_empty()).then(|| open.join("; "))
+        },
         repos_not_run: gaps
             .iter()
             .filter(|e| !e.repo.is_empty())
@@ -4533,6 +4576,22 @@ mod tests {
             state("acme/partial"),
             CellState::NotReviewed { .. }
         ));
+    }
+
+    /// A finding or decision saved under the id of a rule merged since asks for the entry of the
+    /// rule that covers it. A record from before the merge still answers under its own id.
+    #[test]
+    fn an_id_from_before_a_merge_finds_the_rule_that_covers_it() {
+        let old = "PYTHON-FLASK-PARAMETERIZED-SQL-1";
+        let now = "SEC-NO-RAW-SQL-CONCAT-1";
+        let mut today = ScanLedger::new();
+        today.record_rule("acme/one", now, RuleTier::Semantic, true, None, 1, 0);
+        assert_eq!(today.rule(old).expect("the covering rule").rule_id, now);
+        assert!(today.rule("NOT-A-RULE-1").is_none());
+
+        let mut before = ScanLedger::new();
+        before.record_rule("acme/one", old, RuleTier::Semantic, true, None, 1, 0);
+        assert_eq!(before.rule(old).expect("its own entry").rule_id, old);
     }
 
     #[test]
@@ -4905,7 +4964,7 @@ mod tests {
         let mut ledger = ScanLedger::new();
         ledger.record_rule(
             "",
-            "PYTHON-PARAMETERIZED-SQL-1",
+            "ARCH-NO-PAN-STORAGE-1",
             RuleTier::Deterministic,
             false,
             Some("declares mechanical enforcement but has no wired detector".to_string()),
@@ -4915,7 +4974,7 @@ mod tests {
         assert!(ledger.healthy_rule_ids().is_empty());
         let excluded = ledger.excluded_rules();
         assert_eq!(excluded.len(), 1);
-        assert_eq!(excluded[0].0, "PYTHON-PARAMETERIZED-SQL-1");
+        assert_eq!(excluded[0].0, "ARCH-NO-PAN-STORAGE-1");
         assert!(excluded[0].1.contains("no wired detector"));
     }
 
@@ -5378,8 +5437,7 @@ mod tests {
 
     // ── Config-gated architectural rules (the five-rule misclassification) ─────────────
     //
-    // `ARCH-HANDLER-NO-DB-1`, `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`, and
-    // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` each have a REGISTERED checker
+    // `ARCH-STRICT-LAYERING-1` and `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` each have a REGISTERED checker
     // (`camerata_checks::arch_checker::any_registered_checker_answers` confirms it), but that
     // checker is config-gated and produces nothing without `.camerata/architecture.toml`. The
     // real `onboard::audit_repos` sequence for one of these on an unconfigured repo is:
@@ -5387,30 +5445,25 @@ mod tests {
     // repo), then a LATER `record_rule` call once the semantic phase settles `ran`/
     // `findings_emitted`. These tests drive exactly that two-call sequence.
 
-    const CONFIG_GATED_FOUR: [&str; 4] = [
-        "ARCH-HANDLER-NO-DB-1",
-        "ARCH-API-DTOS-1",
-        "ARCH-STRICT-LAYERING-1",
-        "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-    ];
+    const CONFIG_GATED: [&str; 2] = ["ARCH-STRICT-LAYERING-1", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"];
 
     #[test]
     fn a_config_gated_rule_the_model_evaluated_is_healthy_with_an_accurate_note_never_a_no_detector_alarm(
     ) {
         let mut ledger = ScanLedger::new();
         // Deterministic phase: no detector channel for this repo, but a real checker exists.
-        ledger.note_config_gated_rule("", "ARCH-HANDLER-NO-DB-1");
+        ledger.note_config_gated_rule("", "ARCH-STRICT-LAYERING-1");
         // Semantic phase settles it later: the model reviewed it and found nothing this run.
         ledger.record_rule(
             "",
-            "ARCH-HANDLER-NO-DB-1",
+            "ARCH-STRICT-LAYERING-1",
             RuleTier::Semantic,
             true,
             None,
             5,
             0,
         );
-        let entry = ledger.rule("ARCH-HANDLER-NO-DB-1").expect("recorded");
+        let entry = ledger.rule("ARCH-STRICT-LAYERING-1").expect("recorded");
         assert!(entry.ran, "the semantic pass genuinely reviewed it");
         assert_eq!(entry.tier, RuleTier::Semantic);
         assert!(
@@ -5457,18 +5510,20 @@ mod tests {
     fn a_config_gated_rule_never_reviewed_at_all_keeps_its_ordinary_skip_reason_and_the_note_but_is_not_a_no_detector_alarm(
     ) {
         let mut ledger = ScanLedger::new();
-        ledger.note_config_gated_rule("", "ARCH-API-DTOS-1");
+        ledger.note_config_gated_rule("", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1");
         // AI review was off this run too — the ONLY possible route also didn't run.
         ledger.record_rule(
             "",
-            "ARCH-API-DTOS-1",
+            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
             RuleTier::Semantic,
             false,
             Some("AI/semantic review not requested this run".to_string()),
             0,
             0,
         );
-        let entry = ledger.rule("ARCH-API-DTOS-1").expect("recorded");
+        let entry = ledger
+            .rule("ARCH-NO-CROSS-BOUNDARY-IMPORTS-1")
+            .expect("recorded");
         assert!(!entry.ran);
         assert_eq!(
             entry.skip_reason.as_deref(),
@@ -5482,7 +5537,7 @@ mod tests {
         );
         let excluded = ledger.excluded_rules();
         assert_eq!(excluded.len(), 1);
-        assert_eq!(excluded[0].0, "ARCH-API-DTOS-1");
+        assert_eq!(excluded[0].0, "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1");
         assert!(
             rule_disclosure("acme/app", entry).is_none(),
             "an ordinary, honestly-scoped skip is not the W1-item-4 'no wired detector' alarm, \
@@ -5528,7 +5583,7 @@ mod tests {
     /// `skip_reason` — the literal misclassification the real scan exhibited.
     #[test]
     fn none_of_the_four_config_gated_rules_ever_classify_as_no_wired_detector() {
-        for id in CONFIG_GATED_FOUR {
+        for id in CONFIG_GATED {
             let mut ledger = ScanLedger::new();
             ledger.note_config_gated_rule("", id);
             ledger.record_rule("", id, RuleTier::Semantic, true, None, 4, 0);
@@ -5817,10 +5872,10 @@ mod tests {
 
         // A rule that only had the config-gated note keeps it.
         let mut other = ScanLedger::new();
-        other.note_config_gated_rule("", "ARCH-HANDLER-NO-DB-1");
+        other.note_config_gated_rule("", "ARCH-STRICT-LAYERING-1");
         other.record_rule(
             "",
-            "ARCH-HANDLER-NO-DB-1",
+            "ARCH-STRICT-LAYERING-1",
             RuleTier::Semantic,
             true,
             None,
@@ -5829,7 +5884,7 @@ mod tests {
         );
         assert_eq!(
             other
-                .rule("ARCH-HANDLER-NO-DB-1")
+                .rule("ARCH-STRICT-LAYERING-1")
                 .and_then(|e| e.coverage_note.as_deref()),
             Some(CONFIG_GATED_NOTE)
         );

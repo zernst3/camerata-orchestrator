@@ -371,6 +371,7 @@ pub(crate) fn audit_content_with(
                         // Deterministic floor rules are never multi-option.
                         evaluated_option_id: None,
                         also_locations: Vec::new(),
+                        compared_with: None,
                         fix_specific: None,
                         // The deterministic floor never runs through calibration.
                         calibration_rationale: None,
@@ -492,6 +493,7 @@ pub(crate) fn audit_content_with(
                 captures,
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 // The deterministic floor never runs through calibration.
                 calibration_rationale: None,
@@ -500,10 +502,30 @@ pub(crate) fn audit_content_with(
             });
         }
     }
+    let mut findings = fit_floor_rows(path, content, findings);
     // Construction-time redaction (docs/design/2026-10-23): every row this function built is
     // complete here, so this is the one place the floor's rows stop being able to carry a value.
     super::redact::redact_findings(&mut findings);
     findings
+}
+
+/// The floor's rows against the texts of their rules. Every floor rule is about security, so no
+/// row is left out: a place that the text calls correct or leaves open is held for a reviewer.
+/// Wallet key material and a row that is held already keep what they have.
+fn fit_floor_rows(path: &str, content: &str, rows: Vec<Finding>) -> Vec<Finding> {
+    if rows.is_empty() {
+        return rows;
+    }
+    let file = camerata_checks::text_fit::FileText::new(path, content);
+    rows.into_iter()
+        .map(|row| {
+            if row.needs_review || row.captures.contains_key("secret-kind") {
+                return row;
+            }
+            let fit = file.floor_row(&row.rule_id, row.line);
+            crate::scan_tools::apply_fit(row, fit)
+        })
+        .collect()
 }
 
 /// The wallet key material (#856 story 3) the `SEC-NO-HARDCODED-SECRETS-1` shapes find in
@@ -588,7 +610,7 @@ pub fn audit_long_line_secrets(
 /// orchestration (`ORCH-`), meta-principle (`SPIRIT-`), and process (`PROC-`) families
 /// are governance/process; everything else (ARCH-/RUST-/SQL-/UI-/SEC-/…) is code.
 pub(crate) fn is_code_auditable_rule(id: &str) -> bool {
-    !(id.starts_with("ORCH-") || id.starts_with("SPIRIT-") || id.starts_with("PROC-"))
+    !camerata_rules::rule_names::is_about_way_of_working(id)
 }
 
 /// Whether `id` is a CI-tier (mechanical or architectural) corpus rule — i.e. one that DECLARES
@@ -661,7 +683,10 @@ pub(crate) fn is_semantic_multi_option_rule(rule: &camerata_rules::Rule) -> bool
 /// option id, as persisted on `RuleSelection.chosen_option`); a rule absent from that map (or
 /// with no persisted choice) falls back to the corpus rule's own `default_option` — matching
 /// `Rule::resolved_option`'s own fallback order, just computed ahead of the LLM call so the
-/// prompt can mark "currently selected" honestly.
+/// prompt can mark "currently selected" honestly. A choice that names an option the rule no longer
+/// has is read as no choice (#1642): nothing in the code can follow an option that is gone, so
+/// taking it as the standard would make every place a departure. [`saved_choice_notes`] tells the
+/// operator.
 pub(crate) fn build_rule_alternatives<'a>(
     corpus: &camerata_rules::RuleSet,
     ids: impl Iterator<Item = &'a str>,
@@ -693,6 +718,7 @@ pub(crate) fn build_rule_alternatives<'a>(
             .collect();
         let selected_option_id = chosen_options
             .get(&upper)
+            .filter(|id| rule.options.iter().any(|o| &o.id == *id))
             .cloned()
             .or_else(|| rule.default_option.clone());
         out.push(crate::ai_audit::RuleAlternatives {
@@ -705,6 +731,50 @@ pub(crate) fn build_rule_alternatives<'a>(
         });
     }
     out
+}
+
+/// One line for the operator for each of `ids` whose saved choice (`chosen_options`, as in
+/// [`build_rule_alternatives`]) no longer means what it did when it was made (#1642): the rule no
+/// longer has the option, or now counts it as a problem. Sorted by rule id. A rule the library does
+/// not hold is not this function's to report.
+pub(crate) fn saved_choice_notes<'a>(
+    corpus: &camerata_rules::RuleSet,
+    ids: impl Iterator<Item = &'a str>,
+    chosen_options: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    let ids: std::collections::BTreeSet<String> =
+        ids.map(|id| id.trim().to_ascii_uppercase()).collect();
+    ids.iter()
+        .filter_map(|id| {
+            let chosen = chosen_options.get(id)?;
+            let rule = corpus.get_by_id(id)?;
+            let label = |option: &str| {
+                rule.options
+                    .iter()
+                    .find(|o| o.id == option)
+                    .map(|o| o.label.clone())
+            };
+            match rule.options.iter().find(|o| &o.id == chosen) {
+                Some(o) if o.violates => Some(format!(
+                    "{id}: this project chose \"{}\", which the rule counts as a problem. Choose \
+                     again in Rules.",
+                    o.label
+                )),
+                Some(_) => None,
+                None => Some(match rule.default_option.as_deref().and_then(label) {
+                    Some(default) => format!(
+                        "{id}: this project chose the option {chosen}, which the rule no longer \
+                         has. The rule's default is used instead: \"{default}\". Choose again in \
+                         Rules."
+                    ),
+                    None => format!(
+                        "{id}: this project chose the option {chosen}, which the rule no longer \
+                         has. Choose again in Rules."
+                    ),
+                }),
+            }
+        })
+        .collect()
 }
 
 /// A first inspection of a client repository. The baseline file and the waiver comments in that
@@ -832,6 +902,7 @@ pub(crate) fn classify_repo_findings(
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
             // A5.6: a reason-less waiver is an objective fault (the un-auditable hole).

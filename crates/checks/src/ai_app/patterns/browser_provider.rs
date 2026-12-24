@@ -1,14 +1,14 @@
 //! `BrowserProviderChecker`: deterministic detection of `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`
 //! (#371), a model provider key that ships to the browser because client code calls the provider
 //! itself. Grounded in the OpenAI and Anthropic TypeScript SDK docs (the `dangerouslyAllowBrowser`
-//! option), the Gemini JavaScript SDKs (#810), OWASP LLM02:2025, OWASP LLM10:2025 and CWE-522;
+//! option), the Gemini JavaScript SDKs (#810), OWASP LLM02:2026, OWASP LLM06:2026 and CWE-522;
 //! see `crates/rules/principles/ai-app/ai-app-no-browser-provider-calls-1.toml`.
 //!
 //! # The three cases
 //!
 //! 1. **The SDK switch.** `dangerouslyAllowBrowser: true` (or `= true`, or the option name
 //!    quoted) in code. The SDKs refuse to run in a browser unless told to, so the switch is the
-//!    code saying it means to: it is reported in any file that is not server code
+//!    code saying it means to: it is read in any file that is not server code
 //!    ([`runtime`](super::runtime)), at the switch's line. Only the literal `true` counts.
 //! 2. **A direct call to a model host.** A `fetch` (`window.fetch` too) or axios call
 //!    (`axios(`, `axios.get|post|put|patch|delete|head|options|request|create(`) in a file that
@@ -34,6 +34,15 @@
 //!    browser with no switch, so the client itself is read: a Defect in browser code, nothing in
 //!    server code, `NotAssessed` where the runtime is not determined and nothing for a client
 //!    with no key. See that module for the import forms and the key.
+//!
+//! # Whose key it is ([`key_origin`])
+//!
+//! Each case is a Defect unless the key is read whole and comes from outside the file: a parameter
+//! or a prop, what a visitor typed or the browser keeps for them, or a server's response. The file
+//! then does not show whose key it is, so it is held for a person: a key visitors type in and a
+//! short-lived token the provider issued are correct. A client written out whole that points at the
+//! app's own server or at the visitor's own computer with a stand-in key is held too, with a message
+//! that says the rule text calls it correct.
 //!
 //! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the
 //! highlighter cannot read within its limits (the run's highlight budget, line length and nesting
@@ -63,11 +72,12 @@
 //!   template literal from a constant (`${OPENAI_BASE}/v1/chat`): false negatives by design,
 //!   stated in the rule's `qualifies`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use camerata_ai_detect::provider_host_in;
 
+use self::key_origin::comes_from_outside;
 use super::code::{is_ident_char, word_boundary, CodeView, Unread};
 use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
@@ -98,6 +108,7 @@ pub const AUTH_HEADERS: &[&str] = &["authorization", "x-api-key", "api-key", "x-
 pub const PUBLIC_ENV_PREFIXES: &[&str] = &[
     "NEXT_PUBLIC_",
     "VITE_",
+    "EXPO_PUBLIC_",
     "REACT_APP_",
     "VUE_APP_",
     "GATSBY_",
@@ -170,16 +181,16 @@ impl ArchChecker for BrowserProviderChecker {
                     continue;
                 }
             };
-            if !server_code {
-                out.extend(switch_findings(&view));
-            }
             let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
+            if !server_code {
+                out.extend(switch::findings(&view));
+            }
             match runtime {
                 Some(Runtime::Browser) => out.extend(call_findings(&view)),
                 Some(_) => {}
                 None => {
                     let hits = call_hits(&view);
-                    out.extend(hits.hosts.into_iter().map(|(line, host)| {
+                    out.extend(hits.hosts.into_iter().map(|(line, host, _)| {
                         not_assessed(path, line, undetermined_message(&host, reason))
                     }));
                     out.extend(unshown_rows(&view, hits.unshown));
@@ -199,49 +210,7 @@ fn worth_reading(content: &str) -> bool {
         || gemini::names_a_gemini_sdk(content)
 }
 
-// ── Case 1: the SDK switch ──────────────────────────────────────────────────────────────────
-
-fn switch_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
-    let names = view
-        .word_offsets(BROWSER_SWITCH)
-        .into_iter()
-        .map(|at| at..at + BROWSER_SWITCH.len())
-        .chain(
-            view.strings
-                .iter()
-                .filter(|s| s.text == BROWSER_SWITCH)
-                .map(|s| s.range.clone()),
-        );
-    let mut lines = BTreeSet::new();
-    let mut out = Vec::new();
-    for name in names {
-        if !set_to_true(&view.code, name.end) {
-            continue;
-        }
-        let line = view.line_of(name.start);
-        if !lines.insert(line) {
-            continue;
-        }
-        let public_key =
-            enclosing_call(view, name.start).is_some_and(|call| reads_public_env(view, call));
-        out.push(violation(view.path, line, switch_message(public_key)));
-    }
-    out
-}
-
-/// Whether the code after an option name sets it to the literal `true` (`: true` or
-/// `= true`, never `==`).
-fn set_to_true(code: &str, after_name: usize) -> bool {
-    let rest = code[after_name..].trim_start();
-    let value = match rest.as_bytes() {
-        [b':', ..] => &rest[1..],
-        [b'=', next, ..] if *next != b'=' => &rest[1..],
-        _ => return false,
-    };
-    let value = value.trim_start();
-    let start = code.len() - value.len();
-    value.starts_with("true") && word_boundary(code, start, start + 4)
-}
+// ── The key ─────────────────────────────────────────────────────────────────────────────────
 
 /// The call whose parentheses hold `at` (the constructor the switch is an option of).
 fn enclosing_call(view: &CodeView<'_>, at: usize) -> Option<Range<usize>> {
@@ -337,21 +306,10 @@ fn public_name(name: &str) -> bool {
     PUBLIC_ENV_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-fn switch_message(public_key: bool) -> String {
-    let mut text = format!(
-        "This AI SDK client is set to run in the browser (`{BROWSER_SWITCH}: true`). The SDK \
-         blocks browser use by default because every visitor can then read the key it sends, \
-         spend on it and call the model as the app. Move the model call behind the app's own \
-         server endpoint, rotate any key that shipped and re-run the inspection."
-    );
-    if public_key {
-        text.push_str(&format!(
-            " The key itself is read from a public-prefixed environment variable, which \
-             {RULE_PUBLIC_ENV_PREFIX} covers, so it is not repeated here."
-        ));
-    }
-    text
-}
+/// The designs in which a key in the browser is correct, for a held row.
+const WHOSE_KEY: &str = "It is correct if it is a key visitors type in for their own calls, a \
+                         short-lived token the app's server had the provider issue, or a session \
+                         for the app's own server.";
 
 // ── Case 2: a direct call to a model host ───────────────────────────────────────────────────
 
@@ -359,15 +317,22 @@ fn call_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
     let hits = call_hits(view);
     hits.hosts
         .into_iter()
-        .map(|(line, host)| violation(view.path, line, call_message(&host)))
+        .map(|(line, host, app_key)| {
+            if app_key {
+                violation(view.path, line, call_message(&host))
+            } else {
+                held(view.path, line, call_held_message(&host))
+            }
+        })
         .chain(unshown_rows(view, hits.unshown))
         .collect()
 }
 
 /// What the fetch and axios calls of a file show.
 struct CallHits {
-    /// Each model host line a call with an auth header names, once per line, with the host.
-    hosts: Vec<(usize, String)>,
+    /// Each model host line a call with an auth header names, once per line, with the host and
+    /// whether the header may hold the app's own key ([`key_origin`]).
+    hosts: Vec<(usize, String, bool)>,
     /// Each call line (once per line, none with a host hit) whose call carries an auth header
     /// and names no model host, but takes options through a fallback, a ternary or a merge with
     /// a part this file does not show (#1001), with that shape.
@@ -380,7 +345,7 @@ struct CallHits {
 /// A call inside a `pages/` file's server data function is server code and skipped.
 fn call_hits(view: &CodeView<'_>) -> CallHits {
     let server_bodies = server_data_bodies(view);
-    let mut hits: BTreeSet<(usize, String)> = BTreeSet::new();
+    let mut hits: BTreeMap<(usize, String), bool> = BTreeMap::new();
     let mut unshown: BTreeSet<(usize, shapes::Shape)> = BTreeSet::new();
     for args in call_arguments(view) {
         if server_bodies.iter().any(|body| body.contains(&args.start)) {
@@ -400,7 +365,11 @@ fn call_hits(view: &CodeView<'_>) -> CallHits {
             });
         match (host, parts.unshown) {
             (Some(hit), _) => {
-                hits.insert(hit);
+                let keys: Vec<Range<usize>> = scopes
+                    .iter()
+                    .flat_map(|scope| auth_header_values(view, scope.clone()))
+                    .collect();
+                *hits.entry(hit).or_default() |= !comes_from_outside(view, &keys);
             }
             (None, Some(shape)) => {
                 unshown.insert((view.line_of(args.start), shape));
@@ -409,9 +378,10 @@ fn call_hits(view: &CodeView<'_>) -> CallHits {
         }
     }
     let mut lines = BTreeSet::new();
-    let hosts: Vec<(usize, String)> = hits
+    let hosts: Vec<(usize, String, bool)> = hits
         .into_iter()
-        .filter(|(line, _)| lines.insert(*line))
+        .filter(|((line, _), _)| lines.insert(*line))
+        .map(|((line, host), app_key)| (line, host, app_key))
         .collect();
     let unshown = unshown
         .into_iter()
@@ -772,6 +742,54 @@ fn carries_auth_header(view: &CodeView<'_>, range: Range<usize>) -> bool {
         })
 }
 
+/// The values of the auth headers set in `range`: `Authorization: value`, `"x-api-key": value`
+/// and the pair forms `["Authorization", value]` and `set("Authorization", value)`.
+fn auth_header_values(view: &CodeView<'_>, range: Range<usize>) -> Vec<Range<usize>> {
+    let bare: Vec<&str> = view
+        .identifiers_in(range.clone())
+        .into_iter()
+        .filter(|w| w.eq_ignore_ascii_case("authorization"))
+        .collect();
+    let mut out = option_values(view, range.clone(), &bare);
+    let bytes = view.code.as_bytes();
+    out.extend(
+        view.strings_in(range)
+            .filter(|s| {
+                AUTH_HEADERS
+                    .iter()
+                    .any(|h| s.text.trim().eq_ignore_ascii_case(h))
+            })
+            .filter_map(|s| {
+                let rest =
+                    view.code[s.range.end..].trim_start_matches([' ', '\n', '\r', '\t', ']']);
+                let at = view.code.len() - rest.len();
+                rest.starts_with([':', ',', '='])
+                    .then(|| at + 1..value_end(bytes, at + 1))
+            }),
+    );
+    out
+}
+
+/// The held row for a client written out whole that points at the app's own server or at the
+/// visitor's own computer, with a stand-in for a key. `what` is the sentence that names it.
+fn own_server_message(what: &str) -> String {
+    format!(
+        "{what} The rule text calls this correct because the client talks to the app's own server \
+         or to a model on the visitor's own computer, and the key written here is only a stand-in. \
+         Confirm that the text in the key is no real provider key. If it is one, every visitor can \
+         read it: rotate it, keep it on the server and re-run the inspection."
+    )
+}
+
+fn call_held_message(host: &str) -> String {
+    format!(
+        "Browser code calls the model API at {host} with an auth header, and this file does not \
+         show whose key it holds. {WHOSE_KEY} If it is the app's own key, every visitor can read \
+         it: move the call behind the app's own server endpoint, rotate any key that shipped and \
+         re-run the inspection."
+    )
+}
+
 fn call_message(host: &str) -> String {
     format!(
         "Browser code calls the model API at {host} with an auth header, so the key ships to \
@@ -839,13 +857,28 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
     }
 }
 
+/// A row held for a person.
+fn held(path: &str, line: usize, message: String) -> ArchViolation {
+    ArchViolation {
+        grade: ViolationGrade::Review,
+        ..violation(path, line, message)
+    }
+}
+
 mod gemini;
+mod key_origin;
+mod key_sources;
 mod shapes;
+mod switch;
 
 #[cfg(test)]
 mod budget_tests;
 #[cfg(test)]
 mod destination_tests;
+#[cfg(test)]
+mod hostile_key_tests;
+#[cfg(test)]
+mod key_origin_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

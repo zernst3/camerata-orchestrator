@@ -1,54 +1,102 @@
 id = "SQL-DB-INDEX-1"
-version = 4
-title = "Every foreign-key column gets an index in the same migration"
+version = 9
+title = "A foreign key that queries or deletes go through has an index"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
 kind = "default_with_exceptions"
 inspectable = true
+max_severity = "medium"
 default = true
-qualifies = "Enforced by a migration linter that scans each migration for foreign-key declarations (REFERENCES clauses or the ORM's FK helper) and verifies a matching index on the same column lands in the same change. The linter can also run as a one-shot audit query against the live schema that lists every FK-constrained column with no covering index and returns rows for any gap. Conformance holds when the per-migration check runs in CI and the audit query returns zero rows; it fails when an FK column ships with no index in the same migration."
 verification = "grounded"
+qualifies = "Applies to the final schema after all migrations. The fault is a foreign-key column with no index on a table that can grow, although the code joins or filters on it or deletes the rows it points to. Not a fault: a primary key, unique constraint or index that starts with the column, an index from any other migration, an index that the framework or the database makes, a small table that doesn't grow, and a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
-title = "PostgreSQL: 5.5.5 Foreign Keys: 'the declaration of a foreign key constraint does not automatically create an index on the referencing columns'"
+title = "PostgreSQL: 5.5.5 Foreign Keys: it is often a good idea to index the referencing columns, this is not always needed, and the declaration does not create an index"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/indexes-intro.html"
 title = "PostgreSQL: 11.1 Introduction to Indexes: indexes on join-condition columns significantly speed up queries with joins"
 
+[[sources]]
+url = "https://www.postgresql.org/docs/current/indexes-multicolumn.html"
+title = "PostgreSQL: 11.3 Multicolumn Indexes: a multicolumn index is most efficient when there are constraints on its leading columns"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL: CREATE INDEX: a standard build locks out writes, and CONCURRENTLY can't run in a transaction"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/ref/models/fields/"
+title = "Django documentation: Model field reference: an index is created on a ForeignKey automatically"
+
+[[sources]]
+url = "https://mariadb.com/kb/en/foreign-keys/"
+title = "MariaDB documentation: Foreign Keys: the database creates an index for a foreign key that has none"
+
+[[sources]]
+url = "https://www.sqlite.org/foreignkeys.html"
+title = "SQLite documentation: Foreign Key Support: indexes on the referencing columns should be created for it to work efficiently"
+
 [decision]
-question = "What position does the project take on: Every foreign-key column gets an index in the same migration?"
+question = "Do the foreign keys that queries or deletes go through have an index in the final schema?"
 default = "every-foreign-key-column-gets-an-index-in-the-same-migration"
-why = "Most major databases (PostgreSQL, SQL Server, Oracle, SQLite) do not automatically index foreign-key columns; missing FK indexes are invisible at low data volume and devastating at high, and no cache layer above the database can compensate for an unindexed FK join. The rule is also worth applying on databases that do auto-index FKs (MySQL with InnoDB is the only major exception): the explicit declaration makes the intent reviewable, survives a future engine swap, and gives reviewers a stable rule ID to cite without having to first ask which engine is in use. Relying on the database to auto-index foreign keys works for MySQL with InnoDB only and is silently brittle on PostgreSQL, SQL Server, Oracle and SQLite. Adding FK indexes reactively after performance degrades surfaces the slowdown in production, and the fix is still a migration, just at a worse moment. Declaring FK indexes in a separate follow-up migration creates a window where the FK exists without the index, and the second migration is easy to forget across context switches. This rule is scoped narrowly to foreign-key columns, where the case for an index is close to unconditional; `sql-db-index-2-where-indexes` covers the broader and more judgment-dependent question of indexing non-FK columns that appear in WHERE/ORDER BY/JOIN clauses."
+why = "PostgreSQL and SQLite don't index a foreign key by themselves. Without an index, every query for the orders of one customer reads the whole orders table, and so does every deletion of a customer, because the database has to look for orders that still point to it. With little data nobody notices. Some frameworks and databases make the index on their own, and a key that no query uses doesn't need one."
 
 [[option]]
 id = "every-foreign-key-column-gets-an-index-in-the-same-migration"
-label = "Every foreign-key column gets an index in the same migration"
-directive = "When a migration adds a foreign-key column, the same migration adds an index on it. Declare the index adjacent to the FK in the file so a reviewer can see them together. The pair is enforceable by a migration linter that scans for FK declarations and verifies a matching index in the same change."
+label = "A foreign key that queries or deletes go through has an index"
+directive = "A foreign-key column has an index when queries or deletes go through it. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id can need an index of its own); a partial index that covers the rows these queries and deletes look for; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add an index on the foreign-key column in the same migration that introduces the FK, declared adjacent to the FK declaration, rather than relying on the database to auto-index it or adding the index reactively in a later migration after performance degrades. Verify by confirming the migration that adds the FK column also creates a matching index, checkable via a migration linter that scans for FK declarations without a paired index.
+Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
+For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
 """
-why = "Most major databases (PostgreSQL, SQL Server, Oracle, SQLite) do not automatically index foreign-key columns; missing FK indexes are invisible at low data volume and devastating at high, and no cache layer above the database can compensate for an unindexed FK join."
+effort = "low"
+why = "With the index, the database goes straight to the rows it needs, however large the table is."
 
 [[option]]
 id = "the-project-relies-on-the-database-engine-to-aut"
 violates = true
-label = "Rely on the database engine to auto-index FKs"
-directive = "the project relies on the database engine to auto-index foreign-key columns and does not declare explicit indexes on FK columns in migrations"
-why = "Reduces migration boilerplate on MySQL with InnoDB, where auto-indexing holds, but is silently brittle on PostgreSQL, SQL Server, Oracle and SQLite, which do not auto-index FK columns. The engine assumption is invisible in the migration file and breaks when the engine changes or the project deploys to a mixed environment."
+label = "Foreign keys that queries go through have no index, on a database that doesn't make one"
+directive = "Foreign-key columns that queries or deletes go through have no index, on a database that doesn't make one by itself, such as PostgreSQL or SQLite."
+remediation = """
+Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
+For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
+"""
+effort = "low"
+why = "Every query and every delete that goes through such a key reads the whole table, so pages get slower as the data grows. Nothing shows it while there is little data."
 
 [[option]]
 id = "fk-indexes-are-added-reactively-in-later-migrati"
-violates = true
-label = "FK indexes added reactively after degradation"
-directive = "FK indexes are added reactively in later migrations after production performance degrades, rather than being added in the same migration that introduces the FK column"
-why = "Avoids speculative migrations for FK columns that may never be queried at scale, but surfaces the slowdown in production where it affects users, and the fix is still a migration authored under incident pressure rather than at calm design time."
+label = "Foreign keys got their indexes in later migrations"
+directive = "Later migrations add the index for foreign keys that need one. That is accepted, because the final schema counts. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id can need an index of its own); a partial index that covers the rows these queries and deletes look for; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
+For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
+"""
+effort = "low"
+why = "A legitimate choice: the final schema counts. Until the later migration, queries on a grown table are slow."
 
 [[option]]
 id = "fk-indexes-are-declared-in-a-follow-up-migration"
-violates = true
-label = "FK indexes declared in a follow-up migration"
-directive = "FK indexes are declared in a follow-up migration that ships after the migration introducing the FK column, rather than in the same atomic change"
-why = "Keeps each migration smaller and focused, but creates a window where the FK exists without the index. The second migration is easy to forget across context switches, and the pairing is not reviewable in a single diff."
+label = "The index of a new foreign key is built in the next migration"
+directive = "The index of a new foreign key is built in a migration of its own that follows directly. That is accepted, because the final schema counts. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id can need an index of its own); a partial index that covers the rows these queries and deletes look for; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
+For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a
+large PostgreSQL table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own
+that runs outside a transaction. If that build fails, drop the invalid index before you try again.
+Verify that the index exists and is valid: in psql, `\\d <table>` shows INVALID if it isn't.
+"""
+effort = "low"
+why = "A legitimate choice, and the right one on a large PostgreSQL table in use, because an index that is built without blocking writes can't be part of a transaction."

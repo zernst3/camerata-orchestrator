@@ -1,49 +1,79 @@
 id = "SEC-NO-DISABLED-TLS-1"
-version = 3
-title = "TLS certificate verification is never disabled in production code; tests that disable it use a suppression with a reason"
+version = 7
+title = "TLS certificate verification is not turned off in code that can run in production"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-295"]
 default = true
 verification = "grounded"
-
-[[sources]]
-url = "docs/ENFORCEMENT.md"
-title = "docs/ENFORCEMENT.md: RULE_REGISTRY §SEC-NO-DISABLED-TLS-1 (enforced gate rule)"
+qualifies = "Applies to code that opens a TLS connection as a client: HTTP requests, database, mail and queue connections. The fault is a setting or a function that accepts any certificate in code that can run in production. A match in test code is lowered and does not block. The search finds the known settings; whether the code can run in production and whether it does its own check is judged by a review of the code."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/295.html"
 title = "CWE-295: Improper Certificate Validation"
 
 [[sources]]
-url = "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
-title = "OWASP Transport Layer Security Cheat Sheet"
+url = "https://nodejs.org/api/tls.html"
+title = "Node.js documentation: TLS: rejectUnauthorized on a client and its different meaning on a server"
+
+[[sources]]
+url = "https://nodejs.org/api/cli.html"
+title = "Node.js documentation: NODE_EXTRA_CA_CERTS adds certificates to the trusted ones and is read when the process starts"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psf/requests/main/docs/user/advanced.rst"
+title = "Requests documentation: SSL Cert Verification: verify can name a certificate file, and verify=False makes the app vulnerable to man-in-the-middle attacks"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/ssl.mdx"
+title = "node-postgres documentation: SSL: passing the certificate as ca, and SSL settings in the connection string replace the ssl object"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/platform/ssl-enforcement"
+title = "Supabase documentation: Postgres SSL Enforcement: what each sslmode verifies and where to get the certificate"
 
 [decision]
-question = "When is it acceptable to disable TLS certificate verification?"
+question = "Does code that can run in production check the certificate of the server it connects to?"
 default = "never-in-production"
-why = "Disabling TLS verification (verify=False in Python requests, rejectUnauthorized:false in Node.js, InsecureSkipVerify:true in Go, NODE_TLS_REJECT_UNAUTHORIZED=0, CURLOPT_SSL_VERIFYPEER false) removes the cryptographic guarantee that the remote endpoint is who it claims to be. This opens every HTTPS call to a man-in-the-middle attack that is completely invisible to the application. The most common justification is 'self-signed cert in dev/test'. The correct fix is to add the test CA certificate to the trust store, not to disable verification globally. The gate applies a Waive policy in test scope so test infrastructure that legitimately configures a local TLS-terminating proxy does not block."
+why = "A connection without certificate verification is encrypted, but to whoever answers. Anyone on the network path can present their own certificate, read the traffic and change it, and the app notices nothing. The usual spellings are verify=False in Python, rejectUnauthorized: false in Node.js, NODE_TLS_REJECT_UNAUTHORIZED=0 for a whole process and a callback that accepts every certificate. The usual reason is a server whose certificate is signed by its own authority, such as a hosted database or a test server. The fix there is to trust that one authority. A match in test code is lowered and does not block."
 
 [[option]]
 id = "never-in-production"
-label = "TLS verification is always enabled in production; test code uses a suppression"
-directive = "TLS certificate verification flags are never set to disabled/false/0 in production code paths. When a test or local-dev setup requires connecting to a service with a self-signed certificate, the correct remedy is to add the CA certificate to the trust store for the test environment, not to disable verification globally. If disabling verification in a test is truly unavoidable (e.g. a third-party library provides no other way), the code must carry an explicit suppression comment recording why. The gate waives this rule inside #[cfg(test)] blocks and test-path files."
+label = "Certificate verification stays on wherever the code can run in production"
+directive = "Code that can run in production checks the certificate of the server it connects to. The fault is a client that accepts any certificate there: `verify=False` or `ssl.CERT_NONE` in Python, `rejectUnauthorized: false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` in Node.js, the same kind of switch in another library or a callback that approves every certificate. It counts for database, mail and queue connections as well as for HTTPS requests. Anyone on the network path can then read and change the traffic, passwords included and nobody notices. That is high when the connection carries passwords or private data, otherwise medium. These are correct and not a fault: verification that is off only in development or in tests and on in production (`rejectUnauthorized: process.env.NODE_ENV === 'production'`); a connection to the developer's own machine; a certificate or certificate authority named in the code (`ca`, `verify='/path/ca.pem'`, `NODE_EXTRA_CA_CERTS`); code that switches the default check off and does its own check of the certificate, for example against a pinned one; a tool that only reads a certificate to show it or to watch its expiry date; `rejectUnauthorized: false` on a server that asks clients for a certificate, which concerns the clients; a PostgreSQL connection with `sslmode=verify-full` or `sslmode=verify-ca`, and in node-postgres 8 also with `sslmode=require` unless `uselibpqcompat=true` is set. In PostgreSQL's own client library and the drivers that follow it, such as psycopg and asyncpg, and in node-postgres with that setting, `sslmode=require` encrypts without checking the certificate unless a root certificate file is set (`sslrootcert`, and outside node-postgres also `PGSSLROOTCERT` or a file that the project puts at `~/.postgresql/root.crt`). That is a fault too, but medium, because many providers hand it out, and the fix is `verify-full` with the provider's certificate. For another driver or version the answer is \"not determined\". Test code and local scripts are not reported. When the code doesn't show whether it can run in production or what a custom check accepts, the answer is \"not determined\"."
 remediation = """
-Remove the disabled TLS verification flag from the production code path, and for a test or local-dev setup that needs to reach a self-signed certificate, add that certificate authority to the test environment's trust store instead of disabling verification. If disabling verification in a test is genuinely unavoidable, isolate it to that single line and carry an explicit, reviewed suppression comment recording why it is safe there. Verify by confirming no code path reachable in production sets a TLS-verification-disabled flag, and the test environment connects successfully with verification still enabled.
+Don't just delete the setting: if the other server uses a certificate from its own authority, the
+connection fails and your app with it. First find out who signed that server's certificate. If it is
+a public authority, the setting isn't needed. If it is the provider's own, as with many hosted
+databases, download the authority's certificate from the provider. It is public and may be stored in
+the repository.
+Then name that certificate and keep verification on: `ssl: { ca: ... }` in Node.js,
+`verify='/path/ca.pem'` in Python requests, `sslmode=verify-full&sslrootcert=/path/ca.pem` in a
+PostgreSQL connection string or the variable NODE_EXTRA_CA_CERTS, set before the
+process starts. With node-postgres, take `sslmode` and similar settings out of the connection
+string, because they replace the `ssl` object. Remove NODE_TLS_REJECT_UNAUTHORIZED from every
+production setting only after each connection it covered has its certificate.
+Try it in a test environment that connects to the same kind of server, then release it, watch the
+connection errors and keep the previous release ready. Verify that the normal connection works and
+that a connection to a test server with a certificate from an authority you don't trust is refused.
 """
 effort = "medium"
 finding_headline = "Your `<path>` file disables TLS certificate verification."
 finding_detail = """
-With certificate verification turned off, anyone on the network path can silently intercept, and even modify, this connection's traffic, without your application or its users ever noticing (a man-in-the-middle attack). Re-enable verification in `<path>`; if a self-signed certificate is needed for local development, add that certificate to the trust store instead of disabling verification.
+Without certificate verification, anyone on the network path can read and change this connection's
+traffic without your app or its users noticing (a man-in-the-middle attack). Turn verification back
+on in `<path>`. If the other server uses a certificate from its own authority, name that certificate
+first, because the connection fails without it.
 """
-why = "A disabled TLS verification flag is binary: it either protects the connection or it does not. There is no partial verification. Code that disables it 'just for development' is routinely copied into production deployments. The gate enforces the secure default and pushes the justification burden onto the code author via the suppression comment."
+why = "Encryption only helps when the app knows who is at the other end. Naming the one authority you trust gives the same convenience as switching the check off, and it keeps everyone else out."
 
 [[option]]
 id = "disable-for-dev-convenience"
 violates = true
-label = "Disable TLS verification in dev/test for convenience"
-directive = "TLS verification is disabled in development and test environments for convenience; a TODO comment notes that it should be re-enabled before production"
-why = "Rejected: TODO comments are not enforced. Dev code reaches production. The suppression-with-reason pattern gives the same development flexibility with an auditable paper trail and no risk of silent promotion to production."
+label = "Certificate verification is turned off in code that can reach production, often with a note to turn it on later"
+directive = "Certificate verification is switched off for convenience in code that production also runs, for example with a comment that says it should be turned on before the release."
+why = "Anyone on the network path can read and change this traffic, and nothing fails that would remind anyone. A comment stops no release, so the setting meant for development runs in production."

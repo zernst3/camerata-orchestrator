@@ -1,85 +1,75 @@
 id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
-version = 3
-title = "Server-side code must not trust getSession() for identity; use getClaims() or getUser() instead"
+version = 6
+title = "Code on the server takes the user from a checked token and not from getSession()"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor, transcribed from this rule's own prose: "Emit a high-severity finding:
-# 'Your server trusts a badge the visitor ...'".
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a path-scoped regex for `getSession(` inside server-execution-context files: Next.js middleware.*/app/**/route.*/server components, SvelteKit +page.server.*/hooks.server.* and comparable framework server-boundary paths. `getSession()` returns the session object built from the client-supplied cookie without re-validating it, so trusting it for an authorization decision on the server accepts a value the caller controls. Conformance holds when server-boundary code establishes identity via `getClaims()` (local, cryptographic JWT-signature verification, no network round-trip) or `getUser()` (a network call to the Auth server for a fully up-to-date record) rather than `getSession()`. FP carve-out: legitimate CLIENT-side usage of getSession() (browser components, client hooks) is unaffected. The path heuristic scopes this to server-execution files, and ambiguous paths are flagged `needs_review` rather than asserted as a violation."
+qualifies = "Applies to code that runs on the server: route handlers, server actions, server components, loaders, the proxy or middleware and Edge Functions. The fault is a decision that rests on the user or the session from `getSession()`, which reads the cookie without checking it. Not a fault: `getSession()` in the browser, one that only fetches the token to pass it on, and one whose user is checked with `getClaims()` or `getUser()` before anything depends on it. When it isn't clear where the code runs, the answer is \"not determined\". Coverage is by review of the code."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/server-side/nextjs"
-title = "Supabase docs: Server-Side Auth (Next.js): never trust getSession() in server code; use getClaims() to protect pages/data, getUser() when a fresh server-confirmed record is needed"
+title = "Supabase documentation: Server-side auth for Next.js: never trust getSession() in server code, and use getClaims() to protect pages and data"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/auth-getclaims"
+title = "Supabase JavaScript reference: getClaims: checks the token's signature and returns its claims"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/345.html"
 title = "CWE-345: Insufficient Verification of Data Authenticity"
 
 [decision]
-question = "In server-execution-context code, must identity be established via getClaims() or getUser() rather than getSession()?"
+question = "How does the server know who is asking?"
 default = "server-identity-via-getclaims-or-getuser"
-why = """
-Supabase's own server-side auth guidance states this almost verbatim: "Never trust
-supabase.auth.getSession() inside server code such as [middleware/Proxy]. It isn't guaranteed to
-revalidate the Auth token." getSession() reconstructs its session object from the client-supplied
-cookie/JWT without cryptographically re-verifying it against the Auth server: a forged or stale
-cookie is accepted at face value. This is CWE-345 (Insufficient Verification of Data Authenticity):
-the server trusts a badge the visitor printed themselves instead of checking it at the desk.
-
-The current Supabase-recommended pattern is layered: `getClaims()` validates the JWT signature
-locally (no network call) and is the default choice for protecting pages/data on every
-request; `getUser()` makes a network round-trip to the Auth server for a fully current record when
-freshness matters more than latency; `getSession()` is fine ONLY when the caller needs the raw
-access/refresh token value itself, never as a proxy for "is this request authenticated." The
-directive therefore flags `getSession(` used for an authorization decision in a server-execution
-path and asks the code to route through `getClaims()` or `getUser()` instead.
-
-FP scope: this is a PATH-SCOPED regex (middleware.*, app/**/route.*, +page.server.*, api/ and
-equivalent server-boundary conventions per framework), and client-side getSession() usage (browser
-components reading the current session for UI state) is legitimate and unaffected. Paths that
-don't clearly resolve to server vs. client execution are marked `needs_review` rather than flagged
-outright, since a false "you have a forged-cookie vulnerability" claim would be a worse failure
-than an under-flagged ambiguous case.
-"""
+why = "The login of a web app with Supabase is in a cookie, and a cookie can be changed by the person who sends it. On the server, `getSession()` only reads it and doesn't check whether it is real. Supabase says never to trust it there. `getClaims()` checks the signature of the token on each call, and `getUser()` asks the Auth server. In the browser this is different: there the code only decides what one's own screen shows."
 
 [[option]]
 id = "server-identity-via-getclaims-or-getuser"
-label = "Server-side identity is established with getClaims() or getUser(), never getSession()"
-directive = """
-Every server execution path that establishes who the caller is (middleware, route handlers,
-server actions, server-rendered page loaders, Edge Functions) derives that identity from
-`getClaims()` (verifies the JWT signature locally) or `getUser()` (round-trips to the auth
-server for a fully fresh record, when that freshness matters). `getSession()` is not used for
-any authorization decision on the server: it reads whatever is in the cookie and explicitly
-does not revalidate it, so a forged or expired token is returned as though it were valid.
-Client-side `getSession()` is correct and unaffected: a React component checking whether to
-show a logged-in view crosses no trust boundary.
-"""
+label = "The server takes the user from `getClaims()` or `getUser()`"
+directive = "Code on the server finds out who the caller is with a checked token: `getClaims()`, which checks the signature, or `getUser()`, which asks the Auth server. The fault is a decision on the server that rests on `getSession()`: whether somebody is logged in, which user it is, which role they have or which records they get. `getSession()` reads the cookie without checking it, and anyone can write a cookie. This covers route handlers, server actions, server components, loaders, the proxy or middleware, API servers and Edge Functions. One helper that all of them use is one problem. These are correct and not a fault: `getSession()` in code that runs in the browser, such as a client component, a hook or a mobile app; a call that only fetches the access token to send it to another service, which checks it; `getSession()` together with `getUser()` or `getClaims()` in the same request, when nothing is decided before the check has passed; a token from the `Authorization` header that is checked with `getUser(token)`, `getClaims(token)` or a JWT library; a call that only refreshes the session; a page that only picks a link or a greeting for the visitor's own screen by it, such as \"Log in\" or \"Log out\", and shows no data that way. When it isn't clear whether the file runs on the server, or a helper that can't be seen does the check, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In `<file>`, replace the `getSession()` call used for the identity or authorization check with
-`getClaims()` (local signature verification; the current default recommendation) or `getUser()`
-(network-verified, when full freshness is required). Verify by confirming a request carrying a
-forged or expired session cookie is now rejected rather than treated as a valid, logged-in user.
+In `<file>`, take the user from a checked token. `const { data } = await supabase.auth.getClaims()`
+checks the signature on each call and suits pages and requests, and the user's id is
+`data.claims.sub`. Use `getUser()` when the decision needs the current state, for example whether
+the account still exists, at the cost of one request to Supabase. Treat an error or an empty answer
+as not logged in.
+
+`getClaims()` needs a recent version of `supabase-js`, so update the library first if the function
+is missing. The user object has another shape than the one in `session.user`, so change the places
+that read its fields. Leave `getSession()` where only the token itself is needed, for example to
+send it to another service.
+
+Verify on a test copy: change the user's id in the user object inside the session cookie by hand and confirm that the page never shows the other user's data. Then change some characters inside the access token itself and confirm that the page treats the request as not logged in. Then confirm that a normal login still works, also after
+an hour, when the token has been refreshed.
 """
-why = "getClaims() and getUser() both verify the token before returning an identity, so an authorization decision made on their result is made on something the server has actually checked."
+effort = "low"
+why = "The decision rests on something the server has checked and not on what the visitor sent."
 
 [[option]]
 id = "server-trusts-getsession-for-identity"
 violates = true
-label = "Server code makes an authorization decision on getSession(), which does not revalidate the token"
-directive = """
-Server execution paths read the caller's identity from `getSession()` and authorize on it.
-"""
+label = "The server believes the user in the cookie without checking it"
+directive = "Code on the server decides on the user or the session from `getSession()`, and nothing checks the token before that."
 remediation = """
-In `<file>`, replace the `getSession()` call used for the identity or authorization check with
-`getClaims()` (local signature verification; the current default recommendation) or `getUser()`
-(network-verified, when full freshness is required). Verify by confirming a request carrying a
-forged or expired session cookie is now rejected rather than treated as a valid, logged-in user.
+In `<file>`, take the user from a checked token. `const { data } = await supabase.auth.getClaims()`
+checks the signature on each call and suits pages and requests, and the user's id is
+`data.claims.sub`. Use `getUser()` when the decision needs the current state, for example whether
+the account still exists, at the cost of one request to Supabase. Treat an error or an empty answer
+as not logged in.
+
+`getClaims()` needs a recent version of `supabase-js`, so update the library first if the function
+is missing. The user object has another shape than the one in `session.user`, so change the places
+that read its fields. Leave `getSession()` where only the token itself is needed, for example to
+send it to another service.
+
+Verify on a test copy: change the user's id in the user object inside the session cookie by hand and confirm that the page never shows the other user's data. Then change some characters inside the access token itself and confirm that the page treats the request as not logged in. Then confirm that a normal login still works, also after
+an hour, when the token has been refreshed.
 """
-why = "Rejected: getSession() returns whatever the cookie contains without revalidating it, per Supabase's own documentation, so a forged or expired token is handed back as a valid identity and anyone able to craft a cookie can act as any user. Authorizing on an unrevalidated value is the textbook CWE-345 shape."
+effort = "low"
+why = "Somebody can change the cookie so that it names another user, and the server treats them as that person."

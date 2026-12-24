@@ -62,7 +62,7 @@ pub fn cites_rule(f: &Finding, rule: &str) -> bool {
 }
 
 /// The lines a finder row covers: its line to its end line.
-fn row_range(f: &Finding) -> (usize, usize) {
+pub(crate) fn row_range(f: &Finding) -> (usize, usize) {
     let end = f
         .captures
         .get(FINDER_END_LINE_CAPTURE)
@@ -439,7 +439,7 @@ pub fn set_aside_rows(c: &RuleConvention, rows: &[Finding], discarded: &[Finding
     for d in discarded {
         if d.repo != c.repo
             || crate::engine_discard::reason_of(d) != Some(crate::engine_discard::NO_CONVENTION)
-            || !same_rule(d.rule_id.trim_start_matches("AI-"), &c.rule_id)
+            || !same_rule(crate::rule_fit::unmarked_rule_id(&d.rule_id), &c.rule_id)
         {
             continue;
         }
@@ -1783,6 +1783,23 @@ mod tests {
         let mut r = accept(option);
         r.rule_id = "ARCH-TRIGGER-ENV-1".into();
         r
+    }
+
+    /// The rule's own id can start with `AI-`: its set-aside rows come back too.
+    #[test]
+    fn library_ai_rule_rows_that_were_set_aside_come_back() {
+        let id = "AI-APP-FAILURE-HANDLED-1";
+        for row_id in [id.to_string(), format!("AI-{id}")] {
+            let mut aside = set_aside("elsewhere.yml", 20);
+            aside.rule_id = row_id;
+            let mut convention = trigger_env();
+            convention.rule_id = id.into();
+            let mut ruling = accept("git-ref");
+            ruling.rule_id = id.into();
+            let (mut rows, mut cs) = (Vec::new(), vec![convention]);
+            resolve_with_discarded(&mut rows, &mut cs, &[ruling], &[aside]);
+            assert!(rows.iter().any(|f| f.path == "elsewhere.yml"), "{rows:?}");
+        }
     }
 
     /// Round 2 item 3: a detector row the scan set aside (no convention) at a place the census never

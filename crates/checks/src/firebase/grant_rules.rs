@@ -209,7 +209,7 @@ fn read_body(site: &Site<'_>, breadth: Breadth, w: &Words) -> String {
         (false, Breadth::Open, false) => format!("{where_} allows anyone, signed in or not, to read {scope} (`{allow}`). If `{path}` is meant to be public, no change is needed; if it holds email addresses, phone numbers or anything a user expects to be private, scope the read to the owner."),
         (false, Breadth::AuthOnly, true) => format!("{where_} lets any signed-in user read {scope} (`{allow}`). Anyone who can create an account, including with anonymous or email sign-in, can read all users' data."),
         (false, Breadth::AuthOnly, false) => format!("{where_} lets any signed-in user read {scope} (`{allow}`). If this collection is shared among all users by design, no change is needed; if it holds per-user data, scope reads to the owner."),
-        (true, Breadth::Open, _) => format!("{where_} lets anyone with the URL read {scope} (`{allow}`). Verification photos, identity documents and private uploads must not be readable this way; public assets belong under an explicit public folder with its own rule."),
+        (true, Breadth::Open, _) => format!("{where_} lets anyone with the URL read {scope} (`{allow}`). If these files are meant to be seen, such as product images or profile pictures, no change is needed. Verification photos, identity documents and private uploads must not be readable this way."),
         (true, Breadth::AuthOnly, true) => format!("{where_} lets any signed-in user read {scope} (`{allow}`). Anyone who can create an account, including with anonymous or email sign-in, can fetch every uploaded file."),
         (true, Breadth::AuthOnly, false) => format!("{where_} lets signed-in users read {scope} (`{allow}`). If this folder is shared among all users by design, no change is needed; if it holds per-user files, scope reads to the owner."),
     }
@@ -351,8 +351,13 @@ pub(crate) fn test_mode(sites: &[Site<'_>], owned: &Owned, today: NaiveDate) -> 
                 &body,
             ));
         } else {
+            let effect = if site.cond.is_single() {
+                "As written, every client request is now denied. If the app still works, the rules running in the console are not the rules in this repo; if the app does not, this is why. Either way, write real rules and deploy them."
+            } else {
+                "As written, it lets nobody in any more and the other alternatives still decide. If the app relied on it, the rules running in the console are not the rules in this repo. Remove it."
+            };
             let body = format!(
-                "{where_} is the console's test-mode scaffold with an expiry of {date}, which has passed. As written, every client request is now denied. If the app still works, the rules running in the console are not the rules in this repo; if the app does not, this is why. Either way, write real rules and deploy them."
+                "{where_} is the console's test-mode scaffold with an expiry of {date}, which has passed. {effect}"
             );
             out.push(finding(
                 RULE_TEST_MODE,
@@ -404,6 +409,9 @@ pub(crate) fn recursive_wildcard(
             .filter(|n| covers(&a.block.effective_path, &n.block.effective_path, v2))
             .filter(|n| matches!(n.grant, Grant::Lock | Grant::Other))
             .filter(|n| overlap(&a.allow.methods, &n.allow.methods))
+            // A rule that lets in every caller of the wildcard, and maybe others, only repeats or
+            // widens it. The grant itself stays with the rule on signed-in access.
+            .filter(|n| breadth != Grant::AuthOnly || !n.cond.admits_every_signed_in_caller())
             .collect();
         if narrower.is_empty() {
             continue;

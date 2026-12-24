@@ -1,58 +1,103 @@
 id = "ORCH-NEW-PATH-TESTS-1"
-version = 4
-title = "AI-authored code paths carry tests, not just a passing existing suite"
+version = 7
+title = "Logic that handles money, access or stored data comes with a test that runs it"
 domain = "agentic"
 layer = "universal"
 enforcement = "structured"
+# Medium at most: a missing test is a gap in the safety net and not a fault in the running app.
 kind = "default_with_exceptions"
 inspectable = true
+max_severity = "medium"
 default = true
-qualifies = "Not enforceable by any off-the-shelf linter (linters check source shape, not test-coverage-of-a-diff): this is a pipeline/coverage-tooling commitment, codified and enforced by the change pipeline itself. The realistic mechanism is a per-diff patch-coverage gate on the introduced lines (e.g. a coverage tool's diff/patch threshold) or an equivalent mutation check on the new branches. Conformance holds when the pipeline runs such a per-diff check and a diff that adds an untested branch is rejected; it fails when the only gate is a whole-project coverage percentage or a green run of the existing suite, both of which can pass while the new branch is entirely uncovered."
 verification = "grounded"
+qualifies = "Applies to code that decides, computes or changes data. The fault is logic about money, access or stored data that no test reaches at any level. A missing coverage tool, a coverage number for the whole project and untested code without a decision of its own are no fault. The files don't show which lines are new or who wrote them, so the answer rests on the code as it is. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "AGENTS.md"
-title = "AGENTS.md: ORCH-NEW-PATH-TESTS-1 (AI-authored code paths carry tests)"
+url = "https://raw.githubusercontent.com/google/eng-practices/master/review/developer/small-cls.md"
+title = "Google Engineering Practices: Small CLs: a change that adds or changes logic should be accompanied by new or updated tests for the new behavior"
 
 [[sources]]
-url = "docs/decisions/2026-06-20_uow_governed_dev_loop.md"
-title = "Decision: Wire the governed development loop over the Unit of Work: cites ORCH-NEW-PATH-TESTS-1"
-
-[[sources]]
-url = "https://testing.googleblog.com/2020/08/code-coverage-best-practices.html"
-title = "Google Testing Blog: Code Coverage Best Practices (2020)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch11.html"
+title = "Software Engineering at Google, chapter 11, Testing Overview: test everything that you don't want to break; code coverage can point to untested code and doesn't replace thinking about behaviors"
 
 [decision]
-question = "How does the team confirm that code paths added by an agent are actually tested?"
+question = "What shows that newly added logic works, beyond the older tests still passing?"
 default = "ai-authored-code-paths-carry-tests-not-just-a-passing-existing-suite"
-why = "Green existing tests prove the new code did not break old paths; they do not prove the new path works. The unstated assumption that 'tests pass' implies 'tests cover' breaks down on every diff that adds code outside the existing test surface. For human-authored changes the failure mode is a slow drift; for AI-authored changes it is an immediate, every-diff failure mode because the agent has no instinct to test what it just wrote unless the pipeline forces the test to exist and to actually exercise the new path. Requiring only that the existing suite passes is the common industry default and misses every new branch the existing suite cannot reach, which on an AI-authored diff can be most of the new code. Requiring a coverage percentage on the full project offers statistical comfort but masks targeted gaps in specific new paths, because a single uncovered new branch barely moves the project-wide percentage. Relying on post-merge canary or staging environments to catch coverage gaps does produce real catches, but they arrive late and are expensive to act on once human reviewer attention has moved on to the next change."
+why = "Passing older tests show that old behavior still works. They say nothing about a path they never run. That gap grows quickly when an agent writes much of the code, because the code compiles, the suite is green and nobody has run the new branch. A test is worth most where a mistake is expensive: a price, a permission, a deletion. A coverage tool can help to find the gaps and isn't needed for having the tests."
 
 [[option]]
 id = "ai-authored-code-paths-carry-tests-not-just-a-passing-existing-suite"
-label = "AI-authored code paths carry tests, not just a passing existing suite"
-directive = "A change that adds a new code path carries new tests for that path, not only a green run of the existing test suite. The new test exercises the new branch directly, and a change-time check verifies that the new path is actually reached by the new test (a coverage diff on the introduced lines, a mutation check on the new branch or equivalent). The rule applies to every change but is load-bearing for AI-authored ones, because agents can write code that compiles and that the existing suite passes while leaving the new branch entirely uncovered."
+label = "New logic comes with a test that runs it, above all where it handles money, access or stored data"
+directive = "Code that decides, computes or changes data comes with a test that runs it. A green run of the older tests shows only that old behavior still works. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
 remediation = """
-Require every change that introduces a new code path to add a test that exercises that path directly, not just rely on the existing suite staying green. Wire a change-time check (a coverage diff on the newly introduced lines, or a mutation check on the new branch) that fails the change if the new path is not actually reached by a new test. Verify by introducing a new branch with no accompanying test and confirming the pipeline flags the gap before merge.
+Write a test for the code at <path> that fails when its decision is wrong: the right result, a
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
+the project has no tests yet, begin with the paths that take money, grant access or delete data.
+Run the tests against a test database and use fakes for payment, mail and other outside services,
+never live data, a real card or a real key. When a new test shows that the code is wrong today,
+treat the repair as a change of its own: customers may rely on the present result, and rows that
+were stored with it may need a correction after a backup. A check of the coverage of changed lines
+can follow later, first as a warning. Verify on your own machine by turning the decision around
+(such as `<` into `>`), confirming that the new test fails and undoing the change.
 """
-why = "Green existing tests prove the new code did not break old paths; they do not prove the new path works."
+why = "The author still knows what the code should do when the test is written with it. Later somebody has to find out first."
 
 [[option]]
 id = "the-change-pipeline-requires-only-that-the-exist"
 violates = true
-label = "Existing suite passes only"
-directive = "the change pipeline requires only that the existing test suite passes on a diff; no check verifies that the new code path introduced by the diff is actually exercised by any test"
-why = "Every new branch the existing suite cannot reach ships untested, and on an AI-authored diff that can be most of the new code. Requiring only a passing existing suite is a common default, which is why the gap is easy to miss."
+label = "Logic about money, access or stored data is reached by no test"
+directive = "A price, a limit, a permission or a rule for what may be changed or deleted is decided in code that no test at any level runs."
+remediation = """
+Write a test for the code at <path> that fails when its decision is wrong: the right result, a
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
+the project has no tests yet, begin with the paths that take money, grant access or delete data.
+Run the tests against a test database and use fakes for payment, mail and other outside services,
+never live data, a real card or a real key. When a new test shows that the code is wrong today,
+treat the repair as a change of its own: customers may rely on the present result, and rows that
+were stored with it may need a correction after a backup. A check of the coverage of changed lines
+can follow later, first as a warning. Verify on your own machine by turning the decision around
+(such as `<` into `>`), confirming that the new test fails and undoing the change.
+"""
+why = "A mistake in this code passes every check, because nothing runs it before the users do. It shows as a wrong charge, a record in the wrong hands or lost data, and the next change to the same code can break it again unnoticed."
 
 [[option]]
 id = "the-change-pipeline-requires-the-project-to-stay"
-violates = true
-label = "Project-wide coverage percentage"
-directive = "the change pipeline requires the project to stay above a fixed coverage percentage on the full project, with no per-diff check that the introduced lines specifically are covered"
-why = "A project-wide percentage masks targeted gaps in specific new paths: a single uncovered new branch barely moves the project-wide number."
+label = "The project keeps the test coverage of its whole code above a set percentage"
+directive = "The checks require a coverage percentage for the whole project. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+remediation = """
+Write a test for the code at <path> that fails when its decision is wrong: the right result, a
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
+the project has no tests yet, begin with the paths that take money, grant access or delete data.
+Run the tests against a test database and use fakes for payment, mail and other outside services,
+never live data, a real card or a real key. When a new test shows that the code is wrong today,
+treat the repair as a change of its own: customers may rely on the present result, and rows that
+were stored with it may need a correction after a backup. A check of the coverage of changed lines
+can follow later, first as a warning. Verify on your own machine by turning the decision around
+(such as `<` into `>`), confirming that the new test fails and undoing the change.
+"""
+why = "A legitimate and simple measure that keeps the number of tests from falling. One untested new branch hardly moves the percentage, so it doesn't replace a look at the important paths."
 
 [[option]]
 id = "the-change-pipeline-ships-ai-authored-changes-on"
-violates = true
-label = "Post-merge environment feedback"
-directive = "the change pipeline ships AI-authored changes on the strength of a passing existing suite, and post-merge canary or staging environments are relied on to surface coverage gaps after the fact"
-why = "Gaps surface late, after merge, when they are expensive to act on and reviewer attention has moved on to the next change. Post-merge environments catch only some of them."
+label = "New code is also tried out in a staging or canary environment after the merge"
+directive = "After the merge, a staging or canary environment shows problems that tests don't. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+remediation = """
+Write a test for the code at <path> that fails when its decision is wrong: the right result, a
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
+the project has no tests yet, begin with the paths that take money, grant access or delete data.
+Run the tests against a test database and use fakes for payment, mail and other outside services,
+never live data, a real card or a real key. When a new test shows that the code is wrong today,
+treat the repair as a change of its own: customers may rely on the present result, and rows that
+were stored with it may need a correction after a backup. A check of the coverage of changed lines
+can follow later, first as a warning. Verify on your own machine by turning the decision around
+(such as `<` into `>`), confirming that the new test fails and undoing the change.
+"""
+why = "A legitimate addition, because some problems appear only with real configuration and load. They are found later than by a test and take longer to trace."

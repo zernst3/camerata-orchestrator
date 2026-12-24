@@ -1,13 +1,15 @@
 id = "JAVASCRIPT-CONST-DEFAULT-1"
-version = 2
-title = "const is the default binding; let only when the binding is reassigned"
+version = 3
+title = "A binding is declared with const, and with let when it gets a value again or later"
 domain = "javascript"
 layer = "language"
 enforcement = "mechanical"
 kind = "decision"
 inspectable = true
+# Severity: how a binding is declared changes nothing when the app runs.
+max_severity = "low"
 default = true
-qualifies = "Enforced by the ESLint prefer-const rule, which fails the lint step on any let that is never reassigned after initialization. Conformance holds when prefer-const is configured at error severity and a never-reassigned let fails the build; it fails when the rule is absent or only warns."
+qualifies = "A habit that helps a reader, checked by the ESLint prefer-const rule. The rule reports a let that gets its only value where it is declared or in the same block and is never assigned again. A let that gets its first value in another block is not reported. By default a destructuring is reported as soon as one of its names could be const."
 verification = "grounded"
 
 [[sources]]
@@ -22,16 +24,21 @@ why = "A const binding tells the reader, in one keyword at the declaration site,
 
 [[option]]
 id = "const-is-the-default-binding-let-only-when-the-binding-is-reassigned"
-label = "const is the default binding; let only when the binding is reassigned"
-directive = "Declarations default to const. let is used only for a binding that is genuinely reassigned after initialization. A let that is never reassigned is rewritten as const."
+label = "const is the default binding; let only when the binding gets a value again or later"
+directive = "A binding that gets its value once, where it is declared, is declared with const. let is for a binding that gets a new value later (a counter, a running total) or that gets its first value in a later statement or block (`let x; if (a) x = 1; else x = 2;`). This is a habit that helps a reader and not a fault in behavior. Only a codebase that mixes the two habits is reported: most bindings that never change use const and others use let. These are correct and not a fault: let in the whole codebase; a destructuring in which at least one name is assigned again (`let { a, b } = row`); a let that a framework's compiler reads or changes, such as the props and state of a Svelte component; const for an array or an object whose contents change; generated files."
 remediation = """
-Change the declaration from let to const, since the binding is never reassigned after initialization. Reserve let only for bindings that are genuinely reassigned. Verify by confirming the linter's prefer-const rule passes on this file.
+Change `let` to `const` where the binding at <path> gets its value at its declaration and is never
+assigned again. Where the first value is assigned in a later statement or block, leave `let` or
+compute the value in one expression, because `const` needs its value at once. Leave a destructuring
+in which one name is assigned again, or split it in two. ESLint's prefer-const rule finds these
+places. Nothing changes when the app runs. Verify by running the type check or the build and the
+tests.
 """
 effort = "medium"
-why = "A const binding tells the reader at the declaration site that the name will never be reassigned, so they can reason about the scope without scanning for a later mutation."
+why = "A const binding tells the reader at the declaration that the name keeps its value, so nobody has to look for a later assignment."
 
 [[option]]
 id = "let-is-used-as-the-default-binding-keyword-for-u"
-label = "Default to let, const only when needed"
-directive = "let is used as the default binding keyword for uniformity, with const reserved for a narrower set of cases, rather than defaulting to const and using let only where reassignment actually occurs"
-why = "Using let uniformly means every binding looks mutable whether it is or not, erasing the cheap local guarantee that const provides at the declaration site: a reader can no longer skim the top of a scope to know what is stable and must instead scan for later assignments everywhere. This choice trades reader-visible mutation signals for stylistic uniformity."
+label = "let is the default binding; const only for fixed values"
+directive = "let is the default for every binding, and const is kept for a few cases such as fixed values at the top of a file."
+why = "A legitimate choice when a team wants one keyword everywhere. A reader then can't see at the declaration whether the name gets another value later."

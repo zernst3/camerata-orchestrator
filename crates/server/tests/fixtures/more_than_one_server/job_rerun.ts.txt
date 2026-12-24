@@ -1,0 +1,505 @@
+=== nightly-invoices | planted | src/jobs/invoices.ts
+import { db } from "../db";
+import { sendInvoice } from "../mail";
+
+export async function nightlyInvoices() {
+  const { rows } = await db.query("SELECT id, email FROM orders WHERE status = 'open'");
+  for (const order of rows) {
+    await sendInvoice(order.email, order.id);
+  }
+}
+=== nightly-invoices | right | src/jobs/invoices.ts
+import { db } from "../db";
+import { sendInvoice } from "../mail";
+
+export async function nightlyInvoices() {
+  const { rows } = await db.query(
+    "SELECT id, email FROM orders WHERE status = 'open' AND invoice_sent_at IS NULL",
+  );
+  for (const order of rows) {
+    const claimed = await db.query(
+      `UPDATE orders SET invoice_claimed_at = now()
+       WHERE id = $1 AND invoice_sent_at IS NULL
+         AND (invoice_claimed_at IS NULL OR invoice_claimed_at < now() - interval '15 minutes')`,
+      [order.id],
+    );
+    if (claimed.rowCount === 0) continue;
+    try {
+      await sendInvoice(order.email, order.id);
+      await db.query("UPDATE orders SET invoice_sent_at = now() WHERE id = $1", [order.id]);
+    } catch (error) {
+      console.error("invoice failed, a later run takes it", { id: order.id, error });
+    }
+  }
+}
+=== message-again | planted | src/workers/points.ts
+import { channel } from "../rabbit";
+import { db } from "../db";
+
+export async function start() {
+  await channel.consume("points", async (message) => {
+    if (!message) return;
+    const { userId, points } = JSON.parse(message.content.toString());
+    await db.query("UPDATE users SET points = points + $1 WHERE id = $2", [points, userId]);
+    channel.ack(message);
+  });
+}
+=== message-again | right | src/workers/points.ts
+import { channel } from "../rabbit";
+import { db } from "../db";
+
+export async function start() {
+  await channel.assertQueue("points", { deadLetterExchange: "", deadLetterRoutingKey: "points-failed" });
+  await channel.assertQueue("points-failed");
+  await channel.consume("points", async (message) => {
+    if (!message) return;
+    const { id, userId, points } = JSON.parse(message.content.toString());
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const first = await client.query(
+        "INSERT INTO handled_messages (id) VALUES ($1) ON CONFLICT (id) DO NOTHING",
+        [id],
+      );
+      if (first.rowCount === 1) {
+        await client.query("UPDATE users SET points = points + $1 WHERE id = $2", [points, userId]);
+      }
+      await client.query("COMMIT");
+      channel.ack(message);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      channel.nack(message, false, false);
+      console.error("points message failed", { id, error });
+    } finally {
+      client.release();
+    }
+  });
+}
+=== runs-overlap | planted | src/jobs/interest.ts
+import cron from "node-cron";
+import { db } from "../db";
+
+cron.schedule("5 0 1 * *", async () => {
+  await db.query("UPDATE accounts SET cents = cents + round(cents * 0.001)");
+});
+=== runs-overlap | right | src/jobs/interest.ts
+import cron from "node-cron";
+import { db } from "../db";
+
+cron.schedule("5 0 1 * *", async () => {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const mine = await client.query(
+      `INSERT INTO interest_runs (month) VALUES (date_trunc('month', now()))
+       ON CONFLICT (month) DO NOTHING`,
+    );
+    if (mine.rowCount === 1) {
+      await client.query("UPDATE accounts SET cents = cents + round(cents * 0.001)");
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+=== mark-after-the-run | planted | src/jobs/reminders.ts
+import { db } from "../db";
+import { sendReminder } from "../mail";
+
+export async function remind() {
+  const { rows } = await db.query("SELECT id, email FROM bookings WHERE reminded = false");
+  for (const booking of rows) {
+    await sendReminder(booking.email);
+  }
+  await db.query("UPDATE bookings SET reminded = true WHERE id = ANY($1)", [rows.map((b) => b.id)]);
+}
+=== mark-after-the-run | right | src/jobs/reminders.ts
+import { db } from "../db";
+import { sendReminder } from "../mail";
+
+export async function remind() {
+  const { rows } = await db.query("SELECT id, email FROM bookings WHERE reminded_at IS NULL");
+  for (const booking of rows) {
+    const claimed = await db.query(
+      `UPDATE bookings SET claimed_at = now()
+       WHERE id = $1 AND reminded_at IS NULL
+         AND (claimed_at IS NULL OR claimed_at < now() - interval '15 minutes')`,
+      [booking.id],
+    );
+    if (claimed.rowCount === 0) continue;
+    try {
+      await sendReminder(booking.email);
+      await db.query("UPDATE bookings SET reminded_at = now() WHERE id = $1", [booking.id]);
+    } catch (error) {
+      console.error("reminder failed, a later run takes it", { id: booking.id, error });
+    }
+  }
+}
+=== same-end | planted | app/api/cron/totals/route.ts
+import { db } from "@/lib/db";
+import { fromScheduler } from "@/lib/scheduler";
+
+export async function GET(request: Request) {
+  if (!fromScheduler(request)) return new Response(null, { status: 401 });
+  await db.query(
+    `UPDATE shops SET revenue = revenue + (
+       SELECT coalesce(sum(total), 0) FROM orders
+       WHERE shop_id = shops.id AND paid_on = current_date - 1)`,
+  );
+  return new Response(null, { status: 204 });
+}
+=== same-end | right | app/api/cron/totals/route.ts
+import { db } from "@/lib/db";
+import { fromScheduler } from "@/lib/scheduler";
+
+export async function GET(request: Request) {
+  if (!fromScheduler(request)) return new Response(null, { status: 401 });
+  await db.query(
+    `UPDATE shops SET revenue = (
+       SELECT coalesce(sum(total), 0) FROM orders
+       WHERE shop_id = shops.id AND paid_on < current_date)`,
+  );
+  await db.query("DELETE FROM carts WHERE expires_at < now()");
+  return new Response(null, { status: 204 });
+}
+=== provider-key | planted | src/jobs/renew.ts
+import { randomUUID } from "node:crypto";
+import { db } from "../db";
+import { stripe } from "../stripe";
+
+export async function renew() {
+  const { rows } = await db.query("SELECT id, customer, cents, period FROM plans WHERE due <= now()");
+  for (const plan of rows) {
+    await stripe.paymentIntents.create(
+      {
+        amount: plan.cents,
+        currency: "eur",
+        customer: plan.customer,
+        confirm: true,
+        off_session: true,
+      },
+      { idempotencyKey: randomUUID() },
+    );
+    await db.query("UPDATE plans SET due = due + interval '1 month' WHERE id = $1", [plan.id]);
+  }
+}
+=== provider-key | right | src/jobs/renew.ts
+import { db } from "../db";
+import { stripe } from "../stripe";
+
+async function alreadyPaid(renewal: string) {
+  const found = await stripe.paymentIntents.search({ query: `metadata["renewal"]:"${renewal}"` });
+  return found.data.some((payment) => ["succeeded", "processing"].includes(payment.status));
+}
+
+export async function renew() {
+  const { rows } = await db.query("SELECT id, customer, cents, period FROM plans WHERE due <= now()");
+  for (const plan of rows) {
+    const renewal = `renew-${plan.id}-${plan.period}`;
+    if (!(await alreadyPaid(renewal))) {
+      await stripe.paymentIntents.create(
+        {
+          amount: plan.cents,
+          currency: "eur",
+          customer: plan.customer,
+          confirm: true,
+          off_session: true,
+          metadata: { renewal },
+        },
+        { idempotencyKey: renewal },
+      );
+    }
+    await db.query(
+      `UPDATE plans SET due = due + interval '1 month', period = period + 1
+       WHERE id = $1 AND period = $2`,
+      [plan.id, plan.period],
+    );
+  }
+}
+=== key-that-expires | planted | src/jobs/fees.ts
+import { db } from "../db";
+import { stripe } from "../stripe";
+
+export async function nightlyFees() {
+  const { rows } = await db.query("SELECT id, customer, cents FROM late_fees WHERE waived = false");
+  for (const fee of rows) {
+    await stripe.paymentIntents.create(
+      { amount: fee.cents, currency: "eur", customer: fee.customer, confirm: true, off_session: true },
+      { idempotencyKey: `fee-${fee.id}` },
+    );
+  }
+}
+=== key-that-expires | right | src/jobs/fees.ts
+import { db } from "../db";
+import { stripe } from "../stripe";
+
+async function alreadyPaid(fee: string) {
+  const found = await stripe.paymentIntents.search({ query: `metadata["fee"]:"${fee}"` });
+  return found.data.some((payment) => ["succeeded", "processing"].includes(payment.status));
+}
+
+export async function nightlyFees() {
+  const { rows } = await db.query(
+    "SELECT id, customer, cents FROM late_fees WHERE waived = false AND charged_at IS NULL",
+  );
+  for (const { id, customer, cents } of rows) {
+    if (!(await alreadyPaid(id))) {
+      await stripe.paymentIntents.create(
+        { amount: cents, currency: "eur", customer, confirm: true, off_session: true, metadata: { fee: id } },
+        { idempotencyKey: `fee-${id}` },
+      );
+    }
+    await db.query("UPDATE late_fees SET charged_at = now() WHERE id = $1", [id]);
+  }
+}
+=== one-delivery-queue | planted | src/count-view.ts
+import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
+
+const sqs = new SQSClient({});
+
+export async function countView(viewId: string, pageId: string) {
+  await sqs.send(
+    new SendMessageCommand({
+      QueueUrl: process.env.VIEWS_QUEUE,
+      MessageBody: JSON.stringify({ viewId, pageId }),
+    }),
+  );
+}
+=== one-delivery-queue | planted | src/add-view.ts
+import type { SQSEvent } from "aws-lambda";
+import { addView } from "./pages";
+
+export async function handler(event: SQSEvent) {
+  for (const record of event.Records) {
+    const { pageId } = JSON.parse(record.body);
+    await addView(pageId);
+  }
+}
+=== one-delivery-queue | planted | template.yaml
+Resources:
+  Views:
+    Type: AWS::SQS::Queue
+=== one-delivery-queue | right | src/count-view.ts
+import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
+
+const sqs = new SQSClient({});
+
+export async function countView(viewId: string, pageId: string) {
+  await sqs.send(
+    new SendMessageCommand({
+      QueueUrl: process.env.VIEWS_QUEUE,
+      MessageBody: JSON.stringify({ viewId, pageId }),
+      MessageGroupId: pageId,
+      MessageDeduplicationId: viewId,
+    }),
+  );
+}
+=== one-delivery-queue | right | src/add-view.ts
+import type { SQSEvent } from "aws-lambda";
+import { addView } from "./pages";
+
+export async function handler(event: SQSEvent) {
+  for (const record of event.Records) {
+    const { pageId } = JSON.parse(record.body);
+    await addView(pageId);
+  }
+}
+=== one-delivery-queue | right | template.yaml
+Resources:
+  Views:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: views.fifo
+      FifoQueue: true
+      VisibilityTimeout: 180
+  AddView:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: dist/add-view.handler
+      Timeout: 30
+      Events:
+        Views:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt Views.Arn
+            BatchSize: 1
+=== two-right-ways | planted | src/jobs/night.ts
+import { db } from "../db";
+import { sendReceipt } from "../mail";
+
+export async function night() {
+  await db.query("DELETE FROM carts WHERE expires_at < now()");
+  const { rows } = await db.query("SELECT id, email FROM orders WHERE paid_on = current_date - 1");
+  for (const order of rows) {
+    await sendReceipt(order.email, order.id);
+  }
+}
+=== two-right-ways | right | src/jobs/night.ts
+import { db } from "../db";
+import { sendReceipt } from "../mail";
+
+export async function night() {
+  await db.query("DELETE FROM carts WHERE expires_at < now()");
+  const { rows } = await db.query(
+    "SELECT id, email FROM orders WHERE paid_on < current_date AND receipt_sent_at IS NULL",
+  );
+  for (const order of rows) {
+    const claimed = await db.query(
+      `UPDATE orders SET receipt_claimed_at = now()
+       WHERE id = $1 AND receipt_sent_at IS NULL
+         AND (receipt_claimed_at IS NULL OR receipt_claimed_at < now() - interval '15 minutes')`,
+      [order.id],
+    );
+    if (claimed.rowCount === 0) continue;
+    try {
+      await sendReceipt(order.email, order.id);
+      await db.query("UPDATE orders SET receipt_sent_at = now() WHERE id = $1", [order.id]);
+    } catch (error) {
+      console.error("receipt failed, a later run takes it", { id: order.id, error });
+    }
+  }
+}
+=== lock-while-running | planted | src/jobs/fee.ts
+import { db } from "../db";
+
+export async function monthlyFee() {
+  const client = await db.connect();
+  try {
+    const { rows } = await client.query("SELECT pg_try_advisory_lock(4711) AS free");
+    if (!rows[0].free) return;
+    await client.query("UPDATE accounts SET cents = cents - 500 WHERE plan = 'basic'");
+    await client.query("SELECT pg_advisory_unlock(4711)");
+  } finally {
+    client.release();
+  }
+}
+=== lock-while-running | right | src/jobs/fee.ts
+import { db } from "../db";
+
+export async function monthlyFee() {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const mine = await client.query(
+      "INSERT INTO fee_runs (month) VALUES (date_trunc('month', now())) ON CONFLICT (month) DO NOTHING",
+    );
+    if (mine.rowCount === 1) {
+      await client.query("UPDATE accounts SET cents = cents - 500 WHERE plan = 'basic'");
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+=== workflow-steps | planted | src/inngest/signup.ts
+import { inngest } from "./client";
+import { addCredit, sendWelcome } from "../users";
+
+export const onSignup = inngest.createFunction(
+  { id: "signup", retries: 3 },
+  { event: "user/signed.up" },
+  async ({ event }) => {
+    await addCredit(event.data.userId, 10);
+    await sendWelcome(event.data.userId);
+  },
+);
+=== workflow-steps | right | src/inngest/signup.ts
+import { inngest } from "./client";
+import { addCredit, sendWelcome } from "../users";
+
+export const onSignup = inngest.createFunction(
+  { id: "signup", retries: 3 },
+  { event: "user/signed.up" },
+  async ({ event, step }) => {
+    await step.run("credit", () => addCredit(event.data.userId, 10));
+    await step.run("welcome", () => sendWelcome(event.data.userId));
+  },
+);
+=== team-notice | planted | src/jobs/late.ts
+import { db } from "../db";
+import { sendMail } from "../mail";
+
+export async function lateOrders() {
+  const { rows } = await db.query("SELECT id, email FROM orders WHERE due_on < current_date");
+  for (const order of rows) await sendMail(order.email, `Please pay order ${order.id}`);
+}
+=== team-notice | right | src/jobs/late.ts
+import { db } from "../db";
+import { tellTeam } from "../slack";
+
+export async function lateOrders() {
+  const { rows } = await db.query("SELECT count(*) AS late FROM orders WHERE due_on < current_date");
+  await tellTeam(`${rows[0].late} orders are late today`);
+}
+=== event-in-one-process | planted | src/points.ts
+import { Worker } from "bullmq";
+import { redis } from "./redis";
+import { addPoints } from "./users";
+
+export const points = new Worker(
+  "order.paid",
+  (job) => addPoints(job.data.userId, job.data.points),
+  { connection: redis },
+);
+=== event-in-one-process | right | src/points.ts
+import { EventEmitter } from "node:events";
+import { addPoints } from "./users";
+
+export const bus = new EventEmitter({ captureRejections: true });
+
+bus.on("error", (error) => console.error("a listener failed", error));
+bus.on("order.paid", (order) => addPoints(order.userId, order.points));
+=== never-delivered-again | planted | src/workers/visits.ts
+import { channel } from "../rabbit";
+import { addVisit } from "../visits";
+
+export async function start() {
+  await channel.consume("visits", async (message) => {
+    if (!message) return;
+    await addVisit(message.content.toString());
+    channel.ack(message);
+  });
+}
+=== never-delivered-again | right | src/workers/visits.ts
+import { channel } from "../rabbit";
+import { addVisit } from "../visits";
+
+export async function start() {
+  await channel.consume(
+    "visits",
+    (message) => {
+      if (!message) return;
+      const page = message.content.toString();
+      addVisit(page).catch((error) => console.error("visit not counted", { page, error }));
+    },
+    { noAck: true },
+  );
+}
+=== one-mail-at-the-end | planted | src/workers/welcome.ts
+import { Worker } from "bullmq";
+import { redis } from "../redis";
+import { sendWelcome } from "../mail";
+import { createSampleProject } from "../projects";
+
+export const welcome = new Worker(
+  "welcome",
+  async (job) => {
+    await sendWelcome(job.data.email);
+    await createSampleProject(job.data.userId);
+  },
+  { connection: redis },
+);
+=== one-mail-at-the-end | right | src/workers/welcome.ts
+import { Worker } from "bullmq";
+import { redis } from "../redis";
+import { sendWelcome } from "../mail";
+
+export const welcome = new Worker("welcome", (job) => sendWelcome(job.data.email), {
+  connection: redis,
+});

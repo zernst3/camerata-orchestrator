@@ -50,6 +50,9 @@ pub struct PreflightInputs<'a> {
     /// project's saved stage efforts, or every stage's default for a run with no project. A stage
     /// above its default is priced with the more each of its calls may think.
     pub efforts: camerata_api_types::limits::StageEfforts,
+    /// The run compares the app with its server (#1776), which the agent finder's pieces write
+    /// more for and more calls follow (`RunControls::compares_app_and_server`).
+    pub compares_app_and_server: bool,
 }
 
 impl PreflightInputs<'_> {
@@ -698,6 +701,23 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
     }
 }
 
+impl PreflightInputs<'_> {
+    /// The finder stage of one repository, as this run does it.
+    fn finder_estimate(
+        &self,
+        repo: &RepoScanFacts,
+        force_pieces: Option<usize>,
+        finder_model: &str,
+    ) -> camerata_ui_core::scan::AgentFinderEstimate {
+        crate::preflight::agent_finder_estimate_of(
+            repo,
+            force_pieces,
+            Some(finder_model),
+            self.compares_app_and_server,
+        )
+    }
+}
+
 /// The pre-flight text when the finder is the agent finder (`--finder agent`). The finder stage is
 /// priced by the formula of the agent finder's design (section 7), not by scan passes; the stages
 /// after it, the group review, the rule fit judge, the duplicate check and the fix stage, are
@@ -732,9 +752,10 @@ pub fn build_agent_finder(
         .repos
         .iter()
         .map(|r| {
-            let e = r.read_error.is_none().then(|| {
-                crate::preflight::agent_finder_estimate(r, force_pieces, Some(finder_model))
-            });
+            let e = r
+                .read_error
+                .is_none()
+                .then(|| inputs.finder_estimate(r, force_pieces, finder_model));
             (r, e)
         })
         .collect();
@@ -818,6 +839,16 @@ pub fn build_agent_finder(
         total.pieces, total.joints_calls
     )
     .ok();
+    if total.comparison_calls > 0 {
+        writeln!(
+            out,
+            "  comparing the app with its server is in the finder stage: longer answers of the \
+             pieces, and {} more call(s) for about ${:.2}. No recorded inspection has it, so this \
+             part is calculated and set on the high side",
+            total.comparison_calls, total.comparison_calls_usd
+        )
+        .ok();
+    }
     writeln!(
         out,
         "  the finder stage is not batched: each piece is a live conversation, so --batch does not apply to it"
@@ -896,14 +927,16 @@ pub(crate) fn agent_finder_checkpoint_plan(
     let parts: Vec<_> = inputs
         .repos
         .iter()
-        .map(|r| crate::preflight::agent_finder_estimate(r, force_pieces, Some(finder_model)))
+        .map(|r| inputs.finder_estimate(r, force_pieces, finder_model))
         .collect();
     let total = camerata_ui_core::scan::sum_agent_finder(&parts);
     if total.pieces == 0 {
         return None;
     }
-    let joints =
-        total.joints_calls as f64 * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL;
+    // The calls that compare the app with its server follow the pieces too.
+    let joints = total.joints_calls as f64
+        * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL
+        + total.comparison_calls_usd;
     let later = agent_later_stages(inputs);
     Some(crate::cost_checkpoint::CheckpointPlan {
         pieces: total.pieces,
@@ -975,6 +1008,7 @@ mod tests {
             terse_output: false,
             consensus: false,
             efforts: camerata_api_types::limits::StageEfforts::default(),
+            compares_app_and_server: false,
         }
     }
 
@@ -1474,6 +1508,7 @@ mod tests {
             None,
             false,
             false,
+            false,
             "claude-opus-5-5",
         );
         assert_eq!(figures.len(), table.len());
@@ -1484,6 +1519,24 @@ mod tests {
                 "the ceiling's lines for a piece are never more than the estimate's"
             );
         }
+    }
+
+    /// The comparison of an app with its server (#1776): one more line, and a higher figure.
+    /// Without it the text is as before.
+    #[test]
+    fn the_comparison_of_app_and_server_is_priced_and_said_only_when_it_is_on() {
+        let repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
+        let off = build_agent_finder(&inputs(&repos, None), None, FINDER);
+        let with = PreflightInputs {
+            compares_app_and_server: true,
+            ..inputs(&repos, None)
+        };
+        let on = build_agent_finder(&with, None, FINDER);
+        assert!(on.estimate_usd.unwrap() > off.estimate_usd.unwrap());
+        let said = "comparing the app with its server is in the finder stage";
+        assert!(!off.text.contains(said), "{}", off.text);
+        assert!(on.text.contains(said), "{}", on.text);
+        assert!(on.text.contains("and 2 more call(s)"), "{}", on.text);
     }
 
     #[test]

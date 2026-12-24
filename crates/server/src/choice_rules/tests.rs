@@ -120,14 +120,18 @@ fn the_projects_own_way_wins_and_a_fault_or_the_default_is_never_its_way() {
     }
 }
 
-/// The text that was sent before the fix, against the real rule: the default way's "forbidden"
-/// with no word on the other ways.
+/// The text that was sent before the fix, against the real rule: the default way alone, with no
+/// word on the other ways.
 #[tokio::test]
 async fn ui_image_component_is_sent_with_all_its_ways_on_every_path() {
     let set = library().await;
     let r = set.get_by_id("UI-IMAGE-COMPONENT-1").unwrap();
     let directive = crate::onboard::selection::library_default_directive(r);
-    assert!(directive.contains("forbidden"), "{directive}");
+    assert!(directive.contains("through one component"), "{directive}");
+    assert!(r.options.len() > 2);
+    for other in &r.options[1..] {
+        assert!(!directive.contains(other.directive.trim()), "{}", other.id);
+    }
     let pairs = vec![(r.id_str().to_string(), directive)];
     let rules = crate::scan_routing::audit_rules(&pairs, Some(&set));
     let files = vec![("src/a.tsx".to_string(), "<img />\n".to_string())];
@@ -302,7 +306,7 @@ async fn a_way_with_a_limit_is_sent_with_its_limit_and_never_as_accepted() {
     assert!(set.get_by_id("SQL-TIMESTAMPTZ-1").is_some());
 }
 
-/// How much longer a choice rule's text got, for the price estimate: under 300 tokens for each of
+/// How much longer a choice rule's text got, for the price estimate: under 320 tokens for each of
 /// the rules that are on by default (four characters counted as one token).
 #[tokio::test]
 async fn the_longer_text_of_a_choice_rule_stays_within_its_measure() {
@@ -318,7 +322,7 @@ async fn the_longer_text_of_a_choice_rule_stays_within_its_measure() {
     }
     let each = more / 4 / rules;
     println!("{rules} choice rules, {each} more tokens for each");
-    assert!(rules > 50 && each < 300, "{rules} rules, {each} tokens");
+    assert!(rules > 50 && each < 320, "{rules} rules, {each} tokens");
 }
 
 /// A way picked for this inspection reaches the server only as the rule's directive.

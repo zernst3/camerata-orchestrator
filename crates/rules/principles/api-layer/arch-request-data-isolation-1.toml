@@ -1,0 +1,110 @@
+id = "ARCH-REQUEST-DATA-ISOLATION-1"
+version = 3
+title = "Data of one request stays where no other request can reach it"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+min_severity = "medium"
+default = true
+cwe = ["CWE-488"]
+verification = "grounded"
+qualifies = "Applies to code that runs on the server and answers several people. The fault is data of one request or of the signed-in person in a place that all requests share: a variable at module level, a field of an object that is created once, a mutable default argument in Python, a store or a Vue `ref` that is filled while the server renders or a shared client that is given one user's session. Not a fault: the request object, `g`, `AsyncLocalStorage`, `contextvars`, a request-scoped provider, a client made for each request, a shared pool or engine, data that is the same for everybody and code in the browser. When the code doesn't show whether it runs on the server or how long an object lives, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/server-side/advanced-guide"
+title = "Supabase documentation: Server-side auth, advanced guide: a client kept in module scope can be reused across requests of different users and leak a session"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/server-side/creating-a-client"
+title = "Supabase documentation: Creating a client for server-side auth: always create a new client on each request"
+
+[[sources]]
+url = "https://docs.nestjs.com/fundamentals/injection-scopes"
+title = "NestJS documentation: Injection scopes: almost everything is shared across incoming requests, and a provider can be request-scoped"
+
+[[sources]]
+url = "https://redux.js.org/usage/nextjs"
+title = "Redux documentation: Setup with Next.js: the store is created per request and not shared across requests"
+
+[[sources]]
+url = "https://docs.python.org/3/faq/programming.html"
+title = "Python documentation: Programming FAQ: all calls share a default value, because it is created once with the function"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/session_basics.html"
+title = "SQLAlchemy 2.0 documentation: Session Basics: a Session can't be shared among concurrent threads or tasks"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/appcontext/"
+title = "Flask documentation: The Application Context: data kept in g for the time of one request"
+
+[[sources]]
+url = "https://nodejs.org/api/async_context.html"
+title = "Node.js documentation: Asynchronous context tracking: AsyncLocalStorage stores data for the lifetime of a web request"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/488.html"
+title = "CWE-488: Exposure of Data Element to Wrong Session"
+
+[[sources]]
+url = "https://vuejs.org/guide/scaling-up/ssr"
+title = "Vue.js: Server-Side Rendering: Cross-Request State Pollution: state at module level can reach a request from another user"
+
+[[sources]]
+url = "https://nuxt.com/docs/getting-started/state-management"
+title = "Nuxt documentation: State Management: useState instead of a ref outside of setup, which is shared across requests on the server"
+
+[decision]
+question = "Can the data of one person's request ever be read or changed by the request of another person?"
+default = "request-data-stays-with-its-request"
+why = "One server program answers many people at the same time. A variable outside the request exists once for all of them. If the code notes there who is signed in, the next request overwrites it while the first one is still waiting for the database. The first person then sees the second person's orders. With one tester this never happens, so it's found by customers. The data needs a place that belongs to the request."
+
+[[option]]
+id = "request-data-stays-with-its-request"
+label = "Data of one request is kept on the request itself or in a store that belongs to that request"
+directive = "Data of one request or of the signed-in person stays in a place that only this request can reach. The fault is server code that puts such data where all requests share it and uses it from there: a variable at module level or on `global` (`let currentUser`, set in a middleware or handler), a field of an object that is created once (`this.user = user` in a NestJS service with the default scope), a mutable default argument in Python that collects data of the request (`def add(item, cart=[])`) or a client made once on the server that is given one user's session (`supabase.auth.setSession(...)`, `signInWithPassword` or a changed `Authorization` header). It is the same fault when one SQLAlchemy `Session` object is created once and used by all requests, and when a Redux, Zustand or Pinia store, a Vue `ref` or `reactive` or, in a Vue app, a query client that exists once for all requests is filled with a user's data while the server renders. Requests overlap at every `await` and in every thread, and what one request left behind is still there for the next, so one person can see or change what belongs to another. It is critical when the code shows that one person's private data or sign-in token can reach another person, high when the data says who is signed in, what they may do or anything private, and medium otherwise. One shared place is one problem, with every place that reads it. These are correct and not a fault: the request object (`req.user`, `res.locals`, `request.user` in Django), Flask's `g`, `AsyncLocalStorage` and `contextvars`; a NestJS provider with request scope; an object that is created anew for each request, such as `new OrderService(user)`; a client or a store made for each request, such as with `createPinia()` inside the function that creates the app, Nuxt's `useState` or its Pinia module; state that is only set in the browser, such as in `onMounted` or an event handler; a connection pool, an engine, a session factory, a `scoped_session`, `db.session` of Flask-SQLAlchemy or a client with the app's own key that is created once and shared; settings, translations or a price list that are the same for everybody; a count or a metric that names nobody; a map whose entries are stored and read under a key that belongs to one caller, such as the id of the signed-in user, a session token, the IP address in a rate limit or the id of the open connection; a list of open connections that is used to send all of them the same message; code that only runs in the browser or in a mobile app; a script or a worker that handles one job at a time and sets the value anew for each. When the code doesn't show whether it runs on the server, or whether an object is created once or for each request, the answer is \"not determined\" and no fault is asserted. A `Session` shared by a FastAPI app is covered by PYTHON-FASTAPI-DI-SESSION-1 and data that is lost because another copy of the app doesn't know it by ARCH-INSTANCE-STATE-1. Apart from the query client of a Vue app named above, a cache, which keeps data on purpose to answer later requests, belongs to ARCH-CACHE-SCOPE-1 where that rule is in your list. That holds with or without a key, and such a cache isn't reported again here."
+remediation = """
+Find every place that reads the shared value at <path>, then move it to a place that belongs to one
+request. Hand it over as an argument where that is simple. Otherwise use what the framework has: a
+field on the request object in Express, a request-scoped provider or a parameter in NestJS, `g` in
+Flask, `request` in Django, `AsyncLocalStorage` in Node.js or `contextvars` in Python. Make a new
+Supabase client with the user's cookies or token for each request, and keep the shared client for
+work that no user's session is needed for. Make a new store for each request when the server renders
+pages: in Nuxt with `useState` inside a composable function or the Pinia module, and with rendering
+of your own by creating the app, the router and Pinia in a function that runs for every request.
+Replace a mutable default argument by `None` and create the list inside the function. Remove the
+shared variable in the same change, so that no reader is left behind. Deploying it restarts the
+server, which clears what was kept. Delete finished pages that were stored with the wrong data. Then
+look in the logs or the data for records that were saved under the wrong person while the fault was
+live. Verify in a test environment with two test users: hold the first request open with a short
+wait, send the second one meanwhile and confirm that each gets only its own data.
+"""
+effort = "medium"
+why = "Data that lives with the request can't be read by another one, however many requests run at the same time."
+
+[[option]]
+id = "request-data-is-kept-in-a-shared-place"
+violates = true
+label = "Data of one request is kept in a variable or an object that all requests share"
+directive = "Server code writes who is signed in or other data of a request to a module variable, a field of an object that exists once, a mutable default argument or a shared client, and reads it from there."
+remediation = """
+Find every place that reads the shared value at <path>, then move it to a place that belongs to one
+request. Hand it over as an argument where that is simple. Otherwise use what the framework has: a
+field on the request object in Express, a request-scoped provider or a parameter in NestJS, `g` in
+Flask, `request` in Django, `AsyncLocalStorage` in Node.js or `contextvars` in Python. Make a new
+Supabase client with the user's cookies or token for each request, and keep the shared client for
+work that no user's session is needed for. Make a new store for each request when the server renders
+pages: in Nuxt with `useState` inside a composable function or the Pinia module, and with rendering
+of your own by creating the app, the router and Pinia in a function that runs for every request.
+Replace a mutable default argument by `None` and create the list inside the function. Remove the
+shared variable in the same change, so that no reader is left behind. Deploying it restarts the
+server, which clears what was kept. Delete finished pages that were stored with the wrong data. Then
+look in the logs or the data for records that were saved under the wrong person while the fault was
+live. Verify in a test environment with two test users: hold the first request open with a short
+wait, send the second one meanwhile and confirm that each gets only its own data.
+"""
+effort = "medium"
+why = "While one person's request waits for the database, the request of another person replaces the value, so people see or change data that isn't theirs. It never shows with a single tester and grows with the number of visitors."

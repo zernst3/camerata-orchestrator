@@ -518,9 +518,38 @@ fn another_linters_config_file_is_never_a_gap() {
         ".oxlintrc.json",
         "oxlint.json",
         "rome.json",
+        ".biome.json",
+        ".biome.jsonc",
+        ".oxlintrc.jsonc",
+        "oxlint.config.ts",
+        // Deno's own linter has a rule for React hooks.
+        "deno.json",
+        "deno.jsonc",
+        ".trunk/trunk.yaml",
     ] {
         assert_unreadable(path, "{}");
     }
+    let hook = "repos:\n  - repo: https://github.com/biomejs/pre-commit\n";
+    assert_unreadable(".pre-commit-config.yaml", hook);
+}
+
+#[test]
+fn a_pre_commit_file_that_runs_no_other_linter_does_not_hide_a_gap() {
+    let hook = "repos:\n  - repo: https://github.com/pre-commit/pre-commit-hooks\n";
+    let f = files(vec![
+        ("package.json", REACT_PKG),
+        (".pre-commit-config.yaml", hook),
+    ]);
+    the_finding(&f);
+}
+
+#[test]
+fn the_message_asks_for_no_more_than_the_rule() {
+    // `exhaustive-deps` as a warning is correct, and a pipeline that runs no lint is not a fault.
+    let v = the_finding(&files(vec![("package.json", REACT_PKG)]));
+    assert!(!v.message.contains("at error severity"), "{}", v.message);
+    assert!(!v.message.contains(" CI"), "{}", v.message);
+    assert!(v.message.contains("recommended"), "{}", v.message);
 }
 
 // ── safe twins: not a React repo ────────────────────────────────────────────────────────────
@@ -610,6 +639,13 @@ fn every_config_shape_the_checker_reads_is_in_its_interest_globs() {
         ".oxlintrc.json",
         "oxlint.json",
         "rome.json",
+        ".biome.json",
+        ".oxlintrc.jsonc",
+        "oxlint.config.ts",
+        "deno.json",
+        "deno.jsonc",
+        ".trunk/trunk.yaml",
+        ".pre-commit-config.yaml",
         // The React-code gate reads component and module files.
         "src/App.jsx",
         "src/App.tsx",

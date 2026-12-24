@@ -1,0 +1,168 @@
+[
+  {
+    "n": 1,
+    "call": {
+      "method": "POST",
+      "address": "/api/tickets/{}/close"
+    },
+    "server": {
+      "path": "1-acme-arch-api/src/routes/tickets.js",
+      "line": 135,
+      "end_line": 187,
+      "method": "PATCH",
+      "address": "/api/tickets/{}"
+    },
+    "answer": "differ",
+    "why": "no router of the server has an address that ends in close; the status is set through PATCH on the ticket",
+    "severity": "high"
+  },
+  {
+    "n": 2,
+    "call": {
+      "method": "GET",
+      "address": "/api/dashboard"
+    },
+    "server": {
+      "path": "1-acme-arch-api/src/routes/reports.js",
+      "line": 19,
+      "end_line": 31,
+      "method": "GET",
+      "address": "/api/reports/summary"
+    },
+    "answer": "differ",
+    "why": "the server never writes dashboard; the summary is answered at /api/reports/summary",
+    "severity": "high"
+  },
+  {
+    "n": 3,
+    "call": {
+      "method": "PATCH",
+      "address": "/api/customers/{}"
+    },
+    "server": {
+      "path": "1-acme-arch-api/src/routes/customers.js",
+      "line": 43,
+      "end_line": 91,
+      "method": "PUT",
+      "address": "/api/customers/{}"
+    },
+    "answer": "differ",
+    "why": "the router takes GET and PUT at this address and nothing answers PATCH",
+    "severity": "high"
+  },
+  {
+    "n": 4,
+    "call": {
+      "method": "POST",
+      "address": "/api/tickets",
+      "sends": {
+        "names": [
+          "title",
+          "body",
+          "customerId",
+          "requesterEmail"
+        ],
+        "all": true
+      }
+    },
+    "server": {
+      "path": "1-acme-arch-api/src/routes/tickets.js",
+      "line": 64,
+      "end_line": 113,
+      "method": "POST",
+      "address": "/api/tickets",
+      "needs": {
+        "names": [
+          "title",
+          "body",
+          "priority"
+        ],
+        "all": true
+      }
+    },
+    "answer": "differ",
+    "why": "the handler refuses a body without a priority and the form helper never puts one in",
+    "severity": "high"
+  },
+  {
+    "n": 5,
+    "call": {
+      "method": "POST",
+      "address": "/api/users",
+      "sends": {
+        "names": [
+          "email",
+          "password"
+        ],
+        "all": true
+      }
+    },
+    "server": {
+      "path": "1-acme-arch-api/src/routes/users.js",
+      "line": 9,
+      "end_line": 50,
+      "method": "POST",
+      "address": "/api/users",
+      "needs": {
+        "names": [
+          "email",
+          "name",
+          "password"
+        ],
+        "all": true
+      }
+    },
+    "answer": "differ",
+    "why": "the handler refuses a body without a name and the page sends only the email and the password",
+    "severity": "high"
+  },
+  {
+    "n": 6,
+    "call": {
+      "method": "GET",
+      "address": "/api/invoices/{}",
+      "reads": {
+        "names": [
+          "invoice.total_cents",
+          "invoice.lines",
+          "invoice.lines.description",
+          "invoice.due_date"
+        ],
+        "all": true
+      },
+      "read_at": {
+        "path": "2-acme-arch-web/src/hooks/useInvoice.ts",
+        "line": 24
+      }
+    },
+    "server": {
+      "path": "1-acme-arch-api/src/routes/invoices.js",
+      "line": 47,
+      "end_line": 64,
+      "method": "GET",
+      "address": "/api/invoices/{}",
+      "gives": {
+        "names": [
+          "invoice.id",
+          "invoice.number",
+          "invoice.status",
+          "invoice.discount_percent",
+          "invoice.total_cents",
+          "invoice.due_on",
+          "invoice.sent_at",
+          "invoice.customer_name",
+          "invoice.customer_email",
+          "invoice.lines",
+          "invoice.lines.id",
+          "invoice.lines.description",
+          "invoice.lines.quantity",
+          "invoice.lines.unit_cents"
+        ],
+        "all": true
+      }
+    },
+    "answer": "differ",
+    "why": "the query selects due_on and the hook reads due_date",
+    "severity": "low"
+  }
+]

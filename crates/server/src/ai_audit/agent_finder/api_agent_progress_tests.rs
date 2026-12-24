@@ -491,14 +491,15 @@ async fn a_wait_for_the_network_is_not_progress() {
 }
 
 /// An overload the provider sends as an `error` event after it started streaming is still the
-/// provider asking to wait, never a broken network: four in a row through the real fold, and 100
-/// seconds in (inside the overload schedule's third or fourth wait) the job is active and its
-/// poll serves an overload wait. The reason shown is read from the failed attempt's record, which
-/// has no status for a streamed error: it is there only because the record carries
-/// `overloaded_error`.
+/// provider asking to wait, never a broken network: six in a row through the real fold, and 100
+/// seconds in the job is active and its poll serves an overload wait. Six, because a wait is 30
+/// seconds with a spread of 30 percent: five of them last at least 105 seconds, while four can be
+/// over after 84, and then there is no wait left to show. The reason shown is read from the
+/// failed attempt's record, which has no status for a streamed error: it is there only because
+/// the record carries `overloaded_error`.
 #[tokio::test(start_paused = true)]
 async fn an_overload_sent_mid_stream_is_a_pause_not_a_stall() {
-    let mut script: Vec<Answer> = (0..4)
+    let mut script: Vec<Answer> = (0..6)
         .map(|_| error_after_the_start("overloaded_error"))
         .collect();
     script.push(Answer::Reply(final_reply()));

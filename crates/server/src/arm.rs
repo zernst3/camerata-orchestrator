@@ -17,6 +17,7 @@
 
 use crate::workflow_gen::{generate_gates_workflow, RepoStack};
 use camerata_checks::{CheckManifest, ManifestCheck};
+use camerata_rules::rule_names::CUSTOM_MARK;
 use serde::{Deserialize, Serialize};
 
 /// One rule to install, fully resolved by the UI: `directive` is the chosen
@@ -184,7 +185,7 @@ pub fn arm_files_for_repo(
         .collect();
     for c in custom {
         gate.push(GateRule {
-            id: format!("CUSTOM-{}", c.name.trim()),
+            id: format!("{CUSTOM_MARK}{}", c.name.trim()),
             option: None,
             // Carry the body + scoping so reconcile can rebuild the custom rule in the project.
             body: Some(c.body.clone()),

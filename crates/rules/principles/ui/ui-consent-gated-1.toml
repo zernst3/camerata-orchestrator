@@ -1,49 +1,104 @@
 id = "UI-CONSENT-GATED-1"
-version = 5
-title = "No client-side storage or third-party trackers initialize without explicit consent"
+version = 7
+title = "Analytics, advertising and tracking start only after the visitor has agreed"
 domain = "ui"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
+qualifies = "Applies to apps whose repository shows visitors under an opt-in law, such as a consent banner or a privacy page that names the GDPR. It asks whether a tracker can start before the visitor's choice. Storage that the visitor's own action or security needs (login, cart, form draft, chosen language, security token, the choice itself) is not reported. How long such an entry may be kept is a legal question that this check doesn't answer. An internal tool is not covered. This is a check of the code and no legal advice. Coverage is by review of the code; there is no mechanical check."
 verification = "grounded"
 
 [[sources]]
-url = "https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en"
-title = "European Data Protection Board: Guidelines 05/2020 on consent under Regulation 2016/679 (GDPR; jurisdiction-specific to the EU/EEA: projects operating under other consent regimes, e.g. US state privacy laws, should verify their own applicable standard, but the equal-weight opt-in principle generalizes)"
+url = "https://www.edpb.europa.eu/system/files/documents/files/file1/edpb_guidelines_202005_consent_en.pdf"
+title = "European Data Protection Board: Guidelines 05/2020 on consent under Regulation 2016/679 (EU and EEA): silence, pre-ticked boxes and opt-out constructions are no consent"
+
+[[sources]]
+url = "https://ec.europa.eu/justice/article-29/documentation/opinion-recommendation/files/2012/wp194_en.pdf"
+title = "Article 29 Working Party: Opinion 04/2012 on Cookie Consent Exemption: which cookies need no consent (cart, login, security, load balancing, user interface choices) and under which conditions"
+
+[[sources]]
+url = "https://www.cnil.fr/en/sheet-ndeg16-use-analytics-your-websites-and-applications"
+title = "CNIL (France): Use analytics on your websites and applications: audience measurement is exempt from consent only under conditions"
+
+[[sources]]
+url = "https://www.gov.uk/guidance/data-use-and-access-act-2025-data-protection-and-privacy-changes"
+title = "GOV.UK: Data (Use and Access) Act 2025: storage and access without explicit consent in certain, low-risk situations"
 
 [decision]
-question = "When do client-side storage and third-party trackers initialize relative to the user's consent?"
+question = "Can analytics, advertising or tracking start before the visitor has agreed to it?"
 default = "no-client-side-storage-or-third-party-trackers-without-consent"
-why = "GDPR and the ICO's equal-weight consent rules require opt-in for non-essential storage and tracking. A single tracker firing before consent is a breach of GDPR, not a UX paper cut. Forcing the consent check at the storage and initialization site, rather than at the page level, keeps the rule unambiguous, reviewable, and resistant to drift as components move across the codebase. Initializing trackers globally and relying on opt-out breaches GDPR and the ICO's equal-weight consent rules; regulators do not accept 'we let users turn it off' as a substitute for opt-in. Checking consent at the page or route level forces every page to re-implement the check, and trackers loaded in shared components, layouts, or third-party widgets silently bypass the check. Delaying consent checks to a load-event handler runs after the tracker has already fetched its script and made its first beacon, so the violation has already happened by the time the check fires."
+why = "In the EU, storage and tracking that a visitor didn't ask for need the visitor's agreement first. Storage that is needed for what the visitor asked for doesn't. Some countries exempt simple audience measurement under conditions, so the code alone can't settle every case. What it can show is whether a tracker is able to start before the choice: because it starts on every page and people can only switch it off, because it stands in a place that the consent check doesn't cover or because the check comes after the script was loaded."
 
 [[option]]
 id = "no-client-side-storage-or-third-party-trackers-without-consent"
-label = "No client-side storage or third-party trackers initialize without explicit consent"
-directive = "No client-side cookies, localStorage, sessionStorage, IndexedDB writes or third-party analytics or tracking scripts initialize without a runtime consent check gated by the category the user agreed to. Necessary-category storage (auth session, preference for the consent banner itself) is the only exception and is documented as such. New trackers require a Privacy Policy update and a consent-category update in the same change."
+label = "Analytics, advertising and tracking start only after the visitor has agreed to that kind"
+directive = "A script, a cookie or a storage entry for analytics, advertising or tracking starts only after the visitor has agreed to that kind, wherever the app has visitors under an opt-in law such as the one in the EU. The fault is a tracker that can start before the choice: it loads on every page and people can only switch it off afterwards, it stands in a layout or a shared component that the consent check doesn't cover or the check runs after its script has been loaded. These are correct and not a fault: storage that the visitor's own action or security needs, such as the login, a shopping cart, a form draft, a chosen language or theme, a security token, load balancing and the consent choice itself; one consent check in the root layout around the only place where trackers load (`{consent.analytics && <Analytics />}`); scripts that a consent tool holds back until the choice (`type=\"text/plain\"` with a category); error reports that don't record the visitor; an internal tool or an admin area without public visitors. The answer is \"not determined\", and no fault is asserted, in these cases: nothing in the repository shows whether the app has visitors under an opt-in law; the tool counts visits without storing anything on the device and without following a person, because the rules for that differ by country; a tag is loaded with all storage denied until the visitor agrees; or trackers and consent are managed in a tag manager outside the repository."
 remediation = """
-Add a runtime consent check gated on the specific category the user agreed to, in front of every cookie write, localStorage/sessionStorage/IndexedDB write and third-party analytics or tracking script initialization, moving the check to before the script is fetched rather than inside its load handler. Remove any page-level-only consent check that lets a component or shared layout mount a tracker unchecked. Verify by loading the page without granting consent and confirming no non-necessary storage write or tracker request fires.
+List what the app stores and loads, and sort it into what a visitor's own action or security needs
+and what serves analytics, advertising or tracking. Leave the first group alone: a consent check in
+front of the login, the cart or a chosen language breaks the app for everyone who declines.
+
+Put the check in front of the place where each tracker is loaded, so that its script isn't even
+fetched before the visitor agrees to that kind. One place for all trackers, for example the root
+layout, is easiest. Take trackers out of shared components and layouts that this check doesn't
+cover. If the app has no banner yet, release the banner and the stored choice first or in the same
+step, otherwise nothing is measured at all.
+
+People who have made no choice yet count as not having agreed. When someone
+withdraws, first stop the tracker in the open page, with the tool's own control or by loading the
+page again without it, because it goes on sending otherwise. Then, for these people and for those
+who made no choice, delete the cookies and storage entries that the trackers set, and nothing else. Expect lower visitor
+numbers afterwards, and tell the people who work with them. Which tools need consent in which
+country is a question for your legal adviser.
+
+Verify in a private browser window: before the choice and after declining, no tracker request and no
+tracker cookie appears in the browser's tools, and signing in and the cart still work. After
+agreeing, the tracker loads, and after withdrawing in the same tab it sends nothing more.
 """
-why = "GDPR and the ICO's equal-weight consent rules require opt-in for non-essential storage and tracking."
+effort = "medium"
+why = "A tracker that can't load before the choice can't store or send anything too early."
 
 [[option]]
 id = "third-party-analytics-and-tracking-scripts-initi"
 violates = true
-label = "Trackers initialize by default with opt-out"
-directive = "third-party analytics and tracking scripts initialize on every page by default, and the user is offered an opt-out control rather than an opt-in consent gate"
-why = "Opt-out breaches GDPR and the ICO's equal-weight consent rules; regulators do not accept 'we let users turn it off' as a substitute for opt-in."
+label = "Trackers start on every page, and visitors can only switch them off afterwards"
+directive = "Analytics, advertising or tracking scripts start on every page before any choice, and the visitor can only switch them off afterwards or not at all."
+remediation = """
+Load each tracker only after the visitor has agreed to that kind, and count people who have made no
+choice as not having agreed. If the app has no banner yet, release the banner and the stored choice
+first or in the same step. Leave storage that the visitor's own action needs, such as the login or a
+cart, without a check. Verify in a private browser window that no tracker request and no tracker
+cookie appears before the choice.
+"""
+effort = "medium"
+why = "The tracker has stored and sent its data before the visitor could decide. In the EU this kind of tracking needs agreement first, and switching it off later doesn't undo what was sent."
 
 [[option]]
 id = "consent-is-checked-once-at-the-page-or-route-lev"
 violates = true
-label = "Consent checked once at page/route level"
-directive = "consent is checked once at the page or route level, and any tracker mounted inside a component or shared layout under that page initializes without further check"
-why = "Page-level consent checks force every page to re-implement the check, and trackers loaded in shared components, layouts or third-party widgets silently bypass the check."
+label = "A tracker loads in a place that the consent check doesn't cover"
+directive = "Consent is checked at the page or route level, and a tracker in a shared component, a layout or an embedded widget loads without that check."
+remediation = """
+Move the tracker into the place that the consent check covers, or put the same check directly around
+it. One place where all trackers load is easiest to keep right. Then search the code for other
+places that load an outside script. Verify in a private browser window on several pages, also ones
+reached by a direct link, that no tracker request appears before the choice.
+"""
+effort = "low"
+why = "The visitor is asked, and the tracker runs anyway, whatever the answer is. It isn't noticed, because the banner is there and works for the other trackers."
 
 [[option]]
 id = "consent-checks-run-inside-a-load-event-handler-t"
 violates = true
-label = "Consent check fires after tracker already loaded"
-directive = "consent checks run inside a load-event handler that fires after the tracker's script has already been fetched and made its first beacon"
-why = "A load-event handler fires after the tracker has already fetched its script and made its first beacon, so the breach of GDPR has already occurred by the time the check runs."
+label = "Consent is checked after the tracker's script was loaded"
+directive = "The consent check runs in a load event or in the tracker's own callback, after its script was fetched and could already store and send data."
+remediation = """
+Check the choice before the script is added to the page, and add the script only after the visitor
+has agreed. If the tag is meant to load earlier with all storage denied, set that default before the
+script runs. Verify in a private browser window that no request for the script appears before the
+choice.
+"""
+effort = "low"
+why = "When the check runs, the script has already been fetched and has had the chance to set its cookie and send its first data. The check then comes too late."

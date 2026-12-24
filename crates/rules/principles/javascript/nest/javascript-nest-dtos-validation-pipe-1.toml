@@ -1,38 +1,85 @@
 id = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
-version = 4
-title = "Use DTOs with class-validator and ValidationPipe to validate incoming requests"
+version = 8
+title = "Request values are checked before a NestJS handler uses them, and the check really runs"
 domain = "javascript:nest"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
+security = true
 default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://docs.nestjs.com/pipes#class-validator"
-title = "NestJS Docs: Pipes: ValidationPipe with class-validator"
+url = "https://docs.nestjs.com/application/validation"
+title = "NestJS documentation: Validation: ValidationPipe with decorated classes, StandardSchemaValidationPipe with schemas, pipes for single values, and why interfaces, type-only imports and arrays aren't checked"
 
 [[sources]]
-url = "https://docs.nestjs.com/techniques/validation"
-title = "NestJS Docs: Validation techniques: DTOs with class-validator"
+url = "https://docs.nestjs.com/pipes"
+title = "NestJS documentation: Pipes: built-in pipes, pipes of your own and where they are bound"
+
+[[sources]]
+url = "https://registry.npmjs.org/class-validator"
+title = "class-validator README: nested objects need @ValidateNested, and unknown properties stay unless whitelist is set"
 
 [decision]
 question = "How does the NestJS application validate incoming request payloads?"
 default = "dtos-with-validation-pipe"
-why = "NestJS allows defining Data Transfer Objects (DTOs) with validation decorators from class-validator (@IsString, @IsEmail, @Min, etc.). The global ValidationPipe automatically validates incoming payloads against the DTO shape before the controller is invoked. If validation fails, the pipe rejects the request with a 400 error containing validation error details. When DTOs and validation are not used, the controller must manually check the request shape and field types, and duplicate validation logic appears in every controller. DTOs make the expected shape explicit and machine-readable, and ValidationPipe ensures consistency. Controllers receive validated, typed data and can assume the input is correct."
+why = "A pipe checks a request value before the handler runs and refuses a bad one with status 400. NestJS has one for classes with decorators and one for schemas, for example from Zod, and small ones for single values such as an id. The trap is a check that looks right and never runs: a class with decorators does nothing when no pipe is bound, and an interface or a type-only import leaves nothing to check when the code runs. Checks written by hand protect just as well when they cover every value. They only have to be repeated for each route."
 
 [[option]]
 id = "dtos-with-validation-pipe"
-label = "Use DTOs with ValidationPipe"
-directive = "Request DTOs are defined as classes with validation decorators (@IsString, @Min, etc.). The global ValidationPipe (or route-specific pipes) validates incoming payloads against the DTO. Invalid requests are rejected at the framework boundary before the controller is invoked."
+label = "Pipes check request values before the handler runs"
+directive = "Request values are checked by a pipe before a NestJS handler uses them. The fault is a value from the body, the query or the path that the handler stores, sends on or decides by without a check that runs. These look checked and aren't: a class with class-validator decorators while no ValidationPipe is bound, neither globally nor on the controller, the route or the parameter; a parameter typed with an interface, a type alias, `any` or a class that is imported with `import type`; a class with no decorators; a body typed as an array, such as `CreateItemDto[]`, whose items ValidationPipe doesn't check; a nested object without @ValidateNested; `@Query('page') page: number` with no conversion, which is still a text. It is also a fault, and a high one, to save the whole body to a record that has fields the caller must not set, such as a price or the status of an order, when neither `whitelist: true` nor a list of allowed fields removes them. These are correct and not a fault: classes with decorators and a ValidationPipe, bound globally, on a controller, on a route or on a parameter; StandardSchemaValidationPipe or another pipe that checks a Zod, Valibot or ArkType schema; ParseIntPipe, ParseUUIDPipe, ParseEnumPipe, ParseArrayPipe (for a list of objects only with `items`, because without it their fields aren't checked) and pipes of the app's own; update classes built with PartialType; `@Body('email')` whose value the handler or service checks; an id from the path that only looks up a record, when a missing record is handled; free text or a free JSON object that may hold anything; a raw webhook body whose signature is checked; any 4xx status for a refusal. Whether a ValidationPipe also has whitelist set is no fault by itself. When you can't see where pipes are bound, such as main.ts or the root module, the answer is \"not determined\". A body that is written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Any other place that is reported here isn't reported again by ARCH-BOUNDARY-VALIDATION-1. A role, a plan, a balance, an approval or an owner that a body can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1 alone where that rule is in your list, also when the same write leaves other fields open."
 remediation = """
-Define a DTO class with class-validator decorators for this request shape, and let the global (or route-specific) ValidationPipe validate the incoming payload against it instead of checking fields manually inside the controller. Verify by sending a request with an invalid field and confirming it is rejected before the controller method body runs.
+Give the request value at <path> a check that runs: a class with class-validator decorators together
+with a ValidationPipe, or a schema together with the pipe for it, whichever the app already uses.
+Import the class with a normal import, not `import type`. Add @ValidateNested and @Type to nested
+objects, and check a list with `new ParseArrayPipe({ items: CreateItemDto })`. On a live app, bind
+the pipe to this route or controller
+first. A global pipe starts checking every route at once, and a class whose rules are out of date
+then refuses requests that worked yesterday. The same goes for the options: `whitelist: true`
+silently removes every field without a decorator, `forbidNonWhitelisted: true` refuses the request,
+and `transform: true` turns texts into numbers and booleans. Before you turn one on, compare the
+classes with what your clients and older app versions really send. Where the body is saved, take only
+the fields the caller may set. Verify on a test copy by sending a wrong type, a missing field and an
+extra field such as `role`, confirming that nothing wrong is stored, and by using the app's own forms.
 """
-why = "DTOs and ValidationPipe centralize input validation and ensure consistency."
+effort = "medium"
+why = "The check runs before the handler, looks the same on every route and refuses a bad value with a clear answer."
 
 [[option]]
 id = "manual-validation-in-controllers"
-label = "Manually validate in controllers"
-directive = "Controllers receive raw request data and manually check the shape, types and constraints before processing."
-why = "Manually validating the request shape inside each controller method duplicates the same type and constraint checks across every route, with each controller responsible for remembering all validation rules for its inputs. This approach is inconsistent across routes (different controllers format errors differently), verbose, and untested by default since the validation is buried in imperative code rather than declared in a DTO that the framework validates automatically."
+label = "Handlers or services check request values themselves"
+directive = "The handler, or a service that every caller goes through, checks the type, the shape and the range of each value it uses and refuses a bad one with a 4xx status. That is more code to repeat and isn't a fault. The fault is a value from the body, the query or the path that the handler stores, sends on or decides by without a check that runs. These look checked and aren't: a class with class-validator decorators while no ValidationPipe is bound, neither globally nor on the controller, the route or the parameter; a parameter typed with an interface, a type alias, `any` or a class that is imported with `import type`; a class with no decorators; a body typed as an array, such as `CreateItemDto[]`, whose items ValidationPipe doesn't check; a nested object without @ValidateNested; `@Query('page') page: number` with no conversion, which is still a text. It is also a fault, and a high one, to save the whole body to a record that has fields the caller must not set, such as a price or the status of an order, when neither `whitelist: true` nor a list of allowed fields removes them. These are correct and not a fault: classes with decorators and a ValidationPipe, bound globally, on a controller, on a route or on a parameter; StandardSchemaValidationPipe or another pipe that checks a Zod, Valibot or ArkType schema; ParseIntPipe, ParseUUIDPipe, ParseEnumPipe, ParseArrayPipe (for a list of objects only with `items`, because without it their fields aren't checked) and pipes of the app's own; update classes built with PartialType; `@Body('email')` whose value the handler or service checks; an id from the path that only looks up a record, when a missing record is handled; free text or a free JSON object that may hold anything; a raw webhook body whose signature is checked; any 4xx status for a refusal. Whether a ValidationPipe also has whitelist set is no fault by itself. When you can't see where the check runs, such as main.ts, the root module or a called service, the answer is \"not determined\". A body that is written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Any other place that is reported here isn't reported again by ARCH-BOUNDARY-VALIDATION-1. A role, a plan, a balance, an approval or an owner that a body can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1 alone where that rule is in your list, also when the same write leaves other fields open."
+remediation = """
+Check the request value at <path> before the handler stores it, sends it on or decides by it: in the
+handler or the service, with a 4xx status for a bad value and a conversion for numbers from the query,
+or with a pipe if the app uses one. For a class with a ValidationPipe, use a normal import and not
+`import type`, add @ValidateNested and @Type to nested objects, and check a list with `new
+ParseArrayPipe({ items: CreateItemDto })`. On
+a live app, add the check to this route first and not to all routes at once, and compare it with what
+your clients and older app versions really send. Where the body is saved, take only the fields the
+caller may set. Verify on a test copy by sending a wrong type, a missing field and an extra field such
+as `role`, confirming that nothing wrong is stored, and by using the app's own forms.
+"""
+effort = "medium"
+why = "A legitimate choice for a few routes or for rules that need the database. A pipe saves the repetition when there are many routes."
+
+[[option]]
+id = "request-values-are-used-without-a-check-that-runs"
+violates = true
+label = "Request values are used without a check, or with one that never runs"
+directive = "The handler stores a request value, sends it on or decides by it, and no pipe and no code checks it. That includes decorated classes with no ValidationPipe bound, parameters typed with an interface or a type-only import, and a whole body saved with fields that the caller must not set."
+why = "The caller chooses these values, not the app's own form. Wrong types and missing fields reach the database or a calculation, although the code looks as if it checked them. When the whole body is saved, a caller can also set a field such as a price or the status of an order."
+remediation = """
+Give the request value at <path> a check that runs: a class with class-validator decorators together
+with a ValidationPipe, or a schema together with the pipe for it. Import the class with a normal
+import, not `import type`. On a live app, bind the pipe to this route or controller first, because a
+global pipe starts checking every route at once. Before you turn on `whitelist`,
+`forbidNonWhitelisted` or `transform`, compare the classes with what your clients really send. Where
+the body is saved, take only the fields the caller may set. Verify on a test copy by sending a wrong
+type, a missing field and an extra field such as `role`, confirming that nothing wrong is stored, and
+by using the app's own forms.
+"""
+effort = "medium"

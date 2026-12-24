@@ -58,7 +58,12 @@ const REGISTRY: &[(&str, Coverage)] = &[
                    There is nothing to implement, and a test asserting a refuted hypothesis would \
                    assert current behaviour is correct, which is not a requirement.")),
     ("A3", Required(&["req_a3"])),
-    ("A4", Required(&["req_a4"])),
+    ("A4", Exempt("WITHDRAWN 2026-12-23 by Zach's decision. It asked for a layer map inferred from \
+                   folder names in repos without a `.camerata/architecture.toml`. The text of \
+                   ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 now says that folder names alone set no \
+                   boundary, so an inferred map would report imports the project never forbade. \
+                   The inference and its `req_a4_*` tests were removed. Repos that declare their \
+                   layers are checked as before; in the others the import check finds nothing.")),
     ("A5", Required(&["req_a5"])),
     ("A5.1", Required(&["req_a5_1"])),
     ("A5.2", Required(&["req_a5_2"])),

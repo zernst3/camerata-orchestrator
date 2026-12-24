@@ -2140,3 +2140,20 @@ async fn a_row_added_after_the_recheck_started_is_not_in_the_report_it_returns()
         .collect();
     assert_eq!(paths, ["src/db.ts"], "only the rows that were checked");
 }
+
+/// Fourteen rules of the library are named `AI-` too. For them the ledger says who checked, as for
+/// every library rule; a made-up name is the model's, whatever the ledger says.
+#[test]
+fn only_a_made_up_ai_name_says_that_a_model_wrote_the_row() {
+    let library_rule = "AI-APP-NO-DANGEROUS-SETTINGS-1";
+    assert!(!crate::rule_fit::names_no_library_rule(library_rule));
+    let row_of = |rule: &str| Finding {
+        rule_id: rule.to_string(),
+        ..model_row("src/db.ts", 1, "db.query(sql)")
+    };
+    let checked: BTreeSet<String> = [library_rule, "AI-RAW-SQL"].map(String::from).into();
+    assert!(is_deterministic(&row_of(library_rule), &checked));
+    assert!(!is_deterministic(&row_of("AI-RAW-SQL"), &checked));
+    // Judged by the reviewer only: no deterministic tier in the ledger, so a model wrote it.
+    assert!(!is_deterministic(&row_of(library_rule), &BTreeSet::new()));
+}

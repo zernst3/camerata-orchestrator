@@ -78,11 +78,10 @@ fn every_collected_module_name_is_read() {
 }
 
 #[test]
-fn marks_patches_and_hypothesis_decorators_do_not_assert() {
+fn marks_and_patches_do_not_assert() {
     let src = "\
 import pytest
 from unittest.mock import patch
-from hypothesis import given, strategies as st
 
 
 @pytest.mark.parametrize('n', [1, 2])
@@ -94,13 +93,8 @@ def test_a(n):
 @patch('myapp.save')
 def test_b(save):
     run()
-
-
-@given(st.integers())
-def test_c(n):
-    run(n)
 ";
-    assert_eq!(one(src), vec!["test_a", "test_b", "test_c"]);
+    assert_eq!(one(src), vec!["test_a", "test_b"]);
 }
 
 // ── safe twins and traps ───────────────────────────────────────────────────

@@ -1,67 +1,107 @@
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
-version = 5
-title = "A payment-provider webhook handler verifies the provider's signature on the raw request body before trusting the event"
+version = 10
+title = "A webhook handler proves that an event is genuine, in the way the provider documents, before it acts on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor, transcribed from this rule's own prose: "Flag as CRITICAL severity any
-# such handler with no call to the provider's signature-verification function ... before the
-# event's `type`/payload fields are read". One severity, named unconditionally for the one
-# flagged condition.
-min_severity = "critical"
+# Severity floor: high. A forged event that marks something as paid or makes an account is critical,
+# and the directive says so. A forged event that only changes a contact detail or sends a notice is not.
+min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over webhook route handlers (a route whose path or handler name matches a webhook/callback naming pattern, or whose body is parsed into a payment-provider event-shaped object) for a call to the provider's signature-verification helper (e.g. Stripe's `constructEvent` / `constructEventAsync`, a raw HMAC-SHA256 comparison against the provider's signing secret and a documented header) occurring BEFORE the event payload is used to drive any business logic (updating order/subscription state, crediting an account, triggering a refund). Conformance holds when every payment-webhook route's handler verifies the signature first and rejects on failure before any other code runs; it fails when the handler parses and acts on the JSON body with no signature check, or checks it only after already acting on the payload."
+qualifies = "Applies to handlers that receive events from an outside service, such as a payment provider, a sign-in service, a shop system or a code host. The fault is a handler that changes something because of an event without proof that the service sent it. Not a fault: every way of proof that the provider documents, in the handler, in shared middleware, in a library or in the platform in front, a fresh look at the provider that uses nothing from the event, and any 4xx status for a refused event. When the check may happen in code that was not seen, or the provider documents no way of proof, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://docs.stripe.com/webhooks#verify-official-libraries"
-title = "Stripe: Webhooks: verify webhook signatures using the signing secret and the raw, unparsed request body before processing the event"
+url = "https://docs.stripe.com/webhooks"
+title = "Stripe documentation: Webhooks: always verify that webhook events originate from Stripe before acting on them, with the raw request body"
 
 [[sources]]
-url = "https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html"
-title = "OWASP REST Security Cheat Sheet (receiver-side authenticity verification for inbound webhook-style callbacks)"
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html"
+title = "OWASP Webhook Security Cheat Sheet: signature verification, constant-time comparison, replay protection and 401 for a bad signature"
+
+[[sources]]
+url = "https://developer.paypal.com/api/rest/webhooks/rest/"
+title = "PayPal documentation: Webhooks: check the signature over the raw body yourself or post the event back to the verify-webhook-signature endpoint"
+
+[[sources]]
+url = "https://docs.mollie.com/reference/webhooks"
+title = "Mollie documentation: Webhooks: the webhook carries only an id, and the app fetches the payment to learn its status"
+
+[[sources]]
+url = "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures"
+title = "Adyen documentation: Verify HMAC signatures: the signature covers named fields of the event and stands inside the event"
+
+[[sources]]
+url = "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries"
+title = "GitHub documentation: Validating webhook deliveries: validate the signature before the delivery is processed further"
+
+[[sources]]
+url = "https://shopify.dev/docs/apps/build/webhooks/verify-deliveries"
+title = "Shopify documentation: Verify webhook deliveries: each HTTPS delivery carries an HMAC signature that is checked before the delivery is processed"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html"
+title = "Amazon SNS documentation: Verifying the signatures of Amazon SNS messages: verify the signature before a message is processed"
+
+[[sources]]
+url = "https://docs.cloud.google.com/pubsub/docs/authenticate-push-subscriptions"
+title = "Google Cloud documentation: Authentication for push subscriptions: Pub/Sub sends a signed JSON Web Token in the authorization header"
+
+[[sources]]
+url = "https://core.telegram.org/bots/api"
+title = "Telegram Bot API: setWebhook: a secret token that the app sets comes back in a header of every webhook request"
 
 [decision]
-question = "Does the payment-provider webhook handler verify the provider's cryptographic signature on the raw request body before trusting the event it describes?"
+question = "Before the webhook handler acts on an event, does it know that the provider sent it?"
 default = "verify-signature-before-processing"
-why = """
-A payment webhook endpoint is, from the outside, just another public URL that accepts a POST body shaped like a
-provider event ('payment_intent.succeeded', 'charge.refunded', 'invoice.paid'). With no signature check, anyone who
-can guess or discover that URL can POST an arbitrary fabricated event and the handler will act on it exactly as if
-the real provider sent it, crediting an order as paid with no payment having occurred, marking a subscription
-active, or triggering a refund-driven state change, all without a cent moving. Payment providers sign each webhook
-delivery (Stripe signs with HMAC-SHA256 over the raw body plus a timestamp, carried in a `Stripe-Signature` header;
-other providers follow the same shape with their own header/secret) specifically so the receiver can verify the
-event genuinely originated from the provider's systems and was not replayed or forged. Verification requires the
-RAW, unparsed request body. Most frameworks' default body-parsing middleware (JSON parse-then-stringify) does not
-reproduce the exact byte sequence the signature was computed over, which is why this is a common integration bug
-even on teams that intend to verify: the raw-body requirement has to be wired explicitly for the webhook route, and
-a handler that reads `req.body` already parsed by generic middleware cannot verify correctly even if it tries. The
-check belongs at the very top of the handler, before ANY business logic touches the payload. Verifying after already crediting the account defeats the purpose of verifying at all.
-"""
+why = "A webhook address is a public address. Anyone who finds or guesses it can send a request that looks like a real event. If the handler believes it, an order counts as paid without any money, an account gets a role or a record is deleted. Providers therefore give the app a way to tell a real event from a forged one. Many sign the exact bytes of the request, others sign certain fields, offer an address that checks the event or send only an id, so that the app has to ask them for the rest. Any of these is enough when it happens before anything is changed."
 
 [[option]]
 id = "verify-signature-before-processing"
-label = "Verify the provider's signature against the raw body before any business logic runs; reject unverified events"
-directive = "Every payment-provider webhook handler verifies the provider's cryptographic signature against the raw, unparsed request body before any business logic reads the event, and rejects the request (returns 400) on failure. The verification uses the provider's own helper (e.g. Stripe's `constructEvent`/`constructEventAsync`) or an equivalent raw HMAC comparison against the configured signing secret and the documented signature header, and it runs against the exact raw request bytes, not a body already re-serialized by generic JSON body-parsing middleware, which does not reproduce the bytes the signature was computed over. Only after verification succeeds does the handler read the event's `type`/payload to drive any state change (order status, subscription state, refund trigger)."
+label = "Each webhook is checked in the way the provider documents before anything is changed, and an event that fails the check is refused"
+directive = "A handler for webhooks from an outside service (Stripe, Clerk, GitHub, Shopify) proves that the event comes from that service before its content changes anything, and refuses it otherwise. The fault is a handler that marks something as paid, gives access or credit, creates, changes or deletes an account or another record, starts a job or records a refund because of a request that nobody checked, or that checks only after it has done so. It is critical when a forged event can bring a product, access, credit, money or an account and high otherwise. Any way that the provider documents is correct: a signature over the raw request body, checked with the provider's helper (Stripe's `constructEvent`) or with an HMAC of the app's own; a signature over named fields of the event (Adyen); a signature that is checked with the provider's public key (Discord, SendGrid, Amazon SNS); a signed token in the header (Google Pub/Sub, QStash); a call to the provider's verification address (PayPal); a secret in a header, where the provider offers that or lets the app set the header itself, compared with the configured value (Telegram, database webhooks in Supabase); Basic auth or a secret in the registered address, where the provider offers nothing else; or, where the event carries only an id, fetching the object from the provider with the app's own key and using nothing but that answer (Mollie). These are correct as well and not a fault: a check in shared middleware, in a library or in the platform in front of the handler; reading or parsing the event before the check, as long as nothing is changed; any 4xx status for a refused event; an event that is stored unchecked and checked before it is used; a handler that ignores the content and only starts a fresh look at the provider, such as a cache that is built again. An HMAC compared with `==` and a missing check of the time stamp are weaknesses, but not this fault. A list of the provider's addresses alone is no proof. It is the same fault when the handler acts on unchecked events while no signing secret is configured, because a missing setting then opens it to everyone. When the check may happen in code that you can't see, or the provider documents no way of proof at all, the answer is \"not determined\" and no fault is asserted. A branch for tests that skips the check is the same fault when the live app can reach it, and belongs to ARCH-NO-TEST-BRANCH-1 alone where that rule is in your list."
 remediation = """
-In the webhook route handler, add the provider's signature-verification call (e.g. Stripe's `constructEvent` with
-the raw request body, the `Stripe-Signature` header and the endpoint's configured signing secret) as the FIRST
-thing the handler does, before any field of the parsed event is read. Configure the route to receive the raw,
-unparsed request body (bypassing generic JSON body-parsing middleware for this route specifically, since most
-frameworks' default parser does not preserve the exact bytes the signature was computed over). Return 400 and stop
-processing when verification fails. Verify by POSTing a fabricated event body with no valid signature header and
-confirming the handler rejects it without taking any action, then confirming a real event from the provider's test-
-mode webhook delivery still succeeds.
+In the handler at <path> add the check that the provider documents, in front of everything that
+changes data. For Stripe that is `constructEvent` with the raw request body, the `Stripe-Signature`
+header and the signing secret of this webhook address. Where the signature covers the raw body, read
+the exact bytes for this one route (`await req.text()` in a Next.js route, `express.raw()` in front
+of `express.json()`) and leave the other routes as they are. If you compute the HMAC yourself,
+compare it in constant time and refuse old time stamps. Answer 400 or 401 when the check fails, and
+also when the signing secret is missing. Put the signing secret into the live environment before the
+release, or every real event is refused and paying customers get nothing. Watch the provider's list
+of deliveries after the release and send refused events again from there. Database webhooks in
+Supabase have no such list: let them send the secret first, and switch the check on after that. Then
+compare what the
+events changed, such as what counts as paid, with the provider's records to find events that were
+forged before. Verify in the provider's test mode: an event you made up is refused and changes
+nothing, and a real test event still works.
 """
 effort = "low"
-why = "The provider ships a signature-verification helper for exactly this purpose; wiring it at the top of the handler and routing the raw body to it is a small, mechanical change that closes an otherwise trivially forgeable 'anyone who finds this URL can fabricate payment events' hole."
+why = "The provider already offers the check, and only the provider can produce an event that passes it."
 
 [[option]]
 id = "trust-any-request-shaped-like-a-provider-event"
 violates = true
-label = "Process any request body shaped like a provider event, with no signature check"
-directive = "the webhook handler parses the request body into the provider's event shape and drives business logic (order status, subscription state, refund triggers) directly from it, with no verification that the request actually originated from the payment provider"
-why = "Rejected: a webhook URL with no signature check accepts a forged event from anyone who discovers it, with no payment ever having occurred: the handler cannot distinguish a genuine provider delivery from an attacker's hand-crafted POST, because the only thing distinguishing the two is the signature this option skips checking."
+label = "The webhook handler acts on any request that looks like a provider's event, with no check that the provider sent it"
+directive = "The handler reads the event from the request and changes orders, subscriptions, credit, accounts or other records with no proof that the provider sent it."
+why = "Anyone who finds the address can send a made-up event. The handler can't tell it from a real one, so an order is delivered with no payment behind it, or an account is changed that nobody asked to change."
+remediation = """
+In the handler at <path> add the check that the provider documents, in front of everything that
+changes data. For Stripe that is `constructEvent` with the raw request body, the `Stripe-Signature`
+header and the signing secret of this webhook address. Where the signature covers the raw body, read
+the exact bytes for this one route (`await req.text()` in a Next.js route, `express.raw()` in front
+of `express.json()`) and leave the other routes as they are. If you compute the HMAC yourself,
+compare it in constant time and refuse old time stamps. Answer 400 or 401 when the check fails, and
+also when the signing secret is missing. Put the signing secret into the live environment before the
+release, or every real event is refused and paying customers get nothing. Watch the provider's list
+of deliveries after the release and send refused events again from there. Database webhooks in
+Supabase have no such list: let them send the secret first, and switch the check on after that. Then
+compare what the
+events changed, such as what counts as paid, with the provider's records to find events that were
+forged before. Verify in the provider's test mode: an event you made up is refused and changes
+nothing, and a real test event still works.
+"""
+effort = "low"

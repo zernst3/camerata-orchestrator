@@ -27,9 +27,10 @@
 //! # How it decides
 //!
 //! 1. Candidates: TypeScript, JavaScript and Python source files that no exclusion covers
-//!    ([`exclusions`]: tests, declaration files, root-level and config-shaped files, generated
-//!    files, files carrying a `keep-file:` marker, committed build output), and Rust files in a
-//!    crate the Rust pass can see. Everything else is context: it carries edges and mentions, and
+//!    ([`exclusions`]: tests and their helpers, declaration files, root-level and config-shaped
+//!    files, generated files, components copied in from a library, table definitions a migration
+//!    tool reads, files whose top comment says how they are loaded or why they are kept,
+//!    committed build output), and Rust files in a crate the Rust pass can see. Everything else is context: it carries edges and mentions, and
 //!    is alive by definition.
 //! 2. Roots: every context file, plus each candidate that is alive by itself: a short or generic
 //!    name, a shebang or Python `__main__` guard, a package manifest entry or public package
@@ -42,7 +43,8 @@
 //!    from the crate roots ([`rust_pass`]) in place of the import graph. The rest of the
 //!    candidates are dead.
 //! 5. Emission ([`emit`]): one finding per dead file, rolled up to one finding per folder when
-//!    every source file in the folder is dead.
+//!    every source file in the folder is dead, and to one finding for files that only import
+//!    each other.
 //!
 //! The caller owns two preconditions the checker cannot see in a [`RepoView`]: the scan must be
 //! complete (a missing importer is a falsely dead file; the scan withholds the rule when it is

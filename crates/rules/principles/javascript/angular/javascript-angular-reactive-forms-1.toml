@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1"
-version = 4
-title = "Angular form building: reactive forms (FormBuilder, FormGroup) or template-driven forms"
+version = 7
+title = "Angular forms: reactive forms, template-driven forms or signal forms"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
@@ -8,29 +8,100 @@ kind = "decision"
 inspectable = true
 default = false
 verification = "grounded"
+qualifies = "Applies to Angular apps with forms. All three ways are part of Angular and none is a fault. Different forms in one app can use different ways. The only thing worth a note is one field that is tied to two of them at once."
+
+[[sources]]
+url = "https://angular.dev/guide/forms"
+title = "Angular: Forms (reactive and template-driven forms)"
 
 [[sources]]
 url = "https://angular.dev/guide/forms/reactive-forms"
 title = "Angular: Reactive forms guide"
 
+[[sources]]
+url = "https://angular.dev/guide/forms/template-driven-forms"
+title = "Angular: Building a template-driven form"
+
+[[sources]]
+url = "https://angular.dev/guide/forms/signals/overview"
+title = "Angular: Signal Forms (Angular 21 and later)"
+
+[[sources]]
+url = "https://angular.dev/guide/forms/signals/comparison"
+title = "Angular: Comparison of signal forms with the other form approaches"
+
+[[sources]]
+url = "https://angular.dev/guide/forms/signals/migration"
+title = "Angular: Migrating existing forms to Signal Forms (compatForm lets existing FormControl instances work inside a Signal Form)"
+
+[[sources]]
+url = "https://github.com/angular/angular/blob/main/packages/forms/src/directives/reactive_errors.ts"
+title = "Angular source: ngModel on the same field as formControl is deprecated since version 6"
+
 [decision]
-question = "How are Angular forms built: with reactive forms (FormBuilder, FormGroup) or template-driven forms (ngModel)?"
-why = "Both are first-class Angular form APIs, and the right one follows from a form's complexity, not from a presumed winner. Reactive forms model the form as an explicit data structure in the component class, with validators, dynamic fields and state changes living in code; this makes the form testable without rendering, its validators composable, and its state auditable, which is the natural fit for complex forms (conditional fields, cross-field validation, dynamic controls). Template-driven forms bind controls with ngModel directly in the template, which is the lighter, more declarative shape and the fit for simple forms (a few fields, basic required/pattern validation) where the explicit data structure would be more machinery than the form needs. Choose by how much logic the form carries: simple and mostly-static favors template-driven; complex, dynamic or heavily-validated favors reactive. Applying one consistently per form, rather than mixing the two within a single form, is what matters most."
+question = "How are Angular forms built: as reactive forms, template-driven forms or signal forms?"
+why = """
+Angular offers three ways to build a form. Reactive forms describe the form in the component
+class, which suits forms with changing fields and checks across several fields. Template-driven
+forms describe it in the template with `ngModel`, which is less code for a few fields with simple
+checks. Signal Forms came with Angular 21, are stable from version 22 and suit new apps built on
+signals. All work. What counts more than the choice is that one form follows one way, so its state
+has one place.
+"""
 
 [[option]]
 id = "complex-forms-use-reactive-forms-formbuilder-forma"
-label = "build forms with reactive forms (FormBuilder, FormGroup)"
-directive = "Forms are created with FormBuilder to build a FormGroup, with validators and dynamic field logic in the component class. The template binds to the FormGroup's controls via formGroup and formControl directives; form state, validation and changes are managed in the component rather than through two-way template bindings."
-remediation = """
-Rebuild the form using FormBuilder to construct a FormGroup, moving validators and dynamic field logic into the component class, and bind the template to the FormGroup via formGroup/formControl directives instead of ngModel two-way bindings. Verify by confirming the form's validation state and value are readable from the component class's FormGroup, not only from the template.
+label = "Forms are built as reactive forms in the component class"
+directive = """
+Forms are built in the component class as a `FormGroup`, through `FormBuilder` or with `new
+FormGroup` and `new FormControl`, and the template ties to it with `formGroup`, `formControlName`
+or `formControl`.
+This is a choice. These are correct and not a fault: another way in another form of the same app;
+a simple search or login field with `ngModel` beside reactive forms; a new form with Signal Forms
+in an older app; a single `FormControl` without a group. Worth a low note is only one field that
+has `ngModel` and `formControl` or `formControlName` at once, which Angular has marked as
+deprecated since version 6, because two places then hold the value.
 """
-why = "Represents the form as an explicit, code-level data structure, so its state is auditable, its validators are composable, and it can be unit-tested without rendering a template. The strongest fit for complex forms: conditional fields, cross-field or dynamic validation, programmatically added controls; its cost is more upfront wiring than a simple form needs."
+remediation = """
+Leave a form that works. If you do convert one, first write down its fields, its checks with their
+messages and exactly what it sends. Build the `FormGroup` with the same starting values and
+checks, tie the template to it and remove `ngModel` from these fields. A disabled field is missing
+in `form.value`, so use `getRawValue()` when it has to be sent. Verify on a test copy that the
+form sends the same data as before, that each check still stops wrong input and that editing an
+existing record fills all fields.
+"""
+why = "The state and the checks of the form stand in code, where they can be combined, changed while the form is open and tested without drawing the page. A simple form needs more lines this way."
 
 [[option]]
 id = "all-forms-use-template-driven-two-way-bindings-wi"
-label = "build forms with template-driven two-way bindings (ngModel)"
-directive = "Forms are created with ngModel two-way bindings, with form state and validation expressed declaratively in the template via ngForm and validation directives."
-remediation = """
-Rebuild the form using ngModel two-way bindings with form state and validation expressed declaratively in the template via ngForm and validation directives, instead of a FormBuilder-constructed FormGroup. Verify by confirming the template's ngForm reflects the form's validity and the component class holds no FormGroup for this form.
+label = "Forms are built as template-driven forms with ngModel"
+directive = """
+Forms are described in the template with `ngModel` and validation attributes, and Angular creates
+the form state from it. This is a choice and no fault. Another way in another form of the same app
+is correct too.
 """
-why = "The lighter, more declarative shape: a form is described directly in the template with ngModel and built-in validation directives, with no FormGroup to assemble in code. The fit for simple, mostly-static forms (a handful of fields, basic validation) where that directness is a feature; its trade-off is that as a form grows conditional fields, cross-field rules, and dynamic controls, its logic spreads across the template and becomes harder to test and audit, which is the cue to reach for reactive forms instead."
+remediation = """
+Leave a form that works. If you do convert one, first write down its fields, its checks with their
+messages and exactly what it sends. Give each field a `name` and an `ngModel`, move the checks
+into attributes or directives and remove the `FormGroup` with everything that reads it. Keep a
+check across several fields as a directive on the form. Verify on a test copy that the form sends
+the same data as before and that each check still stops wrong input.
+"""
+why = "A form with a few fields needs little code and can be read in one place. As fields that come and go and checks across fields are added, the logic spreads over the template and gets harder to test."
+
+[[option]]
+id = "forms-use-signal-forms"
+label = "Forms are built with Signal Forms from @angular/forms/signals"
+directive = """
+Forms are built with `form()` from `@angular/forms/signals` around a signal that holds the data,
+in Angular 21 or later. This is a choice and no fault, also when older forms of the same app keep
+another way.
+"""
+remediation = """
+Use Signal Forms for new forms first and leave forms that work. It needs Angular 21, where it's
+still experimental, and is stable from version 22. If you do convert a form, first write down its
+fields, its checks with their messages and exactly what it sends. Angular's compatibility
+functions let old and new controls work together, so a large form can move in parts. Verify on a
+test copy that the form sends the same data as before and that each check still stops wrong input.
+"""
+why = "The form is a signal like the rest of the app, with types that follow from the data and checks in one place. It needs a recent Angular version, and less help and fewer examples exist for it."

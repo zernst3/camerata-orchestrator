@@ -63,6 +63,7 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `walkthrough` | The guided walkthrough |
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
+| `compare_app_and_server` | Comparing the calls an app makes with the addresses its server answers, also when they are two repositories. A difference is reported only after the code at both places was read again. What could not be compared is counted, and the rule then never reads as clean |
 | `parked_languages` | The rules written for .NET, Go, Java, Ruby and Rust, in inspections (see below) |
 
 **Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
@@ -3166,11 +3167,21 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
+- **All rules**: the full corpus (**494 rules across 22 domains** as of 2026-12-23: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. The rules of a language that is switched off (see "Languages with rules of their own") are left out, and a line above the table names those languages. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
   on, directly here) and a jump to the project-rules table for editing.
+
+**Call, data and limit rules.** Some rules are read by the reviewer only and have no mechanical
+check: calls that could run together, work that blocks an async server, failures that nothing looks
+at, queries the schema does not hold, database changes that lose data and limits that only the screen
+checks. They are offered to every language they cover. The reviewer answers "not determined" where
+the code does not settle the question. The same holds for the rules on how a page behaves (a double
+press, an old answer that arrives late, a failed save that still shows), which need a frontend
+framework, for 13 of the 14 rules on AI features, which need an AI library in the app, and for the
+general rules on how code holds up in use (settings checked at the start, limits on requests and on
+waiting work, a clean stop, imports that go in a circle).
 
 **Rule tables are grouped by domain** (derived from the rule's folder in the corpus), collapsed by
 default. Clicking a group header expands it; clicking a row opens a **rule-detail modal** showing the
@@ -3199,7 +3210,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-456 corpus rules are emit-only.** For the operator, that means:
+494 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.
@@ -4348,6 +4359,9 @@ The **Rules view** (§4) allows fine-grained rule editing at three scopes:
 
 Click any rule in the **Project rules** table to open its **detail modal**. The operator can:
 - **Switch its chosen option**: if the rule has multiple alternatives (e.g., "no hardcoded secrets" vs. "secrets vaulted"), select a different one. The choice is per-repo.
+  - An update can remove an option or start to count one as a problem. The operator is told in the
+    rule drift notice and in a line on the next inspection. A project that had chosen a removed
+    option gets the rule's default until the operator chooses again.
 - **Add custom sub-options**: for rules that support local overrides, the operator can tack on a custom directive (e.g., "allow X in this repo only").
 - **View the rule's full definition**: the decision question, all available options + rationale, the sources it's grounded in and the enforcement kind.
 

@@ -353,6 +353,7 @@ pub(super) fn build(ctx: &mut Ctx<'_>, family: &CloneFamily) -> Option<Candidate
             sites,
             agree: disagreements.is_empty(),
             disagreements,
+            correct_reason: None,
             rule: RuleFacts::Primitive {
                 mechanism_marks: marks,
                 jsx_tags: reading.jsx_tags,

@@ -1,0 +1,69 @@
+id = "AI-APP-PROMPT-DATA-MINIMAL-1"
+version = 2
+title = "Prompts carry no secrets and only the personal data that the feature needs"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+cwe = ["CWE-212"]
+# Data that leaves the app is never mild, so medium at least. High for a secret and for health, payment or government id data.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to data that the app puts into a request to an AI provider outside its own servers. The problem is a secret in a prompt or personal fields that the task in the same prompt doesn't use. What a user types or uploads for the feature is needed by it. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM02 Sensitive Information Disclosure: send only the fields a task needs to outside providers and keep secrets out of prompts"
+
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm082026-hidden-context-exposure/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM08 Hidden Context Exposure: hidden instructions can be found out, so no credentials belong in them"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/212.html"
+title = "CWE-212: Improper Removal of Sensitive Information Before Storage or Transfer"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/your-data"
+title = "OpenAI: Data controls, with how long data sent to the API is kept"
+
+[decision]
+question = "Does the AI provider get keys or customer data that the feature doesn't use?"
+default = "prompts-carry-only-what-is-needed"
+why = "Everything in a prompt leaves your app, goes to another company and may be kept there for a while. It can also come back in an answer. A key in a prompt can be read by whoever gets the AI to repeat it."
+
+[[option]]
+id = "prompts-carry-only-what-is-needed"
+label = "Prompts hold the fields the feature needs and no keys, passwords or tokens"
+directive = "There are two faults in what a prompt carries. First, a secret in text that a model reads (instructions, messages, tool descriptions or tool results): an API key, a password or its hash, a connection string, an access token or a signing key. Second, whole records of people sent to an outside AI provider when the task uses only a few fields: `JSON.stringify(user)`, a row from `select('*')` or a full customer object with an address, a phone number, a date of birth, payment details, health data or notes that the task doesn't need. The finding names these fields and the task that shows it. One prompt is one problem. Severity is high for a secret and for unneeded health, payment or government id data. It is medium for the rest. These are correct and not a fault: fields picked by name, or a query that selects only such columns; values that are masked or replaced by an id; a record whose fields hold nothing about a person; whatever the user typed or uploaded for this feature; a record sent whole because the task is about all of it, such as a summary of a patient file for its doctor; the provider's key in the header or the client's settings; the name of a setting without its value; for the second fault, a model on the app's own machines. When the code doesn't show which fields a record has or what the task needs, the answer is \"not determined\" and no fault is asserted. A secret written as plain text in a prompt is reported here for the prompt and by SEC-NO-HARDCODED-SECRETS-1 or SEC-NO-VENDOR-TOKEN-1 for the code, because moving it to a setting leaves it in the prompt. Prompts in logs belong to SEC-NO-SENSITIVE-DATA-IN-LOGS-1 and passages of other customers to AI-APP-SEARCH-SCOPED-1."
+remediation = """
+At `<path>`, send less.
+1. If a secret is in the prompt, don't only move it to a setting, because the model would still read it. Let your own code use it instead: the model names the action and a tool on the server makes the call with the key. Release that first. Then create a new key, switch the app to it, check that everything works and only then turn off the old one. Treat the old key as known to others.
+2. If a whole record is sent, build a small object with only the fields the task uses, picked by name. Select only those columns in the query too.
+3. Look for copies: saved conversations, logs, traces and caches may hold the old prompts. Remove the secret or the extra fields there under your normal rules for deleting data, after a backup.
+4. Compare a handful of answers before and after. If one gets worse, add the single field that was missing.
+Verify: in a test with an invented customer, check the body of the finished request. Don't print its headers, because they carry the provider's key. The body holds the named fields and nothing else, and a search for the start of any key finds nothing.
+"""
+effort = "low"
+why = "Less data leaves your app, and an AI that repeats its prompt has nothing secret to say."
+
+[[option]]
+id = "prompts-carry-secrets-or-whole-records"
+violates = true
+label = "Prompts hold secrets or whole customer records"
+directive = "A secret is part of a prompt, or whole records of people are sent to an AI provider although the task uses only a few fields."
+why = "Keys or private details of your customers go to another company without need. A key in a prompt can also show up in an answer, and then whoever reads it can use it."
+remediation = """
+At `<path>`, send less.
+1. If a secret is in the prompt, don't only move it to a setting, because the model would still read it. Let your own code use it instead: the model names the action and a tool on the server makes the call with the key. Release that first. Then create a new key, switch the app to it, check that everything works and only then turn off the old one. Treat the old key as known to others.
+2. If a whole record is sent, build a small object with only the fields the task uses, picked by name. Select only those columns in the query too.
+3. Look for copies: saved conversations, logs, traces and caches may hold the old prompts. Remove the secret or the extra fields there under your normal rules for deleting data, after a backup.
+4. Compare a handful of answers before and after. If one gets worse, add the single field that was missing.
+Verify: in a test with an invented customer, check the body of the finished request. Don't print its headers, because they carry the provider's key. The body holds the named fields and nothing else, and a search for the start of any key finds nothing.
+"""
+effort = "low"

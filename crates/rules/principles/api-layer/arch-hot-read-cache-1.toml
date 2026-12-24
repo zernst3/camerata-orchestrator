@@ -1,58 +1,151 @@
 id = "ARCH-HOT-READ-CACHE-1"
-version = 4
-title = "Hot reads sit behind a TTL cache with explicit write-side invalidation"
+version = 8
+title = "Cached data that can change is renewed, and rights aren't decided from an old copy"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-kind = "default_with_exceptions"
+# Whether and how an app caches is free and differs from one read to the next, so a mix is no
+# finding. What is left as the fault has no acceptable form: `defect`.
+kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to code that keeps an answer from a database or another service in a cache. The fault is an entry about data that can change with no expiry and nothing that clears it, a write that leaves such an entry alone, and a right that is decided from a cached copy for longer than a few minutes. Not a fault: no cache at all, an expiry alone, clearing on every write alone, data that only changes with a release, a cache for one request and a key that changes with the data. When the cache's settings or the writes aren't in the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside"
-title = "Azure Architecture Center: Cache-Aside pattern"
+title = "Azure Architecture Center: Cache-Aside pattern: expiry and clearing on write, write to the data store before clearing the entry, read security data from the source and keep static data without an expiry"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/incremental-static-regeneration"
+title = "Next.js documentation: Incremental Static Regeneration: a page can be renewed by time alone or on demand after a change"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/revalidating"
+title = "Next.js documentation: Revalidating: updateTag ends an entry at once so that users see their own change, and revalidateTag serves the old one while the new one loads"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md"
+title = "OWASP ASVS 5.0.0: V8 Authorization, 8.3.2: changes to values on which authorization decisions are made are applied immediately"
 
 [decision]
-question = "How are frequently read data cached, and how do writes keep the cache correct?"
+question = "When cached data changes at its source, what makes the cache notice?"
 default = "hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation"
-why = "Cache hits are typically sub-millisecond while a database round trip is tens of milliseconds; the speedup is on the order of 20 to 50 times for the common path, free per request once warmed. Explicit invalidation on the write side keeps stale-read windows short, and the TTL catches the cases the invalidation logic misses: cross-service writes, missed code paths, schema-level changes, manual DB edits. TTL length is a per-service call against staleness tolerance; the rule commits to having a TTL, not to a specific value. Skipping the cache layer entirely makes every request pay the database round trip; it works fine at low volume but accumulates latency cost as the system grows, and there is no graceful migration once the hot reads become a bottleneck. Cache with TTL only and no write-side invalidation is simpler to implement but produces longer windows of stale reads, and a request that just made a change cannot reflect it until the TTL expires, which surfaces as 'why did my update not stick' UX bugs. Cache with invalidation only and no TTL is correct under explicit writes but unsafe when something changes outside the invalidation paths (backfill scripts, replication catch-up, manual DB edits, third-party data ingest), because the cache then carries indefinitely stale data with no backstop."
+why = "A cache answers from a copy, so something has to renew the copy. An expiry does it after a while, and clearing the entry with the write does it at once. Either one can be enough, and both together also cover a change made outside the app. With neither, people see the old state until someone empties the cache. A price that is ten minutes old does little harm. A right that was taken away and still works does, so roles, permissions and blocks are read from the source. No cache at all is a good choice too for as long as the database answers fast enough."
 
 [[option]]
 id = "hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation"
-label = "Hot reads sit behind a TTL cache with explicit write-side invalidation"
-directive = "Read paths with high request volume and slowly-changing data sit behind a cache with a TTL. Writes that affect those reads explicitly invalidate the relevant cache keys. The TTL is the backstop for missed invalidations, not the primary mechanism. Apply to directory listings, profile lookups, RBAC and permission resolutions and similar read-heavy endpoints. Do NOT apply to mutating paths, reads that are unsafe if stale (in-flight auth decisions, idempotency-key lookups) or paths where the caller expects to see their own just-completed change immediately."
+label = "Cached data that can change is renewed by an expiry, by the write that changes it or by both"
+directive = "An answer kept in a cache doesn't stay wrong for good after the data has changed. Whether an app uses a cache at all is its own choice, so a direct read from the database is never a fault here, also when it is read often. The fault is a cached answer about data that can change, with no expiry and nothing that clears or replaces it when the data changes: people see the old state until someone empties the cache or restarts the app. It is the same fault when an entry has no expiry and one of the app's own writes changes the data without clearing or replacing it. It is also a fault when the code decides whether someone may do something (a role, a permission, a block, a paid plan) from a cached copy that goes on being used for more than a few minutes after the right was taken away, with nothing that clears it at that moment. When a person saves a change and the next page goes on showing them the old state for minutes, because nothing clears the entry, it is at low. One cache is one problem. These are correct and not a fault: no cache; an expiry alone where a short delay does no harm, such as a page renewed each hour (`export const revalidate = 3600`), a product list or a CDN's `s-maxage`; clearing alone, when each write that changes the data also clears the entry; an entry with no expiry for data that only changes with a new release (countries, translations, prebuilt pages); a cache that lives for one request (`React.cache`, a DataLoader); a remembered result that depends only on its inputs; a key that holds a version, a hash or the time of the last change; an old answer shown while the new one is loading; a client library that loads again by its own settings; rights kept for a few minutes at most; counters, sessions, locks and queues kept in Redis, which are no cache. How long a login token lives belongs to the convention on ending a login. When the code doesn't show the cache's settings, where the data is written or whether it can change, the answer is \"not determined\" and no fault is asserted. A copy in the browser that a save leaves old belongs to ARCH-CACHE-REFRESH-1 and an entry that can show one person's data to another to ARCH-CACHE-SCOPE-1."
 remediation = """
-Add a cache with a TTL in front of the hot read path, and add explicit cache-key invalidation to every write path that changes the underlying data. Treat the TTL as the backstop for a missed invalidation, not the primary staleness control. Verify by writing new data through the write path and confirming the next read reflects it immediately (via invalidation), not only after the TTL expires.
+Give the entry at <path> an expiry that fits how long old data does no harm. Where people look for
+their own change, also clear the entry in the code that writes the data. Save to the database first
+and clear the entry afterwards, because the other way round a reader can put the old value back.
+Don't cache the check of a right (a role, a permission, a block, a paid plan): read it from the
+database, or clear it in the same step that takes the right away and let it expire within a few
+minutes. When the answer depends on who asks, put the user or the team into the key, or one person
+sees another one's data, and keep it out of a cache that everybody shares, such as a CDN. Entries
+that were saved without an expiry keep none after the change goes live, so change the prefix of the
+key or delete those entries by their prefix. Don't empty the whole store: sessions, queues and locks
+may live in it, and every request would go to the database at once. If the read is fast enough
+without a cache, remove the cache instead. Verify on a test copy: change the data in the app and
+confirm that the next read shows it, change it directly in the database and confirm that the entry
+expires by itself, and confirm that two test users each see their own data and that a role that was
+taken away stops working.
 """
-why = "Cache hits are typically sub-millisecond while a database round trip is tens of milliseconds; the speedup is on the order of 20 to 50 times for the common path, free per request once warmed."
+effort = "medium"
+why = "An expiry limits how long a copy can be wrong, and clearing it with the write shows the change at once."
 
 [[option]]
 id = "hot-reads-run-directly-against-the-database-with"
-violates = true
-label = "No cache layer"
-directive = "hot reads run directly against the database with no cache layer; every read request pays the full database round trip"
+label = "Reads go to the database each time, with no cache"
+directive = "The app reads from the database on each request and keeps no copy. An answer kept in a cache doesn't stay wrong for good after the data has changed. Whether an app uses a cache at all is its own choice, so a direct read from the database is never a fault here, also when it is read often. The fault is a cached answer about data that can change, with no expiry and nothing that clears or replaces it when the data changes: people see the old state until someone empties the cache or restarts the app. It is the same fault when an entry has no expiry and one of the app's own writes changes the data without clearing or replacing it. It is also a fault when the code decides whether someone may do something (a role, a permission, a block, a paid plan) from a cached copy that goes on being used for more than a few minutes after the right was taken away, with nothing that clears it at that moment. When a person saves a change and the next page goes on showing them the old state for minutes, because nothing clears the entry, it is at low. One cache is one problem. These are correct and not a fault: no cache; an expiry alone where a short delay does no harm, such as a page renewed each hour (`export const revalidate = 3600`), a product list or a CDN's `s-maxage`; clearing alone, when each write that changes the data also clears the entry; an entry with no expiry for data that only changes with a new release (countries, translations, prebuilt pages); a cache that lives for one request (`React.cache`, a DataLoader); a remembered result that depends only on its inputs; a key that holds a version, a hash or the time of the last change; an old answer shown while the new one is loading; a client library that loads again by its own settings; rights kept for a few minutes at most; counters, sessions, locks and queues kept in Redis, which are no cache. How long a login token lives belongs to the convention on ending a login. When the code doesn't show the cache's settings, where the data is written or whether it can change, the answer is \"not determined\" and no fault is asserted. A copy in the browser that a save leaves old belongs to ARCH-CACHE-REFRESH-1 and an entry that can show one person's data to another to ARCH-CACHE-SCOPE-1."
 remediation = """
-Put a cache in front of this read path with BOTH controls: a TTL so entries expire on a fixed schedule, and explicit cache-key invalidation on every write path that changes the data behind it. Running the read uncached is a deliberate choice only where the database load is measured and acceptable; otherwise the read re-queries on every request and the cost grows with traffic. Verify by confirming a cached entry is served without a database query, that a write invalidates it immediately and that an entry still expires on its own if an invalidation is ever missed.
+Give the entry at <path> an expiry that fits how long old data does no harm. Where people look for
+their own change, also clear the entry in the code that writes the data. Save to the database first
+and clear the entry afterwards, because the other way round a reader can put the old value back.
+Don't cache the check of a right (a role, a permission, a block, a paid plan): read it from the
+database, or clear it in the same step that takes the right away and let it expire within a few
+minutes. When the answer depends on who asks, put the user or the team into the key, or one person
+sees another one's data, and keep it out of a cache that everybody shares, such as a CDN. Entries
+that were saved without an expiry keep none after the change goes live, so change the prefix of the
+key or delete those entries by their prefix. Don't empty the whole store: sessions, queues and locks
+may live in it, and every request would go to the database at once. If the read is fast enough
+without a cache, remove the cache instead. Verify on a test copy: change the data in the app and
+confirm that the next read shows it, change it directly in the database and confirm that the entry
+expires by itself, and confirm that two test users each see their own data and that a role that was
+taken away stops working.
 """
-why = "No cache layer makes every request pay the full database round trip; it works fine at low volume but accumulates latency cost as the system grows, and there is no graceful migration once hot reads become a bottleneck."
+effort = "medium"
+why = "The simplest way, and always up to date. It fits for as long as the database answers fast enough. A cache is worth its extra work only for reads that are measured to be slow or frequent."
 
 [[option]]
 id = "hot-reads-sit-behind-a-ttl-cache-with-no-write-s"
-violates = true
-label = "TTL only, no invalidation"
-directive = "hot reads sit behind a TTL cache with no write-side invalidation; the TTL is the only mechanism that controls staleness"
+label = "Cached answers expire after a set time, and writes don't clear them"
+directive = "Cached answers have an expiry, and nothing clears them earlier when the data changes. An answer kept in a cache doesn't stay wrong for good after the data has changed. Whether an app uses a cache at all is its own choice, so a direct read from the database is never a fault here, also when it is read often. The fault is a cached answer about data that can change, with no expiry and nothing that clears or replaces it when the data changes: people see the old state until someone empties the cache or restarts the app. It is the same fault when an entry has no expiry and one of the app's own writes changes the data without clearing or replacing it. It is also a fault when the code decides whether someone may do something (a role, a permission, a block, a paid plan) from a cached copy that goes on being used for more than a few minutes after the right was taken away, with nothing that clears it at that moment. When a person saves a change and the next page goes on showing them the old state for minutes, because nothing clears the entry, it is at low. One cache is one problem. These are correct and not a fault: no cache; an expiry alone where a short delay does no harm, such as a page renewed each hour (`export const revalidate = 3600`), a product list or a CDN's `s-maxage`; clearing alone, when each write that changes the data also clears the entry; an entry with no expiry for data that only changes with a new release (countries, translations, prebuilt pages); a cache that lives for one request (`React.cache`, a DataLoader); a remembered result that depends only on its inputs; a key that holds a version, a hash or the time of the last change; an old answer shown while the new one is loading; a client library that loads again by its own settings; rights kept for a few minutes at most; counters, sessions, locks and queues kept in Redis, which are no cache. How long a login token lives belongs to the convention on ending a login. When the code doesn't show the cache's settings, where the data is written or whether it can change, the answer is \"not determined\" and no fault is asserted. A copy in the browser that a save leaves old belongs to ARCH-CACHE-REFRESH-1 and an entry that can show one person's data to another to ARCH-CACHE-SCOPE-1."
 remediation = """
-Add explicit cache-key invalidation to every write path that changes the data behind this read path, keeping the existing TTL as the backstop. With the TTL alone, a write is invisible to readers until the entry happens to expire, so the staleness window is the TTL rather than zero no matter how fresh the data needs to be. Verify by writing new data and confirming the very next read reflects it, rather than waiting out the TTL.
+Give the entry at <path> an expiry that fits how long old data does no harm. Where people look for
+their own change, also clear the entry in the code that writes the data. Save to the database first
+and clear the entry afterwards, because the other way round a reader can put the old value back.
+Don't cache the check of a right (a role, a permission, a block, a paid plan): read it from the
+database, or clear it in the same step that takes the right away and let it expire within a few
+minutes. When the answer depends on who asks, put the user or the team into the key, or one person
+sees another one's data, and keep it out of a cache that everybody shares, such as a CDN. Entries
+that were saved without an expiry keep none after the change goes live, so change the prefix of the
+key or delete those entries by their prefix. Don't empty the whole store: sessions, queues and locks
+may live in it, and every request would go to the database at once. If the read is fast enough
+without a cache, remove the cache instead. Verify on a test copy: change the data in the app and
+confirm that the next read shows it, change it directly in the database and confirm that the entry
+expires by itself, and confirm that two test users each see their own data and that a role that was
+taken away stops working.
 """
-why = "A TTL-only cache produces longer stale-read windows, and a request that just made a change cannot reflect it until the TTL expires, which surfaces as 'why did my update not stick' UX bugs."
+effort = "medium"
+why = "A good fit for data that many people read and that may be a little old, such as a product list or a blog page. It doesn't fit for rights or for a page on which people look for the change they have just saved."
 
 [[option]]
 id = "hot-reads-sit-behind-a-cache-with-explicit-write"
-violates = true
-label = "Invalidation only, no TTL"
-directive = "hot reads sit behind a cache with explicit write-side invalidation but no TTL; the cache trusts the invalidation paths to cover every change"
+label = "Each write clears the cached answer it changes, and the entries have no expiry"
+directive = "Each write that changes the data clears or replaces the cached answer, and the entries have no expiry. An answer kept in a cache doesn't stay wrong for good after the data has changed. Whether an app uses a cache at all is its own choice, so a direct read from the database is never a fault here, also when it is read often. The fault is a cached answer about data that can change, with no expiry and nothing that clears or replaces it when the data changes: people see the old state until someone empties the cache or restarts the app. It is the same fault when an entry has no expiry and one of the app's own writes changes the data without clearing or replacing it. It is also a fault when the code decides whether someone may do something (a role, a permission, a block, a paid plan) from a cached copy that goes on being used for more than a few minutes after the right was taken away, with nothing that clears it at that moment. When a person saves a change and the next page goes on showing them the old state for minutes, because nothing clears the entry, it is at low. One cache is one problem. These are correct and not a fault: no cache; an expiry alone where a short delay does no harm, such as a page renewed each hour (`export const revalidate = 3600`), a product list or a CDN's `s-maxage`; clearing alone, when each write that changes the data also clears the entry; an entry with no expiry for data that only changes with a new release (countries, translations, prebuilt pages); a cache that lives for one request (`React.cache`, a DataLoader); a remembered result that depends only on its inputs; a key that holds a version, a hash or the time of the last change; an old answer shown while the new one is loading; a client library that loads again by its own settings; rights kept for a few minutes at most; counters, sessions, locks and queues kept in Redis, which are no cache. How long a login token lives belongs to the convention on ending a login. When the code doesn't show the cache's settings, where the data is written or whether it can change, the answer is \"not determined\" and no fault is asserted. A copy in the browser that a save leaves old belongs to ARCH-CACHE-REFRESH-1 and an entry that can show one person's data to another to ARCH-CACHE-SCOPE-1."
 remediation = """
-Set a TTL on this cache's entries as a backstop alongside the existing write-path invalidation. Without one, correctness depends on every current and future write path remembering to invalidate: the first one that forgets serves a stale entry indefinitely, with no expiry to recover it and nothing to signal the omission. Verify by confirming an entry expires on its own after the TTL even when no invalidation call runs.
+Give the entry at <path> an expiry that fits how long old data does no harm. Where people look for
+their own change, also clear the entry in the code that writes the data. Save to the database first
+and clear the entry afterwards, because the other way round a reader can put the old value back.
+Don't cache the check of a right (a role, a permission, a block, a paid plan): read it from the
+database, or clear it in the same step that takes the right away and let it expire within a few
+minutes. When the answer depends on who asks, put the user or the team into the key, or one person
+sees another one's data, and keep it out of a cache that everybody shares, such as a CDN. Entries
+that were saved without an expiry keep none after the change goes live, so change the prefix of the
+key or delete those entries by their prefix. Don't empty the whole store: sessions, queues and locks
+may live in it, and every request would go to the database at once. If the read is fast enough
+without a cache, remove the cache instead. Verify on a test copy: change the data in the app and
+confirm that the next read shows it, change it directly in the database and confirm that the entry
+expires by itself, and confirm that two test users each see their own data and that a role that was
+taken away stops working.
 """
-why = "Invalidation-only caching is unsafe when something changes outside the invalidation paths (backfill scripts, manual DB edits, third-party data ingest), because the cache then carries indefinitely stale data with no backstop."
+effort = "medium"
+why = "Shows each change at once, as long as all writes go through code that clears the entry. A change made by hand in the database or by another service isn't seen, and an expiry covers that."
+
+[[option]]
+id = "changing-data-is-cached-with-nothing-that-renews-it"
+violates = true
+label = "Data that changes is cached with nothing that renews it, or a right is decided from an old copy"
+directive = "The code caches data that can change with no expiry and with a write that neither clears nor replaces it, or decides what someone may do from a cached copy that stays in use after the right was taken away."
+why = "People see prices, texts or settings that were changed long ago, and it lasts until someone empties the cache. With rights it is worse: someone who was blocked or lost a role goes on using it."
+remediation = """
+Give the entry at <path> an expiry that fits how long old data does no harm. Where people look for
+their own change, also clear the entry in the code that writes the data. Save to the database first
+and clear the entry afterwards, because the other way round a reader can put the old value back.
+Don't cache the check of a right (a role, a permission, a block, a paid plan): read it from the
+database, or clear it in the same step that takes the right away and let it expire within a few
+minutes. When the answer depends on who asks, put the user or the team into the key, or one person
+sees another one's data, and keep it out of a cache that everybody shares, such as a CDN. Entries
+that were saved without an expiry keep none after the change goes live, so change the prefix of the
+key or delete those entries by their prefix. Don't empty the whole store: sessions, queues and locks
+may live in it, and every request would go to the database at once. If the read is fast enough
+without a cache, remove the cache instead. Verify on a test copy: change the data in the app and
+confirm that the next read shows it, change it directly in the database and confirm that the entry
+expires by itself, and confirm that two test users each see their own data and that a role that was
+taken away stops working.
+"""
+effort = "medium"

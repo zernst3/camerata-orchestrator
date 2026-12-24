@@ -1,13 +1,15 @@
 id = "JAVASCRIPT-NO-VAR-1"
-version = 2
-title = "Bindings are declared with const or let; var is forbidden"
+version = 4
+title = "The app's own code declares bindings with const or let, not with var"
 domain = "javascript"
 layer = "language"
 enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
+# Severity: a var that works is a maintenance matter. A wrong value it causes is a bug of its own.
+max_severity = "low"
 default = true
-qualifies = "Enforced by the ESLint no-var rule, which fails the lint step on any var declaration. Conformance holds when no-var is configured at error severity and a var in the codebase fails the build; it fails when the rule is absent or only warns."
+qualifies = "Checked by the ESLint no-var rule. That rule also reports an ambient `declare var` outside `declare global`, although it creates no binding and is fine here. Snippets of other companies, generated files and scripts sent to old browsers without a build are fine too."
 verification = "grounded"
 
 [[sources]]
@@ -15,17 +17,32 @@ url = "https://eslint.org/docs/latest/rules/no-var"
 title = "ESLint no-var rule"
 linter = "eslint: no-var"
 
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/var"
+title = "MDN: var: scope of the whole function, hoisting and a property of the global object in a script"
+
+[[sources]]
+url = "https://www.typescriptlang.org/docs/handbook/declaration-files/by-example.html"
+title = "TypeScript handbook: Declaration Files by Example: Global Variables: declare var describes an existing global"
+
 [decision]
 question = "Which keywords does JavaScript code use to declare bindings?"
 default = "bindings-are-declared-with-const-or-let-var-is-forbidden"
-why = "var is function-scoped and hoisted, which means a var declared anywhere in a function is visible (as undefined) from the top of that function, and var declared in a loop body is shared across every iteration rather than rebound per iteration. Both behaviors routinely surprise readers and produce closure-capture and temporal bugs that const and let, being block-scoped with a temporal dead zone, structurally cannot have. const and let say what the author means about the binding's scope and reassignability; var says neither. Continuing to use var because it still works trades a structural guarantee for nothing: there is no capability var has that let lacks, and every var in a loop or a conditional block reintroduces the function-scope-and-hoisting footguns the block-scoped forms were designed to eliminate, with the bug surfacing as a stale captured value rather than a compile error."
+why = "A var belongs to the whole function and not to the block it stands in. It can be read before its line, where it is undefined, and one var in a loop is shared by all rounds, so a callback made in the loop sees the last value. const and let belong to their block, and reading them too early is an error at once. That is why these mistakes can't stay hidden with them. An ambient `declare var` in TypeScript only describes a global and creates nothing."
 
 [[option]]
 id = "bindings-are-declared-with-const-or-let-var-is-forbidden"
-label = "Bindings are declared with const or let; var is forbidden"
-directive = "Every binding is declared with const (the default) or let (only when the binding is reassigned). The var keyword is forbidden everywhere, including in loops and conditional blocks where its function-scoping and hoisting are most error-prone."
+label = "The app's own code declares bindings with const or let, not with var"
+directive = "The app's own code declares a binding with const, or with let when it gets a value again or later, and not with var. A var belongs to the whole function and not to its block, it can be read before its line as undefined and a callback made in a `for (var ...)` loop sees the last value and not its own. These are correct and not a fault: an ambient `declare var` in TypeScript (inside `declare global` or in a declaration file), which only describes a global and creates no binding; a snippet of another company that is pasted as that company gives it, such as an analytics or chat snippet; generated, bundled or copied library files; a script that is sent to old browsers without a build step. When most of the code uses var, that is one problem for the codebase and not one for each line."
 remediation = """
-Replace the var declaration with const (if never reassigned) or let (if it is), removing the function-scoped, hoisted var form. Verify by confirming the linter's no-var rule passes on this file and the variable's scoping now matches its intended block, not the enclosing function.
+Replace `var` at <path> with `const`, or with `let` when the binding gets a value again or later.
+Look at three things first, because more changes than the word. If the variable is read outside the
+block that declares it or before its declaration, move the declaration up, otherwise the code stops
+with a ReferenceError. If the same name is declared twice in one function, turn the second
+declaration into an assignment. A top-level `var` in a classic script, so not in a module, is also a
+property of `window`: if another script reads it there, keep it with an explicit `window.name =
+...`. Change one file at a time. Verify by running ESLint's no-var rule, the build and the tests,
+and by using the screens that run the changed code.
 """
 effort = "medium"
 why = "var is function-scoped and hoisted, producing closure-capture and temporal bugs that the block-scoped const and let structurally cannot have."
@@ -33,6 +50,6 @@ why = "var is function-scoped and hoisted, producing closure-capture and tempora
 [[option]]
 id = "var-remains-permitted-alongside-const-and-let-le"
 violates = true
-label = "Allow var alongside const and let"
-directive = "var remains permitted alongside const and let, leaving the choice of declaration keyword to the author rather than forbidding the function-scoped, hoisted var form outright"
-why = "Permitting var alongside const and let reintroduces function-scoping and hoisting exactly where they produce closure-capture and temporal bugs: a var in a loop body is shared across every iteration rather than rebound, and a var in a conditional is visible from the top of the function as undefined before it is reached. There is no capability var has that let lacks; allowing it trades a structural block-scoping guarantee for backward compatibility at the cost of the footguns the block-scoped forms were designed to eliminate."
+label = "The app's own code declares bindings with var"
+directive = "var stands beside const and let in the app's own code, and each author picks the keyword."
+why = "A var belongs to the whole function and not to its block. In a loop all rounds share it, so a callback sees the last value, and before its line it is undefined without an error. Such mistakes show only as a wrong value while the app runs."

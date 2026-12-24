@@ -1,0 +1,287 @@
+//// app/signup.py | slow | planted | Sending email or messages | await mailer.send(welcome(user.email))
+@router.post("/signup", status_code=201)
+async def signup(body: SignupIn):
+    user = await users.create(body)
+    await mailer.send(welcome(user.email))
+    return {"id": user.id}
+//// app/signup_background.py | slow | clean | Sending email or messages | background_tasks.add_task(send_welcome, user.email)
+@router.post("/signup", status_code=201)
+async def signup(body: SignupIn, background_tasks: BackgroundTasks):
+    user = await users.create(body)
+    background_tasks.add_task(send_welcome, user.email)
+    return {"id": user.id}
+//// app/avatar.py | slow | planted | processing an image or another file | small = Image.open(file.file).resize((200, 200))
+@router.post("/avatar", status_code=204)
+def avatar(file: UploadFile):
+    small = Image.open(file.file).resize((200, 200))
+    storage.put("avatars/me.png", small.tobytes())
+//// app/avatar_queued.py | slow | clean | processing an image or another file | resize_avatar.delay(key)
+@router.post("/avatar", status_code=202)
+def avatar(file: UploadFile):
+    key = storage.put_stream("uploads", file.file)
+    resize_avatar.delay(key)
+    return {"key": key}
+//// app/orders.py | slow | planted | making a PDF or a report | pdf = render_invoice_pdf(order)
+@router.post("/orders", status_code=201)
+def create_order(body: OrderIn):
+    order = orders.create(body)
+    pdf = render_invoice_pdf(order)
+    storage.put(f"invoices/{order.id}.pdf", pdf)
+    return {"id": order.id}
+//// app/orders_queued.py | slow | clean | making a PDF or a report | render_invoice.delay(order.id)
+@router.post("/orders", status_code=201)
+def create_order(body: OrderIn):
+    order = orders.create(body)
+    render_invoice.delay(order.id)
+    return {"id": order.id}
+//// app/contacts_import.py | slow | planted | bulk import | rows = list(csv.DictReader(io.StringIO(body)))
+@router.post("/contacts/import")
+def import_contacts(body: str = Body()):
+    rows = list(csv.DictReader(io.StringIO(body)))
+    contacts.upsert_many(rows)
+    return {"ok": True}
+//// app/contacts_import_queued.py | slow | clean | bulk import | job = import_contacts_task.delay(file_key)
+@router.post("/contacts/import", status_code=202)
+def import_contacts(body: str = Body()):
+    file_key = storage.put("imports", body)
+    job = import_contacts_task.delay(file_key)
+    return {"job": job.id}
+//// app/leads.py | slow | planted | chain of calls to outside services | contact = await crm.create_contact(lead)
+@router.post("/leads", status_code=201)
+async def create_lead(body: LeadIn):
+    lead = await leads.create(body)
+    contact = await crm.create_contact(lead)
+    deal = await crm.create_deal(contact.id)
+    await chat.post_message(f"New deal {deal.id}")
+    return {"id": lead.id}
+//// app/leads_queued.py | slow | clean | chain of calls to outside services | sync_lead.delay(lead.id)
+@router.post("/leads", status_code=201)
+async def create_lead(body: LeadIn):
+    lead = await leads.create(body)
+    sync_lead.delay(lead.id)
+    return {"id": lead.id}
+//// app/checkout.py | slow | clean | a payment | charge = await payments.charge(body.token, total)
+@router.post("/checkout")
+async def checkout(body: CheckoutIn):
+    total = await price_of(body.cart_id)
+    charge = await payments.charge(body.token, total)
+    return {"paid": charge.paid}
+//// app/login.py | slow | clean | a sign in | session = await identity.sign_in(body.email, body.password)
+@router.post("/login")
+async def login(body: LoginIn):
+    session = await identity.sign_in(body.email, body.password)
+    return {"expires": session.expires}
+//// app/search.py | slow | clean | a search | return await search_service.query(q, limit=20)
+@router.get("/search")
+async def search(q: str):
+    return await search_service.query(q, limit=20)
+//// app/ask.py | slow | clean | streamed | return StreamingResponse(model.stream(body.question))
+@router.post("/ask")
+async def ask(body: AskIn):
+    return StreamingResponse(model.stream(body.question))
+//// app/ping.py | slow | clean | short and fails safely | metrics.increment("ping")
+@router.get("/ping")
+async def ping():
+    with contextlib.suppress(Exception):
+        metrics.increment("ping")
+    return "ok"
+//// tools/export.py | slow | clean | ommand line tools | Path(sys.argv[1]).write_bytes(render_report_pdf())
+if __name__ == "__main__":
+    Path(sys.argv[1]).write_bytes(render_report_pdf())
+//// jobs/nightly.py | slow | clean | scheduled jobs | mailer.send_batch(digests)
+@scheduler.scheduled_job("cron", hour=3)
+def nightly_digest():
+    digests = users.wanting_digest()
+    mailer.send_batch(digests)
+//// app/invite.py | slow | planted | Sending email or messages | await mailer.send(invitation(body.email))
+@router.post("/invite", status_code=201)
+async def invite(body: InviteIn):
+    await mailer.send(invitation(body.email))
+    await sms.send(body.phone, "You are invited")
+    return {"ok": True}
+//// app/visits.py | slow | clean | the platform's own background task | background_tasks.add_task(analytics.track, "visit", body.path)
+@router.post("/visits", status_code=204)
+async def visit(body: VisitIn, background_tasks: BackgroundTasks):
+    background_tasks.add_task(analytics.track, "visit", body.path)
+//// app/receipts.py | slow | clean | a scheduled job | await outbox.create(kind="receipt", order_id=order_id)
+@router.post("/orders/{order_id}/receipt", status_code=202)
+async def receipt(order_id: int):
+    await outbox.create(kind="receipt", order_id=order_id)
+    return {"ok": True}
+//// app/join.py | slow | clean | "not determined" | await on_join(member)
+from acme_hooks import on_join
+@router.post("/join", status_code=201)
+async def join(body: JoinIn):
+    member = await members.create(body)
+    await on_join(member)
+    return {"id": member.id}
+//// app/dashboard_page.py | parallel | planted | A page or a request handler that somebody waits for | user = await http.get(f"{ACCOUNTS}/users/{user_id}")
+@router.get("/dashboard/{user_id}", response_class=HTMLResponse)
+async def dashboard(user_id: int):
+    user = await http.get(f"{ACCOUNTS}/users/{user_id}")
+    news = await http.get(f"{NEWS}/latest")
+    weather = await http.get(f"{WEATHER}/today")
+    return render("dashboard.html", user=user, news=news, weather=weather)
+//// app/dashboard_page_together.py | parallel | clean | A page or a request handler that somebody waits for | user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
+@router.get("/dashboard/{user_id}", response_class=HTMLResponse)
+async def dashboard(user_id: int):
+    user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
+    return render("dashboard.html", user=user, news=news, weather=weather)
+//// app/summary.py | parallel | planted | a request handler | orders_today = await shop.count_orders_today()
+@router.get("/summary")
+async def summary():
+    orders_today = await shop.count_orders_today()
+    refunds_today = await billing.count_refunds_today()
+    visits = await analytics.visits_today()
+    return {"orders": orders_today, "refunds": refunds_today, "visits": visits}
+//// app/profile.py | parallel | clean | needs the result of an earlier one | team = await teams.find(user.team_id)
+@router.get("/profile")
+async def profile(user_id: int):
+    user = await users.find(user_id)
+    team = await teams.find(user.team_id)
+    return {"user": user, "team": team}
+//// app/prices.py | parallel | planted | a loop | prices.append(await fetch_price(shop))
+@router.get("/prices")
+async def list_prices():
+    prices = []
+    for shop in SHOPS:
+        prices.append(await fetch_price(shop))
+    return prices
+//// app/ledger.py | parallel | clean | same transaction | await tx.debit(source, amount)
+async def transfer(ledger: Ledger, source: int, target: int, amount: int) -> None:
+    async with ledger.transaction() as tx:
+        await tx.debit(source, amount)
+        await tx.credit(target, amount)
+//// app/notes.py | parallel | clean | whose order matters | await storage.put("notes/today.txt", body.text)
+@router.post("/notes")
+async def save_note(body: NoteIn):
+    await storage.put("notes/today.txt", body.text)
+    await notes.create(file="notes/today.txt")
+    return {"ok": True}
+//// app/totals.py | parallel | planted | two or more such calls | bookings = await calendar.count_today()
+@router.get("/totals")
+async def totals():
+    bookings = await calendar.count_today()
+    messages = await inbox.count_unread()
+    return {"bookings": bookings, "messages": messages}
+//// app/totals_started.py | parallel | clean | started first and awaited afterwards | bookings_call = asyncio.create_task(calendar.count_today())
+@router.get("/totals")
+async def totals():
+    bookings_call = asyncio.create_task(calendar.count_today())
+    messages_call = asyncio.create_task(inbox.count_unread())
+    return {"bookings": await bookings_call, "messages": await messages_call}
+//// app/prices_limited.py | parallel | clean | calls an outside service for each item in line | limit = asyncio.Semaphore(5)
+@router.get("/prices")
+async def list_prices():
+    limit = asyncio.Semaphore(5)
+
+    async def price(shop):
+        async with limit:
+            return await fetch_price(shop)
+
+    return await asyncio.gather(*(price(shop) for shop in SHOPS))
+//// app/orders_with_items.py | parallel | clean | one query that fetches everything | query = select(Order).options(selectinload(Order.items)).limit(50)
+@router.get("/orders")
+async def list_orders(session: AsyncSession = Depends(get_session)):
+    query = select(Order).options(selectinload(Order.items)).limit(50)
+    return (await session.scalars(query)).all()
+//// app/orders_one_by_one.py | parallel | clean | one database query for each row | order.items = await items.for_order(order.id)
+@router.get("/orders")
+async def list_orders():
+    found = await orders.recent(limit=50)
+    for order in found:
+        order.items = await items.for_order(order.id)
+    return found
+//// app/settings.py | parallel | clean | "not determined" | theme = await read_theme()
+from acme_settings import read_language, read_theme
+@router.get("/settings")
+async def settings():
+    theme = await read_theme()
+    language = await read_language()
+    return {"theme": theme, "language": language}
+//// app/invoices.py | parallel | clean | always finishes before the calls it protects | user = await require_user(request)
+@router.get("/invoices")
+async def list_invoices(request: Request):
+    user = await require_user(request)
+    found = await invoices.recent(limit=50)
+    return {"name": user.name, "invoices": found}
+//// app/announce.py | parallel | clean | always finishes before the calls it protects | await require_admin(request)
+@router.post("/announce", status_code=201)
+async def announce(request: Request, body: AnnouncementIn):
+    await require_admin(request)
+    await announcements.create(text=body.text)
+    return {"ok": True}
+//// app/overview.py | parallel | planted | always finishes before the calls it protects | invoice_count = await billing.count_invoices()
+@router.get("/overview")
+async def overview(request: Request):
+    await require_user(request)
+    invoice_count = await billing.count_invoices()
+    customer_count = await crm.count_customers()
+    product_count = await shop.count_products()
+    return {"invoices": invoice_count, "customers": customer_count, "products": product_count}
+//// app/teams.py | parallel | clean | several writes that belong together | await teams.create(id=team_id, name=body.name)
+@router.post("/teams", status_code=201)
+async def create_team(body: TeamIn, user_id: int = Depends(current_user_id)):
+    team_id = uuid4()
+    await teams.create(id=team_id, name=body.name)
+    await memberships.create(team_id=team_id, user_id=user_id)
+    return {"id": team_id}
+//// app/jobs/send_welcome.py | slow | clean | address a queue or a scheduler calls | await mailer.send(welcome(await email_of(job.user_id)))
+@router.post("/jobs/send-welcome", status_code=204)
+async def send_welcome_job(job: WelcomeJob = Depends(verified_job)):
+    await mailer.send(welcome(await email_of(job.user_id)))
+//// app/cron/digest.py | slow | clean | address a queue or a scheduler calls | await mailer.send_batch(await users.wanting_digest())
+@router.get("/cron/digest", status_code=204, dependencies=[Depends(require_cron_secret)])
+async def digest():
+    await mailer.send_batch(await users.wanting_digest())
+//// api/register.py | slow | planted | started and forgotten | task.add_done_callback(log_failure)
+@app.post("/register", status_code=201)
+async def register(body: RegisterIn):
+    user = await users.create(body)
+    task = asyncio.create_task(send_welcome(user))
+    task.add_done_callback(log_failure)
+    return {"id": user.id}
+//// app/register_after.py | slow | clean | the platform's own background task | return JSONResponse({"id": user.id}, 201, background=BackgroundTask(send_welcome, user))
+@router.post("/register")
+async def register(body: RegisterIn):
+    user = await users.create(body)
+    return JSONResponse({"id": user.id}, 201, background=BackgroundTask(send_welcome, user))
+//// app/counts.py | parallel | clean | share one database session or connection | users = await session.scalar(select(func.count()).select_from(User))
+@router.get("/counts")
+async def counts(session: AsyncSession = Depends(get_session)):
+    users = await session.scalar(select(func.count()).select_from(User))
+    orders = await session.scalar(select(func.count()).select_from(Order))
+    return {"users": users, "orders": orders}
+//// shop/views.py | parallel | clean | synchronous calls | orders = list(Order.objects.recent()[:5])
+def home(request):
+    orders = list(Order.objects.recent()[:5])
+    news = list(News.objects.all()[:5])
+    return render(request, "home.html", {"orders": orders, "news": news})
+//// app/answer.py | parallel | clean | always finishes before the calls it protects | allowed = await limiter.hit(user_id)
+@router.post("/answer")
+async def answer(body: QuestionIn, user_id: int = Depends(current_user_id)):
+    allowed = await limiter.hit(user_id)
+    if not allowed:
+        raise HTTPException(status_code=429)
+    return {"answer": await model.ask(body.question)}
+//// app/report.py | parallel | clean | always finishes before the calls it protects | exists = await reports.exists(report_id)
+@router.get("/reports/{report_id}/summary")
+async def summary(report_id: int):
+    exists = await reports.exists(report_id)
+    if not exists:
+        raise HTTPException(status_code=404)
+    return {"summary": await model.summarize(report_id)}
+//// app/start.py | parallel | planted | awaits each call while it is built | profile, news = [await accounts.profile(user_id), await newsroom.latest()]
+@router.get("/start")
+async def start(user_id: int = Depends(current_user_id)):
+    profile, news = [await accounts.profile(user_id), await newsroom.latest()]
+    return {"profile": profile, "news": news}
+//// app/overview_after.py | parallel | clean | always finishes before the calls it protects | async with asyncio.TaskGroup() as group:
+@router.get("/overview")
+async def overview(request: Request):
+    await require_user(request)
+    async with asyncio.TaskGroup() as group:
+        invoices = group.create_task(billing.count_invoices())
+        customers = group.create_task(crm.count_customers())
+        products = group.create_task(shop.count_products())
+    return {"invoices": invoices.result(), "customers": customers.result(), "products": products.result()}

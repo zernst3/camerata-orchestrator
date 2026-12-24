@@ -345,6 +345,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         terse_output: controls.efficiency.terse_output,
         consensus: controls.consensus,
         efforts: stage_efforts,
+        compares_app_and_server: controls.compares_app_and_server(),
     };
     let agent = controls.finder == FinderChoice::Agent;
     let finder_model = crate::ai_audit::agent_finder::finder_model_for(&controls);
@@ -375,6 +376,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
                 controls.finder_force_pieces,
                 controls.efficiency.applies_to_routing,
                 controls.review.finder_rule_index,
+                controls.compares_app_and_server(),
                 &finder_model,
             );
             writeln!(out, " {}:", fact.repo).ok();

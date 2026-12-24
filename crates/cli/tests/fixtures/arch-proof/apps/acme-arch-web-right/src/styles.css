@@ -1,0 +1,28 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1d232b;
+  background: #f6f7f9;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  min-height: 100vh;
+}
+
+nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 24px 16px;
+  background: #fff;
+  border-right: 1px solid #e3e6ea;
+}
+
+main {
+  padding: 24px 32px;
+}
+
+.error {
+  color: #b3261e;
+}

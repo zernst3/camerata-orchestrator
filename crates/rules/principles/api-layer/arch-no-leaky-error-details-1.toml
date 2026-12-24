@@ -1,14 +1,15 @@
 id = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
-version = 5
-title = "Error responses never surface raw database error text, exception stack traces or internal file paths, regardless of the envelope shape"
+version = 9
+title = "An error response never carries raw error text, a stack trace or a path on the server"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over error-handling/catch paths for a caught exception, database driver error or error object whose raw `.message`, `.stack`, `.detail` or `.hint` property (or the exception's string representation generally) is written into an HTTP response body with no sanitization step, particularly in code paths with no environment check gating that behavior to development only. Conformance holds when every error response's content is drawn from a controlled, pre-written set of client-safe messages (keyed by error type/code) rather than from a caught exception's own fields, with the exception's full raw detail routed only to server-side logging/APM, never the HTTP response; it fails when a raw exception/driver-error message, a stack trace, or a filesystem path reaches the response body in a build that could run in production, even if guarded by an environment check that is easy to misconfigure or bypass."
+qualifies = "Applies to code that answers a failed request. The fault is text in the answer that the app didn't write for its caller: the message, detail or hint of a database, a library or an unknown error, a stack trace or a path on the server. Not a fault: the message of the app's own error class, the detail of a framework's HTTP exception, the field errors of a validation library, and detail that is shown only when the environment is explicitly set to development and an unset environment counts as production. A missing correlation id alone is not a fault. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/209.html"
@@ -16,59 +17,87 @@ title = "CWE-209: Generation of Error Message Containing Sensitive Information"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html"
-title = "OWASP Error Handling Cheat Sheet"
+title = "OWASP Error Handling Cheat Sheet: a generic response to the user, the details in the server's log"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/handling-errors/"
+title = "FastAPI documentation: Handling Errors: HTTPException with a detail written for the client"
+
+[[sources]]
+url = "https://docs.stripe.com/api/errors"
+title = "Stripe API reference: Errors: the message of a card error can be shown to users"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/environments"
+title = "Microsoft: ASP.NET Core runtime environments: an unset environment counts as Production"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/expressjs/express/v5.1.0/lib/application.js"
+title = "Express 5.1 source: the env setting is development when NODE_ENV is not set"
 
 [decision]
-question = "Does an error response's CONTENT ever include a raw caught exception's message, a database driver's error text/hint, a stack trace, or an internal file path, or is response content always drawn from a controlled set of client-safe messages regardless of what the underlying exception says?"
+question = "Does an error response ever hold text that the app didn't write for its caller, such as the message of a caught error, a database's error text, a stack trace or a path on the server?"
 default = "sanitize-error-content-regardless-of-envelope-shape"
 why = """
-ARCH-STRUCTURED-ERRORS-1 governs the SHAPE every error response takes (a stable code, a message, optional details).
-It says nothing about what text is allowed to populate those fields. A handler can faithfully implement the
-structured envelope and still put the raw caught exception's `.message` into the envelope's own message field,
-which is the far more common way this defect actually ships: a generic catch-all error handler that does
-`res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } })` looks correct by every check
-that only inspects the envelope's shape, while leaking a Postgres constraint-violation detail that names an internal
-table and column, a stack trace revealing the server's absolute filesystem path and dependency versions, or an ORM
-error exposing the exact SQL that ran. None of that is useful to a legitimate API consumer, and all of it is useful
-reconnaissance to an attacker: a constraint-violation message alone can reveal a schema's structure, a stack trace
-can fingerprint the framework and library versions in use for targeting known CVEs, and either can appear in a
-response long after the developer who wrote the catch-all handler assumed 'this only happens in development.'
-
-Gating this behind an environment check (`if (process.env.NODE_ENV !== 'production')`) is a common mitigation but
-not a sufficient one: the check can be misconfigured, the variable can be unset in a staging environment mistakenly
-treated as safe, and a code path reached before the check runs (an error during startup, a middleware ordering bug)
-can still leak. The robust fix is that the response-content code path never has ACCESS to the raw exception's
-user-facing text at all. It maps the exception's TYPE to a pre-written, reviewed, client-safe message, and routes
-the exception's full raw detail only to server-side logging or an APM tool, where a developer can see it without it
-ever having been a candidate for the HTTP response body.
+A database's error text names tables and columns, a stack trace names files and library versions,
+and an ORM's error can hold the whole query. A user can't do anything with that and an attacker
+can. It leaves the server when a general error handler puts the message of whatever it caught into
+the response, also when the response has a proper shape (ARCH-STRUCTURED-ERRORS-1 is about that
+shape and not about the text in it). Text that the app wrote for its callers is something else: an
+error class of its own with a clear message is the usual and right way to tell a user what went
+wrong. A check that shows detail whenever the environment isn't production fails on a staging build
+and on an unset variable, so only an explicit development setting is safe.
 """
 
 [[option]]
 id = "sanitize-error-content-regardless-of-envelope-shape"
-label = "Map the exception's type to a pre-written client-safe message; route the raw exception's full detail only to server-side logging, never the response body"
-directive = "The error-handling layer maps a caught exception to a response using the exception's TYPE/CODE (a validation error, a not-found error, a generic internal error), never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint` text into the response body. Each error type has a pre-written, reviewed, client-safe message baked into the handler itself. The exception's full raw detail (message, stack, driver-specific fields) is logged server-side (structured logging, an APM/error-tracking tool) with a correlation id that is also returned in the response, so a developer can look up the full detail by that id without the detail itself ever having been a candidate for the HTTP response. This holds in every environment, not only production: a staging or locally-run build is not exempt, because sanitization at the response layer has no legitimate downside even where leaking would be 'merely' embarrassing rather than a genuine production incident."
+label = "An error response never carries raw error text, a stack trace or a path on the server"
+directive = "An error response holds only text that the app wrote for its caller. The fault is the raw text of a caught error in an HTTP response, a server action's result or a GraphQL error: the message, detail or hint of a database driver, an ORM, a library or whatever error a general `catch` caught (`res.status(500).json({ error: err.message })`), a stack trace, a query or a path on the server. It shows an attacker how the app is built. It is the same fault when that text is put into the app's own error first (`new AppError(dbError.message)`, `HTTPException(500, detail=str(e))`) and when it is shown whenever the environment isn't production (`NODE_ENV !== 'production'`, Express's `app.get('env')`), because a staging build or an unset variable leaks. The server's log gets the error's code, the name of the constraint and the stack. Writing the whole error to it on the server after a failed database call (`console.error(error)`), or after a call that the code doesn't show, is one low finding for the whole app with its places, because `detail` (`details` in the Supabase client) and sometimes the message hold a customer's value. That is no finding for an error of `fetch`, an error the app made itself, chosen fields, a logger that removes such fields and browser code. These are correct and not a fault: the message of the app's own error class or of a framework's HTTP exception, when the app wrote it (`HTTPException(404, detail=\"Item not found\")`); the field errors of a validation library for this request's own input, but not for a database row, the settings or the answer of another service; a fixed message chosen by the error's type or code; text that a provider documents as fit for users, such as Stripe's message for a card error; the reason a webhook's signature check failed, sent back to the provider; detail that is shown, by the framework's own developer error page or by the app's handler, only when the environment is explicitly set to development and an unset one counts as production (`app.Environment.IsDevelopment()`, `process.env.NODE_ENV === 'development'`); a missing correlation id. When the code doesn't show who wrote the text, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the error-handling layer to map the exception's type/code to a pre-written, client-safe message instead of
-forwarding the exception's own message, stack trace or database driver detail into the response body. Log the raw
-exception's full detail server-side (structured logging or an APM tool) alongside a correlation id, and return that
-correlation id in the response so a developer can look up the detail without it ever reaching the client. Verify by
-triggering a database constraint violation or an unhandled exception against the endpoint and confirming the
-response contains only the pre-written message and a correlation id, with no raw exception text, stack trace or
-file path present, in every environment the endpoint runs in.
+Change the error handling at <path> so that a response holds only text that the app wrote for its
+callers. Give the app's own errors a class with a message meant for the caller, map known errors by
+type or code (a unique constraint becomes "This name is already taken", but don't tell a stranger that an email address has an account) and answer everything
+else with one general message. Write the error's code, the name of the constraint and the stack to the server's log, and the message only where it can't repeat a customer's value. An id
+that stands in the log and in the response makes the entry easy to find. Keep the status codes and
+error codes that existing clients rely on. Verify by causing, in a test environment, a database error and an
+unexpected error with the environment variable unset and confirming that the response shows neither raw text
+nor a stack trace nor a path and that the log holds the code and the stack.
 """
 effort = "medium"
-why = "An environment check that gates raw-exception forwarding is a mitigation with known failure modes (misconfiguration, an unexpected code path, a staging environment treated as safe); routing the raw detail to logging only and never giving the response-content code a raw exception to forward in the first place removes the failure mode architecturally rather than relying on a conditional being correctly set everywhere, every time."
+why = "Text that was written for the caller can't give away what the caller must not know, and the log keeps the rest for the team."
 
 [[option]]
 id = "forward-raw-exception-message-gated-by-environment-check"
 violates = true
-label = "Forward the raw exception's message/stack into the response, but only when an environment check indicates non-production"
-directive = "The error handler includes the caught exception's raw message and/or stack trace in the response body, guarded by a check against the current environment (e.g. NODE_ENV) so the behavior is intended to be disabled in production."
-why = "Rejected as the sole control: an environment check is one misconfigured variable, one staging environment mistakenly treated as safe or one code path reached before the check runs away from leaking the exact same detail in a context the developer assumed was protected. The response-content code having access to the raw exception at all is the root cause; gating access to it after the fact is strictly weaker than never exposing it to the response-building code in the first place."
+label = "Raw error text or a stack trace is shown whenever the environment isn't production"
+directive = "The error handler puts the caught error's message or stack trace into the response unless the environment is production, so a staging build or an unset variable shows it."
+why = "A variable that nobody set, or a staging address that others can reach, is enough to show table names, file paths and library versions to anyone who can cause an error."
+remediation = """
+Change the error handling at <path> so that a response holds only text that the app wrote for its
+callers. Give the app's own errors a class with a message meant for the caller, map known errors by
+type or code (a unique constraint becomes "This name is already taken", but don't tell a stranger that an email address has an account) and answer everything
+else with one general message. Write the error's code, the name of the constraint and the stack to the server's log, and the message only where it can't repeat a customer's value. An id
+that stands in the log and in the response makes the entry easy to find. Keep the status codes and
+error codes that existing clients rely on. Verify by causing, in a test environment, a database error and an
+unexpected error with the environment variable unset and confirming that the response shows neither raw text
+nor a stack trace nor a path and that the log holds the code and the stack.
+"""
+effort = "medium"
 
 [[option]]
 id = "forward-raw-exception-message-unconditionally"
 violates = true
-label = "Forward the raw exception's message/stack/driver detail into the response body unconditionally, in every environment"
+label = "The raw message, stack trace or database text of an error is sent to the caller in every environment"
 directive = "A generic catch-all error handler serializes the caught exception's own message, stack trace or database driver error text directly into the HTTP response body, with no environment check and no mapping to a pre-written message."
-why = "Rejected: this discloses internal schema details, filesystem paths, dependency versions and exact SQL to any caller who can trigger an error, including unauthenticated callers at a public endpoint: it is reconnaissance handed to an attacker for free, and the information disclosed (table/column names, stack traces revealing library versions) is routinely useful for crafting a more targeted follow-up attack."
+why = "Anyone who can cause an error learns table and column names, file paths, library versions or whole queries, which makes the next attack easier."
+remediation = """
+Change the error handling at <path> so that a response holds only text that the app wrote for its
+callers. Give the app's own errors a class with a message meant for the caller, map known errors by
+type or code (a unique constraint becomes "This name is already taken", but don't tell a stranger that an email address has an account) and answer everything
+else with one general message. Write the error's code, the name of the constraint and the stack to the server's log, and the message only where it can't repeat a customer's value. An id
+that stands in the log and in the response makes the entry easy to find. Keep the status codes and
+error codes that existing clients rely on. Verify by causing, in a test environment, a database error and an
+unexpected error with the environment variable unset and confirming that the response shows neither raw text
+nor a stack trace nor a path and that the log holds the code and the stack.
+"""
+effort = "medium"

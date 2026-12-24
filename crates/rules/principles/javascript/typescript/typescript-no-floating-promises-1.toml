@@ -1,37 +1,67 @@
 id = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1"
-version = 5
-title = "Every Promise is awaited, returned or explicitly handled"
+version = 9
+title = "Started work is waited for, or its failure is handled"
 domain = "javascript:typescript"
 layer = "language"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by the type-aware @typescript-eslint/no-floating-promises rule (which requires parserOptions.project so the linter has type information), failing the lint step on any Promise-returning expression whose result is neither awaited, returned, nor passed to a handler. Conformance holds when the rule is at error severity with type information available and a floating promise fails the build; it fails when the rule is absent, type-aware linting is not configured or the rule only warns. One default-behavior caveat: the rule's ignoreVoid option defaults to true, so an expression explicitly marked with the void operator (void somePromise()) satisfies the linter and is never flagged, even though the promise is still, in the meaningful sense, unhandled. A rejection inside it is still an unhandled rejection unless the code also attaches its own .catch or try/catch, which void-prefixing alone does not add. In other words, the rule as commonly configured checks that a floating promise was marked as an intentional discard, not that its errors are actually handled; the 'AND attaches its own rejection handler' half of this rule's directive is a project convention on top of the linter's default behavior, not something ignoreVoid: true verifies by itself."
+qualifies = "Checked in part by the type-aware @typescript-eslint/no-floating-promises rule, which needs type information (parserOptions.projectService from typescript-eslint 8) and is part of recommendedTypeChecked and not of recommended. By default the rule accepts every call marked with void, although a failure in it is still unhandled, and it looks only at real promises. A Supabase query is a thenable, so the rule doesn't see one that is never awaited."
 verification = "grounded"
 
 [[sources]]
 url = "https://typescript-eslint.io/rules/no-floating-promises"
-title = "typescript-eslint: @typescript-eslint/no-floating-promises rule"
+title = "typescript-eslint: no-floating-promises: what counts as handled, and that void handles nothing"
 linter = "@typescript-eslint: no-floating-promises"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/supabase-js/master/packages/core/postgrest-js/src/PostgrestBuilder.ts"
+title = "Supabase source: PostgrestBuilder: the request is sent in then(), so only when the query is awaited"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/forEach"
+title = "MDN: Array.prototype.forEach: it does not wait for promises"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/after"
+title = "Next.js: after: work after the response, best effort and not repeated; work that must complete belongs in a background job"
 
 [decision]
 question = "What happens to the Promise returned by an async call whose result the caller does not use?"
 default = "every-promise-is-awaited-returned-or-explicitly"
-why = "A Promise whose result is discarded is a floating promise: the asynchronous work still runs, but nothing waits for it and nothing observes its rejection. The two failure modes are both silent and both serious. First, a rejection in a floating promise becomes an unhandled rejection that no try/catch can reach, crashing the process on some runtimes and vanishing on others. Second, the surrounding function continues past the un-awaited call as though the work were done, so ordering guarantees the author assumed (write completes before read, transaction commits before response) are quietly violated under load. The bug is invisible in local testing where the async work happens to finish fast enough, and surfaces as a flaky, timing-dependent failure in production. Letting promises float because the result 'is not needed' conflates not needing the value with not needing the completion or the error; if a call is genuinely fire-and-forget, marking it void with the rejection explicitly handled states that intent, whereas a bare floating call states nothing."
+why = "A promise that is dropped still runs, but nobody waits for it and nobody sees it fail. The next step can start before the work is done, so a page is told that something is saved while the write is still running or has failed. An unhandled failure is lost in a browser and ends the process on current versions of Node. Not needing the result is not the same as not needing to know whether the work was done. Where that really doesn't matter, one handler that reports the failure is enough."
 
 [[option]]
 id = "every-promise-is-awaited-returned-or-explicitly"
-label = "Every Promise is awaited, returned or explicitly handled"
-directive = "Every expression that returns a Promise is awaited, returned to the caller or chained with a .catch handler. A genuinely fire-and-forget call is marked with the void operator AND attaches its own rejection handler, so the discard is deliberate and the error path is still covered. A bare Promise-returning call whose result is dropped is forbidden."
+label = "Every promise is awaited, returned, passed on or has its failure handled"
+directive = "Work that returns a promise is waited for, or its failure is handled. The fault, in JavaScript as in TypeScript, is a call that starts such work and drops the promise, when nothing waits for it and nothing handles its failure: the code goes on as if the work were done, and a failure is lost or ends the process. An async function passed to `forEach` is the same fault, because `forEach` waits for none of its promises. So is `void` before a call whose failure nothing handles, because `void` only hides the promise. A Supabase query that is built and never awaited is worse: it is never sent at all. These are correct and not a fault: a promise that is awaited or returned; one kept in a variable and awaited later, alone or in `Promise.all`; one passed to a function or a component that handles it, such as a promise given to a client component; `.then(ok, fail)` or `.catch(fail)`; a call, with or without `void`, to a function that catches its own errors; a library call that is made to be left alone, such as `queryClient.invalidateQueries()`, a router's `push` or the call that starts a server (`serve`, `listen`); the one top call of a script, whose failure should end the script; the calls that define tests. An awaited call with no try and catch is not reported here. Work that a request starts and forgets on a serverless platform is a fault also when its failure is caught, because the platform may cut it off when the answer is sent; it belongs to ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone where that rule is in your list. When the code of the called function isn't shown, the answer is \"not determined\" and no fault is asserted. A call whose failure is ignored is reported here when this rule covers the place, so ARCH-FAILED-CALL-HANDLED-1 does not report it again."
 remediation = """
-Add await, a return or a .catch handler to the Promise-returning call that currently isn't handled. If the call is genuinely fire-and-forget, mark it with the void operator and attach its own rejection handler so the discard is deliberate. Verify by confirming the @typescript-eslint/no-floating-promises rule passes on this file and an intentionally-triggered rejection is no longer swallowed silently.
+Decide what the dropped call at <path> is for. If the next step or the answer to the user depends on
+it, add `await`. If the main work is already done, for example a payment is made and only an email
+is left, catch the failure of the extra call and report it to your error log. Without that, a failed
+email turns a finished payment into an error, and the user pays again.
+
+Await a Supabase query and check the `error` in its result, because the query has no `.catch` and
+doesn't throw. Before you add the `await` to one that was never sent, make sure that you still want
+what it writes: from now on it really runs. Replace `forEach` with an async function by `for ... of`
+with `await`, or by `await Promise.all(items.map(...))` when the items may run at the same time and
+are few.
+
+In a server route on a serverless host, work that nobody waits for can be cut off once the response
+is sent. Await it, or hand it to the platform (`after` in Next.js 15.1 and later, or `waitUntil`).
+Both are best effort, so work that must happen, such as a payment or an important email, goes to a
+queue or a background job.
+
+Verify in a test environment by making the call fail and confirming that the failure is logged or
+shown, and that the main result is still right.
 """
-why = "A floating promise still runs but nothing waits for it and nothing observes its rejection, producing unhandled rejections and silently violated ordering guarantees that surface as flaky, timing-dependent production failures."
+effort = "medium"
+why = "A failure is then seen, and the next step starts only when the work it needs is done."
 
 [[option]]
 id = "promise-returning-calls-may-be-left-floating-whe"
 violates = true
-label = "Leave promises floating when unneeded"
-directive = "Promise-returning calls may be left floating when the result is not needed, relying on the author to await only where a value is consumed, rather than requiring every promise to be awaited, returned or explicitly voided-and-handled"
-why = "Leaving a Promise-returning call floating when the result is not needed conflates not needing the value with not needing the completion or the error: a rejection in a floating promise becomes an unhandled rejection that no try/catch can reach, and the surrounding function continues past the un-awaited call as though the work were done, silently violating ordering guarantees (write completes before read, transaction commits before response) in ways that surface as flaky, timing-dependent production failures rather than local errors."
+label = "Promises are dropped, with nothing that waits for them or handles their failure"
+directive = "Calls that return a promise are left alone when their result isn't needed, and nothing handles a failure."
+why = "The code goes on as if the work were done, so a page can show a saved change that was never saved. A failure is lost without a message, or on Node it ends the process. It rarely shows in a test, because there the work is quick and succeeds."

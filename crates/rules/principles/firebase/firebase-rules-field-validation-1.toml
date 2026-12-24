@@ -1,16 +1,18 @@
 id = "FIREBASE-RULES-FIELD-VALIDATION-1"
-version = 3
-title = "Write rules constrain which fields and types a document may contain"
+version = 6
+title = "Rules keep users from writing fields they must not decide, and check documents that others rely on"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-915"]
-max_severity = "low"
+# High only where a user can write a field that is worth money or a right. Missing type checks alone are low.
+max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "The edge is deterministic and review graded; which fields matter is judged by the semantic pass. A Firestore allow for create, update or write whose condition is not an unconditional or signed in only grant (those belong to their own rules) and never reads the incoming document (request.resource.data) is reported once per match block, as a held finding at a low severity: nothing in the rule constrains the fields or types written. Any reference to the incoming document, even a single type check, makes the block silent, because partial validation is a judgment and not a fact. A write gated by a custom claim (request.auth.token.<claim>) or a document lookup (get, getAfter, exists, existsAfter) is a role check and is silent too. A write once log whose validation lives in a Cloud Function is still reported and is covered by the held wording. A rules file that firebase.json does not name (found only by its conventional name, or in a repository with no firebase.json) or that sits under an examples, example, samples, sample or docs folder is held for review with the reason stated, never asserted, and a critical severity is lowered to high. Rules edited in the Firebase console never land in the repository, so a repository scan reads only the rules file the project deploys."
+qualifies = "The edge is deterministic and review graded; which fields matter is judged by the semantic pass. A Firestore allow for create, update or write whose condition is not an unconditional or signed in only grant (those belong to their own rules) and never reads the incoming document (request.resource.data) is reported once per match block, as a held finding at a low severity (a field that is worth money or a right and that its holder can write is high and is judged by review): nothing in the rule constrains the fields or types written. Any reference to the incoming document, even a single type check, makes the block silent, because partial validation is a judgment and not a fact. A write gated by a custom claim (request.auth.token.<claim>) or a document lookup (get, getAfter, exists, existsAfter) is a role check and is silent too. A write once log whose validation lives in a Cloud Function is still reported and is covered by the held wording. A rules file that firebase.json does not name (found only by its conventional name, or in a repository with no firebase.json) or that sits under an examples, example, samples, sample or docs folder is held for review with the reason stated, never asserted, and a critical severity is lowered to high. Rules edited in the Firebase console never land in the repository, so a repository scan reads only the rules file the project deploys."
 
 [[sources]]
 url = "https://firebase.google.com/docs/firestore/security/rules-fields"
@@ -20,22 +22,66 @@ title = "Control access to specific fields"
 url = "https://firebase.google.com/docs/rules/basics"
 title = "Basic Security Rules"
 
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/security/rules-conditions"
+title = "Writing conditions for Cloud Firestore Security Rules"
+
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/manage-data/add-data"
+title = "Add data to Cloud Firestore: set overwrites the whole document unless merge is given"
+
 [decision]
-question = "Do write rules constrain which fields and types a document may contain?"
+question = "Do write rules keep users from setting protected fields, and check documents that others rely on?"
 default = "write-rules-constrain-fields-and-types"
-why = "Firestore documents have no schema, so the security rules are the only place field names and types can be constrained. A write rule that only checks who is asking lets an owner write any field of any type, including fields the application treats as privileged. Firebase documents hasOnly, hasAll and diff().affectedKeys() for exactly this."
+why = "Firestore documents have no schema, so the security rules are the only place that can refuse a field a client sends. A write rule that only checks who is asking lets an owner write any field of any type, including the ones the application treats as protected. Firebase documents hasOnly, hasAny and diff().affectedKeys() for exactly this."
 
 [[option]]
 id = "write-rules-constrain-fields-and-types"
-label = "Write rules constrain the fields and types a document may contain"
-directive = "Create and update rules read the incoming document: they allow only the expected keys (request.resource.data.keys().hasOnly([...])), check types (request.resource.data.name is string) and, for updates, restrict which fields may change (request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])). Privileged fields such as roles, prices and credits cannot be written by the document's owner."
-remediation = "In the write rule for `<path>`, add `request.resource.data.keys().hasOnly([...])` listing exactly the fields the app writes, a type check for each (`is string`, `is int`) and, for updates, `request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])` so privileged fields cannot change. Deploy and confirm in the emulator that a write with an extra field is rejected."
+label = "Write rules limit which fields a user may set or change where the document holds protected fields or others rely on it"
+directive = "Firestore documents have no schema, so a client can send any field of any type and only the rules can refuse it. The fault has two forms. First: a rule lets a user create or update a document that holds a field they must not decide (credits, a plan, a price, a payment or approval state, a verified mark) and doesn't restrict that field. This is high, because the user can write themselves what others pay for. Where ARCH-PRIVILEGED-FIELD-WRITE-1 is in your list, a field that gives its writer rights, a plan, credits, a balance, an approval, a verified mark or ownership belongs to it alone, and the second form isn't reported here for the same write; a price, a payment state or an order's status that the write leaves open stays here. Second: ordinary users may write a document that other users or a server read, and nothing in the rule looks at the incoming document at all. This is low. These are correct and not a fault: a list of allowed fields (`keys().hasOnly` on create, `diff(...).affectedKeys().hasOnly` on update); a list of forbidden ones (`hasAny` with `!`); a protected field that is compared with its stored value; type checks of some fields; the same checks in a helper function; a write that only an admin role may do; a delete rule; a user's own private documents with no protected field, such as notes, drafts or settings; a collection that clients can't write. When the code doesn't show which fields the documents hold or who relies on them, the answer is \"not determined\". A role field that decides access is covered by the convention on admin and role checks and not by this one, and a write with no check of the caller by the ones on open and signed in only rules."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. Split the write rule for `<path>`
+into create, update and delete. On create, allow only the fields a client may set
+(`request.resource.data.keys().hasOnly([...])`). On update, allow only the fields a client may
+change (`request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])`). Don't use
+`keys()` for that on update: it sees the whole document after the change, so a field that your
+server wrote would block every save. Leave delete to the check of who asks, because no document
+comes in. Check the type of each field on both, and read a field that may be missing with a default
+(`request.resource.data.get('bio', '') is string`). Use `is number` where whole and decimal numbers
+both occur. Before you deploy, collect the fields that all released versions of the app write, and
+correct stored documents whose fields have another type, after an export: a type check refuses
+every update of such a document. Fields such as credits or a plan are then set by your server with
+the Admin SDK, so move that code there first if a client writes them today, and look for stored
+values that nobody paid for. Verify in the emulator that a save with an extra field and one that
+changes a protected field are refused, and that sign up, a normal save and a save of an older
+document work.
+"""
 effort = "medium"
-why = "A document shape that the rules enforce cannot be widened by a client, so privileged fields stay under the server's control."
+why = "Protected fields stay under the server's control when the rules refuse a client that writes them."
 
 [[option]]
 id = "write-rules-accept-any-fields"
 violates = true
-label = "Write rules accept any fields of any type"
-directive = "Authorize writes by who is asking alone, accepting whatever fields the caller sends."
-why = "Firestore documents have no schema, so a rule that never reads the incoming document lets a caller write any field of any type, including privileged fields such as role, isAdmin, credits or price. The rules are the only place field names and types can be constrained."
+label = "Users can write protected fields, or anything at all into documents that others rely on"
+directive = "A rule decides only by who is asking and accepts whatever fields the caller sends, in a document that holds protected fields or that others rely on."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. Split the write rule for `<path>`
+into create, update and delete. On create, allow only the fields a client may set
+(`request.resource.data.keys().hasOnly([...])`). On update, allow only the fields a client may
+change (`request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])`). Don't use
+`keys()` for that on update: it sees the whole document after the change, so a field that your
+server wrote would block every save. Leave delete to the check of who asks, because no document
+comes in. Check the type of each field on both, and read a field that may be missing with a default
+(`request.resource.data.get('bio', '') is string`). Use `is number` where whole and decimal numbers
+both occur. Before you deploy, collect the fields that all released versions of the app write, and
+correct stored documents whose fields have another type, after an export: a type check refuses
+every update of such a document. Fields such as credits or a plan are then set by your server with
+the Admin SDK, so move that code there first if a client writes them today, and look for stored
+values that nobody paid for. Verify in the emulator that a save with an extra field and one that
+changes a protected field are refused, and that sign up, a normal save and a save of an older
+document work.
+"""
+effort = "medium"
+why = "A user can write any field into the document, not only the ones the app's screens offer. Where it holds credits, a plan, a price or an approval, they can set it themselves. Where others read it, a value of an unexpected type can break their screens."

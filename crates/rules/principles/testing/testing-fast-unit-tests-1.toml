@@ -1,42 +1,67 @@
 id = "TESTING-FAST-UNIT-TESTS-1"
-version = 3
-title = "Unit tests complete in milliseconds and require no external process or I/O"
+version = 5
+title = "Unit tests run quickly and need no service outside the machine"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+# Tests without any input and output and tests with a quick local one are both accepted. The fault
+# under both is a unit test that sleeps or needs the internet. Low at most: it costs time and
+# hides nothing.
+kind = "decision_with_floor"
 inspectable = true
+max_severity = "low"
 default = true
 verification = "grounded"
+qualifies = "Applies to tests that a project runs as its unit tests. Whether they may use local files, an in-memory database or a local container is a choice, and both ways may stand side by side. The only fault is a unit test that waits with a real sleep or calls a live service outside the machine. Integration and browser tests are outside. A result that changes from run to run belongs to the convention on tests that give the same result every time. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
-title = "Ham Vocke / Martin Fowler: Practical Test Pyramid: unit tests must be fast and not use I/O"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch11.html"
+title = "Software Engineering at Google, chapter 11, Testing Overview: small tests don't sleep and don't use network or disk; medium tests may use a database on the same machine"
 
 [[sources]]
-url = "http://xunitpatterns.com/Slow%20Tests.html"
-title = "xUnit Test Patterns (Meszaros): Slow Tests (causes and fixes)"
-
-[[sources]]
-url = "https://testing.googleblog.com/2010/12/test-sizes.html"
-title = "Google Testing Blog: Test Sizes (Small / Medium / Large; Small = no I/O, single process)"
+url = "https://martinfowler.com/articles/practical-test-pyramid.html"
+title = "Ham Vocke (martinfowler.com): The Practical Test Pyramid: unit tests stay fast by avoiding databases, files and HTTP requests"
 
 [decision]
-question = "What resource constraints apply to a unit test?"
+question = "What may a unit test use besides the code it tests?"
 default = "unit-tests-no-io-milliseconds"
-why = "A unit test suite that takes minutes to run stops being run on every save and commit. Developers batch their runs, catch failures later, and lose the tight feedback loop that makes unit testing valuable. The speed constraint is achievable only if each test is isolated from external I/O: a test that opens a real database connection, hits a real HTTP endpoint, or reads a real file is bounded by network and disk latency rather than CPU, and its runtime becomes unpredictable. Google's Small/Medium/Large taxonomy formalizes this: a Small test (the unit-test tier) runs in a single process, uses no real network or filesystem, has no sleep/wait, and completes in under one second. The in-process fake or in-memory substitute is the standard tool for keeping a unit test fast: it replaces the slow, external dependency with a synchronous, deterministic stand-in."
+why = "Tests that finish in seconds are run after every small change. Tests that take minutes are run once a day, and mistakes are found later. A real sleep and a call over the internet cost the most and bring the least. A small file, an in-memory database or a local test database is often quick enough and shows more than a fake, so a project can choose."
 
 [[option]]
 id = "unit-tests-no-io-milliseconds"
-label = "Unit tests: no real I/O, no external processes, completes in milliseconds"
-directive = "A unit test runs in the same process as the code under test, uses no real database connections, network calls, file system reads/writes or sleep/wait calls, and completes in well under one second (target: milliseconds). Replace external dependencies with in-process fakes, stubs or in-memory implementations. If a test requires a real external resource to be meaningful, classify it as an integration test and run it in the integration suite, not the unit suite."
+label = "Unit tests use no files, no database and no network"
+directive = "Unit tests run quickly and need no service outside the machine. The fault is a test in the unit suite that waits with a real sleep of about a second or more, or that calls a live service over the internet: the suite gets slow, needs a connection and may cost money at each run. These are correct and not a fault: a fixture, a snapshot or a sample file that is read; a temporary folder for code that works with files; an in-memory database such as SQLite `:memory:` or PGlite; a local test database or container; an app started inside the test, as with `supertest` or a FastAPI `TestClient`; a request that is answered by a mock such as `msw`, `nock` or `responses`; fake timers; a pause of some milliseconds; integration, browser and end-to-end tests, whatever folder they are in; one test command for all kinds of tests. Using a local file or database isn't a reason to rename or move a test. A sleep that stands in for waiting until something is ready belongs to TESTING-DETERMINISTIC-1 alone where that rule is in your list, and so does any other test whose result changes from run to run. When it can't be seen whether a call is mocked in the setup or which suite a test belongs to, the answer is \"not determined\"."
 remediation = """
-Replace the real database connection, network call or filesystem access in this unit test with an in-process fake, stub or in-memory equivalent, and remove any sleep/wait call. Verify by running the test in isolation and confirming it completes in milliseconds with no external process or network dependency.
+Replace the wait or the outside call in the test at <path>. For a wait, use the fake timers of the
+test framework or pass the delay in as a value that the test sets to zero. For a service outside,
+answer the call with a prepared response, and take from that response any key or personal data
+before it goes into the repository. Leave the delay in the app itself as it is. When the real
+service is the point of the test, move the test into a suite of its own that runs with a test
+account and doesn't block every change. Keep the test and its checks in any case. Verify by
+running the unit suite without a network connection and confirming that the test still passes and
+is faster.
 """
-why = "Millisecond unit tests keep the feedback loop tight enough to run on every save; tests that hit real I/O drift toward minutes-per-suite and stop being run frequently."
+why = "These tests are the quickest and run anywhere. They need fakes for everything outside, and a fake can differ from the real thing."
 
 [[option]]
 id = "unit-tests-may-use-real-io"
-label = "Unit tests may use real I/O if it makes the test simpler to write"
-directive = "Unit tests are free to open real database connections, read from the filesystem or call localhost services if that is more straightforward than setting up a fake."
-why = "Reduces the effort of setting up fakes and keeps tests closer to production behavior, but makes the unit suite bounded by network and disk latency rather than CPU. Suites that include real I/O drift from milliseconds toward minutes, break under network unavailability, and stop being run on every save, destroying the tight feedback loop that unit tests are designed to provide."
+label = "Unit tests may use local files, an in-memory database or a local test database"
+directive = "Unit tests use local files, an in-memory database or a database on the same machine where that is simpler or shows more than a fake. They don't sleep and don't call services over the internet."
+why = "A legitimate choice, above all for an app that mostly stores and reads data. The tests are closer to the real behavior and somewhat slower."
+
+[[option]]
+id = "unit-tests-wait-or-call-outside-services"
+violates = true
+label = "Unit tests wait with real sleeps or call live services over the internet"
+directive = "A test in the unit suite sleeps for about a second or more, or it needs a live service over the internet."
+remediation = """
+Replace the wait or the outside call in the test at <path>. For a wait, use the fake timers of the
+test framework or pass the delay in as a value that the test sets to zero. For a service outside,
+answer the call with a prepared response, and take from that response any key or personal data
+before it goes into the repository. Leave the delay in the app itself as it is. When the real
+service is the point of the test, move the test into a suite of its own that runs with a test
+account and doesn't block every change. Keep the test and its checks in any case. Verify by
+running the unit suite without a network connection and confirming that the test still passes and
+is faster.
+"""
+why = "Every run of the suite pays for this wait or this call, so people run it less often and find mistakes later. Without a connection, or when the service is down, the test fails although the code is right."

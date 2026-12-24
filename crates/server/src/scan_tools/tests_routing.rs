@@ -52,6 +52,7 @@ pub(super) fn rule_with(
         verified: None,
         opt_in_only: false,
         layer3_only: layer3,
+        security: false,
         stack_exceptions: Vec::new(),
         extra_domains: Vec::new(),
         kind: None,
@@ -310,6 +311,113 @@ fn tool_for_rule_returns_none_when_not_semgrep_covered_and_no_linter_source() {
         &[],
     );
     assert_eq!(tool_for_rule(&rule), None);
+}
+
+/// A rule that several tools check goes to each of them. `SEC-NO-RAW-SQL-CONCAT-1` names a Ruff
+/// check since the Python rules were merged into it, and that must not take it from Semgrep,
+/// which is the only tool that finds the fault in JavaScript and TypeScript.
+#[tokio::test]
+async fn the_merged_sql_rule_goes_to_semgrep_everywhere_and_to_ruff_in_python() {
+    let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let lookup = |id: &str| corpus.get_by_id(id);
+    let selection = vec![selected("SEC-NO-RAW-SQL-CONCAT-1")];
+    let tools = |language: &str| -> Vec<ScanTool> {
+        let present = HashSet::from([language.to_string()]);
+        let (by_tool, ungrouped) = group_by_tool(&selection, &lookup, Some(&present));
+        assert!(ungrouped.is_empty(), "{ungrouped:?}");
+        by_tool.into_keys().collect()
+    };
+    let mut python = tools("Python");
+    python.sort_by_key(|t| t.name());
+    assert_eq!(python, [ScanTool::Ruff, ScanTool::Semgrep]);
+    assert_eq!(tools("TypeScript"), [ScanTool::Semgrep]);
+    let rule = corpus.get_by_id("SEC-NO-RAW-SQL-CONCAT-1").expect("rule");
+    assert_eq!(tool_for_rule(rule), Some(ScanTool::Semgrep));
+    assert_eq!(rule_selectors_for_tool(rule, ScanTool::Ruff), ["S608"]);
+}
+
+/// Every linter check that ran for a rule before it was merged into another one still runs for
+/// the rule that covers it. The left side is written down from the rules as they were.
+#[tokio::test]
+async fn no_linter_check_of_a_merged_rule_was_lost() {
+    let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let lookup = |id: &str| corpus.get_by_id(id);
+    for (old, tool, language, checks) in [
+        (
+            "PYTHON-PARAMETERIZED-SQL-1",
+            ScanTool::Ruff,
+            "Python",
+            &["S608"][..],
+        ),
+        (
+            "PYTHON-FLASK-PARAMETERIZED-SQL-1",
+            ScanTool::Ruff,
+            "Python",
+            &["S608"][..],
+        ),
+        (
+            "PYTHON-DJANGO-ORM-PARAMETERIZED-1",
+            ScanTool::Ruff,
+            "Python",
+            &["S608"][..],
+        ),
+        (
+            "PYTHON-DJANGO-SETTINGS-FROM-ENV-1",
+            ScanTool::Ruff,
+            "Python",
+            &["S105"][..],
+        ),
+        (
+            "PYTHON-FLASK-CONFIG-FROM-ENV-1",
+            ScanTool::Ruff,
+            "Python",
+            &["S105"][..],
+        ),
+        (
+            "JAVASCRIPT-TESTING-NAMING-1",
+            ScanTool::Eslint,
+            "TypeScript",
+            &["jest/no-identical-title", "jest/valid-title"][..],
+        ),
+    ] {
+        let now = camerata_rules::merged_ids::current_id(old);
+        let selection = vec![selected(now)];
+        let present = HashSet::from([language.to_string()]);
+        let (by_tool, _) = group_by_tool(&selection, &lookup, Some(&present));
+        assert!(
+            by_tool.contains_key(&tool),
+            "{old}: {now} no longer starts {}",
+            tool.name()
+        );
+        let run = rule_selectors_for_tool(corpus.get_by_id(now).expect("rule"), tool);
+        for check in checks {
+            assert!(
+                run.iter().any(|s| s == check),
+                "{old}: {check} is gone from {now}"
+            );
+        }
+    }
+}
+
+/// A rule that several tools check hands each tool its own checks only. Ruff given an ESLint rule
+/// name stops with an error, and then none of its checks run.
+#[test]
+fn a_tool_is_never_handed_the_check_of_another_tool() {
+    let rule = rule_with(
+        "SEC-SEVERAL-TOOLS-1",
+        EnforcementKind::Mechanical,
+        false,
+        &["Ruff: S608", "jest: valid-title", "clippy: unwrap_used"],
+    );
+    assert_eq!(rule_selectors_for_tool(&rule, ScanTool::Ruff), ["S608"]);
+    assert_eq!(
+        rule_selectors_for_tool(&rule, ScanTool::Eslint),
+        ["jest/valid-title"]
+    );
+    assert_eq!(
+        rule_selectors_for_tool(&rule, ScanTool::Clippy),
+        ["unwrap_used"]
+    );
 }
 
 /// `group_by_tool`-level proof of the same fix: the rule actually lands in

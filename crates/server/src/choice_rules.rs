@@ -39,15 +39,6 @@ const REPORT_SENTENCE: &str =
 const UNMARKED_UNSAFE: &[(&str, &str)] = &[
     ("RUBY-RAILS-NO-SECRETS-IN-CODE-1", "plain-config-files"),
     ("RUBY-RAILS-NO-SECRETS-IN-CODE-1", "dotenv-committed"),
-    ("SEC-NO-RAW-SQL-CONCAT-1", "escape-then-concatenate"),
-    (
-        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
-        "pages-live-anywhere-under-app-that-is-convenient",
-    ),
-    (
-        "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1",
-        "reducers-perform-side-effects-such-as-api-calls",
-    ),
     (
         "RUST-DIOXUS-5",
         "side-effects-run-directly-in-the-component-body",
@@ -61,34 +52,6 @@ const UNMARKED_UNSAFE: &[(&str, &str)] = &[
 /// it: a test fails when the option is gone, marked or of another kind.
 const NEVER_CALLED_RIGHT: &[(&str, &str, &str)] = &[
     (
-        "JAVASCRIPT-VUE-NO-DIRECT-DOM-1",
-        "direct-dom-manipulation",
-        "a problem where it changes an element that Vue renders; focus, measuring and a library \
-         started on a template ref are fine",
-    ),
-    (
-        "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1",
-        "direct-dom-manipulation-using-documentqueryselec",
-        "a problem where it changes an element that a template binding controls; native methods \
-         inside a render callback are fine",
-    ),
-    (
-        "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
-        "auth-logic-in-controllers",
-        "a problem where it is the sign in or role check; a check on one loaded record is fine",
-    ),
-    (
-        "PYTHON-ORM-EAGER-LOAD-1",
-        "lazy-load-default",
-        "a problem in a loop whose length grows with the data; a short fixed list is fine",
-    ),
-    (
-        "PYTHON-TESTING-MOCK-BOUNDARIES-1",
-        "patch-at-definition-site",
-        "a problem where the tested module imported the name with `from`; after `import lib` it \
-         is fine",
-    ),
-    (
         "GO-GRPC-PROTO-GENERATED-IMMUTABLE-1",
         "hand-edited-generated",
         "a problem where the file holds something that its `.proto` does not have",
@@ -97,17 +60,6 @@ const NEVER_CALLED_RIGHT: &[(&str, &str, &str)] = &[
         "RUST-SQLX-CONNECTION-POOL-SIZED-1",
         "create-connection-per-query",
         "a problem in a running server; a one-time script is fine",
-    ),
-    (
-        "ARCH-EXPLICIT-TX-1",
-        "each-repository-call-opens-and-commits-its-own-s",
-        "not judged by this rule; writes that belong together and can half succeed are a problem \
-         of their own",
-    ),
-    (
-        "ARCH-UTC-TIMESTAMPS-1",
-        "the-domain-holds-timestamps-as-naive-timezone-le",
-        "judged by SQL-TIMESTAMPTZ-1, not by this rule",
     ),
 ];
 

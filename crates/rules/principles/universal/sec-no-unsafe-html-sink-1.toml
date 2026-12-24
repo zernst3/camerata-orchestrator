@@ -1,10 +1,11 @@
 id = "SEC-NO-UNSAFE-HTML-SINK-1"
-version = 6
-title = "User- or attacker-influenced data is never rendered through a raw-HTML sink without sanitization"
+version = 9
+title = "Data that users or other systems can influence is never put into a page as raw HTML without cleaning it"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-79"]
 default = true
@@ -16,77 +17,84 @@ url = "https://cwe.mitre.org/data/definitions/79.html"
 title = "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
 
 [[sources]]
-url = "https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html"
-title = "React docs: dangerouslySetInnerHTML: rendering raw HTML bypasses React's default escaping"
-
-[[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
-title = "OWASP Cross Site Scripting Prevention Cheat Sheet"
+title = "OWASP Cross Site Scripting Prevention Cheat Sheet: encode for the context, sanitize HTML from users and know the escape hatches of your framework"
 
-# Source note: States that `<%=` escapes the value and `<%-` outputs the unescaped value.
 [[sources]]
-url = "https://github.com/mde/ejs/blob/main/README.md"
-title = "EJS documentation: `<%=` escapes output and `<%-` outputs the unescaped value"
+url = "https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html"
+title = "React documentation: dangerouslySetInnerHTML: raw HTML from an untrusted source opens the page to cross-site scripting"
 
-# Source note: States that `raw` outputs a string without escaping it by marking it HTML safe.
 [[sources]]
-url = "https://api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html"
-title = "Rails API: OutputSafetyHelper#raw outputs a string without escaping it"
+url = "https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML"
+title = "MDN: innerHTML: script elements do not run when they are inserted this way, event attributes do"
 
-# Source note: States that String#html_safe marks a string as trusted so it is inserted into HTML with no additional escaping.
 [[sources]]
-url = "https://api.rubyonrails.org/classes/String.html"
-title = "Rails API: String#html_safe inserts a string into HTML with no additional escaping"
+url = "https://nextjs.org/docs/app/guides/json-ld"
+title = "Next.js documentation: JSON-LD: replace < in the JSON inside a script tag"
 
-# Source note: States that `<%==` inserts a value as is, equivalent to calling the `raw` helper.
 [[sources]]
-url = "https://guides.rubyonrails.org/active_support_core_extensions.html"
-title = "Rails Guides: Active Support Core Extensions: `<%==` is equivalent to `raw` and html_safe performs no escaping"
+url = "https://raw.githubusercontent.com/cure53/DOMPurify/main/README.md"
+title = "DOMPurify documentation: sanitizing HTML in the browser and, with a current jsdom, on the server"
 
-# Source note: States that `{{ }}` values are HTML-escaped and that the triple-stash `{{{ }}}` produces raw output.
 [[sources]]
-url = "https://handlebarsjs.com/guide/expressions.html"
-title = "Handlebars guide: expressions HTML-escape by default and `{{{ }}}` outputs raw values"
+url = "https://raw.githubusercontent.com/messense/nh3/main/README.md"
+title = "nh3: HTML sanitizer for Python"
 
-# Source note: States that `=` escapes buffered code and that `!=` does not escape, so it is unsafe for user input.
 [[sources]]
-url = "https://pugjs.org/language/code.html"
-title = "Pug documentation: unescaped buffered code (`!=`) performs no escaping and is unsafe for user input"
+url = "https://raw.githubusercontent.com/markedjs/marked/master/README.md"
+title = "Marked documentation: the output HTML is not sanitized"
 
-# Source note: States that `!{}` buffers an unescaped value into the template and warns that this is risky for user content.
 [[sources]]
-url = "https://pugjs.org/language/interpolation.html"
-title = "Pug documentation: `!{}` buffers an unescaped value into the template"
+url = "https://raw.githubusercontent.com/markdown-it/markdown-it/master/README.md"
+title = "markdown-it documentation: safe by default"
 
-# Source note: States that a Jinja Environment enables HTML autoescaping only when its `autoescape` option is set.
 [[sources]]
-url = "https://jinja.palletsprojects.com/en/stable/api/"
-title = "Jinja API documentation: the Environment autoescape option enables HTML autoescaping"
+url = "https://raw.githubusercontent.com/mde/ejs/main/README.md"
+title = "EJS documentation: <%= escapes, <%- does not and includes are written with <%-"
 
-# Source note: Defines the `<%=` tag as replaced with the result of the Ruby expression, with no escaping step.
 [[sources]]
-url = "https://docs.ruby-lang.org/en/master/ERB.html"
-title = "Ruby ERB documentation: `<%=` replaces the tag with the result of the expression"
+url = "https://raw.githubusercontent.com/handlebars-lang/docs/master/src/guide/expressions.md"
+title = "Handlebars guide: {{ }} escapes, {{{ }}} and SafeString do not"
 
-# Source note: States that autoescaping is on only for templates ending in .html, .htm, .xml and .xhtml and for .svg under render_template(), so other template names are not escaped by default.
 [[sources]]
-url = "https://flask.palletsprojects.com/en/stable/templating/"
-title = "Flask documentation: autoescaping is enabled by default only for .html, .htm, .xml, .xhtml and .svg templates"
+url = "https://raw.githubusercontent.com/handlebars-lang/handlebars.js/master/spec/basic.js"
+title = "Handlebars test suite: expressions written with {{& are not escaped"
 
-# Source note: A test in the Handlebars repository stating that `{{&` expressions are not escaped.
 [[sources]]
-url = "https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js"
-title = "Handlebars test suite: expressions written with `{{&` are not escaped"
+url = "https://raw.githubusercontent.com/pugjs/pug-en/master/src/language/code.md"
+title = "Pug documentation: != does not escape and is unsafe for user input"
 
-# Source note: Describes the `|safe` filter, the autoescape default and the `{% autoescape false %}` block.
 [[sources]]
-url = "https://jinja.palletsprojects.com/en/stable/templates/"
-title = "Jinja documentation: HTML escaping, the `|safe` filter and the `{% autoescape false %}` block"
+url = "https://raw.githubusercontent.com/pugjs/pug-en/master/src/language/interpolation.md"
+title = "Pug documentation: !{} inserts an unescaped value"
 
-# Source note: States that autoescaping escapes all output and that the `safe` filter marks output as not to be escaped.
 [[sources]]
-url = "https://mozilla.github.io/nunjucks/templating.html"
-title = "Nunjucks documentation: autoescaping and the `safe` filter"
+url = "https://raw.githubusercontent.com/pallets/jinja/main/docs/api.rst"
+title = "Jinja documentation: the autoescape option of the Environment"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pallets/jinja/main/docs/templates.rst"
+title = "Jinja documentation: HTML escaping and the safe filter"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pallets/flask/main/docs/templating.rst"
+title = "Flask documentation: which templates are escaped automatically"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/mozilla/nunjucks/master/docs/templating.md"
+title = "Nunjucks documentation: autoescaping and the safe filter"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/rails/rails/main/guides/source/active_support_core_extensions.md"
+title = "Rails Guides: html_safe performs no escaping, <%== inserts a value as is"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/rails/rails/main/actionview/lib/action_view/helpers/output_safety_helper.rb"
+title = "Rails source: raw outputs a string without escaping it"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/ruby/erb/master/lib/erb.rb"
+title = "Ruby ERB documentation: <%= inserts the result of the expression"
 
 [decision]
 question = "Is user- or attacker-influenced data ever written into the DOM through a raw-HTML sink (dangerouslySetInnerHTML, innerHTML, document.write, v-html, an autoescape-disabled template block, a Jinja Environment created without autoescape or a raw-output template tag such as EJS `<%-`, Rails ERB `raw`, `html_safe` or `<%==`, plain ERB `<%=`, Handlebars `{{{ }}}` or `{{& }}`, Pug `!=` or `!{}` or Jinja and Nunjucks `|safe`) without first passing through an HTML sanitizer?"
@@ -103,25 +111,30 @@ without autoescape (the library default) leaves every template unescaped, and Fl
 .html, .htm, .xml, .xhtml and .svg templates, so .j2, .jinja and .jinja2 files are unescaped there
 too. A Nunjucks environment with autoescaping turned off does the same for every template. When the value passed to one of these sinks contains any
 attacker-influenced substring (a stored comment, an uploaded profile field, a query-string
-parameter echoed back), the attacker's own <script>/onerror=/onclick= markup executes in the
-victim's browser session: classic stored or reflected cross-site scripting (CWE-79). The fix is
-never "trust this one input" case by case; it is to run the value through an allowlist HTML
-sanitizer (DOMPurify or equivalent) immediately before the sink, or to avoid the raw-HTML sink
-entirely in favor of the framework's default escaped-text rendering.
+parameter echoed back), the attacker's own markup executes in the victim's browser session (an event attribute such as onerror, or a <script> tag in a server-rendered page): classic stored or reflected cross-site scripting (CWE-79). The fix is
+to show the value as escaped text, which is the framework's default, or to run it through an allowlist HTML
+sanitizer (DOMPurify in JavaScript, nh3 in Python) before the sink. Constants, includes and layouts carry no outside value and need neither.
 """
 
 [[option]]
 id = "sanitize-before-raw-html-sink"
-label = "Sanitize with an allowlist HTML sanitizer immediately before any raw-HTML sink"
-directive = "Any value reaching dangerouslySetInnerHTML, innerHTML, document.write, v-html, an EJS `<%-` tag, a Rails ERB `raw` call, `html_safe` call or `<%==` tag, a plain ERB `<%=` tag (which does not escape outside Rails), a Handlebars `{{{ }}}` or `{{& }}` expression, a Pug `!=` line or `!{}` interpolation, a Jinja or Nunjucks `|safe` filter, an autoescape-disabled template block (Jinja `{% autoescape false %}`) or a template environment with escaping off (a Jinja Environment created without autoescape, which is the library default, or a Nunjucks environment with autoescaping off) is passed through an allowlist HTML sanitizer (e.g. DOMPurify) at the point of use; content that never needs to carry real markup is rendered as plain escaped text instead of routed through a raw-HTML sink at all."
+label = "Values from users or other systems are shown as escaped text, or their HTML is cleaned by a sanitizer before it is inserted raw"
+directive = "A value that users or other systems can influence (a form field, a comment, a profile, a query parameter, a row they can write, a message, a model's answer) is never put into a page as raw HTML without cleaning it. The fault is such a value in `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, Vue's `v-html`, Svelte's `{@html}`, Angular's `bypassSecurityTrustHtml`, Lit's `unsafeHTML`, EJS `<%-`, Handlebars `{{{ }}}`, `{{& }}` or `SafeString`, Pug `!=` or `!{}`, the `|safe` filter of Jinja and Nunjucks, Rails' `raw`, `html_safe` or `<%==`, plain ERB `<%=` or an HTML page made by a template engine whose automatic escaping is off. An attacker's markup then runs in other people's browsers and acts with their accounts. In code of the live app it is medium at least. These are correct and not a fault: a constant, an empty string or markup the developers wrote, such as an inline style or theme script; an include or a layout (`<%- include('header') %>`, `{{{ body }}}`), whose own templates are judged by themselves; JSON inside a script tag with `<` replaced (`JSON.stringify(data).replace(/</g, '\\\\u003c')`) or made only of constants; a value cleaned by an HTML sanitizer such as DOMPurify or nh3, right before it is used or on every way it is stored; a value escaped by a helper; HTML made by a tool that escapes its input, such as a syntax highlighter or a Markdown renderer that allows no raw HTML; content that only the app's own team writes, such as Markdown files in the repository or its own content system; templates whose output is no HTML, such as a config file or a prompt. A Markdown renderer that lets raw HTML through, such as Marked, doesn't clean anything: text from users needs a sanitizer after it. When the code doesn't show where a value comes from or whether it was cleaned before, the answer is \"not determined\"."
 remediation = """
-Wrap the value passed to the raw-HTML sink (dangerouslySetInnerHTML, innerHTML, an autoescape-disabled template block, EJS `<%-`, Rails ERB
-`raw`, `html_safe` or `<%==`, plain ERB `<%=`, Handlebars `{{{ }}}` or `{{& }}`, Pug `!=` or `!{}`
-or Jinja and Nunjucks `|safe`) in an
-allowlist sanitizer such as DOMPurify.sanitize(...) at the point of use. If the content never
-needs to carry real markup, switch to the engine's default escaped output instead (EJS `<%=`,
-Rails ERB `<%=` without `raw`, plain ERB with an HTML escape helper such as `ERB::Util.html_escape` around the value, Handlebars
-`{{ }}`, Pug `=` and `#{}` or Jinja and Nunjucks with autoescape turned on and no `|safe`). Verify by confirming a payload like
-<img src=x onerror=alert(1)> renders as inert text or is stripped, never executes.
+This is about values that users or other systems can influence. Leave includes, layouts and constant
+markup as they are, because a sanitizer would remove parts of the page.
+If the value is plain text, show it as text: `{value}` in React, `textContent` in the browser, `<%=`
+in EJS, `{{ }}` in Handlebars, Jinja and Nunjucks. If users may write formatted text, clean the HTML
+right before you insert it: `DOMPurify.sanitize(html)` in JavaScript, `nh3.clean(html)` in Python.
+With Markdown, clean the finished HTML and not the Markdown. DOMPurify needs a DOM: on a server, use
+it with a current version of jsdom. For JSON inside a script tag, replace `<` with `\\u003c` and
+don't use a sanitizer.
+Cleaning at the output also covers what is stored already, so existing rows stay unchanged. Check
+first which markup your content needs, such as embedded videos, link targets or classes, and allow
+exactly that, because the default settings can remove it. If you turn on automatic escaping for all
+templates, look at every page first: HTML that was inserted on purpose will show up as text until
+you clean it and mark it.
+Verify on a test copy with `<img src=x onerror=alert(1)>` as the value: no message may appear. Then
+look at a few real contents and compare them with the page from before.
 """
-why = "An allowlist sanitizer run at the point of use is the only fix that survives the value being edited or re-sourced later; per-caller manual escaping is easy to forget on the next code path that reaches the same sink."
+why = "Escaped text can't become markup. A sanitizer that runs at the output covers old and new content alike, however it got into the database."

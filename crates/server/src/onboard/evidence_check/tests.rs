@@ -1074,3 +1074,32 @@ fn a_snippet_masked_by_the_whole_file_pass_is_found_near_its_line() {
         "the masked snippet is not found near line 6"
     );
 }
+
+/// A rule of the library whose id starts with `AI-` is judged like any other: its checker's row,
+/// and a place under it, keep the disk fallback, and the reviewer's row is still model-written.
+#[test]
+fn library_ai_rule_rows_are_model_written_only_when_the_reviewer_wrote_them() {
+    let dir = excluded_dir("library-ai-rule");
+    let id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1";
+    let det = DeterministicRules::of([id, "ARCH-UNBOUNDED-QUERY-1"]);
+    let mut checker = on_big(row(6, REAL));
+    checker.rule_id = id.to_string();
+    let mut with_place = row(6, REAL);
+    with_place.rule_id = "ARCH-UNBOUNDED-QUERY-1".to_string();
+    with_place.also_locations = vec![MergedLocation::site(
+        "acme/api",
+        "src/big.ts",
+        6,
+        id,
+        REAL,
+        false,
+    )];
+    let mut reviewer = on_big(row(6, REAL));
+    reviewer.rule_id = "AI-APP-SEARCH-SCOPED-1".to_string();
+    let mut reviewer_place = with_place.clone();
+    reviewer_place.also_locations[0].rule_id = "AI-APP-SEARCH-SCOPED-1".to_string();
+    let mut rows = vec![checker, with_place, reviewer, reviewer_place];
+    verify_evidence_with(&mut rows, &files(), Some(&dir), &det);
+    let held: Vec<bool> = rows.iter().map(marked).collect();
+    assert_eq!(held, [false, false, true, true], "{rows:?}");
+}

@@ -1,47 +1,94 @@
 id = "PYTHON-TESTING-FIXTURES-CONFTEST-1"
-version = 3
-title = "Shared test setup lives in conftest.py fixtures, not in setUp helpers or module-level globals"
+version = 5
+title = "A test leaves no changed shared state behind for the next one"
 domain = "python:testing"
 layer = "language"
 enforcement = "structured"
-kind = "defect"
+kind = "decision_with_floor"
 inspectable = true
+# The marked fault makes tests unreliable and doesn't reach customers directly, so the ceiling is
+# medium.
+max_severity = "medium"
 default = true
-qualifies = "Conformance holds when reusable test setup is expressed as @pytest.fixture functions in a conftest.py file at the appropriate scope level (top-level for all tests, subdirectory for a subset); fixtures declare their teardown via yield; test functions receive shared setup by naming the fixture as a parameter. Fails when tests copy-paste setup code, use module-level globals for shared state, or call helper functions directly from test bodies in ways that duplicate teardown logic."
 verification = "grounded"
+qualifies = "The fault is state that tests change and nothing puts back. Fixtures, `setUp` and `tearDown` methods, helper functions that build objects and constants at module level are equal choices, also in one suite. Copied setup lines are a matter of taste. Coverage is by review of the code."
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/fixtures.html"
+title = "pytest: How to use fixtures: conftest.py, scopes and clean-up after yield"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/explanation/fixtures.html"
+title = "pytest: About fixtures: both styles can be mixed"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/unittest.html"
+title = "pytest: How to use unittest-based tests with pytest"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/xunit_setup.html"
+title = "pytest: How to implement xunit-style set-up: both mechanisms in one file"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/monkeypatch.html"
+title = "pytest: How to monkeypatch: changes are undone after the test"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/explanation/flaky.html"
+title = "pytest: Flaky tests: a test that fails to clean up after itself makes others fail"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/topics/testing/tools/"
+title = "Django documentation: Testing tools: TestCase and setUpTestData"
 
 [decision]
-question = "How should reusable test setup and teardown be organized across test files?"
+question = "How do tests share their setup, and what puts changed state back?"
 default = "fixtures-in-conftest"
-why = "pytest's fixture system is designed to replace both the manual setUp/tearDown methods of unittest.TestCase and ad-hoc module-level helper functions. Fixtures are explicit (test functions declare what they need as parameters), modular (each fixture has a single responsibility), and composable (fixtures can request other fixtures). The conftest.py file is pytest's mechanism for sharing fixtures across test modules within a directory: any fixture defined in a conftest.py is automatically available to every test file in that directory tree without an import. Fixture scope (function, module, session) controls lifetime: expensive resources are created once at the session or module level and shared safely. Teardown declared after a yield runs in reverse-creation order, preventing resource leaks even when tests fail. Duplicating setup in each test body or using module globals for shared state bypasses all of this, making teardown fragile and setup logic hard to maintain."
+why = "When one test changes an object that others use too, the result of a test depends on which one ran before it. A fixture, a `tearDown` method or `monkeypatch` puts things back, also after a failure. Which of them a suite uses is a matter of taste: pytest runs both styles and lets them stand in one file."
 
 [[option]]
 id = "fixtures-in-conftest"
-label = "shared fixtures in conftest.py; teardown via yield"
-directive = "All reusable test setup is written as @pytest.fixture functions. Fixtures that are used by tests in more than one module are placed in a conftest.py file at the lowest directory level that contains all consuming tests. Directory-specific fixtures go in that directory's conftest.py; project-wide fixtures go in tests/conftest.py. Teardown code is placed after a yield in the fixture body (not in a try/finally or addfinalizer unless exceptional circumstances require it). Fixtures are scoped to function by default; set scope='module' or scope='session' only for expensive resources that are safe to share. Test functions name their fixtures as parameters; pytest injects the fixture return value automatically."
+label = "Shared test setup is written as pytest fixtures that clean up after themselves"
+directive = "Setup that several tests share is written as pytest fixtures or as `setUp` and `tearDown` methods, and what a test changes is put back. The fault is state that outlives a test: tests change a module-level object, a class attribute, an environment variable, a setting or rows in a shared database, nothing puts it back and other tests use it. A test then passes or fails depending on which one ran before it. It is the same fault when the clean-up stands at the end of the test body, where a failed assertion skips it. These are correct and not a fault: fixtures in `conftest.py`, in the test file or in a module named in `pytest_plugins`; clean-up after `yield`, in `finally`, with `addfinalizer` or by a `with` block; `monkeypatch`; `setUp`, `tearDown` and `setUpTestData` in `unittest.TestCase` or Django's `TestCase`, also beside fixtures in one suite; helper functions and factories that build objects (`make_user()`, Factory Boy, Polyfactory); constants and objects at module level that tests only use and don't change, such as `client = TestClient(app)`; an override that is set once for the whole suite; a fixture with a wider scope for something costly that tests don't change; tests that each create their own rows in a test database; the same setup lines in several tests. A test whose result depends on the order is reported once: here when leftover state is the cause, otherwise by TESTING-DETERMINISTIC-1. When the code doesn't show whether something puts the state back, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Convert the setUp/tearDown method or module-level global into a @pytest.fixture function, using yield for teardown and move it into a conftest.py at the lowest directory level shared by all the tests that use it. Verify by confirming the fixture is available to sibling test modules without an explicit import and that its teardown runs even when the test fails.
+Move the shared object at <path> into a fixture that creates it anew for each test, and put the
+clean-up after `yield`, so that it runs when the test fails too. For environment variables, settings
+and attributes use `monkeypatch`, which puts the old value back by itself. For database rows, let
+each test run in a transaction that is rolled back, or delete only the rows that the test created.
+Before any clean-up that empties tables, make sure that the address is the one of a test database.
+
+Tests that relied on what an earlier test left behind fail after this change. Give each of them its
+own preparation. A fixture that several files use goes into a `conftest.py` in the folder above
+them. Helper functions that only build objects and `unittest` classes can stay as they are.
+
+Verify by running the whole suite, then each changed test alone, then the suite in random order.
 """
-why = "Explicit, modular, composable; teardown is guaranteed; no duplication; fixture scope controls sharing safely."
+effort = "medium"
+why = "Each test gets a fresh object, and the clean-up runs after a failure too."
 
 [[option]]
 id = "setup-teardown-methods"
-violates = true
-label = "setUp / tearDown methods on TestCase classes"
-directive = "Tests are organized as unittest.TestCase subclasses with setUp and tearDown methods for setup and cleanup."
-why = "setUp and tearDown methods cannot be injected, composed or scoped, so expensive state is rebuilt for every test and sharing between test classes has to be expressed through inheritance rather than by naming a fixture. The methods still run under pytest, so existing tests need not be rewritten, but new tests written this way opt out of the mechanism the rest of the suite depends on."
+label = "Shared test setup is written as `setUp` and `tearDown` methods of test classes"
+directive = "Tests are written as `unittest.TestCase` or Django `TestCase` classes that prepare in `setUp` or `setUpTestData` and clean up in `tearDown` or `addCleanup`."
+why = "A legitimate choice that pytest runs as it is and the usual one in Django projects. Methods of such classes can't take fixtures as parameters."
 
 [[option]]
 id = "module-globals"
 violates = true
-label = "module-level globals or helper functions for shared state"
-directive = "Shared state is created at module import time and mutated/reset by helper functions called from test bodies."
-why = "Teardown is manual and fragile; state leaks between tests when a test fails mid-body; no scope control."
+label = "Tests change shared state, and nothing puts it back"
+directive = "Tests change a module-level object, a setting or shared rows that other tests use, and no fixture, method or `with` block puts it back."
+remediation = """
+Move the shared object at <path> into a fixture that creates it anew for each test, and put the
+clean-up after `yield`, so that it runs when the test fails too. For environment variables, settings
+and attributes use `monkeypatch`, which puts the old value back by itself. For database rows, let
+each test run in a transaction that is rolled back, or delete only the rows that the test created.
+Before any clean-up that empties tables, make sure that the address is the one of a test database.
 
-[[sources]]
-url = "https://docs.pytest.org/en/stable/how-to/fixtures.html"
-title = "pytest: How to use fixtures (conftest.py, scope, yield teardown)"
+Tests that relied on what an earlier test left behind fail after this change. Give each of them its
+own preparation. A fixture that several files use goes into a `conftest.py` in the folder above
+them. Helper functions that only build objects and `unittest` classes can stay as they are.
 
-[[sources]]
-url = "https://docs.pytest.org/en/stable/explanation/fixtures.html"
-title = "pytest: About fixtures (explicitness, modularity, composability)"
+Verify by running the whole suite, then each changed test alone, then the suite in random order.
+"""
+effort = "medium"
+why = "A test passes or fails depending on which one ran before it. People then run the suite again until it is green, and a real bug goes live behind a failure that everyone calls random."

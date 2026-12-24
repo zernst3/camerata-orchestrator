@@ -1254,13 +1254,18 @@ per-repo source ──[ Extractor (per-stack) ]──▶ produced/consumed (neut
   them off the SAME detection the Layer-2 linters use. Built: `GenericRouteExtractor`
   (endpoint) and `GenericEventExtractor` (event). Staged: full schema, migration-vs-entity,
   config-key, and AST extractors.
-- **Rules** (`INTEGRATION-API-CONTRACT-1`, `INTEGRATION-EVENT-WIRING-1`,
-  `INTEGRATION-AUTH-SEAM-1`): opt-in, RELATIONAL, PER-SEAM. The auth-seam rule fires ONLY
+- **Checks** (`INTEGRATION-API-CONTRACT-1`, `INTEGRATION-EVENT-WIRING-1`,
+  `INTEGRATION-AUTH-SEAM-1`): opt-in, RELATIONAL, PER-SEAM. The three left the rule library in
+  December 2026, when the rules on the same faults were merged into `ARCH-APP-SERVER-AGREE-1`,
+  `ARCH-MESSAGE-BOTH-ENDS-1` and `ARCH-SERVER-AUTHZ-1`, which an inspection reports. The gate keeps
+  its own ids: a project that had one of the three selected keeps it in `cross_repo` when it is
+  read, and the covering rules do not switch the gate on. The auth-seam rule fires ONLY
   for affordances the UI actually gates; an intentional-public endpoint is waived
   per-endpoint via `camerata:allow INTEGRATION-AUTH-SEAM-1 -- <reason>` (reusing the
   Layer-2 suppression model).
 - **Wiring**: `run_multi_repo_integration_gate` runs `camerata_checks::run_gate` FIRST
-  (deterministic, authoritative), driven by the project's selected `INTEGRATION-*` rules.
+  (deterministic, authoritative), driven by the `INTEGRATION-*` checks the project switched on
+  (`ProjectRuleset::integration_gate_rules`).
   The old model-backed prose-contract check survives only as an optional advisory when a
   contract + an LLM are present. A `GateVerdict::bounce_targets()` groups failures by
   responsible repo for the bounce-and-revise loop.
@@ -4119,6 +4124,15 @@ dependency scope of its lockfile unknown, and is named by the importer search as
 could not read ("nested more than 32 levels deep, too deep to read safely",
 `resolver::TOO_DEEP_TO_READ`); a config is a parse error.
 
+The Supabase settings are read in every format the Supabase command line tool reads (#1638,
+`camerata_checks::supabase::config::read_settings`): `supabase/config.jsonc`,
+`supabase/config.json` and `supabase/config.toml`. A JSON file is used in place of `config.toml`
+when both are there, as the tool does. A settings file that cannot be read, or both JSON files
+together (an error for the tool), never falls back to the defaults in silence: the report's
+"Not checked" list names the file and the reason, a table outside `public` with no row level
+security is then reported for confirmation, and a table in `public` is reported as before. The
+file walk admits `config.jsonc` in a folder named `supabase` only; no other `.jsonc` file is read.
+
 The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
 (`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
 `ExtractedRepo::skipped_too_deep` and is listed under Coverage as "nested more than 32 levels
@@ -4199,8 +4213,8 @@ only the walk names these files.
 > everything below.** First, `RuleKind` now has FOUR variants, not three: W17 added
 > `decision_with_floor` for a rule whose options hold genuinely equal weight AND which
 > separately names shapes that are faults under all of them. It permits `violates`
-> flags and is denied the no-convention escape. `RUST-DOMAIN-6` is its sole member,
-> asserted as an equality. Second, **not every selected rule is scanned any more.**
+> flags and is denied the no-convention escape. `RUST-DOMAIN-6` was its
+> sole member then; which rules have it now stands in `crates/rules/tests/rule_settings.tsv`. Second, **not every selected rule is scanned any more.**
 > `Rule::inspectable` (W16) is required on every corpus rule, and the 26 that
 > declare `false` are removed from the selected set BEFORE arming, by
 > `inspectable_rules_for_scan` plus a `selected` shadow in `audit_repos`
@@ -5253,11 +5267,25 @@ finding" in an explanation that does not say to discard) become review flags and
 An internal export (`release_internal`) may carry held rows, each marked in the internal
 workbook's Held column; a client export is refused until each has a decision.
 
+**A setting that a newer version turns on by itself (#1639).** TypeScript has `strict` on since 6.0,
+Angular has standalone components since 19 and `OnPush` since 22, so a project on such a version may
+leave the line out. `version_defaults::on_by_default` is the one place that answers "is this on by
+default here", from the version in the lockfile (npm, yarn, pnpm or bun), else from the range in
+`package.json`. A range that allows both sides, or no version, is "not determined".
+`version_defaults::settle` runs after the stack exceptions, in the inspection and in the recheck. It
+touches only a row about the missing line (a TypeScript config that states nothing, `extends`
+followed, or an Angular decorator that states nothing). "Yes" and "not determined" throw the row out
+with a reason, and "not determined" adds a `version-default` line to the coverage part. A project
+that turns the default off and one on an older version are reported as before. The third case of
+#1639, `useEffectEvent`, needs no version: the pinned `eslint-plugin-react-hooks` knows it. That
+version also ships the React Compiler's rules, and they stay off, because the pass runs only the
+rules it names.
+
 **Thrown-out findings are kept, never deleted (A10).** Every engine path that used to remove a
 finding on a judgment now marks it with `engine_discard::mark` and keeps it apart from the rows
 that ship: scan parsing of placeholder text, the discard verdict and placeholder rule id or
-headline, a rule judged not applicable, a rule with no established convention, and a stack
-exception (`engine_discard` lists them). The scan ledger counts them by reason
+headline, a rule judged not applicable, a rule with no established convention, a stack
+exception and a setting that is on by default (`engine_discard` lists them). The scan ledger counts them by reason
 (`ScanLedger::discarded`) and `ScanReport::discarded_reconciles` checks the rows against that
 count. The seal moves any marked or not-a-finding row that reached it into `discarded` as a
 safety net. Exact repeats of one row (`dedup_findings_keep_max_severity`), the mechanical collapse
@@ -5549,6 +5577,218 @@ first. If one run is estimated above half the limit the command refuses and
 names the limit that would be enough, so a first attempt costs nothing. This
 is a manual check for a person with an API key and a spend limit they are
 happy with; no test or CI job runs it.
+
+#### Comparing finished inspections: `camerata run compare`
+
+`camerata repeatability` starts two runs. `camerata run compare` compares runs
+that are already finished, for example two through the Claude Code
+subscription and one through the API:
+
+```
+camerata run compare RUN RUN [RUN...] [--json]
+camerata run compare RUN [RUN...] --baseline A B [C...] [--json]
+```
+
+A RUN is what `camerata arch-proof compare` reads
+(`arch_proof::rows::run_from_path`: a state folder, a run folder, a
+`report.json`, or a package with its saved run beside it) or a saved run's id.
+The command is the operator's own test tool. It makes no model call and
+changes no run. The code is `crates/cli/src/run_compare/`.
+
+**What is compared.** The findings always come from the saved report, because
+an export shortens the quoted code the pairing needs whole. So a package
+without its saved run, a bare `all-findings.json` and a report without its
+`run.json` are refused. "The same problem in two runs" is
+`repeatability::pair_runs` and nothing else. Where one line of code stands in
+a file more than once, the copies at a line both runs report are handed to it
+first, so the copy only one run reports is the one left over. Conventions,
+missing conventions and rules not assessed report no problem: they are counted
+as "other rows" and not compared.
+
+For each pair of runs the result gives: same (same line), same but moved
+(another line), only in the first, only in the second, and of the shared ones
+how many differ in severity or are held for review in one run only
+(`report_export::row_has_a_hold_of_its_own`). Each count is also given by
+severity (a shared problem counts under the graver of its two severities), by
+tier and by rule. Two problems without a partner at the same place
+(`review_tree::same_place`) under two rules are listed as "same place, other
+rule". They stay counted as only in one run. For three or more runs each
+problem is listed with the runs that found it.
+
+**What is refused** (exit 2, with the reason): the same run twice, in whatever
+form (`arch_proof::proof::same_run`); an unfinished run; other repositories,
+another commit, other uncommitted changes or other `--exclude` patterns;
+another rule library; another rule selection or other rule texts. What a run
+does not record counts as different. A run is unfinished when it is still
+running, its AI review did not run, a repository was not inspected, a spend
+limit or an outage stopped it, or a part of its plan never ran. A run whose
+export alone was held for decisions is finished. Other settings, for example
+another model or backend, are allowed. Each run after the first names every setting
+in which it differs from run 1, or that one of the two does not record.
+
+**Above the numbers** stand the parts that failed, the rules not assessed and
+the files whose problems came from an earlier inspection (the result cache).
+None of these is a difference between two answers. Problems only one run found
+in a file the other run did not read are counted on a line of their own. Give
+each run `--full` or its own state folder, so that no answer is reused.
+
+**The deterministic tier must be equal.** Compared are the problems of
+Camerata's own automatic checks: rule, file, line and quoted code. The result
+says so, and also what is not compared here: their severity, and the rows of
+other tools. If the tier differs, that is said first. Between two runs of one
+build it is a bug in Camerata, because no model takes part in it, and the exit
+code is 1. Between two builds, or when a build is not known, the difference
+can come from a change of the checks, and the result says that instead. A row
+that another row took in ("also flagged by") or that a model's answer set
+aside is still there. Two kinds of row have tiers of their own, because equal
+settings do not make them equal: `judged copies` (the copied code rules, where
+a model decides about each pair of copies) and `vulnerability data` (known
+vulnerabilities and ended support, whose lists change from day to day).
+
+**`--baseline A B [C...]`** names two or more runs with equal settings and puts
+every run into one table, all measured the same way (`run_compare::baseline`).
+The option takes every run after it, so the other runs stand before it. Every row
+is measured against all runs of the baseline but one, the *others*. A run of the
+baseline leaves itself out, and a further run gets one row for each group that
+leaves one out: with a baseline of A and B, one row against A and one against B,
+as A and B stand against each other. So like stands beside like, and one sees
+whether a run stands out from the equal ones. A row counts from the pairings of
+its own runs and from nothing else, so with two baseline runs it says what the
+section of that pair says. Critical and high stand apart from all severities:
+
+| Column | Counts |
+|---|---|
+| reports | the problems the run reports |
+| shared | the problems all the others report. The next four count of these |
+| lacks | those the run does not report |
+| side | those all the others rate critical or high and the run lower, or the reverse |
+| holds | those the run holds for review, whether or not the others do |
+| any | those with at least one of the three, counted once |
+| only it | the problems the run reports and none of the others does |
+
+In the critical and high columns a problem counts under "reports" and "only it"
+when the run rates it so, and under the other columns when at least one of the
+others does.
+
+Below the table, for each run, stands by name and place every problem at least one
+of the others rates critical or high and the run lacks, rates lower (critical to
+high too) or holds, with the runs that report it. Here a further run is listed
+against the whole baseline, once, so its list can be longer than the lists of the
+baseline runs. The numbers to compare are those of the table.
+
+**This is a count, not a verdict.** With two or three runs no count can say whether
+a difference is chance: simulated rules either called equal runs different or
+let through runs that lost a fifth of the problems. A person judges.
+
+The baseline is refused (exit 2, with every reason) when:
+
+- its runs differ in a setting, or one does not record it. The list at the top
+  of `run_compare/settings.rs` decides every field a run records, and a test fails
+  when a new field is not decided. A build with uncommitted changes counts as not
+  known, and a run started in the app does not record every option, so neither
+  gives a baseline. The other runs may differ in all of these;
+- one of the runs has a failed part that can change its problems (every part but
+  `FINDING_NEUTRAL_PASSES`), did not assess a rule, or reused answers. A row that
+  says "not assessed" does not count when it is a fact about the code and every
+  run holds the same one (tool, rule, file, line and reason): no file is there
+  for the rule, or one of Camerata's own checkers cannot tell from what the code
+  shows. A row that follows from a model's answer or a failed call always counts.
+
+Without `--baseline` such runs can still be compared.
+
+Exit codes: 0 compared, 1 the deterministic checks differ between two runs of one
+build, 2 not comparable or refused. Tests: `run_compare/tests_*.rs`, and
+`arch_proof_playback_e2e.rs`, which gives the real command two inspections played
+with a scripted finder.
+
+#### Proving one rule: `camerata prove-rule`
+
+A rule the AI reads is proven alone, on a small case with one planted fault. This is a test tool
+of the operator, started by hand, never by CI: a real run costs money. The design and its reasons
+are in `docs/design/2026-12-23_prove-rule.md`.
+
+```
+cargo run -p camerata -- prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]
+cargo run -p camerata -- prove-rule --status [<RULE-ID>...]
+```
+
+**A case** is a folder under `crates/cli/tests/fixtures/prove-rule/cases/`, named after its rule:
+
+- `fault/<repository>/...`: ordinary code with one planted fault and one correct look-alike.
+- `right/<repository>/...`: the same code with the fault fixed.
+- `key.toml`: a key of `arch_proof` (`arch_proof::key::parse_case_key`: story and severity may be
+  left out) with `app = "fault"`, `twin = "right"`, one rule, one case that expects a finding and at
+  least one that expects none. A place names its repository first: `acme-parcels/parcels/main.py`.
+
+One code file has 150 to 300 lines; a fault that shows only between files has two to four code
+files. A case may hold several repositories, inspected as one project. The agent finder reads one
+repository at a time, so a fault that shows only when two repositories are read together cannot be
+found today: plant it between two files of one repository.
+
+**The inspection** (`prove_rule::inspect`) runs the stages of `camerata inspect` that decide what is
+reported and under which rule: stack detection, the curated selection, the agent finder with its
+evidence check, the evidence gate, the severity limits and the rule fit judge. The selection is then
+narrowed to the one rule; a case whose code would not select it is refused. Left out: the automatic
+checks, the dependency check, the group review, the duplicate check and every stored answer. Each
+repetition is two inspections, `fault` and `right`, that share nothing. `right` is not paid for when
+`fault` alone already decides that the repetition is no pass; the result says so. The repositories are
+committed into new folders with neutral names, so no text of the key and neither side's name
+reaches the model.
+
+It is no flag of `camerata inspect` and leaves nothing that could be taken for an inspection. On the
+API backend no run is saved. On the `cli` backend each inspection keeps a saved run for the list of
+its Claude Code sessions, of the origin `RunOrigin::RuleProof`. `RunOrigin::is_measurement` covers it
+together with `Repeatability`: resume, `--rerun-deterministic`, `--recheck-saved`, import, `latest`,
+the project lists and `camerata run compare` do not take it. `camerata run delete-source --run <id>`
+removes its sessions.
+
+**Refused before the first call** (`prove_rule::choose`): an unknown id, a rule parked in this
+version (its language is switched off; `choose::parked` asks the loaded library), a rule that is off by
+default, a rule only an automatic check answers (free tests cover it), a rule about the way of
+working, a rule without a case or with a key that does not fit it. Every refused rule is named at
+once. Then the client lock, the key and the build check of `camerata repeatability`, `--internal`
+included. The estimate for all inspections of all rules together is printed first; the command
+refuses without `--max-cost-usd` and when the estimate is above it. Each inspection may spend what
+is left of the one limit. A repetition whose estimate no longer fits is not started. Last, the kept
+results of each rule are read and their file is opened for writing: a damaged file refuses as well.
+
+**Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
+the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
+in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
+nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
+found, `needs-review`) is no pass: the result is `found_but_held`, "found, but held for review" with
+the reason, exit 1. A held row where nothing is wrong stays wrong. The result also says how the
+fault got to the rule (`filed_by`: by the finder, by the rule fit judge, by its name without a call,
+or as a row merged into another), and lists the rows of the rule that the engine threw out, on both
+sides, with the reason. A failed or blocked part that can change the problems, or a rule that was not
+assessed, makes the repetition "not judged", which is never a pass.
+
+**The results** are kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, one line for
+each repetition: the hash of the rule, the hash of the case, the models, the backend, the efficiency
+measures, the build, tokens, cost and the judgement. Each side is also kept and printed by itself:
+whether the rule was read alone in one part (the only rule given to the finder, and one part for
+each repository, from the finder's own coverage record) and the tokens of `fault` and `right` apart.
+The results hold costs, so they are never kept in the repository. A rule is proven when its last
+three judged repetitions, with the same rule text, case, models, backend and efficiency measures,
+all passed. A changed rule text or case makes the proof out of date. `--status` prints this with the
+last result and calls no model; it refuses an id that is no rule and has no result. A paid result
+that cannot be written to the file is still printed, with the reason (exit 2, or 1 when it failed),
+and no further repetition is started.
+
+**The control run** (`--control`) keeps the rule's id and replaces its text by one about dates in file
+names. It inspects `fault` only and has three results, kept by name in `verdict`. `not_found`:
+nothing on the planted place, as expected. `seen_without_the_rule`: the planted place is reported
+under another rule or none. The finder writes down what it sees before it reads the rules, so a plain
+fault often shows up this way; it is printed as "the finder sees this fault without the rule" and is
+no failure. `pulled_to_the_rule`: a row is filed under the rule's own id, on any place, although its
+text was gone. Then the id or the code alone pulls a finding to the rule, and the control failed (exit
+1). A control run is kept, marked, and never counts for the proof.
+
+**The free check** (`crates/cli/tests/prove_rule_cases.rs`) runs in the normal tests with no model:
+every key fits its files, the two sides differ only where the key says, no word or name gives a case
+away, an inspection of the case selects its rule, and a rule the AI reads has a case or stands in
+`fixtures/prove-rule/without-case.txt`, a list that may only shrink.
+`crates/cli/tests/prove_rule_e2e.rs` drives the command with a scripted model.
 
 #### Drift reduction: temperature, input order and the consensus option
 
@@ -5962,7 +6202,7 @@ Two checks run on every inspection and decide whether it is complete. Both live 
 
 **1. The stage equation.** Every instrumented stage records `StageLedgerEntry`
 (`record_stage_for_repo`, per repo for a stage that runs once per repo, such as `collapse-identical`,
-`group`, `stack-exception-filter`): the rows in, the rows out and a named disposition for every row that
+`group`, `stack-exception-filter`, `version-default-filter`): the rows in, the rows out and a named disposition for every row that
 did not come out as its own row (`merged_into`, `routed_held`, `routed_informational`, `deduped`, and the
 labelled `other` bucket) or that the stage added (`added`, for the tool preview merge, the dependency
 audit, the evidence gate). The identity, in both directions:
@@ -7331,6 +7571,41 @@ the project's chosen option (else the default), the corpus severity range as a s
 options. A directive's severity orders are turned into guidance, because the engine no longer holds
 an agent's row to a rule's minimum ("Report at high severity when" becomes "Usually high when").
 
+**A saved choice the library no longer offers (#1642).** A rule can lose an option. A project that
+had chosen it keeps the option id in its ruleset, and that choice is read as no choice:
+`build_rule_alternatives` (`onboard/audit.rs`) takes the rule's default, so the finder's convention
+record never names an option that is gone. `saved_choice_notes` (same file) writes one line for it
+on the run (`ScanReport::message`, operator only), and one for a choice the rule now counts as a
+problem, whose directive is still the one sent. The rule drift notice shows the old directive beside
+the default option's.
+
+**The order of a problem's cited rules.** `reply::strictness_key` picks the rule a problem is filed
+under when the finder cites several. A rule that is only this library's own policy
+(`verification = "policy"`) comes after every other rule, whatever severity bounds the two have, so an
+opinion never takes a place from a rule with a source. Then a rule with no maximum comes before one
+with a maximum, then the higher minimum, then the id.
+
+**The two waiting rules (#1642).** `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` (`api-layer`) is offered to every
+server stack. `ARCH-PARALLEL-INDEPENDENT-1` (`fullstack`, with `python`, `go`, `csharp` and `rust` as
+extra domains) is offered only where the publisher documents a plain way to run calls together, and
+its fix names that way for each of them. Ruby, PHP and Java are left out: Rails runs `load_async` in
+the foreground until a thread pool is configured, Laravel starts one PHP process for each call and a
+Spring transaction does not reach a new thread. Calls that share one database session and synchronous
+calls are correct in line. A JavaScript file is enough to suggest the rule, so its `applies_to` keeps
+Ruby, PHP and Java files away from it in an app that holds both. Both rules are judged by the finder;
+there is no checker. The first covers Ruby on Rails too: `RUBY-RAILS-BACKGROUND-JOBS-1` is parked for
+version 1 (`opt_in_only = true`), so it runs only when someone picks it. A loop with one database
+query for each row belongs to `SQL-DB-NPLUSONE-1` and is silent under the parallel rule (#1707, B1),
+so that rule is offered to every server stack. Whatever has to be true before the next step runs (a
+check of the caller, the input, a limit) stays in front of it, and the fix says so. The address a
+queue or a scheduler calls is a job and not a request, because the fix of the slow work rule leads
+there. Work that is started and forgotten on a serverless platform is the same fault.
+What the code does not show is "not determined" and no finding. A problem the finder cites to one of
+these rules and to `SQL-DB-NPLUSONE-1`, `RUBY-RAILS-BACKGROUND-JOBS-1` or
+`GO-WEB-HANDLER-TIMEOUTS-1` is one row, filed under that neighbor. The planted cases and
+their twins are `crates/server/tests/fixtures/waiting_rules/`, read by
+`agent_finder/run/tests/waiting_rules.rs` with a scripted agent.
+
 The checklist asks the agent to do three things, then write `_camerata/out/checklist.json`:
 
 1. **Cite.** For each problem it already reported that breaks a rule on the list, record the
@@ -7366,6 +7641,208 @@ A `NotCompleted` or missing rule is recorded as partial for that unit (`note_par
 never recorded as verified clean, and the piece fails with the reason "rules not answered" or "rules
 not completed". The fail is a failed part (class `content`), so the run is incomplete and a resume
 asks again.
+
+### Three rules on saved data, and the older rules beside them (#1664)
+
+`ARCH-MULTI-WRITE-ATOMIC-1` (related records saved in separate calls), `ARCH-ATOMIC-UPDATE-1` (a
+shared value read, checked in the app and written in a separate step) and
+`ARCH-STATUS-TRANSITION-1` (a status that can jump to any value) are in `principles/api-layer`, so
+every repository with a server side language gets them by default. The finder reads them; no code
+checks them. Each directive holds the list of what is not a fault and says that the answer is "not
+determined" when the code doesn't settle it.
+
+Five older rules cover some of the same places: the transaction rules of GORM, sqlx, Entity
+Framework Core and Spring, and `ARCH-WEBHOOK-EVENT-DEDUP-1`. Two things keep a place from being
+reported twice:
+
+* the directive says which places belong to the older rule;
+* a problem cited to both becomes one row of the older rule. The first cited rule is the row's rule
+  and a rule with no `max_severity` comes first (`reply.rs` `citation_map`). The three rules have
+  `max_severity = "high"` and none of the older five has a maximum. Adding a maximum to one of those
+  five, or taking it from one of the three, moves the row to the wrong rule.
+
+`RUST-SEAORM-INTRA-AGGREGATE-TX-1` is not one of the five. It describes a choice and never reports a
+fault, so the directive sends it nothing and a half saved order in a SeaORM app is reported by the
+new rule. If a model cites both all the same, the row still goes to the older rule, because the
+order above doesn't look at the kind of a rule.
+
+The fixes for the Supabase client end in a database function, and any role can call a new function
+until that right is taken away. So the fix texts ask for `security invoker` first. A function with
+more rights checks its caller, sets `search_path` and is closed to `public` and `anon`, and one that
+only the server calls is closed to `authenticated` too. The test
+`the_code_after_our_fix_is_silent_with_every_rule_on` runs the repository's own checkers over that
+code.
+
+Every sentence of the texts about a transaction, an isolation level, a lock or a condition was tried
+on PostgreSQL 16 with two sessions, each one first in turn. Three results are easy to get wrong:
+
+* a condition such as `stock >= 1` around a value the app computed lets both writes through, and the
+  value that was read in the condition (`stock = 10`) stops the second one;
+* repeatable read stops two changes of the same row, and lets two requests that each count the seats
+  and add one both through. Only serializable stops those. The texts name PostgreSQL there, because
+  that is the database it was tried on;
+* a count inside the `INSERT` doesn't help either. The row the seats belong to has to be locked first.
+
+A problem cited only to the new rule is kept under it, in every stack, so no problem is lost
+because an older rule might have covered it. If the model writes one fault as two problems, one for
+each rule, both rows exist and the group review is where they meet.
+
+The samples are in `crates/server/tests/fixtures/data_kept_together/`: for each line of the rule
+texts a planted case and a right twin, in TypeScript and in Python. The test
+(`agent_finder/run/tests/data_kept_together.rs`) proves what the finder is sent and what becomes of
+its answer. It calls no model, so it says nothing about how well a model judges the samples.
+
+### Four rules for an app that runs on more than one server (#1667)
+
+`ARCH-INSTANCE-STATE-1` (a session, a limit, a lock, progress or an upload kept in one server's
+memory or on its disk), `ARCH-DB-CONNECTION-REUSE-1` (a new database connection for every request),
+`ARCH-JOB-SAFE-RERUN-1` (a job that does its work again when it runs again) and
+`ARCH-MESSAGE-BOTH-ENDS-1` (a message nobody handles or a handler nobody calls) are read by the
+finder and on by default, like the three above.
+
+* **Hosting is never guessed.** The first rule asserts a fault only when the repository's own files
+  show serverless hosting or several instances, and in a repository with several apps that file has
+  to belong to the app that keeps the data. An app on one server is not told that it is broken.
+  Its row is a question that says what to check. An edge route counts as a sign of serverless
+  hosting, but not next to a container file or `output: 'standalone'`: with `next start` such a
+  route runs in one process, and a count in a variable is right there (tried with Next.js 16.0.0).
+* **A connection for each request is sometimes right:** through a pooler on serverless or edge
+  hosting (Cloudflare requires it), for a database in a file and in a language whose programs end
+  with each request.
+* **A lock is not a record.** A lock that is held while a job runs stops two runs at the same moment.
+  A run that comes later does the work again, so the period has to be saved together with the work.
+  This was tried on PostgreSQL 16 with two sessions, like the other statements about jobs.
+* **A claim ends by itself.** Work outside the database (an email, a charge) can't be saved together
+  with its mark. The fix stores the time of the claim and marks the item as done after the effect,
+  so a later run takes an item whose process was stopped. Tried with a process that was killed
+  between the steps: with a claim that is only given back in a `catch` the email is never sent, with
+  this one it is sent once, or twice when the stop comes right after the email.
+* **A name is compared within one part of a repository.** The joining step gets the cards of the
+  parts and no rules, so across parts a lost name is found only when a reader wrote it on its card,
+  and that row carries a general label and not yet the rule's id.
+
+`ARCH-RESOURCE-LIFECYCLE-1`, `CSHARP-EFCORE-DBCONTEXT-SCOPED-1`, `ARCH-WEBHOOK-EVENT-DEDUP-1` and
+`ARCH-IDEMPOTENCY-KEYS-1` have no `max_severity`, so a problem cited to one of them and to a new rule
+is their row. A name written differently on both sides also breaks `ARCH-SHARED-CONSTANT-1`. That one
+has a maximum and no minimum, so the row belongs to `ARCH-MESSAGE-BOTH-ENDS-1`.
+`RUST-SQLX-CONNECTION-POOL-SIZED-1` describes a choice, so the texts send it nothing.
+
+The samples are in `crates/server/tests/fixtures/more_than_one_server/`, one test file for each rule
+in `agent_finder/run/tests/more_than_one_server/`. Every right twin is also held against the
+repository's own checkers.
+
+### Four rules for calls to other services (#1668)
+
+`ARCH-OUTBOUND-TIMEOUT-1` (a call with no time limit), `ARCH-RETRY-BOUNDED-1` (a repeated try with no
+end or no wait), `ARCH-EXTERNAL-EFFECT-RECORDED-1` (a charge or an order that nothing finds again when
+the save fails) and `ARCH-OPTIONAL-SERVICE-FAILURE-1` (an extra service that can stop the main action)
+are read by the finder and on by default, like the seven above.
+
+* **"No limit" is said only of a library that has none.** Each default in the text was read in the
+  library's own documentation on 2026-12-22 and timed against a local server that accepts the
+  connection and never answers. axios, got, node-fetch, superagent, requests, urllib, smtplib and a
+  `pg` client were still waiting after seven minutes. `fetch` in Node.js and aiohttp gave up after
+  301 seconds, which is a fault only where a person waits for the answer.
+* **A limit counts for each try.** A library that tries again itself waits several times as long:
+  241 seconds for Stripe's Node.js library and 180 for a boto3 call to S3 with nothing set. The text
+  names the limit of one try and reports neither.
+* **Supabase ends a slow query itself,** so its client is not reported. A `pg` client is reported only
+  where the database's own settings are in the code, because the limit can be set there.
+* **What a schedule picks up again is not an endless retry.** The fix of `ARCH-JOB-SAFE-RERUN-1` works
+  that way, and the two texts must not contradict each other.
+
+`GO-CONTEXT-PROPAGATION-1`, `GO-GRPC-CONTEXT-DEADLINES-1`, `RUST-AXUM-TIMEOUT-LIMITS-1`,
+`ARCH-IDEMPOTENCY-KEYS-1`, `ARCH-PAYMENT-RECONCILIATION-1` and `CSHARP-NO-SWALLOWED-EXCEPTIONS-1` have
+no `max_severity`, so a problem cited to one of them and to a new rule is their row.
+`JAVASCRIPT-ASYNC-REJECTION-HANDLED-1` has a higher minimum than `ARCH-OPTIONAL-SERVICE-FAILURE-1` and
+keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are left to
+`AI-APP-MODEL-USE-BOUNDED-1` (#382), which is built in a branch of its own.
+
+The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
+`agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
+
+### The app compared with its server (off by default, #1776)
+
+Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
+started with (`ModelsRecord::compare_app_and_server`). Design:
+`docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
+the saved format in `crates/api-types/src/app_server.rs`.
+
+**The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
+the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
+the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
+`entries::read_steps` reads the files of the whole conversation and checks each entry against the file and
+the line it names, over the same redacted files the agent saw (`entries/shown.rs` says what counts as
+showing it; each file is split into words once). `entries/names.rs` looks up every name and method in the
+code the entry can take it from, in the spelling of the code; a list with a name that is not there becomes
+"not shown". What the server's side says is never held against a file of the app (`entries/sides.rs`).
+`entries/framework_tests.rs` holds one small list for each common way to write an address. An entry that
+does not fit, a file that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
+not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
+reads the lists of a finished part from its stored conversation, at no cost.
+
+**What is saved.** `ScanReport::app_server`, one block for each repository: the entries, the number
+thrown out by reason, the gaps and the commit. It is left out of the file when the comparison is off.
+Every code file no agent was shown is a gap (`not_listed.rs`), and so is a repository without lists. A file
+left out for its name is opened there only to see whether an address may stand in it; a client that a tool
+wrote is a gap for calls alone (`Gap::only_calls`).
+
+**The comparison.** `app_server::in_scan::compare` runs in the audit itself, when every repository was
+reviewed and before the report is put together. It does not start while a part of the inspection is
+missing (`cross_repo_stage_refusal`). The pairing is code alone: `servers.rs` joins each
+address with the prefixes its router is put under and finds what the list says against itself,
+`rewrites.rs` follows the rewrite and proxy rules, `target.rs` settles which server a call goes to,
+`fit.rs` says whether two addresses fit, `fields.rs` compares names, and `pair.rs` puts it together.
+Every call ends as compared, outside the app or not compared with its reason
+(`pair::reasons`), and a compared call whose names could not all be compared is listed with its
+reasons too. The result is saved as `app_server.comparison`.
+
+"Missing" is said only on positive evidence. `Pair::may_be_answered_elsewhere` and `Pair::missing`
+hold the conditions: no gap in any repository, no rule that hands the address on, no other server that
+has it, no file ending, no other prefix it fits behind, and a server address with the same first word.
+`api` and `v1` are no such word (`Parts::begins_with_the_same_word`): sharing only them needs three
+other addresses that show the same server, and leaves the doubt of a server that was worked out.
+
+**The second look.** `agent_finder/run/compare.rs` gives a reviewer the questions of `review/sheet.rs`
+in a room that holds every repository, each in a folder of its own (`COMPARE_BRIEF`). The questions
+show the code and not the lists. `review/evidence.rs` holds each answer against the trace: both places
+read and, for a missing address, one search over each server for a word that tells the address apart.
+The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What an answer lacks is
+asked for in one repair turn; when that turn fails, what was settled before it stays settled.
+Names that only differ in their spelling (`Difference::other_spelling`) need more
+(`review/spelling.rs`): a line read on each side where a conversion would stand, and every line read
+that looks like one. `review/settle.rs` puts what the reviewer read in place of the entry,
+holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
+confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
+reason (`review::reasons`). The answers are stored under `finder_app-server`, so a resume replays them,
+and a call that fails is a failed part of the run.
+
+**The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
+code that names both places and takes no side. One missing address that several calls use is one problem
+with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
+counts it. A row that already reports the difference gets `compared_with` in place of a second row,
+when the reviewer says so and `rows/about.rs` finds the same address, method and kind of difference in
+it. In doubt there are two rows. What went to another row is in `second_look.already_reported`.
+
+**What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
+the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
+never as clean. That is no failed part: it does not make the run incomplete and does not hold the
+release. The operator gets a line with the counts and one for each difference that has no row of its
+own ("agrees", or reported by another row, with place and reason), as notes of the run in the app and
+on the error output of the command line. None of it is in a client's package.
+
+**For the operator.** The saved comparison counts the entries the reviewer read differently
+(`second_look.corrected`) and holds the lists against the map of `camerata_checks::client_server`
+(`map_check.rs`): what both say, what only one has, and what they read in two ways. Neither changes the
+report. `the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silent`
+(`crates/cli/tests/arch_proof_playback_e2e.rs`) plays the whole of it on the proof pair with stored
+answers.
+
+The pre-flight estimate and the checkpoint's plan hold both the longer answers of the pieces and the
+second look (`AgentFinderEstimate::with_comparison`, `AGENT_FINDER_COMPARISON_*` in
+`crates/ui-core/src/scan.rs`). The figures are calculated and not measured, and set on the high side.
+The calls of the second look are priced with the joints calls of the plan. Off, no figure and no line
+of the pre-flight changes.
 
 ### The rule index (experimental, off by default, #787)
 
@@ -8974,6 +9451,8 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
+| `camerata run compare RUN [RUN...] [--baseline A B [C...]] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, every run in one table: what it lacks, rates on the other side of critical and high or holds of the problems the baseline runs share, with the critical and high ones by name. A count, not a verdict. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared, 1 the deterministic checks differ between runs of one build, 2 could not compare or refused |
+| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small case of each rule with that rule alone selected, and say whether the AI finds the planted fault and nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed or its fault was held for review (`--status`: one is not proven), 2 refused, not judged or not kept |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
@@ -10639,13 +11118,17 @@ a bad list is not a fit, and that `null` is always safe.
   The add and edit forms still take any rule id; refusing a new `AI-` id there was the other
   choice, left out so a reviewer can name a problem the library has no rule for.
 * **A library rule is never a made-up name** (#742 round 1). `rule_fit::is_invented_id` is an `AI-`
-  id that is neither the engine's own (`ENGINE_MADE_IDS`) nor a library rule's (`LIBRARY_AI_IDS`,
-  the checker's own constant: today `AI-APP-NO-BROWSER-PROVIDER-CALLS-1` of the `ai-app` browser
-  provider checker). So a deterministic-only run or one the compliance gate keeps from the AI
+  id that is neither the engine's own (`ENGINE_MADE_IDS`) nor a library rule's. The library's ids
+  come from the library: `camerata_rules::rule_names` reads them from the `CORPUS_LOCK.toml` that is
+  built into the crate, and an id that was merged into another rule since is known too. No list is
+  kept by hand, so a new rule needs no change there. The same module holds every mark and prefix of
+  a rule name (`AI-`, `CUSTOM-`, `INTEGRATION-` and the families that get special treatment), and
+  `crates/rules/tests/rule_names_guard.rs` fails when other code compares one, with the file and
+  the line. So a deterministic-only run or one the compliance gate keeps from the AI
   review, where rule fit never runs, is not held for the library rule's rows, and the judge never
   refiles them (`fitted_rule` reads the same test, so a stored fit on such a row is ignored).
   `rule_id_round1_tests::no_rule_of_the_shipped_library_reads_as_made_up` loads the shipped library
-  and fails on the next library rule with an `AI-` id that is not listed.
+  and holds every rule of it to that.
 * **An id with no decision while the run is already held** (#742 round 1). A run stopped before
   rule fit (spend limit, outage, a repository not inspected: the stage refuses and records nothing)
   is held by what stopped it, and its resume (the app's "Run what remains" or `camerata inspect
@@ -11222,7 +11705,7 @@ The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget
 
 **Budgets in tests.** `highlight::HighlightClock::PerStep(d)` charges a fixed time per highlight step (an event, or a SQL token) and runs no watchdog, so a budget decision in a test is a work count, never a wall time (`highlight_with_clock`, `HighlightBudget::with_clock`). The PO's tests size the step so a file takes one second: skipped at the viewer's 250 ms, read at the 5 second default (`patterns::code` tests and `onboard/batch_highlight_budget_tests.rs`). Tests whose subject is what a rule reads use `HighlightBudget::unhurried()` (ten minutes, #1009), and in the checks crate `CodeView::new` is a test-only shorthand for it. `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
 
-**`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` key at the top level of one of the call's options objects (#839): an argument that is an object literal or a same-file binding an argument names whose initializer is one (the name bare or cast: `request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig` and `request!` name `request`, PR 950 round 1), with the bindings spread at the top level of either (`{ ...defaults, headers }`), each one step. The argument is read through its shapes (`browser_provider/shapes.rs`, #1001): parentheses (`axios((request))`), an angle-bracket cast (`axios(<AxiosRequestConfig>request)`), a trailing `as`, `satisfies` or `!` on any shape, either side of a `??` or `||` fallback (`axios(request ?? {})`), either branch of a ternary (`axios(flag ? a : b)`) and every source of an `Object.assign` merge (`Object.assign({}, base, { baseURL })`), up to 8 shapes deep. Each part the file shows is an options object. A part it does not show (a parameter, an import, a call, a member) inside a fallback, a ternary or a merge, in an axios argument where the call may take its destination from options (`axios`'s first or second, `get`, `delete`, `head` and `options`'s second, `post`, `put` and `patch`'s third, `request` and `create`'s first; never `fetch`'s `init`, which carries headers and a body but never the destination), makes the call one `NotAssessed` row at the call's line when it carries an auth header and no shown part names a model host, in browser code and where the runtime is not determined: where the request goes is not known. Before #1001 those shapes gave no row at all. A bare name the file does not show (`axios(config)` with `config` a parameter) stays silent, as a call through a wrapper the file does not show is a false negative by design. A provider URL in the body of a call to the app's own endpoint is not a host, and neither is a key named `url` or `baseURL` nested in the body, a header or a helper's argument (`body: JSON.stringify({ url: .. })`). An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer for the auth header, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
+**`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` key at the top level of one of the call's options objects (#839): an argument that is an object literal or a same-file binding an argument names whose initializer is one (the name bare or cast: `request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig` and `request!` name `request`, PR 950 round 1), with the bindings spread at the top level of either (`{ ...defaults, headers }`), each one step. The argument is read through its shapes (`browser_provider/shapes.rs`, #1001): parentheses (`axios((request))`), an angle-bracket cast (`axios(<AxiosRequestConfig>request)`), a trailing `as`, `satisfies` or `!` on any shape, either side of a `??` or `||` fallback (`axios(request ?? {})`), either branch of a ternary (`axios(flag ? a : b)`) and every source of an `Object.assign` merge (`Object.assign({}, base, { baseURL })`), up to 8 shapes deep. Each part the file shows is an options object. A part it does not show (a parameter, an import, a call, a member) inside a fallback, a ternary or a merge, in an axios argument where the call may take its destination from options (`axios`'s first or second, `get`, `delete`, `head` and `options`'s second, `post`, `put` and `patch`'s third, `request` and `create`'s first; never `fetch`'s `init`, which carries headers and a body but never the destination), makes the call one `NotAssessed` row at the call's line when it carries an auth header and no shown part names a model host, in browser code and where the runtime is not determined: where the request goes is not known. Before #1001 those shapes gave no row at all. A bare name the file does not show (`axios(config)` with `config` a parameter) stays silent, as a call through a wrapper the file does not show is a false negative by design. A provider URL in the body of a call to the app's own endpoint is not a host, and neither is a key named `url` or `baseURL` nested in the body, a header or a helper's argument (`body: JSON.stringify({ url: .. })`). An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer for the auth header, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, CWE-522) were confirmed against their published pages on 2026-12-06, and the 2026 edition of the OWASP entries (LLM02:2026 and LLM06:2026) on 2026-12-22.
 
 **The Gemini case (#810).** The Gemini JavaScript SDKs (`@google/genai` and the archived `@google/generative-ai`) run in a browser with no opt-in switch, so case (1) never fires for them and case (2) sees only plain HTTP calls. A third case, `browser_provider/gemini.rs`, reads the client itself: `new GoogleGenAI(..)` with an `apiKey` option (bare, quoted or shorthand, in the call or a same-file binding it names, one step) and `new GoogleGenerativeAI(..)` with any first argument but an empty string are a key. The class is found three ways: by its name; by a local name a named import or a destructuring `require` or `import()` gives it (`{ GoogleGenAI as Gemini }`, `{ GoogleGenAI: Gemini }`); or through a namespace, default or whole-module binding of either package (`new genai.GoogleGenAI(..)`). The `.then` callback of an `import()` binds the same way, by its namespace parameter or a destructured one. In a file that names a Gemini package, `new x.GoogleGenAI(..)` through a receiver bound to no import may be a Gemini namespace the file does not show, so it is read as options not shown (a receiver bound to another package's import is decidable and silent). It takes exactly the rule's runtime decisions: a Defect at the constructor's first line in browser code (pointing to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1` when the key reads a public-prefixed variable, as the switch's finding does), nothing in server code or inside a `pages/` server data function and one `NotAssessed` row with the reason where the runtime is not determined. A client with no key is not reported anywhere: an empty call or options the file shows without an `apiKey` (a client pointed at the app's own proxy) hold no key, and in a browser the SDK has no server environment to read one from (`@google/genai` reads `GEMINI_API_KEY` and `GOOGLE_API_KEY` in Node.js only). A same-file options binding settles a client as keyless only when it is declared once and never written or shadowed (a property or index assigned later, `Object.assign`, a reassignment, a parameter of the same name); every other use of the name must be the only argument of a `new` call, or the options are not shown. Only inline literals count as shown: every `httpOptions` and `headers` value must be an object literal written at the call or in the options binding, with no spread, so a bound name there (even a chain of bound keyless literals), a spread, a call, a member, a parameter or an import makes the options not shown. A `GoogleGenAI` client whose options the file does not show (a parameter, a spread, a computed key, an `x-goog-api-key` header, a call or an import) is `NotAssessed` in browser code, never silent. The sample app's rule cases marked `not determined` now hold the rule to a `NotAssessed` row at the line (`planted_tests`), and a Defect anywhere but a planted finding still fails. Sources (the `@google/genai` README, the archived SDK's `src/gen-ai.ts` and `package.json`) were confirmed against their published pages on 2026-12-07.
 
@@ -11264,21 +11747,21 @@ The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget
 
 ## 6z2a. The architecture rule proof apps (#1663)
 
-**What it is.** Made-up apps that hold the faults the architecture rules look for, each with a twin (`<app>-right`) that has the same features and none of the faults. A compare command judges finished inspections of them against a key. A new architecture rule lands only when its planted cases are found in three real runs out of three and its twin stays silent; these apps are that proof. The fixtures are under `crates/cli/tests/fixtures/arch-proof/`: the apps in `apps/`, one key per app in `keys/`, the saved finder answers of the playback in `answers/`, the frozen list of rules not yet proven in `unproven.txt` and the frozen list of shapes and area cases still to plant in `shapes-to-plant.txt`. The code is `crates/cli/src/arch_proof/` (`camerata arch-proof build` and `camerata arch-proof compare`). Today one app: `acme-arch-shop` (Next.js, Supabase, a payment service and an email service), 32 planted cases of 28 rules, 21 traps and 13 planted cases whose places are in two or more files.
+**What it is.** Made-up apps that hold the faults the architecture rules look for, each with a twin (`<app>-right`) that has the same features and none of the faults. A compare command judges finished inspections of them against a key. A new architecture rule lands only when its planted cases are found in three real runs out of three and its twin stays silent; these apps are that proof. The fixtures are under `crates/cli/tests/fixtures/arch-proof/`: the apps in `apps/`, one key per app in `keys/`, the saved finder answers of the playback in `answers/`, the frozen list of rules not yet proven in `unproven.txt` and the frozen list of shapes and area cases still to plant in `shapes-to-plant.txt`. The code is `crates/cli/src/arch_proof/` (`camerata arch-proof build` and `camerata arch-proof compare`). Today four apps: `acme-arch-shop` (Next.js, Supabase, a payment service and an email service), `acme-arch-club` (React, Express, a worker, shared packages and PostgreSQL; large enough that an inspection reads it in two parts) and `acme-arch-jobs` (FastAPI, a night program and PostgreSQL), and the pair `acme-arch-web` (React) with its server `acme-arch-api` (Express) in two repositories. The pair holds 14 planted cases, 8 of them with places in both repositories, and one place the check cannot follow: a renamed address, a removed address, a wrong method, a field the server never sends, two required fields the app leaves out and addresses that are right. Together 178 planted cases of 53 rules, 41 traps and 89 planted cases whose places are in two or more files.
 
-**The key.** TOML, outside every folder an inspection reads: the app and its twin; each rule it proves with its story and its severity range; each case with its rule, its `expect` (`finding` or `no finding`, a trap: code that looks like the case and is right), a note and its places (`file`, a `marker` that sits on exactly one line, an optional `span` of lines). A planted case also names the twin's place where the fix is, its `shape` (the six shapes of the same fault #1663 asks for: `plain`, `behind a helper`, `split over files`, `across parts`, `other names`, `long file`) and may give its own `severity` (inside its rule's range; a case is as severe as its rule's highest severity otherwise) and its `area` (`payments`, `sign in` or `app and server`, the parts held to twelve cases). A key is `open` unless it says `set = "sealed"`: the faults of a sealed key are kept from every developer and used once, for the final figure. A key fails closed: an unknown field, a rule listed twice, a case of a rule it does not list, a planted case without a twin place or a shape, a trap with a shape, a case severity outside its rule's range or a marker that is not on exactly one line each fail, naming the case.
+**The key.** TOML, outside every folder an inspection reads: the app and its twin, and for an app whose server is a repository of its own a `[with]` table naming the server and its twin (a place then names its `repo` when it is not in the app); each rule it proves with its story and its severity range; each case with its rule, its `expect` (`finding`, `no finding`, a trap: code that looks like the case and is right, or `not followed`, a place the check cannot follow, such as an address the server hands the app at run time), a note and its places (`file`, a `marker` that sits on exactly one line, an optional `span` of lines). A planted case also names the twin's place where the fix is, its `shape` (the six shapes of the same fault #1663 asks for: `plain`, `behind a helper`, `split over files`, `across parts`, `other names`, `long file`) and may give its own `severity` (inside its rule's range; a case is as severe as its rule's highest severity otherwise) and its `area` (`payments`, `sign in` or `app and server`, the parts held to twelve cases). A key is `open` unless it says `set = "sealed"`: the faults of a sealed key are kept from every developer and used once, for the final figure. A key fails closed: an unknown field, a rule listed twice, a case of a rule it does not list, a planted case without a twin place or a shape, a trap with a shape, a case severity outside its rule's range or a marker that is not on exactly one line each fail, naming the case.
 
-**The compare.** `camerata arch-proof compare RUN...` reads each run in any form a run leaves: the state folder of a one-run inspection (`CAMERATA_STATE_DIR`), a run folder or its `report.json`, a client package (`.zip`) or its `json/all-findings.json`. A row counts under the library rule a finder-named row was fitted to, else its own id (without the export's `AI-` mark), then the rules folded into it. Per rule and per run: a planted case is found when a row of its rule sits on one of its places, within `--slack` lines (default 3), on the row's line or one of its other places; a row of the rule in the twin, on a trap or where nothing is planted is wrongly reported; the severity of the row that found a case is checked against the rule's range (the rule library's when it sets one, else the key's). A rule passes the bar when it was judged in at least `--bar` runs (default 3) and the table of #1663 holds: every open high and critical case is found in every judged run; the high and critical cases of sealed keys are found in at least `--sealed-share` of 100 tries (a case in a run; default 90); medium and low cases in at least `--minor-share` of 100 (default 80); and no row is wrongly reported in any run. Each case line names its class. A case no row of its rule found, where a row filed under another rule cites the case's rule (the finder's cited rules of a saved run) and sits on the case, is written "found, filed under X: CASE in RUN at APP FILE:LINE" and carries `filed_under` and `filed_at` in the JSON; it still counts as missed, so a person sees it and decides. A findings file has no cited rules, so it never shows this line. The severity of a found case is shown, not gated. The rows are read once and sorted by rule, so the work grows with the rows and the cases of a rule, not with rows times rules: a test holds a run of 13 repositories and 8,500 rows under 30 rules to a counted limit. A run that did not inspect both the app and its twin does not judge that key, and says so. It prints the result and writes it as JSON with `--json`, into a side file renamed over the path, so a compare stopped half way never leaves half a notes file and a refused write leaves nothing and names the path; exit 0 every rule passes, 1 one does not, 2 the compare cannot run.
+**The compare.** `camerata arch-proof compare RUN...` reads each run in any form a run leaves: the state folder of a one-run inspection (`CAMERATA_STATE_DIR`), a run folder or its `report.json`, a client package (`.zip`) or its `json/all-findings.json`. A row counts under the library rule a finder-named row was fitted to, else its own id (without the export's `AI-` mark), then the rules folded into it. Per rule and per run: a planted case is found when a row of its rule sits on one of its places, within `--slack` lines (default 3), on the row's line or one of its other places; a row of the rule in the twin, on a trap or where nothing is planted is wrongly reported; the severity of the row that found a case is checked against the rule's range (the rule library's when it sets one, else the key's). A run counts for a case only when it inspected the app of the case, so the runs of several apps can go into one compare. A rule passes the bar when each inspected app that holds it was judged in at least `--bar` runs (default 3) and the table of #1663 holds: every open high and critical case is found in every judged run; the high and critical cases of sealed keys are found in at least `--sealed-share` of 100 tries (a case in a run; default 90); medium and low cases in at least `--minor-share` of 100 (default 80); and no row is wrongly reported in any run. Both shares are held for each inspected app on its own, so the cases of one app never cover for a case in another that no run found. Each case line names its class. A case no row of its rule found, where a row filed under another rule cites the case's rule (the finder's cited rules of a saved run) and sits on the case, is written "found, filed under X: CASE in RUN at APP FILE:LINE" and carries `filed_under` and `filed_at` in the JSON; it still counts as missed, so a person sees it and decides. A findings file has no cited rules, so it never shows this line. The severity of a found case is shown, not gated. The rows are read once and sorted by rule, so the work grows with the rows and the cases of a rule, not with rows times rules: a test holds a run of 13 repositories and 8,500 rows under 30 rules to a counted limit. A run that did not inspect every app and twin of a key does not judge that key. A `not followed` place must hold a not assessed row of the rule with a reason; that row is the answer the case asks for, so it does not void the run as other not assessed rows do (a check that cannot follow something says so, with the place and the reason, #1663 point 6). A run with none there said nothing, which holds the rule below the bar and names the case ("said nothing: CASE in RUN at APP FILE:LINE"); a defect there is wrongly reported. A pair is inspected as two projects per run (the app with its server, and the twins), so a run of a pair is the two state folders joined with `+` (`A+B`), read as one run. An app no run inspected is named once ("not inspected in these runs", `not_inspected` in the JSON): its cases are not listed, a rule that only such apps hold has the verdict "not inspected", and neither counts as passed. With `--every-app` such an app fails the compare, and so does a run that inspected an app without its twin or a twin without its app; the text says "every app is asked for: ..." and the JSON lists it in `not_complete`. It prints the result and writes it as JSON with `--json`, into a side file renamed over the path, so a compare stopped half way never leaves half a notes file and a refused write leaves nothing and names the path; exit 0 every rule of the inspected apps passes, 1 one does not, no app was inspected or `--every-app` is not met, 2 the compare cannot run.
 
-**Which runs count.** The bar asks for different runs, so the compare proves each one before it judges. A saved run carries its identity: the run id and start of `run.json`, the start of the inspection and the commit each repository was read at from the report's `provenance`, the version of the rule library it ran with (`scanned_with.corpus_version`) and whether it finished. A client package carries what the export writes in `json/inspection.json` (`provenance`): the minute the inspection started (`generated_at`, `%Y-%m-%d %H:%M UTC`), the commits (`audited_refs`), the rule library (`scanned_with`) and, on the operator's own package of a run that did not finish, why (`internal_incomplete`, and `inspection.incomplete` in `manifest.json`), which refuses it. It writes no run id, so a package takes its id and whether its run finished from the saved run beside it (`state` in the folder of the package, the layout the printed lines make, matched by that minute and those commits), never from a field added to what a client gets; a package without one is compared to the minute (two runs that start in one minute on the same commits then read as one, on the safe side) and named under not proven, and a package whose start does not read is refused ("give the run folder"). A state folder is read where a run leaves it, under `camerata/runs/<run id>`. The compare refuses, with exit 2 and the run named: a run given twice (the same run id, or the same start on the same commits, or for runs it cannot prove the same findings), so one run in three forms or a mistyped line never makes three; a run that did not finish (`run.json` says incomplete or still running; a run held only by the release gate for decisions counts, since that is how every run with a high case ends); a run with no rule library or another version of it than the one this compare reads; a run that read an app at another commit than this checkout builds (`build` makes the apps in a scratch folder to know their commits and removes it), so an older run of a changed app is never judged with shifted lines; and runs that read the same app at different commits. A bare findings file proves none of this: it is judged, and the result names it under not proven. `compare_built` is the entry point with the commits; `compare` alone checks the runs against each other only.
+**Which runs count.** The bar asks for different runs, so the compare proves each one before it judges. A saved run carries its identity: the run id and start of `run.json`, the start of the inspection and the commit each repository was read at from the report's `provenance`, the version of the rule library it ran with (`scanned_with.corpus_version`) and whether it finished. A client package carries what the export writes in `json/inspection.json` (`provenance`): the minute the inspection started (`generated_at`, `%Y-%m-%d %H:%M UTC`), the commits (`audited_refs`), the rule library (`scanned_with`) and, on the operator's own package of a run that did not finish, why (`internal_incomplete`, and `inspection.incomplete` in `manifest.json`), which refuses it. It writes no run id, so a package takes its id and whether its run finished from the saved run beside it (`state` in the folder of the package, the layout the printed lines make, matched by that minute and those commits), never from a field added to what a client gets; a package without one is compared to the minute (two runs that start in one minute on the same commits then read as one, on the safe side) and named under not proven, and a package whose start does not read is refused ("give the run folder"). A state folder is read where a run leaves it, under `camerata/runs/<run id>`. The compare refuses, with exit 2 and the run named: a run given twice (the same run id, or the same start on the same commits, or for runs it cannot prove the same findings), so one run in three forms or a mistyped line never makes three; a run that did not finish (`run.json` says incomplete or still running; a run held only by the release gate for decisions counts, since that is how every run with a high case ends); a run with no rule library or another version of it than the one this compare reads; a run that read an app at another commit than this checkout builds (`build` makes the apps in a scratch folder to know their commits and removes it), so an older run of a changed app is never judged with shifted lines; and runs that read the same app at different commits. A bare findings file proves none of this: it is judged, and the result names it under not proven. `compare_built` is the entry point with the commits; `compare` alone checks the runs against each other only. A run joined from two inspections (`A+B`) is as proven as its least proven part: its id and start are those of its parts together, it finished only when every part did, and its parts must have used one rule library and read each app at one commit. Two runs that share an inspection are one run, and a run that holds one inspection twice is refused.
 
 **Not assessed is never a pass.** A row that says a rule was not assessed at a place of the app or the twin means nobody looked there. A run with such a row for a rule does not count as a run for that rule, so with three runs the rule reads not enough runs, and each such row is printed with its run and place and written to the JSON as `not_assessed`.
 
 **The twin is checked with every rule.** A twin row of any rule of the key counts as wrongly reported, so the twin has to be clean for every rule that could apply, not only the ones it was made for. Before a key lands its twin, and the app outside its planted places, are walked with every architecture rule of the library; each real fault is fixed in both or, when it is outside the key's rules, recorded in `twin-notes.md` beside the keys with the rule and the reason.
 
-**Two levels of proof.** On every PR, with no model: `tests/arch_proof_apps.rs` checks the fixtures (every key reads and every place resolves; no two keys clash; every planted case differs from its twin and the app holds none of the twin's fixes; no app file holds a word that gives a case away or any text of a key; at least 10 traps and 3 cases across files; a trap is more than twice the slack from every planted case of its rule; every architecture rule of the library, the `ARCH-` ids and the four `UI-` ids of #1669, is proven by a key or is on `unproven.txt`, which may only shrink; every rule of a key is planted in all six shapes and each of payments, sign in and the app against its server holds twelve planted cases, or the gap is on `shapes-to-plant.txt`, which must match the keys exactly and whose sum of gaps may only go down; every saved answer quotes one line of its app and finds a planted case of its own rule at a severity in its range). `tests/arch_proof_playback_e2e.rs` builds the apps into git repositories, runs the whole inspection of the app and its twin as one client project with the finder answering from the saved answers and every other model call a stand-in, up to the client package and its release gate, then compares the saved run at a bar of one: every rule passes, nothing is wrongly reported and no case id or note of a key is in any request a model call was sent. A planted case rated high has no reviewer decision on the command line, so the gate holds the run for decisions, as it holds a real run; the test checks that this is its only refusal. It plays two runs, each laid out as the printed lines lay a run out, and exports each package as the reviewer's export goes once the held rows are decided (the saved report through the one assembly and the one release gate). The compare reads exactly what the export wrote: each state folder and each package passes alone; a state folder with its own package is one run by its run id; the packages of the two runs are two runs and pass a bar of two; a package moved away from its saved run is still that run by its start minute and commits; and the operator's own package of a run that did not finish is refused. With a real model: the runs the operator starts, as below. Real-run figures go in private notes only.
+**Two levels of proof.** On every PR, with no model: `tests/arch_proof_apps.rs` checks the fixtures (every key reads and every place resolves; no two keys clash; every planted case differs from its twin and the app holds none of the twin's fixes; no app file holds a word that gives a case away or any text of a key; at least 10 traps and 3 cases across files; a trap is more than twice the slack from every planted case of its rule; every architecture rule of the library, the `ARCH-` ids and the four `UI-` ids of #1669, is proven by a key or is on `unproven.txt`, which may only shrink; every rule of a key is planted in all six shapes and each of payments, sign in and the app against its server holds twelve planted cases, or the gap is on `shapes-to-plant.txt`, which must match the keys exactly and whose sum of gaps may only go down; a case `across parts` lies on both sides of a border the inspection's own cut makes, a `long file` has at least 110 lines and a case `split over files` has two files that do not name each other, with the older cases of the shop that do not hold this on lists that may only shrink; every saved answer quotes one line of its app and finds a planted case of its own rule at a severity in its range). `tests/arch_proof_playback_e2e.rs` builds the apps into git repositories, runs the whole inspection of the app and its twin as one client project with the finder answering from the saved answers and every other model call a stand-in, up to the client package and its release gate, then compares the saved run at a bar of one, beside the keys of the other apps: every rule of the app's key passes (the pair is played as two projects, each in a new state folder, and compared as one run; its rule on the calls is below the bar for one reason only, the place it cannot follow, where the inspection says nothing yet), nothing is wrongly reported and no case id or note of a key is in any request a model call was sent. A planted case rated high has no reviewer decision on the command line, so the gate holds the run for decisions, as it holds a real run; the test checks that this is its only refusal. It plays two runs, each laid out as the printed lines lay a run out, and exports each package as the reviewer's export goes once the held rows are decided (the saved report through the one assembly and the one release gate). The compare reads exactly what the export wrote: each state folder and each package passes alone; a state folder with its own package is one run by its run id; the packages of the two runs are two runs and pass a bar of two; a package moved away from its saved run is still that run by its start minute and commits; and the operator's own package of a run that did not finish is refused. With a real model: the runs the operator starts, as below. Real-run figures go in private notes only.
 
-**Starting a real run.** `camerata arch-proof build --into DIR` copies each app into a git repository of its own under `DIR` (one commit, a fixed author and date, no hooks) and prints three `camerata inspect` lines for each app (each with its own new data and state folders) and the compare line that reads their state folders. Each inspection is a client engagement on the Anthropic API and is paid; the compare calls no model.
+**Starting a real run.** `camerata arch-proof build --into DIR` copies each app into a git repository of its own under `DIR` (one commit, a fixed author and date, no hooks) and prints three `camerata inspect` lines for each app (each with its own new data and state folders; for a pair, two lines per run, `RUN/app` and `RUN/twin`) and the compare line that reads their state folders. Each inspection is a client engagement on the Anthropic API and is paid; the compare calls no model.
 
 ## 6z3. Tools and vector stores (#460)
 

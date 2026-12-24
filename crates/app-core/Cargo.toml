@@ -44,6 +44,8 @@ camerata-fleet = { path = "../fleet" }
 # `project` stores the VCS-action gate config (`Project.process_rule_config`:
 # `vcs_action::ProcessRuleConfig`). camerata-checks is transport-free (no axum/http).
 camerata-checks = { path = "../checks" }
+# `merged_ids`: a saved choice of a rule that was merged since. Transport-free.
+camerata-rules = { path = "../rules" }
 
 [dev-dependencies]
 # `lifecycle` + `routine` tests build sample transition payloads as JSON; still needed for

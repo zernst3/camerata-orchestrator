@@ -1,45 +1,114 @@
 id = "ARCH-RESOURCE-LIFECYCLE-1"
-version = 5
-title = "The app reaps every subprocess it spawns and cleans every temp artifact it writes"
+version = 9
+title = "The app ends the child processes it no longer waits for, closes what it opens for a request or a job and removes the temporary files it creates"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Deterministically checkable, but no single off-the-shelf linter enforces the whole rule. The mechanical signal is that every child-process spawn carries a kill-on-drop / kill-on-cancel disposition (in Rust/tokio, `Command::kill_on_drop(true)`; the stack equivalent elsewhere) so a dropped, timed-out, or canceled future terminates the child rather than orphaning it. That part is greppable per spawn site. The rest is a design predicate verified by review: children that outlive a single await (or the host process) are tracked and killed on shutdown, and every temporary file or directory uses RAII auto-cleanup (e.g. `tempfile`'s `TempDir`) or is explicitly removed when its operation ends. Conformance holds when, after a timeout or an app close, no spawned child survives and no scratch accumulates on disk; it fails when processes orphan (reparented to init/launchd) or temp paths leak."
+qualifies = "Applies to code that starts child processes, opens files, streams, cursors, borrowed connections or timers or creates temporary files, in a program that keeps running. The fault is a child that goes on after the work it was started for was given up, something that is opened for each request or job and isn't closed on every path or a temporary file or folder that stays behind after each request or job. Not a fault: a call that waits for its child, a child that is ended by a time limit, a process that is meant to outlive the app, temporary files and connections that the language, a library or a finally block removes or closes, one connection or timer that lives as long as the program, leftovers after the program itself was killed. No single ready-made lint rule covers this. A pattern check finds one shape in Rust, a time limit that ends only the waiting and not the child; the rest is by review of the code."
 verification = "grounded"
 
 [[sources]]
-url = "docs/decisions/2026-06-24_runtime_resource_hygiene.md"
-title = "Decision: runtime resource hygiene is required app behavior (52 orphaned osv-scanner processes + leaked temp scratch from un-reaped dep-audits)"
-
-[[sources]]
 url = "https://cwe.mitre.org/data/definitions/459.html"
-title = "CWE-459: Incomplete Cleanup"
+title = "CWE-459: Incomplete Cleanup: temporary files and supporting resources are removed as soon as they are no longer needed"
 
 [[sources]]
-url = "https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.kill_on_drop"
-title = "tokio::process::Command::kill_on_drop"
+url = "https://docs.python.org/3/library/subprocess.html"
+title = "Python documentation: subprocess: run ends the child when the time limit is reached, and Popen.communicate does not"
+
+[[sources]]
+url = "https://nodejs.org/api/child_process.html"
+title = "Node.js documentation: Child process: the timeout option, detached processes, and children of a child that go on after it is killed"
+
+[[sources]]
+url = "https://docs.python.org/3/library/tempfile.html"
+title = "Python documentation: tempfile: what is removed automatically, what is not and that a process ended with SIGKILL can't clean up"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/772.html"
+title = "CWE-772: Missing Release of Resource after Effective Lifetime"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/pooling.mdx"
+title = "node-postgres documentation: Pooling: always return the client to the pool, also after an error, because the pool runs empty otherwise"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/transactions.mdx"
+title = "node-postgres documentation: Transactions: rollback in catch and release in finally"
+
+[[sources]]
+url = "https://nodejs.org/api/stream.html"
+title = "Node.js documentation: Stream: pipe() doesn't close the target when the source fails, pipeline() cleans up"
+
+[[sources]]
+url = "https://nodejs.org/api/fs.html"
+title = "Node.js documentation: File system: always close a FileHandle explicitly"
+
+[[sources]]
+url = "https://docs.python.org/3/tutorial/inputoutput.html"
+title = "Python tutorial: Reading and Writing Files: with closes the file also after an exception"
+
+[[sources]]
+url = "https://docs.python.org/3/reference/datamodel.html"
+title = "Python language reference: Data model: CPython frees most objects at once, and files should still be closed explicitly"
+
+[[sources]]
+url = "https://docs.python.org/3/library/sqlite3.html"
+title = "Python documentation: sqlite3: the connection's with block doesn't close the connection"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psycopg/psycopg2/master/doc/src/usage.rst"
+title = "Psycopg 2 documentation: Basic module usage: leaving the connection's with block ends the transaction and doesn't close the connection"
 
 [decision]
-question = "How does the application ensure that subprocesses it spawns are reaped and temp files it writes are removed?"
+question = "What happens to a child process when nobody waits for it any more, and to files, connections, timers and temporary files when their work is done?"
 default = "the-app-owns-its-subprocess-and-temp-artifact-lifecycle"
-why = "An app that spawns helper processes (scanners, linters, build tools, CLIs) and writes temporary scratch owns their lifecycle. The OS will not clean up for it. A child whose spawning future is dropped on timeout or cancel keeps running unless the spawn opted into kill-on-drop, so without an explicit disposition the default outcome is orphaned processes that accumulate across runs. Temporary files and directories that are not RAII-cleaned accumulate on disk for the same reason. Leaving subprocess and temp lifecycle implicit makes the failure invisible until processes pile up or the disk fills, and reclaiming them then needs manual intervention."
+why = "A child process goes on when the code that started it has given up waiting. After some hundred requests that ran out of time, as many converters or browsers still use the memory and the processor, and the server gets slow for everybody. Temporary files that nobody removes fill the disk in the same way, and then uploads, logs and the database fail. A connection that is borrowed from the pool and not given back after an error is gone for good, and after some errors every request waits for a free one. None of it shows in a test or on the first day."
 
 [[option]]
 id = "the-app-owns-its-subprocess-and-temp-artifact-lifecycle"
-label = "The app owns the lifecycle of its subprocesses and temp artifacts: reaped and RAII-cleaned"
-directive = "Every spawned subprocess carries a kill-on-drop / kill-on-cancel disposition (Rust/tokio: `Command::kill_on_drop(true)`, or the stack equivalent) so a dropped, timed-out or canceled operation terminates the child instead of orphaning it. Children that outlive a single await, or the host process itself, are tracked and killed on shutdown. Every temporary file or directory uses RAII auto-cleanup (e.g. `tempfile`'s `TempDir`/`NamedTempFile`) or is explicitly removed when its operation ends. After a timeout or an app close, no spawned child survives and no scratch is left on disk."
+label = "Child processes end when their work is given up, and files, connections, timers and temporary files are closed or removed when their work is done"
+directive = "The app cleans up what it starts, opens and creates. The fault has three forms. In the first, code stops waiting for a child process and leaves it running: a time limit that only ends the waiting (`Promise.race` around a `spawn`, `proc.communicate(timeout=...)` in Python with no `kill()` afterwards), or a canceled operation whose child nobody ends. The children pile up and take memory and processor time from everybody. In the second, code that runs for each request or job creates a temporary file or folder and removes it on no path or only on success, so the disk fills up. In the third, code that runs for each request, job or connection opens a file, a stream, a cursor or a connection borrowed from a pool, or starts a repeating timer, and doesn't end it on every path: `const client = await pool.connect()` whose `client.release()` stands after the queries and not in a `finally`, `fs.promises.open` with no `close`, `open()` in Python with neither `with` nor `close()`, `source.pipe(target)` where an error of the source leaves the target open, a `setInterval` for each socket that nothing clears. The pool, the open files or the memory then run out. Name the path on which it stays open. These are correct and not a fault: a call that waits until the child has ended, such as `subprocess.run([...], check=True)` or an awaited `execFile`, also with no time limit; a time limit that ends the child itself, such as `timeout` in `subprocess.run` and in Node's `execFile` and `spawn`; a process that is meant to outlive the app, such as `spawn` with `detached: true` and `unref()`; work that must not stop halfway, such as a migration, and so goes on after a disconnect; children that a library or a process manager looks after; `with` blocks that close what they open, `TemporaryDirectory`, `finally` blocks, `await using`, `pool.query`, `readFile`, `pipeline()` from `node:stream`, a read stream that is read to its end and closes itself, a single `setTimeout`, what the framework closes after the request and frameworks that remove their own upload files; one pool, connection, file or timer that is made once and used as long as the program runs; a cache folder that is kept on purpose and limited; a script, a test, a build or a container that ends with its work; what is left after the program was killed by force. A file in Python that nothing refers to any more, such as `open(path).read()`, is low at most, because the usual interpreter closes it at once. Where these rules are in your list, they report their part alone: ARCH-DB-CONNECTION-REUSE-1 a new connection or pool for each request, PYTHON-FASTAPI-DI-SESSION-1 a database session in FastAPI, ARCH-CANCEL-ABANDONED-WORK-1 a loop or a listener on the server that serves one connection and goes on after it has closed (a repeating timer for a connection stays here), JAVASCRIPT-REACT-EFFECT-CLEANUP-1 and UI-SIDE-EFFECTS-1 timers and listeners in the browser's components. When the code doesn't show who ends the child, closes the connection or removes the file, such as a clean-up job on the host, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a kill-on-drop (or kill-on-cancel) disposition to the spawned subprocess so a dropped, timed-out or canceled operation terminates the child instead of orphaning it and wrap any temp file or directory creation in an RAII cleanup guard instead of leaving it to the OS or manual cleanup. Verify by canceling or timing out the operation and confirming the child process and any temp artifacts it created are gone afterward, checkable via the process list and the temp directory.
+Look first at what the child process does. Work that must not stop halfway, such as a migration, an
+import or a payout, is not ended when a browser disconnects or a request runs out of time: let it
+finish, or hand it to a job. For all other children, measure how long the longest normal run takes
+and set a time limit well above it, or good work gets cut off.
+
+In Node.js, start the program directly (`execFile` or `spawn` without `shell`) with the `timeout`
+and `signal` options. A kill reaches only the process that you started: a shell in between is ended,
+and the program behind it goes on. In Python, `subprocess.run(..., timeout=...)` ends the child and
+waits for it. With `Popen`, a timeout in `communicate` only stops the waiting, so call `kill()` and
+then `communicate()` again. Handle the error that a time limit now raises.
+
+Close what is opened for a request on every path. For a connection from a pool, write `const client = await
+pool.connect()`, then `try` with the queries and `finally` with `client.release()`, and roll an open
+transaction back before that. For a single query use `pool.query`, which gives the connection back by
+itself. In Python open files with `with`. For a connection look first whether the driver's `with`
+closes it: in `sqlite3` and psycopg2 it only ends the transaction, so use `contextlib.closing` or `close()`
+in a `finally`. In Node.js join streams with
+`pipeline()` from `node:stream/promises` in place of `.pipe()`, and clear a timer when its socket closes.
+Close a file or a stream only after everything that reads from it is done.
+
+Create temporary files in a folder of their own and remove it on success and on failure: `with
+tempfile.TemporaryDirectory()` in Python, `mkdtemp` with `rm` in a `finally` block in Node.js.
+Remove only the exact path that was created, never one that is built from input, and only after the
+file has been sent or uploaded completely. A process that is killed by force can't clean up, so let
+the host or a scheduled job remove leftovers: only those with the app's own prefix that are older
+than the longest run.
+
+Verify on a test copy: let one run succeed, one fail and one exceed the limit, and confirm each time
+that no child process and no temporary file is left. For a connection, let the query fail more often than
+the pool has places and confirm that the next request is still answered.
 """
 effort = "medium"
-why = "The app, not the OS, owns what it spawns and writes; reaping on drop/cancel/shutdown and RAII-cleaning temp artifacts is the only way orphaned processes and leaked scratch do not accumulate across runs."
+why = "A server that cleans up after each request runs as well after a month as on the first day."
 
 [[option]]
 id = "subprocess-and-temp-lifecycle-are-left-implicit"
 violates = true
-label = "Subprocess and temp lifecycle are left implicit: children and scratch are not explicitly reaped or cleaned"
-directive = "subprocesses are spawned without a kill-on-drop disposition and are not tracked for shutdown, and temporary files or directories are created without RAII cleanup, relying on the OS or manual intervention to reclaim them"
-why = "A child whose future is dropped on timeout or cancel keeps running, reparented to init/launchd and accumulates across runs; un-cleaned temp paths pile up on disk. The failure is invisible until processes or scratch accumulate, and reclaiming them needs a manual `pkill`/`rm`."
+label = "Child processes go on after their work was given up, or files, connections, timers or temporary files stay behind"
+directive = "Code gives up waiting for a child process and leaves it running. Or it opens a file, a stream, a cursor, a borrowed connection or a timer for each request or job and doesn't close it on every path, or creates temporary files for each request or job and doesn't remove them when it ends or fails."
+why = "Children that nobody ends pile up and take memory and processor time, and files that nobody removes fill the disk. A connection that isn't given back after an error is missing from the pool until the next restart, and when all are missing every request waits. Nothing shows this until the server gets slow or stops, and then somebody has to clean up by hand."

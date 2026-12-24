@@ -1,40 +1,112 @@
 id = "SQL-DB-NPLUSONE-1"
-version = 2
-title = "No N+1 query patterns"
+version = 7
+title = "A list is loaded with a fixed number of queries, not with one for each item"
 domain = "sql"
+# Offered wherever ARCH-PARALLEL-INDEPENDENT-1 is (#1642): that rule leaves a loop with one query for
+# each row to this one, so no project may be asked the first and not the second.
+extra_domains = ["api-layer", "fullstack"]
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Prose check: a query-count assertion in tests exercises each list-returning code path and fails when the number of database round-trips grows with the size of the result set rather than staying constant (the textbook N+1 signature). The realistic mechanism is a test-harness query counter (an ORM query-log assertion, a per-request query-count budget, or a strict-loading mode that raises on lazy N+1 access) plus review for loops issuing a per-item query. Conformance holds when such a query-count guard runs in CI and a loop-with-per-item-query path fails it; it fails when no per-path query-count check exists and N+1 patterns can merge unnoticed."
 verification = "grounded"
+qualifies = "Applies to code that runs one database query for each item of a list that grows with the data. Not a fault: one query for each batch or page, a short list whose size is fixed in the code, a loader that collects the ids, a job in which each item needs its own transaction, a one-time script, a seed or a migration, and SQLite in the app's own process. When the code doesn't show how long the list can get, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations"
-title = "Rails Guides: Active Record Querying: N+1 Queries Problem and eager-loading solutions (includes, preload, eager_load)"
+url = "https://guides.rubyonrails.org/active_record_querying.html"
+title = "Rails Guides: Active Record Querying: the N + 1 queries problem and eager loading, and find_each, which loads records in batches"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/topics/db/optimization/"
-title = "Django: Database Access Optimization: 'a query executed in a loop … could end up doing many database queries, when only one was needed'"
+url = "https://docs.djangoproject.com/en/6.1/topics/db/optimization/"
+title = "Django: Database Access Optimization: a query in a loop could end up doing many database queries when only one is needed, and bulk updates don't call the save() method"
+
+[[sources]]
+url = "https://www.sqlite.org/np1queryprob.html"
+title = "SQLite: Many Small Queries Are Efficient In SQLite: no message goes to a server and back"
 
 [decision]
-question = "What position does the project take on: No N+1 query patterns?"
+question = "When a list is loaded or changed, does the number of queries grow with the number of items?"
 default = "no-n-1-query-patterns"
-why = "N+1 access patterns cause 10-100x slowdowns at scale and are invisible at small data sizes. Looping over a fetched list and issuing a database call per item is the textbook N+1 footgun: it looks correct in a unit test with five rows, then degrades by orders of magnitude as production data grows, with no warning until the slowdown surfaces in latency dashboards or user complaints."
+why = "Each query to a database server is a message there and back. One query for each item makes a list of two hundred orders wait for two hundred of them. With five rows in a test this can't be noticed, and it grows with every customer. One query with a join or a list of ids gives the same result in one or two."
 
 [[option]]
 id = "no-n-1-query-patterns"
-label = "No N+1 query patterns"
-directive = "Iterating a collection with a per-item database call is banned. Use a single batched query (or 1-2 queries with a join / eager-load), never N+1."
+label = "A list is loaded or changed with a fixed number of queries"
+directive = "A list is loaded or changed with a fixed number of queries. The fault is a loop, a `map`, a template, a serializer or a component in a list that runs one query for each item of a list that grows with the data, although one query with a join, a list of ids, eager loading or a bulk write would do the same: the time then grows with every row. It is the same fault when those queries run at the same time and when they are hidden: a lazy relationship that is touched for each item (`order.customer.name` in SQLAlchemy or Django), a query in a serializer method or a model property, `.filter()` or `.first()` on a relation that was already prefetched, a field left out by `only()` or `defer()`. One loop is one problem. These are correct and not a fault: related records loaded with the list, in the query (`include`, `select_related`, `prefetch_related`, `selectinload`, `joinedload`), in a manager, a base class or the relationship's own setting, or for the whole batch when the first one is touched (`FETCH_PEERS` in Django 6.1, which works for a foreign key and not for a many-to-many or a reverse relation, which still need `prefetch_related`); a setting that refuses such a query (`raiseload`); `.all()` and `.count()` on a prefetched relation; a count or a sum that the database makes in one query; fields of the related record read in the same query (`values(\"customer__name\")`, a join); `list_select_related` in the Django admin; one query for all ids with a lookup in a map; the key itself, such as `order.customer_id`; one record and its own children; many items that share a few related records in a session that loads each only once; one query for each batch or page of a larger set; a short list whose entries stand in the code or that stays short by nature; a loader that collects the ids and sends one query; a loop that only adds or changes objects in a session which writes them together at the commit, such as `session.add()` in SQLAlchemy; a job in which each item needs its own transaction or lock, so that it can fail alone; a loop over calls to another service that takes one item at a time; a one-time script, a seed or a migration; SQLite in the app's own process, but not a hosted one that is reached over the network; no test or tool that counts queries. A list that a limit keeps to a few rows of a growing table, such as the five newest, is a fault too, but low at most. When the code doesn't show how the related records are loaded or how long the list can get, the answer is \"not determined\" and no fault is asserted. Where the project also follows a rule of its framework on loading related records (Rails, GORM, Entity Framework Core or Spring), that rule covers the code written with it."
 remediation = """
-Replace the loop that issues one database call per item with a single batched query, or a join/eager-load that fetches the related data in one or two queries total. Verify by running the code path under a query-count profiler and confirming the number of queries no longer scales with the number of items iterated.
+Replace the queries in the loop at <path> with one query for all items: a join, eager loading or a
+list of ids, and for writes one bulk statement. In Django use `select_related` for a foreign key and
+`prefetch_related` for the other relations. In SQLAlchemy use `joinedload` for a single related
+record and `selectinload` for a collection. Change the query and not the default of the
+relationship, which would change every other query on that model. For a number or a sum let the
+database count in one grouped query.
+
+Watch these cases. Keep every condition that the single query had, such as the owner or the tenant,
+or the result holds other people's rows. Items with no related record must still appear. A loop that
+filters the related records needs exactly those loaded ahead (`Prefetch(..., queryset=...,
+to_attr=...)`), because `.filter()` in the loop asks again. Two counts over two relations in one
+Django `annotate()` multiply each other, so give each `distinct=True`; a sum needs a subquery.
+`joinedload` on a collection needs `.unique()`. Don't add `select_related` to a query with
+`select_for_update()` without `of=("self",)`, because the related rows get locked too.
+
+Split a very long list of ids into batches, keep the list's limit or pages, and don't load thousands
+of related records only to show a few. Check whether a bulk write skips logic that the data library
+runs for each record, such as its own save method or hooks. Keep one transaction for each item where
+one that fails must not undo the others. Verify in a test that the number of queries is the same for
+2 items as for 20 (`assertNumQueries` in Django, `echo=True` on the SQLAlchemy engine) and that the
+result is the same as before.
 """
-why = "N+1 access patterns cause 10-100x slowdowns at scale and are invisible at small data sizes."
+effort = "medium"
+why = "The number of queries stays the same however long the list gets."
 
 [[option]]
 id = "code-fetches-a-list-of-rows-and-then-loops-over"
 violates = true
-label = "Loop over rows issuing a query per item"
-directive = "code fetches a list of rows and then loops over the list, issuing a database call per item to fetch related data, rather than using a single batched query or an eager-load with a join"
-why = "Natural to write because per-item queries appear correct on small datasets, but degrades by orders of magnitude as production row counts grow. The slowdown is invisible in unit tests with five rows, then surfaces in latency dashboards once the list endpoint is serving real users, with no warning before it becomes an incident."
+label = "A loop runs one query for each item of a list that grows"
+directive = "The code goes through a list that grows with the data and runs one query for each item, directly or by touching a related record that wasn't loaded with the list, although one query for all of them would do the same."
+remediation = """
+Replace the queries in the loop at <path> with one query for all items: a join, eager loading or a
+list of ids, and for writes one bulk statement. In Django use `select_related` for a foreign key and
+`prefetch_related` for the other relations. In SQLAlchemy use `joinedload` for a single related
+record and `selectinload` for a collection. Change the query and not the default of the
+relationship, which would change every other query on that model. For a number or a sum let the
+database count in one grouped query.
+
+Watch these cases. Keep every condition that the single query had, such as the owner or the tenant,
+or the result holds other people's rows. Items with no related record must still appear. A loop that
+filters the related records needs exactly those loaded ahead (`Prefetch(..., queryset=...,
+to_attr=...)`), because `.filter()` in the loop asks again. Two counts over two relations in one
+Django `annotate()` multiply each other, so give each `distinct=True`; a sum needs a subquery.
+`joinedload` on a collection needs `.unique()`. Don't add `select_related` to a query with
+`select_for_update()` without `of=("self",)`, because the related rows get locked too.
+
+Split a very long list of ids into batches, keep the list's limit or pages, and don't load thousands
+of related records only to show a few. Check whether a bulk write skips logic that the data library
+runs for each record, such as its own save method or hooks. Keep one transaction for each item where
+one that fails must not undo the others. Verify in a test that the number of queries is the same for
+2 items as for 20 (`assertNumQueries` in Django, `echo=True` on the SQLAlchemy engine) and that the
+result is the same as before.
+"""
+effort = "medium"
+why = "The page waits for as many queries as the list has items, so it gets slower with every new row and keeps the database busy for everybody else. A test with five rows doesn't show it."
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html"
+title = "SQLAlchemy documentation: Relationship Loading Techniques: selectinload, joinedload with unique(), subqueryload, contains_eager, raiseload and the N plus one problem"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/"
+title = "Django documentation: Fetch modes: FETCH_PEERS loads a missing field for the whole batch"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/ref/models/querysets/"
+title = "Django documentation: QuerySet API: prefetch_related and filters in the loop; select_for_update with of"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/topics/db/aggregation/"
+title = "Django documentation: Aggregation: Combining multiple aggregations yields the wrong results without distinct"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/topics/testing/tools/"
+title = "Django documentation: Testing tools: assertNumQueries"

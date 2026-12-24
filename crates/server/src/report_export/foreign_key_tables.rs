@@ -79,7 +79,7 @@ mod tests {
         ] {
             let fix = fix(code).await;
             assert!(
-                fix.contains("Change the foreign key on `payments` that points to `users`"),
+                fix.contains("replace the foreign key on `payments` that points to `users`"),
                 "{code}\n{fix}"
             );
             assert!(fix.contains("deleting a row of `users`"), "{code}\n{fix}");
@@ -112,6 +112,9 @@ mod tests {
         let f = finding(WEBHOOK, "src/webhooks.ts", 3, "high");
         let fix = resolve_fix(WEBHOOK, Some(&corpus), &f, None).expect("authored remediation");
         assert!(!fix.contains('<'), "{fix}");
-        assert!(fix.contains("one database transaction"), "{fix}");
+        assert!(
+            fix.contains("save the id in one transaction with the effect"),
+            "{fix}"
+        );
     }
 }

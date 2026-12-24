@@ -1,4 +1,5 @@
 use super::*;
+use camerata_rules::rule_names::carries_made_up_mark;
 
 /// The coverage note for a selected rule no scan tool is wired for. The one producer of the
 /// note: [`unrouted_note_rule`] reads the rule id back from it, so the two cannot drift.
@@ -135,24 +136,45 @@ pub fn notes_the_ledger_backs(
 /// `ran = true, findings_emitted = 0` entry — a silent false "verified clean" on every
 /// scan. This fallback makes the two "is this covered by Semgrep" definitions agree:
 /// one `semgrep_covered_rule_ids`, consulted everywhere.
+///
+/// This is the rule's FIRST tool, the one its row in the record is about. Every tool that is
+/// started for it: [`tools_for_rule`].
 pub fn tool_for_rule(rule: &Rule) -> Option<ScanTool> {
-    rule.sources
-        .iter()
-        .filter_map(|s| s.linter.as_deref())
-        .find_map(tool_for_linter)
-        .or_else(|| {
-            crate::mechanical_gate::semgrep_covered_rule_ids()
-                .contains(rule.id.0.as_str())
-                .then_some(ScanTool::Semgrep)
-        })
+    tools_for_rule(rule).into_iter().next()
 }
+
+/// Every scan tool that checks a part of `rule`, each once. A rule can have several: since the
+/// merges of December 2026 `SEC-NO-RAW-SQL-CONCAT-1` is checked by the bundled Semgrep patterns in
+/// every language and by a Ruff check in Python. Semgrep comes first when its patterns cover the
+/// rule, because they are not tied to one language.
+pub fn tools_for_rule(rule: &Rule) -> Vec<ScanTool> {
+    let semgrep = crate::mechanical_gate::semgrep_covered_rule_ids()
+        .contains(rule.id.0.as_str())
+        .then_some(ScanTool::Semgrep);
+    let mut out: Vec<ScanTool> = Vec::new();
+    for tool in semgrep.into_iter().chain(
+        rule.sources
+            .iter()
+            .filter_map(|s| s.linter.as_deref())
+            .filter_map(tool_for_linter),
+    ) {
+        if !out.contains(&tool) {
+            out.push(tool);
+        }
+    }
+    out
+}
+
+/// Rules that a person or the AI reviewer has to judge as a whole, but whose named linter checks
+/// run as well, because a mechanical rule with those checks was merged into them (December 2026).
+const LINTERS_RUN_BESIDE_THE_REVIEW: &[&str] = &["TESTING-AS-DOCUMENTATION-1"];
 
 /// The tool whose rule `rule_id` is, or `None` when it is one of ours (a native rule found by
 /// the floor, a checker or the model). A merged place records no source of its own, so the
 /// report's unfold reads it from the rule id it carried.
 ///
 /// Native ids are the corpus's own: upper-case words ending in a number (`SEC-NO-RAW-SQL-1`)
-/// or the model's `AI-` ids. Everything else is a tool's: the grounded Semgrep and ESLint ids
+/// or an `AI-` id, the model's or the library's: neither is a tool's. Everything else is a tool's: the grounded Semgrep and ESLint ids
 /// the tables know, then the shape of each tool's ids (a Semgrep id has a dot, a Clippy lint
 /// a `clippy::` prefix or underscores, a Ruff code letters then digits, an ESLint rule is
 /// kebab-case, scoped with `/` or `@`).
@@ -167,7 +189,7 @@ pub fn tool_for_rule_id(rule_id: &str) -> Option<&'static str> {
     if crate::eslint_floor_category(id).is_some() {
         return Some(ScanTool::Eslint.name());
     }
-    let native_shape = id.starts_with("AI-")
+    let native_shape = carries_made_up_mark(id)
         || (id
             .chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')
@@ -271,6 +293,16 @@ pub fn rule_tool_selectors(rule: &Rule) -> Vec<String> {
     rule.sources
         .iter()
         .filter_map(|s| s.linter.as_deref())
+        .filter_map(selector_for_linter)
+        .collect()
+}
+
+/// The selectors of `rule` that belong to `tool`: a tool is never handed another tool's check.
+pub(super) fn rule_selectors_for_tool(rule: &Rule, tool: ScanTool) -> Vec<String> {
+    rule.sources
+        .iter()
+        .filter_map(|s| s.linter.as_deref())
+        .filter(|l| tool_for_linter(l) == Some(tool))
         .filter_map(selector_for_linter)
         .collect()
 }
@@ -441,20 +473,21 @@ pub fn group_by_tool<'a, 'r>(
         // Architectural rules have no off-the-shelf linter (they need a custom AST checker),
         // so the preview cannot run them. They remain covered by the AI review (advisory).
         // Only MECHANICAL rules attempt the preview.
-        if rule.enforcement != camerata_rules::EnforcementKind::Mechanical || rule.is_layer3_only()
-        {
+        let runs_linters = rule.enforcement == camerata_rules::EnforcementKind::Mechanical
+            || LINTERS_RUN_BESIDE_THE_REVIEW.contains(&rule.id.0.as_str());
+        if !runs_linters || rule.is_layer3_only() {
             continue;
         }
-        match tool_for_rule(rule) {
-            Some(tool) if tool_languages_present(tool, present_languages) => {
-                by_tool.entry(tool).or_default().push(sr)
+        let tools = tools_for_rule(rule);
+        if tools.is_empty() && !answered(&sr.id) {
+            ungrouped.push(sr);
+        }
+        for tool in tools {
+            // A tool whose language is absent from the repo is silently omitted (no note, no
+            // false-clean). The stack gates, regardless of rule selection.
+            if tool_languages_present(tool, present_languages) {
+                by_tool.entry(tool).or_default().push(sr);
             }
-            Some(_tool) => {
-                // Tool's language is absent from the repo — silently omit (no note,
-                // no false-clean). The stack gates, regardless of rule selection.
-            }
-            None if answered(&sr.id) => {}
-            None => ungrouped.push(sr),
         }
     }
 

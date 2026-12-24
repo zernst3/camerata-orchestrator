@@ -192,24 +192,34 @@ fn a_merged_rules_remediation_is_the_option_the_project_chose() {
 }
 
 #[test]
-fn a_merged_rules_remediation_is_left_out_when_its_option_is_unknown() {
-    // The project's choices were not given, or name an option the rule does not have: no
-    // remediation is shown for the merged rule, and the fix must still cover its row.
+fn a_merged_rules_remediation_is_left_out_when_the_choices_are_unknown() {
+    // The project's choices were not given: no remediation is shown for the merged rule, and the
+    // fix must still cover its row.
+    let block = block_with(&survivor(), &corpus_with_two_options(), None);
+    assert!(
+        !block.contains(&format!("Rule {MERGED}'s generic remediation")),
+        "{block}"
+    );
+    assert!(!block.contains(MERGED_TEXT), "{block}");
+    assert!(!block.contains(STRICT_TEXT), "{block}");
+    assert!(
+        block.contains(&format!("Also covers rule {MERGED} at src/orders.ts:20\n")),
+        "{block}"
+    );
+}
+
+#[test]
+fn a_choice_the_merged_rule_no_longer_has_gives_the_remediation_of_its_default() {
     let corpus = corpus_with_two_options();
     let gone = std::collections::HashMap::from([(MERGED.to_string(), "gone".to_string())]);
-    for chosen in [None, Some(&gone)] {
-        let block = block_with(&survivor(), &corpus, chosen);
-        assert!(
-            !block.contains(&format!("Rule {MERGED}'s generic remediation")),
-            "{block}"
-        );
-        assert!(!block.contains(MERGED_TEXT), "{block}");
-        assert!(!block.contains(STRICT_TEXT), "{block}");
-        assert!(
-            block.contains(&format!("Also covers rule {MERGED} at src/orders.ts:20\n")),
-            "{block}"
-        );
-    }
+    let block = block_with(&survivor(), &corpus, Some(&gone));
+    assert!(block.contains(MERGED_TEXT), "{block}");
+    assert!(!block.contains(STRICT_TEXT), "{block}");
+    // The export's text for the same row is the same option's.
+    let export =
+        crate::report_export::merged_rule_fix_parts(SURVIVOR, Some(&corpus), &survivor(), &gone);
+    assert_eq!(export.len(), 1);
+    assert!(export[0].text.contains(MERGED_TEXT), "{}", export[0].text);
 }
 
 #[tokio::test]

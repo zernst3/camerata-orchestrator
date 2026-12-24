@@ -1,0 +1,421 @@
+=== separate-calls | planted | app/orders.py
+from app.models import Order, OrderItem
+
+
+def create_order(session, customer_id, items):
+    order = Order(customer_id=customer_id, state="open")
+    session.add(order)
+    session.commit()
+    for item in items:
+        session.add(OrderItem(order_id=order.id, sku=item.sku, quantity=item.quantity))
+        session.commit()
+    return order
+=== separate-calls | right | app/orders.py
+from app.models import Order, OrderItem
+
+
+def create_order(session, customer_id, items):
+    with session.begin():
+        order = Order(customer_id=customer_id, state="open")
+        session.add(order)
+        session.flush()
+        for item in items:
+            session.add(OrderItem(order_id=order.id, sku=item.sku, quantity=item.quantity))
+    return order
+=== supabase-calls | planted | app/teams.py
+from app.clients import supabase_admin
+
+
+def create_team(user_id, name):
+    team = supabase_admin.table("teams").insert({"name": name}).execute().data[0]
+    supabase_admin.table("team_members").insert(
+        {"team_id": team["id"], "user_id": user_id, "role": "owner"}
+    ).execute()
+    return team
+=== supabase-calls | right | app/teams.py
+from app.clients import supabase_admin
+
+
+def create_team(user_id, name):
+    return supabase_admin.rpc(
+        "create_team_with_owner", {"team_name": name, "first_member": user_id}
+    ).execute().data
+=== supabase-calls | right | supabase/migrations/0002_create_team.sql
+create table public.teams (
+  id uuid primary key default gen_random_uuid(),
+  name text not null
+);
+create table public.team_members (
+  team_id uuid not null references public.teams (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  role text not null check (role in ('owner', 'member')),
+  primary key (team_id, user_id)
+);
+create index team_members_user_id on public.team_members (user_id);
+
+alter table public.teams enable row level security;
+alter table public.team_members enable row level security;
+create policy "people see their own memberships" on public.team_members
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "members see their teams" on public.teams
+  for select to authenticated using (
+    id in (select team_id from public.team_members where user_id = (select auth.uid()))
+  );
+
+create function public.create_team_with_owner(team_name text, first_member uuid)
+returns public.teams
+language plpgsql security invoker set search_path = '' as $$
+declare
+  created public.teams;
+begin
+  insert into public.teams (name) values (team_name) returning * into created;
+  insert into public.team_members (team_id, user_id, role)
+  values (created.id, first_member, 'owner');
+  return created;
+end;
+$$;
+revoke execute on function public.create_team_with_owner(text, uuid)
+  from public, anon, authenticated;
+grant execute on function public.create_team_with_owner(text, uuid) to service_role;
+=== single-write | planted | app/accounts.py
+from django.utils import timezone
+
+from app.models import Account, Card
+
+
+def close_account(account_id):
+    Account.objects.filter(id=account_id).update(closed_at=timezone.now())
+    Card.objects.filter(account_id=account_id).update(active=False)
+=== single-write | right | app/accounts.py
+from django.utils import timezone
+
+from app.models import Account
+
+
+def close_account(account_id):
+    Account.objects.filter(id=account_id).update(closed_at=timezone.now(), active=False)
+=== nested-write | planted | app/invoices.py
+from app.models import Invoice, InvoiceLine
+
+
+def create_invoice(session, customer_id, lines):
+    invoice = Invoice(customer_id=customer_id)
+    session.add(invoice)
+    session.commit()
+    session.add_all([InvoiceLine(invoice_id=invoice.id, **line) for line in lines])
+    session.commit()
+    return invoice
+=== nested-write | right | app/invoices.py
+from app.models import Invoice, InvoiceLine
+
+
+def create_invoice(session, customer_id, lines):
+    invoice = Invoice(customer_id=customer_id, lines=[InvoiceLine(**line) for line in lines])
+    session.add(invoice)
+    session.commit()
+    return invoice
+=== log-or-counter | planted | app/bookings.py
+from app.models import Booking, BookingCharge
+
+
+def create_booking(room, guest, night):
+    booking = Booking.objects.create(room=room, guest=guest, night=night)
+    BookingCharge.objects.create(booking=booking, state="due")
+    return booking
+=== log-or-counter | right | app/bookings.py
+from app.models import ActivityLog, Booking
+
+
+def create_booking(room, guest, night):
+    booking = Booking.objects.create(room=room, guest=guest, night=night)
+    ActivityLog.objects.create(text="booking created", booking_id=booking.id)
+    return booking
+=== repair-step | planted | app/signup.py
+import logging
+
+from app.clients import supabase_admin
+
+log = logging.getLogger(__name__)
+
+
+def register(email, password, company):
+    user = supabase_admin.auth.admin.create_user({"email": email, "password": password}).user
+    try:
+        supabase_admin.table("profiles").insert({"id": user.id, "company": company}).execute()
+    except Exception:
+        log.exception("profile was not saved")
+        return False
+    return True
+=== repair-step | right | app/signup.py
+from app.clients import supabase_admin
+
+
+def register(email, password, company):
+    user = supabase_admin.auth.admin.create_user({"email": email, "password": password}).user
+    try:
+        supabase_admin.table("profiles").insert({"id": user.id, "company": company}).execute()
+    except Exception:
+        supabase_admin.auth.admin.delete_user(user.id)
+        return False
+    return True
+=== unrelated-writes | planted | app/accounts_save.py
+from app.models import Transfer
+
+
+def move_money(from_id, to_id, cents):
+    Transfer.objects.create(account_id=from_id, cents=-cents)
+    Transfer.objects.create(account_id=to_id, cents=cents)
+=== unrelated-writes | right | app/accounts_save.py
+from app.models import Appearance, MailChoice
+
+
+def save_settings(user, theme, newsletter):
+    Appearance.objects.update_or_create(user=user, defaults={"theme": theme})
+    MailChoice.objects.update_or_create(user=user, defaults={"newsletter": newsletter})
+=== passed-transaction | planted | app/order_service.py
+from app.db import engine
+from app.repositories import items, orders
+
+
+def place_order(order, lines):
+    with engine.begin() as connection:
+        order_id = orders.insert(connection, order)
+    with engine.begin() as connection:
+        items.insert_all(connection, order_id, lines)
+    return order_id
+=== passed-transaction | right | app/order_service.py
+from app.db import engine
+from app.repositories import items, orders
+
+
+def place_order(order, lines):
+    with engine.begin() as connection:
+        order_id = orders.insert(connection, order)
+        items.insert_all(connection, order_id, lines)
+    return order_id
+=== surrounding-transaction | planted | app/refunds.py
+from app.db import Session
+from app.models import LedgerEntry, Refund
+
+
+def refund(order_id, cents):
+    session = Session()
+    session.add(Refund(order_id=order_id, cents=cents))
+    session.commit()
+    session.add(LedgerEntry(order_id=order_id, cents=-cents))
+    session.commit()
+=== surrounding-transaction | planted | app/db.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+
+Session = scoped_session(sessionmaker(create_engine("postgresql:///acme")))
+=== surrounding-transaction | right | app/refunds.py
+from app.db import Session
+from app.models import LedgerEntry, Refund
+
+
+def refund(order_id, cents):
+    session = Session()
+    session.add(Refund(order_id=order_id, cents=cents))
+    session.add(LedgerEntry(order_id=order_id, cents=-cents))
+=== surrounding-transaction | right | app/db.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+
+Session = scoped_session(sessionmaker(create_engine("postgresql:///acme")))
+
+
+def after_request(response):
+    if response.status_code < 400:
+        Session.commit()
+    else:
+        Session.rollback()
+    Session.remove()
+    return response
+=== declared-transaction | planted | app/members.py
+from app.models import Member, Plan
+
+
+def join(user, plan_id):
+    member = Member.objects.create(user=user)
+    Plan.objects.create(member=member, plan_id=plan_id)
+=== declared-transaction | right | app/members.py
+from django.db import transaction
+
+from app.models import Member, Plan
+
+
+@transaction.atomic
+def join(user, plan_id):
+    member = Member.objects.create(user=user)
+    Plan.objects.create(member=member, plan_id=plan_id)
+=== own-records | planted | app/recipes.py
+from app.clients import client_of
+
+
+def save_recipe(session, title, steps):
+    client = client_of(session)
+    recipe = client.table("recipes").insert({"title": title}).execute().data[0]
+    client.table("recipe_steps").insert(
+        [{"recipe_id": recipe["id"], "position": i, "text": s} for i, s in enumerate(steps, 1)]
+    ).execute()
+    return recipe
+=== own-records | right | app/recipes.py
+from app.clients import client_of
+
+
+def save_recipe(session, title, steps):
+    client = client_of(session)
+    return client.rpc("save_recipe", {"recipe_title": title, "steps": steps}).execute().data
+=== own-records | right | supabase/migrations/0003_recipes.sql
+create table public.recipes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  title text not null
+);
+create index recipes_user_id on public.recipes (user_id);
+create table public.recipe_steps (
+  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  position bigint not null,
+  text text not null,
+  primary key (recipe_id, position)
+);
+
+alter table public.recipes enable row level security;
+alter table public.recipe_steps enable row level security;
+create policy "people see their own recipes" on public.recipes
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "people add their own recipes" on public.recipes
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "people see the steps of their recipes" on public.recipe_steps
+  for select to authenticated using (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+create policy "people add steps to their recipes" on public.recipe_steps
+  for insert to authenticated with check (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+
+create function public.save_recipe(recipe_title text, steps text[]) returns public.recipes
+language plpgsql security invoker set search_path = '' as $$
+declare
+  created public.recipes;
+begin
+  insert into public.recipes (title) values (recipe_title) returning * into created;
+  insert into public.recipe_steps (recipe_id, position, text)
+  select created.id, step.position, step.text
+  from unnest(steps) with ordinality as step (text, position);
+  return created;
+end;
+$$;
+revoke execute on function public.save_recipe(text, text[]) from public, anon;
+grant execute on function public.save_recipe(text, text[]) to authenticated;
+=== repeated-until-saved | planted | app/payments.py
+import logging
+
+from fastapi import APIRouter, Depends, Response
+
+from app.provider import current_subscription, payment_of, verified_event
+from app.saving import save_payment, save_subscription
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+@router.post("/payments/webhook")
+def payment_event(event=Depends(verified_event)):
+    try:
+        save_payment(payment_of(event))
+        save_subscription(current_subscription(event))
+    except Exception:
+        log.exception("payment event was not saved")
+    return Response(status_code=200)
+=== repeated-until-saved | planted | app/saving.py
+from sqlalchemy.dialects.postgresql import insert
+
+from app.db import engine
+from app.tables import payments, subscriptions
+
+
+def save_payment(row):
+    change = insert(payments).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["event_id"], set_=row))
+
+
+def save_subscription(row):
+    change = insert(subscriptions).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["user_id"], set_=row))
+=== repeated-until-saved | right | app/payments.py
+import logging
+
+from fastapi import APIRouter, Depends, Response
+
+from app.provider import current_subscription, payment_of, verified_event
+from app.saving import save_payment, save_subscription
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+@router.post("/payments/webhook")
+def payment_event(event=Depends(verified_event)):
+    try:
+        save_payment(payment_of(event))
+        save_subscription(current_subscription(event))
+    except Exception:
+        log.exception("payment event was not saved, the provider sends it again")
+        return Response(status_code=500)
+    return Response(status_code=200)
+=== repeated-until-saved | right | app/saving.py
+from sqlalchemy.dialects.postgresql import insert
+
+from app.db import engine
+from app.tables import payments, subscriptions
+
+
+def save_payment(row):
+    change = insert(payments).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["event_id"], set_=row))
+
+
+def save_subscription(row):
+    change = insert(subscriptions).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["user_id"], set_=row))
+=== repair-never-runs | planted | app/orders.py
+import httpx
+
+from app.settings import API, HEADERS
+
+
+def create_order(user_id, items):
+    made = httpx.post(f"{API}/orders", json={"user_id": user_id}, headers=HEADERS)
+    made.raise_for_status()
+    order_id = made.json()[0]["id"]
+    rows = [{"order_id": order_id, **item} for item in items]
+    try:
+        httpx.post(f"{API}/order_items", json=rows, headers=HEADERS)
+    except httpx.HTTPStatusError:
+        httpx.delete(f"{API}/orders?id=eq.{order_id}", headers=HEADERS)
+        raise
+    return order_id
+=== repair-never-runs | right | app/orders.py
+import httpx
+
+from app.settings import API, HEADERS
+
+
+def create_order(user_id, items):
+    made = httpx.post(f"{API}/orders", json={"user_id": user_id}, headers=HEADERS)
+    made.raise_for_status()
+    order_id = made.json()[0]["id"]
+    rows = [{"order_id": order_id, **item} for item in items]
+    try:
+        httpx.post(f"{API}/order_items", json=rows, headers=HEADERS).raise_for_status()
+    except httpx.HTTPError:
+        httpx.delete(f"{API}/orders?id=eq.{order_id}", headers=HEADERS).raise_for_status()
+        raise
+    return order_id

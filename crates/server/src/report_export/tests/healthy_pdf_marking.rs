@@ -495,8 +495,8 @@ async fn compile_pdf_never_embeds_a_zero_width_character_when_wrapping_a_long_pa
 /// Defect 4: an authored remediation's literal angle-bracketed EXAMPLE (the real corpus's
 /// `SEC-NO-UNSAFE-HTML-SINK-1` remediation shows `<img src=x onerror=alert(1)>` as prose,
 /// not a placeholder) must render verbatim — never swallowed by the generic-placeholder
-/// filler into a nonsense sentence like "a payload like the affected resource renders as
-/// inert text".
+/// filler into a nonsense sentence like "Verify on a test copy with the affected resource as
+/// the value".
 #[tokio::test]
 async fn the_fix_text_never_swallows_a_literal_html_example_into_a_generic_placeholder() {
     if which_typst().is_none() {
@@ -518,11 +518,14 @@ async fn the_fix_text_never_swallows_a_literal_html_example_into_a_generic_place
         site.fix_for_this_finding.clone().unwrap_or_default()
     );
     assert!(
-        !fix.contains("a payload like the affected resource"),
+        !fix.contains("the affected resource"),
         "the literal <img ...> example must not be replaced by the generic filler: {fix:?}"
     );
     assert!(
-        fix.contains("payload like") && fix.contains("renders as inert text"),
+        fix.contains(
+            "Verify on a test copy with `<img src=x onerror=alert(1)>` as the value: no message may \
+             appear."
+        ),
         "the authored remediation sentence must still be in the fix text: {fix:?}"
     );
 }
@@ -1597,8 +1600,8 @@ fn dispositioned_findings_are_never_re_bucketed() {
 
 /// §2a — an ABSENCE-type (`located == false`) `structured` stance rule in the universal /
 /// framework layer is a "the project hasn't adopted X" convention, not a concrete defect.
-/// Uses the REAL corpus (the predicate reads the rule's enforcement + domain), and the real
-/// stance rule `ARCH-SERVICE-DI-1` (domain `api-layer`, enforcement `structured`).
+/// Uses the REAL corpus (the predicate reads the rule's enforcement, kind and domain), and the real
+/// stance rule `ARCH-CURSOR-PAGINATION-1` (domain `api-layer`, enforcement `structured`).
 #[tokio::test]
 async fn absence_type_structured_stance_rule_is_informational() {
     let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
@@ -1606,15 +1609,16 @@ async fn absence_type_structured_stance_rule_is_informational() {
         .expect("bundled corpus must load");
     // Sanity: the rule exists and is the shape §2a keys on.
     let rule = corpus
-        .get_by_id("ARCH-SERVICE-DI-1")
-        .expect("ARCH-SERVICE-DI-1 must exist in the bundled corpus");
+        .get_by_id("ARCH-CURSOR-PAGINATION-1")
+        .expect("ARCH-CURSOR-PAGINATION-1 must exist in the bundled corpus");
     assert_eq!(
         rule.enforcement,
         camerata_rules::EnforcementKind::Structured
     );
     assert_eq!(rule.domain, "api-layer");
+    assert_eq!(rule.kind, Some(camerata_rules::RuleKind::Decision));
 
-    let mut f = finding("ARCH-SERVICE-DI-1", "src/svc.rs", 1, "medium");
+    let mut f = finding("ARCH-CURSOR-PAGINATION-1", "src/svc.rs", 1, "medium");
     // Absence-type: the "snippet" is a description, not code located in the file.
     f.located = false;
     assert!(
@@ -1635,6 +1639,45 @@ async fn absence_type_structured_stance_rule_is_informational() {
         !is_informational(&f, Disposition::Unresolved, "high", Some(&corpus), 100),
         "severity still overrides the stance-layer signal"
     );
+}
+
+/// Every rule that names a fault keeps a finding without a line in the code (what is missing in
+/// the whole app has none) as an action item, whatever its kind and its group of rules. Only a rule
+/// of the kind `decision` is a free choice. The whole library is read, so a new rule is covered
+/// from the day it is added.
+#[tokio::test]
+async fn what_is_missing_everywhere_stays_an_action_item_unless_the_rule_is_a_free_choice() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    let mut kinds: std::collections::HashMap<camerata_rules::RuleKind, usize> =
+        std::collections::HashMap::new();
+    let mut wrong = Vec::new();
+    for rule in corpus.iter().filter(|r| {
+        r.enforcement == camerata_rules::EnforcementKind::Structured
+            && STANCE_LAYER_DOMAINS.contains(&r.domain.as_str())
+            && !crate::is_observability_convention_class(&r.id.0)
+    }) {
+        let kind = rule
+            .kind
+            .expect("every rule of the library states its kind");
+        *kinds.entry(kind).or_default() += 1;
+        let free_choice = kind == camerata_rules::RuleKind::Decision;
+        for severity in ["medium", "low"] {
+            let mut f = finding(&rule.id.0, "src/app.ts", 1, severity);
+            f.located = false;
+            let info = is_informational(&f, Disposition::Unresolved, severity, Some(&corpus), 100);
+            if info != free_choice {
+                wrong.push(format!(
+                    "{} ({kind}) at {severity}: information = {info}",
+                    rule.id.0
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Each kind occurs, so none of them is passed over in silence.
+    assert_eq!(kinds.len(), 4, "{kinds:?}");
 }
 
 // ── D6 ceiling interaction (2026-09-30 cycle-2 queue-hardening) ────────────────
@@ -1858,13 +1901,10 @@ fn build_report_json_routes_info_to_appendix_and_preserves_the_invariant() {
 #[test]
 fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_never_drops_it() {
     let located_critical = finding("SEC-NO-HARDCODED-SECRETS-1", "a.rs", 10, "critical");
-    let unlocated_critical = finding("SUPABASE-RLS-POLICY-DISABLED-1", "", 0, "critical");
+    let unlocated_critical = finding("SUPABASE-RLS-ENABLED-1", "", 0, "critical");
     let report = report_with(
         vec![located_critical, unlocated_critical],
-        vec![
-            "SEC-NO-HARDCODED-SECRETS-1",
-            "SUPABASE-RLS-POLICY-DISABLED-1",
-        ],
+        vec!["SEC-NO-HARDCODED-SECRETS-1", "SUPABASE-RLS-ENABLED-1"],
     );
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
@@ -1881,7 +1921,7 @@ fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_nev
     );
     assert_eq!(
         json.matrix.informational[0].rule_id,
-        "SUPABASE-RLS-POLICY-DISABLED-1"
+        "SUPABASE-RLS-ENABLED-1"
     );
     assert_eq!(
         json.matrix.informational[0].severity, "info",
@@ -1901,8 +1941,7 @@ fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_nev
     // No action tier may ever contain the unlocated finding.
     for tier in [&json.matrix.do_now, &json.matrix.do_next, &json.matrix.plan] {
         assert!(
-            tier.iter()
-                .all(|r| r.rule_id != "SUPABASE-RLS-POLICY-DISABLED-1"),
+            tier.iter().all(|r| r.rule_id != "SUPABASE-RLS-ENABLED-1"),
             "the unlocated finding must never land in an action tier: {tier:?}"
         );
     }

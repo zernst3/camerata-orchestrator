@@ -1,57 +1,63 @@
 id = "SQL-AUDIT-COLUMNS-1"
-version = 2
-title = "Three audit-column strategies; pick by table semantics"
+version = 4
+title = "The columns that say who changed a row and when fit what the table holds"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
-kind = "default_with_exceptions"
+kind = "decision"
 inspectable = true
 default = true
 verification = "policy"
+qualifies = "A choice of the project and no fault by itself: which tables say when a row was created and changed and by whom, and who fills those columns. Tables of different kinds may differ. A missing trace of an admin's or a privileged change is the subject of SQL-PRIVILEGED-WRITE-AUDIT-1. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-title = "OWASP Logging Cheat Sheet"
-relevance = "Authority note (author-facing): low authority — supports capturing who-did-what generally; the specific three-strategy split by table semantics is this project's own convention, not something the cheat sheet itself prescribes"
+title = "OWASP Logging Cheat Sheet: a record says when, where, who and what"
+relevance = "Authority note (author-facing): low authority: supports recording who did what in general; it prescribes no columns, so the choice of columns is no fault"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL: ALTER TABLE: a new column with a default gives existing rows the value from the time of the statement, and NULL without a default"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/ref/models/fields/"
+title = "Django documentation: Model field reference: auto_now_add and auto_now set the time of creation and of the last change"
 
 [decision]
-question = "What position does the project take on: Three audit-column strategies; pick by table semantics?"
+question = "Which tables record when a row was created and changed and by whom, and who fills those columns?"
 default = "three-audit-column-strategies-pick-by-table-semantics"
-why = "A blanket created_by/modified_by/created_at/modified_at quartet on every table is wasteful (most user-generated rows never have a modified_by consumer) and misleading (event-log rows have no meaningful creator). Tagging the strategy by what produces the rows keeps the schema honest about its own provenance and avoids columns that are always NULL or always equal to a value already encoded elsewhere. Putting the full four-column audit quartet on every table wastes storage, misleads about who edited what for system-generated rows, and produces always-NULL columns in tables where the strategy does not apply. Skipping audit columns entirely loses the attribution that admin and user-generated tables genuinely consume in workflows, and makes incident review and rollback significantly harder. Using ORM-level lifecycle hooks instead of explicit columns couples the audit trail to the framework; rows written outside the ORM (data migrations, replication, direct SQL maintenance) get no audit data."
+why = "When something looks wrong in the data, the first questions are when the row appeared and who changed it. Which columns answer them depends on the table: a post has an author, a list that several admins edit has a last editor, and an event has the time it happened. The same four columns on every table are easy to apply and stay empty in some of them. Columns that the data library fills are missing for a row that is written past it. None of these ways is a fault."
 
 [[option]]
 id = "three-audit-column-strategies-pick-by-table-semantics"
-label = "Three audit-column strategies; pick by table semantics"
-directive = """
-Pick one of three audit-column strategies per table, by what produces the rows.
-
-Admin-curated reference tables (categories, roles, system config, lookup tables): created_by UUID + created_on timestamp + modified_by UUID + modified_on timestamp. Multiple admins edit these rows and modified_by is consumed by review tooling.
-
-User-generated content tables (posts, comments, applications, submissions): created_at timestamp + updated_at timestamp + an author foreign key. The author FK already attributes the row; separate created_by and modified_by would duplicate it.
-
-System-managed event or log tables (audit_log, ingest_events, webhook_deliveries): domain-specific timestamps (received_at, processed_at, occurred_at) and no created_by or modified_by. The row's origin is the system, not a user."""
+label = "Each table has the time and author columns that fit what it holds"
+directive = "Each table has the columns that fit what it holds, for example: content that users write has `created_at`, `updated_at` and a reference to its author; a list that several admins edit also says who created and last changed a row; an event or log table has the time the event happened. The names are the project's own choice, and `created_at` and `created_on` are equally right. These are correct and not a fault: tables of different kinds with different columns; the same columns on every table; a table with only `created_at` and `updated_at`; an author column beside them; a join table or a fixed list with none; columns that are filled by a database default, a trigger or the data library (Prisma's `@updatedAt`, Rails' `t.timestamps`, Django's `auto_now`). Report nothing for the choice of columns or their names. A privileged change that leaves no record is reported by SQL-PRIVILEGED-WRITE-AUDIT-1 where that rule is in your list, and not here."
 remediation = """
-Pick the audit-column strategy matching this table's semantics (admin-curated reference data gets created_by/created_on/modified_by/modified_on; other table kinds get their corresponding strategy) instead of applying the same four-column quartet everywhere, omitting audit columns entirely or relying on ORM lifecycle hooks to populate them. Declare the audit columns explicitly in the schema so a write that bypasses the ORM still populates them. Verify by writing a row through a path that bypasses the ORM (a raw SQL insert) and confirming the audit columns are still populated by the database, not left null.
+Choose the columns that fit the table at <path> and declare them in the schema in a new migration.
+Give the time of creation the type `timestamptz` and the current time as its default. Set the time
+of the last change with a trigger if rows are also written past the data library. The acting user
+has to come from the app. For rows that exist already, add the column without a default first, so
+that they stay empty, and set the default in a second statement: a default in the first one would
+stamp them all with the time of the migration. Verify in a test database with a direct SQL insert
+that the time of creation is filled and that old rows are still empty.
 """
-why = "A blanket created_by/modified_by/created_at/modified_at quartet on every table is wasteful (most user-generated rows never have a modified_by consumer) and misleading (event-log rows have no meaningful creator)."
+effort = "low"
+why = "The columns answer the questions that are asked about this kind of row, and none of them stays empty."
 
 [[option]]
 id = "every-table-carries-the-same-four-column-audit-q"
-violates = true
-label = "Every table carries the four-column audit quartet"
-directive = "every table carries the same four-column audit quartet (created_by, created_on, modified_by, modified_on) regardless of whether the table is admin-curated, user-generated or system-managed"
-why = "Simpler to apply uniformly (no per-table judgment required), but produces always-NULL columns on system-generated event tables where no user attribution exists and duplicates author information on user-generated tables where an author foreign key already encodes provenance."
+label = "Every table has the same time and author columns"
+directive = "Every table has the same columns for the time and the author of its creation and last change, whatever it holds."
+why = "A legitimate choice: nobody has to decide for each table. The author columns stay empty where no user writes the rows."
 
 [[option]]
 id = "no-table-in-the-schema-carries-any-audit-columns"
-violates = true
-label = "No table carries any audit columns"
-directive = "no table in the schema carries any audit columns; provenance is reconstructed after the fact from logs or external systems"
-why = "Eliminates schema columns that consume storage and require migration hygiene, but loses the in-database attribution that admin workflows and incident reviews consume directly. Reconstructing who created or modified a row from external logs is slow, unreliable across log rotation boundaries and unavailable to queries."
+label = "No table says when a row was created or changed"
+directive = "No table has columns for the time or the author of a change. The history is kept elsewhere, such as in an event table, or isn't kept."
+why = "A legitimate choice when an event table or a log keeps the history. Without either, nobody can later say when a row appeared."
 
 [[option]]
 id = "the-audit-columns-are-written-by-orm-level-lifec"
-violates = true
-label = "Audit columns written by ORM lifecycle hooks"
-directive = "the audit columns are written by ORM-level lifecycle hooks rather than declared as explicit columns in the schema, so any write that bypasses the ORM leaves the audit data unset"
-why = "Keeps the audit logic in code where it can be unit-tested and changed without a schema migration, but any write that bypasses the ORM (data migrations, direct SQL maintenance, replication, bulk imports) silently leaves the audit columns NULL or stale, defeating the audit trail for exactly the high-risk operations it is meant to cover."
+label = "The time and author columns are filled by the data library"
+directive = "The columns are declared in the schema and filled by the data library. A write past the library has to set them itself."
+why = "A legitimate choice, and the usual one with Prisma, Rails and Django. A script or a direct SQL statement has to fill the columns itself."

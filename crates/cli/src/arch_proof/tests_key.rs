@@ -217,11 +217,13 @@ fn every_place_resolves_to_its_lines_in_the_app_and_the_twin() {
         planted.places,
         vec![
             Lines {
+                app: "acme-x".into(),
                 file: "src/a.ts".into(),
                 first: 3,
                 last: 5
             },
             Lines {
+                app: "acme-x".into(),
                 file: "src/b.ts".into(),
                 first: 2,
                 last: 2
@@ -231,6 +233,7 @@ fn every_place_resolves_to_its_lines_in_the_app_and_the_twin() {
     assert_eq!(
         planted.twin,
         vec![Lines {
+            app: "acme-x-right".into(),
             file: "src/a.ts".into(),
             first: 3,
             last: 3
@@ -385,6 +388,8 @@ fn the_same_rule_in_two_keys_with_one_story_and_range_is_no_clash() {
     let key = resolve(&parse_key(GOOD, "k.toml").unwrap(), dir.path()).unwrap();
     let mut other = key.clone();
     other.app = "acme-z".into();
+    // Its own twin: two keys naming one repository clash, which is not what this test is about.
+    other.twin = "acme-z-right".into();
     for case in &mut other.cases {
         case.id = format!("z-{}", case.id);
     }
@@ -541,4 +546,16 @@ fn a_damaged_app_file_fails_naming_the_case() {
     std::fs::write(dir.path().join("acme-x/src/a.ts"), [0xff, 0xfe, 0x00, 0xc3]).unwrap();
     let err = resolve(&parse_key(GOOD, "k.toml").unwrap(), dir.path()).unwrap_err();
     assert!(err.to_string().contains("saved-apart"), "{err}");
+}
+
+#[test]
+fn a_case_key_may_leave_out_story_and_severity_and_an_app_key_may_not() {
+    let short = GOOD.replace("story = 1664\nseverity = [\"medium\", \"high\"]\n", "");
+    assert_ne!(short, GOOD);
+    let key = parse_case_key(&short, "a case").expect("it reads");
+    assert_eq!(key.rules.len(), 1);
+    assert_eq!(key.cases.len(), 2);
+    assert!(parse_key(&short, "an app").is_err());
+    // What is given is checked as before.
+    assert!(parse_case_key(&short.replace("\"src/a.ts\"", "\"\""), "a case").is_err());
 }

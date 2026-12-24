@@ -1,58 +1,89 @@
 id = "ARCH-CURSOR-PAGINATION-1"
-version = 4
-title = "List-endpoint pagination: cursor, offset, no pagination or both shapes"
+version = 6
+title = "How lists are split into pages: by cursor, by offset, whole when they stay small or in both ways"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "decision"
 inspectable = true
 default = false
+qualifies = "Applies to endpoints that return lists. Cursor, offset and a whole short list are equal ways, and a codebase may use each where it fits: a cursor for a feed, page numbers for an admin table, no pages for a list of countries. Worth a note is only that lists of the same kind, for the same callers, are split in different ways for no reason that shows. That is a matter of habit and no fault. A list that grows and has no limit at all is covered by ARCH-BOUNDED-LIST-READS-1. Coverage is by review of the code."
 verification = "grounded"
 
 [[sources]]
-url = "https://google.aip.dev/158"
-title = "Google API Improvement Proposals: AIP-158: Pagination"
+url = "https://raw.githubusercontent.com/aip-dev/google.aip.dev/master/aip/general/0158.md"
+title = "Google API Improvement Proposals: AIP-158: Pagination: page tokens are opaque, and adding pages to an existing method breaks its callers"
 
 [[sources]]
 url = "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api"
-title = "GitHub REST API: Using pagination in the REST API"
+title = "GitHub REST API: Using pagination in the REST API: the next page is given as a link header"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/queries-limit.html"
+title = "PostgreSQL documentation: LIMIT and OFFSET: without a unique order the rows of a page are unpredictable, and a large offset might be inefficient"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL documentation: CREATE INDEX: a standard build blocks writes on the table until it is done, CONCURRENTLY doesn't"
 
 [decision]
-question = "How do list endpoints paginate: by opaque cursor, by offset (page/page_size), no pagination at all, or by exposing both cursor and offset shapes?"
-why = "The right pagination shape follows from how the list is consumed (its size, how often it changes under the reader, and whether clients need random page access), not from a presumed winner. Cursors anchor each page to a stable position in the result set, so they stay correct under concurrent inserts and deletes; they are the natural fit for large or actively-changing lists (feeds, activity, anything that grows) where a reader paging through must not silently skip or repeat rows. Offset pagination (page=N, page_size=K) is simpler to implement and is the shape that supports random page access (jump to page 7, show a numbered page bar), which suits stable or slowly-changing datasets and admin tables where a clickable page index matters more than read-during-write consistency. Returning the full result set with no pagination is the simplest contract and is correct precisely when the list has a hard, low upper bound that does not grow (a country list, a fixed enum), where paging machinery would be pure overhead. Exposing both shapes maximizes client flexibility at the cost of a larger surface to build, test and document. Choose by the list's size and volatility and by whether random page access is a real client need."
+question = "How do list endpoints split their results: by cursor, by offset, not at all because the list stays small or in both ways?"
+why = "The answer follows from how the list is used. A cursor holds a stable place in the result, so a reader of a feed that changes neither skips nor repeats rows. It can't jump to page 7. An offset (page 3 with 20 rows) is simple and gives numbered pages, which suits an admin table or a list that changes slowly. Rows can shift between pages while someone reads, and a very deep page is slow. A list that stays small by nature needs no pages. Offering both ways costs more to build and test. An app can use each way where it fits, so different ways side by side are normal."
 
 [[option]]
 id = "list-endpoints-paginate-by-cursor-not-by-offset"
-label = "list endpoints paginate by opaque cursor"
-directive = "Any list endpoint that can grow uses opaque cursor tokens for pagination: the response includes a next_cursor, the next request passes it back. Bounded lists below a hard cap that does not grow may skip pagination entirely."
+label = "List endpoints are split into pages by cursor"
+directive = "A list endpoint that can grow gives its caller a cursor for the next page, and the next request sends it back. The name and the place are free: `next_cursor`, `nextCursor`, `next_page_token`, `endCursor` in a GraphQL connection, a `Link` header or the last id or creation time that the caller sends back (`before`, `starting_after`). These are correct and not a fault: a list that stays small by nature and comes whole; a fixed top list with a limit; page numbers in an admin table, a search or a report where people jump between pages; a list that a library or an outside service splits in its own way. This is a choice and not a fault. Worth a note is only that lists of the same kind, for the same callers, are split in different ways for no reason that shows. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all is covered by the convention on bounded list reads and not by this one."
 remediation = """
-Add opaque cursor-based pagination to the list endpoint: return a next_cursor in the response and accept it back on the following request. Reserve skipping pagination entirely for lists with a hard, low cap that cannot grow. Verify by requesting the endpoint's first page, confirming a next_cursor is returned and confirming passing it back returns the following page with no duplicated or skipped items.
+Use a cursor for new lists of this kind. Leave a published endpoint as it is while clients depend on
+it: changing its shape breaks them. Where the endpoint at <path> is to move, add the cursor beside
+the existing parameters, keep a request without a cursor working as today and remove the old way only
+after its last caller has moved. Sort by a unique order, such as the creation time and then the id,
+and put an index on it, on a large PostgreSQL table with `CREATE INDEX CONCURRENTLY`, so that writes
+aren't blocked. Verify in a test environment that all pages together hold each row that was there
+at the first request once, also when a row is added between two requests. The new row may come on a
+later page or not at all.
 """
-why = "Anchors each page to a stable position in the result set, so a reader stays correct under concurrent inserts and deletes rather than silently skipping or duplicating rows. The natural fit for large or actively-changing lists (feeds, activity, anything unbounded); the trade-off is that cursors are opaque, so they do not support jumping to an arbitrary page or showing a numbered page bar."
+effort = "medium"
+why = "Each page starts at a stable place, so a reader of a changing list neither skips nor repeats rows. It fits feeds and other lists that grow, and it can't jump to an arbitrary page."
 
 [[option]]
 id = "list-endpoints-paginate-by-offset-page-n-page-size-k"
-label = "list endpoints paginate by offset (page=N, page_size=K)"
-directive = "List endpoints paginate by offset: the client requests a page number and page size (page=N, page_size=K), and the server returns that slice along with a total count where useful for a page index."
+label = "List endpoints are split into pages by offset (a page number and a page size)"
+directive = "A list endpoint takes a page number and a page size, or an offset and a limit, and returns that part, with a total where the page needs one. The names are free (`page`, `per_page`, `skip`, `take`, `range(from, to)`). These are correct and not a fault: a list that stays small by nature and comes whole; a cursor for a feed, a chat or an export; a missing total; a list that a library or an outside service splits in its own way. This is a choice and not a fault. Worth a note is only that lists of the same kind, for the same callers, are split in different ways for no reason that shows. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all, or a page size from the request with no maximum, is covered by the convention on bounded list reads and not by this one."
 remediation = """
-Add offset-based pagination to the list endpoint accepting a page number and page size, and return the requested slice along with a total count where useful. Verify by requesting page 2 with a fixed page size and confirming it returns the expected slice distinct from page 1.
+Use a page number and a page size for new lists of this kind, with a maximum page size that the
+server sets. Leave a published endpoint as it is while clients depend on it: changing its shape
+breaks them. Where the endpoint at <path> is to move, add the new parameters beside the existing
+ones, keep a request without them working as today and remove the old way only after its last caller
+has moved. Sort by a unique order, such as the creation time and then the id, or rows repeat and go
+missing between pages. Verify in a test environment that all pages together hold each row once.
 """
-why = "Simple to implement and the shape that supports random page access (jump to page 7, render a numbered page bar), which is exactly what admin tables and report views often need. The fit for stable or slowly-changing datasets where read-during-write consistency is not the dominant concern; its known trade-off is that inserts and deletes during a paging session can shift rows across pages, so it is the wrong choice for lists that change rapidly under the reader."
+effort = "low"
+why = "It is simple to build and gives numbered pages, which admin tables and reports often need. Rows can shift between pages while the list changes, so it fits lists that change slowly."
 
 [[option]]
 id = "list-endpoints-return-the-full-result-set-in-a-s"
-label = "list endpoints return the full result set in one response"
-directive = "List endpoints return the full result set in a single response and do not paginate, reserved for lists with a hard, low upper bound that does not grow over time."
+label = "List endpoints return the whole list, because it stays small by nature"
+directive = "A list endpoint returns the whole list in one answer, because the list stays small by nature: countries, plans, roles, the members of a small team, the lines of one order. These are correct and not a fault: other lists of the same app that are split into pages; a safety limit on a list that never reaches it. This is a choice and not a fault. When the code doesn't show whether the list grows with use, the answer is \"not determined\". A list that does grow and has no limit is covered by the convention on bounded list reads and not by this one."
 remediation = """
-Remove pagination from the list endpoint and return the full result set in a single response, only after confirming the list has a hard, low upper bound that will not grow over time. If the list can grow unbounded, add pagination instead of leaving it unpaginated. Verify by confirming the response includes every item with no truncation and that the underlying data set cannot exceed the assumed cap.
+Return the list at <path> whole only when it stays small by nature. When it grows with use (orders,
+messages, users), keep the pages. Before you remove pages from an endpoint, check that no client
+sends page parameters or reads the paged shape, and keep that shape for the clients that do. Verify
+in a test environment that the answer holds every item and that existing clients still read it.
 """
-why = "The simplest possible contract (one request, the whole list) and exactly right when the list has a small fixed ceiling (a country list, a status enum, a short reference table) where any paging machinery would be overhead the data never justifies. It depends on that bound actually holding, so it is the wrong shape for any list that can grow without limit."
+effort = "low"
+why = "One request returns everything, with nothing to page through. It is right for a list that can't grow with use."
 
 [[option]]
 id = "list-endpoints-expose-both-cursor-and-offset-pagination-shapes"
-label = "list endpoints expose both cursor and offset pagination shapes"
-directive = "List endpoints expose both cursor and offset pagination shapes and let the client choose which to use per request."
+label = "List endpoints offer both a cursor and an offset, and the client chooses"
+directive = "A list endpoint accepts both a cursor and a page number, and the client chooses for each request. These are correct and not a fault: endpoints that offer only one of the two; a list that stays small by nature and comes whole; an old way that stays for existing clients while they move to the new one. This is a choice and not a fault. When the code doesn't show who calls the endpoint, the answer is \"not determined\". A growing list with no limit at all is covered by the convention on bounded list reads and not by this one."
 remediation = """
-Add both a cursor-based and an offset-based pagination path to the list endpoint, letting the client choose which query parameters to send. Verify by confirming a request using cursor parameters and a separate request using offset parameters each return correctly paginated results from the same endpoint.
+Add the missing way beside the existing one at <path>, so that a request in the old form gets the
+same answer as today. Say in the documentation what happens when a request sends both, and use the
+same unique order for both. Verify in a test environment that a request with a cursor and one with a
+page number each reach every row once.
 """
-why = "Maximizes client flexibility: consumers that need stable streaming pick the cursor shape and consumers that need random page access pick the offset shape, from the same endpoint. The cost is a larger surface to build, test, and document, and a default shape clients reach for, so it is worth it when the endpoint genuinely serves both kinds of consumer rather than when one shape would do."
+effort = "medium"
+why = "Clients that read a stream take the cursor and clients that show numbered pages take the offset. It is worth the extra building and testing when the endpoint really serves both."

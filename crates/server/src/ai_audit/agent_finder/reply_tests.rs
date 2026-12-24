@@ -650,6 +650,7 @@ fn bounded_rule(id: &str, min: Option<&str>, max: Option<&str>) -> super::checkl
         directive: "d".to_string(),
         min_severity: min.map(str::to_string),
         max_severity: max.map(str::to_string),
+        policy: false,
         options: Vec::new(),
         applies_when: None,
         stacks: Vec::new(),
@@ -702,6 +703,40 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
         all[&2],
         vec!["C-HIGHER-FLOOR-1", "B-FLOOR-1", "D-PLAIN-1", "A-CAPPED-1"]
     );
+}
+
+/// A rule that is only our own opinion never takes a place from another rule, whatever maximum or
+/// minimum the two have (#1642).
+#[test]
+fn a_policy_rule_comes_after_every_other_cited_rule_whatever_the_bounds() {
+    let bounds = [
+        None,
+        Some("low"),
+        Some("medium"),
+        Some("high"),
+        Some("critical"),
+    ];
+    for (p_min, p_max) in bounds.iter().flat_map(|a| bounds.map(|b| (*a, b))) {
+        for (o_min, o_max) in bounds.iter().flat_map(|a| bounds.map(|b| (*a, b))) {
+            let mut opinion = bounded_rule("A-OPINION-1", p_min, p_max);
+            opinion.policy = true;
+            let checklist = super::checklist::Checklist {
+                rules: vec![opinion, bounded_rule("B-SOURCED-1", o_min, o_max)],
+                rule_index: false,
+            };
+            for order in [
+                ["A-OPINION-1", "B-SOURCED-1"],
+                ["B-SOURCED-1", "A-OPINION-1"],
+            ] {
+                let map = citation_map(&checklist, &order.map(|r| cite(1, r)), &[]);
+                assert_eq!(
+                    map[&1],
+                    vec!["B-SOURCED-1", "A-OPINION-1"],
+                    "opinion {p_min:?} to {p_max:?}, other {o_min:?} to {o_max:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1176,4 +1211,49 @@ fn a_refused_file_names_every_missing_field_and_every_bad_entry() {
         reason.contains("entry 1") && reason.contains("entry 2"),
         "{reason}"
     );
+}
+
+/// Rules that report the same place have a fixed speaker (#1221, 2026-12-22): the finding of one
+/// problem cited to several of them stands under it, whatever the model cited first.
+#[test]
+fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() {
+    let plain = |id: &str| bounded_rule(id, None, None);
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &[
+                "ARCH-REPO-PER-AGGREGATE-1",
+                "ARCH-SERVICE-DI-1",
+                "ARCH-STRICT-LAYERING-1",
+            ],
+            "ARCH-STRICT-LAYERING-1",
+        ),
+        (
+            &[
+                "ARCH-TOKEN-REFRESH-ROTATION-1",
+                "SUPABASE-AUTH-SESSION-LIFETIME-1",
+            ],
+            "SUPABASE-AUTH-SESSION-LIFETIME-1",
+        ),
+        // The Supabase rule is not selected: the general one speaks.
+        (
+            &["ARCH-TOKEN-REFRESH-ROTATION-1"],
+            "ARCH-TOKEN-REFRESH-ROTATION-1",
+        ),
+    ];
+    for (rules, speaks) in cases {
+        let checklist = super::checklist::Checklist {
+            rules: rules.iter().map(|r| plain(r)).collect(),
+            rule_index: false,
+        };
+        let adopted: HashSet<String> = rules.iter().map(|r| r.to_string()).collect();
+        let forward: Vec<_> = rules.iter().map(|r| cite(1, r)).collect();
+        let backward: Vec<_> = rules.iter().rev().map(|r| cite(1, r)).collect();
+        for cites in [forward, backward] {
+            let map = citation_map(&checklist, &cites, &[]);
+            let (findings, _) =
+                to_findings("acme/app", "k", &[problem_for(1, "x y")], &map, &adopted);
+            assert_eq!(findings[0].rule_id, speaks);
+            assert_eq!(findings[0].also_matches.len(), rules.len() - 1);
+        }
+    }
 }

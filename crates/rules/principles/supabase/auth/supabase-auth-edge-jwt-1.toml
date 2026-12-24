@@ -1,81 +1,83 @@
 id = "SUPABASE-AUTH-EDGE-JWT-1"
-version = 4
-title = "An Edge Function with JWT verification disabled must have a compensating auth check in the function body"
+version = 8
+title = "An Edge Function without Supabase's own login check checks its callers itself"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
-# Severity ceiling. Rationale: `verify_jwt = false` is a legitimate, Supabase-documented pattern
-# for public webhook receivers and intentionally public endpoints, so the finding can never be
-# an unconditional critical — that would be a false positive on every correctly-built webhook
-# handler. High is the ceiling for the genuinely uncompensated case; a function with a real
-# compensating check is informational, below the ceiling and unaffected by it.
-max_severity = "high"
+min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Two-stage rule. Stage one (mechanical, always emitted): a regex scan over supabase/config.toml for a `[functions.<name>]` block setting `verify_jwt = false`, and over deploy scripts/CI for `--no-verify-jwt` on the CLI. This flag detection is near-zero-FP and fires unconditionally whenever the setting is present. Stage two (prose, evidence-fed): whether the function body implements its OWN compensating auth check is a semantic judgment not expressible as a regex, so the mechanical finding is escalated to prose review with the function source attached as evidence. Conformance holds when every verify_jwt = false function either legitimately needs to be public (a genuinely unauthenticated endpoint, e.g. a public webhook receiver that verifies the provider's own signature) or implements an equivalent auth check inline; it fails when the flag is off with no compensating check and no documented reason."
+qualifies = "Applies to Supabase Edge Functions with `verify_jwt = false` or a deployment with `--no-verify-jwt`. The setting alone is no fault. The fault is such a function that reads or changes something private, or spends money, and has no check of the caller. Not a fault: a check of a webhook signature, a shared secret or the user's token in the function, the modes `user` and `secret` of `withSupabase`, and a function that is public on purpose. When the function's code isn't there, the answer is \"not determined\". Coverage is by review of the code."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/functions/auth"
-title = "Supabase docs: Edge Functions auth guide (verify_jwt default and disabling it for public/webhook functions)"
+title = "Supabase documentation: Securing Edge Functions: the modes `user`, `secret`, `publishable` and `none`, webhooks and public functions"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/cli/config"
-title = "Supabase docs: CLI config reference (functions.<name>.verify_jwt in supabase/config.toml)"
+url = "https://supabase.com/docs/guides/functions/auth-headers"
+title = "Supabase documentation: Authorization headers: what the `verify_jwt` check accepts, publishable keys included"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/local-development/cli/config"
+title = "Supabase documentation: CLI configuration: the settings of `supabase/config.toml` and their defaults"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/306.html"
-title = "CWE-306: Missing Authentication for Critical Function"
+title = "CWE-306: Missing Authentication for Critical Functionality"
 
 [decision]
-question = "When an Edge Function disables JWT verification (verify_jwt = false / --no-verify-jwt), does the function body implement its own compensating authentication check?"
+question = "Who can call the Edge Functions for which Supabase's login check is switched off?"
 default = "mechanical-flag-plus-prose-escalation"
-why = """
-Supabase Edge Functions default to `verify_jwt = true`, which rejects any request without a valid
-JWT before the handler code ever runs. Setting `verify_jwt = false` (per-function, in
-`supabase/config.toml`'s `[functions.<name>]` block or via `--no-verify-jwt` at deploy time) is a
-legitimate, documented pattern for genuinely public endpoints: Stripe/webhook receivers that
-verify the provider's own signature instead, or endpoints meant to be called by unauthenticated
-visitors. It is also the single most common accidental-exposure shape in a vibe-coded functions
-directory: a developer disables the flag to get past a local development friction point (or an AI
-coding assistant does it to make a demo "just work") and never adds anything in its place.
-
-The flag itself (verify_jwt = false present) is a mechanical, near-zero-FP fact: a config regex.
-Whether the function body implements an equivalent check (validating a webhook signature, checking
-a shared secret, or intentionally requiring nothing because the endpoint is meant to be public) is
-a SEMANTIC judgment that no regex can make reliably: it requires reading the function's control
-flow. This rule therefore always emits the mechanical flag finding, and separately routes the
-flagged function's source to prose evaluation with the flag as evidence, so the report can say
-either "this function has no compensating check" (high severity) or "this function is disabled by
-design and verifies X instead" (informational, not a finding).
-"""
+why = "Supabase checks the token of each request before an Edge Function runs. For some functions this check has to be off: a payment provider that reports a payment has no Supabase login, and a job calls with a key. The function then checks the caller itself, for example by the provider's signature. Often the check is only switched off to get rid of an error during development, and nothing takes its place. Anyone who knows the address can then run the function."
 
 [[option]]
 id = "mechanical-flag-plus-prose-escalation"
-label = "Every Edge Function that disables JWT verification authenticates callers itself, or is deliberately a public endpoint"
-directive = """
-Edge Functions keep Supabase's `verify_jwt = true` default, which rejects any request without a
-valid JWT before the handler runs. Where a function genuinely needs to accept unauthenticated
-requests (a webhook receiver, a deliberately public endpoint) `verify_jwt = false` is set for
-that one function in `supabase/config.toml`'s `[functions.<name>]` block (or `--no-verify-jwt` at
-deploy time) AND the handler performs its own check in place of the one it turned off: verifying
-the calling provider's webhook signature, checking a shared secret or documenting that the
-endpoint is intentionally open to anyone. Disabling verification to get past a local development
-friction point, and leaving nothing in its place, means the function accepts requests from anyone
-on the internet with no check of any kind.
-"""
+label = "A function with the login check switched off checks its callers itself or is public on purpose"
+directive = "An Edge Function with `verify_jwt = false` in `supabase/config.toml` or `config.jsonc`, or deployed with `--no-verify-jwt`, checks its callers itself. The fault is such a function that reads or changes private data, sends messages or spends money, and that anyone can call, because nothing in it checks who is calling. The finding names the function and what a stranger can do with it. It is critical when private data can be read or changed or money can be moved with no login, and high otherwise. A check that every visitor can pass doesn't count: `withSupabase({ auth: 'none' })` checks nothing, and the publishable key or the `anon` key is in every browser. A list of modes with `none` or `publishable` in it, such as `auth: ['user', 'publishable']`, lets in everyone too, unless the function looks at `ctx.authMode` before it does private work. These are correct and not a fault: the check of a provider's signature (Stripe, GitHub, Svix) before the body is used; a comparison with a secret that only the caller knows; `withSupabase` or `createSupabaseContext` with the mode `user`, `secret` or a named secret key, also as a list of these; a token that the function verifies with `getClaims(token)`, `getUser(token)` or a JWT library; a single-use token that is looked up; a function that is public on purpose and gives away nothing private, such as a health check, public data or the answer to a CORS preflight; a contact form or a sign-up that anyone is meant to send. A webhook whose sender nobody checks belongs to ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 alone where that rule is in your list. The setting itself is no fault, and neither is a missing comment about it. A function with the setting on that never looks at the user isn't reported here, although the publishable key and the `anon` key pass Supabase's check, so it says nothing about the person: it belongs to SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 or, for a file that the request names, to SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 when it uses a secret key, to ARCH-SERVER-AUTHZ-1 when it gives out or changes private data in another way and to AI-APP-ENDPOINT-CALLER-CHECK-1 when all it does is call a paid model. A function that knows who is calling, but uses a secret key without checking what this caller may do, belongs to SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 or, for a file that the request names, to SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1, whether the setting is on or off. When the code of the function or of its check can't be seen, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Re-enable `verify_jwt` for `<function-name>` in supabase/config.toml, or add an explicit
-authenticated-user check (e.g. verify `auth.uid()` is present) at the top of the handler. Verify
-by confirming the function rejects an unauthenticated request with 401.
+Find out first who calls `<function-name>`: the app with a signed-in user, a job, another service, a
+provider's webhook or anyone. The log of the function shows the calls of the last days. Then add the
+check that fits, before the function reads or changes anything.
+
+For signed-in users: `withSupabase({ auth: 'user' }, ...)` from `@supabase/server` and switch
+`verify_jwt` on again. For a job or a service: keep `verify_jwt = false`, create a secret key of its
+own in the dashboard, for example `automations`, use `auth: 'secret:automations'` and let the caller
+send the key in the `apikey` header. For a webhook: keep `verify_jwt = false`, read the raw body and
+check the provider's signature. Give the caller its key before the check goes live, or its calls
+fail.
+
+Switching `verify_jwt` on again isn't enough by itself, because that check also accepts the
+publishable key, which every visitor has. If the function was open until now, look in the log for
+calls that you can't explain. Verify in a test project that a request without credentials and one
+with only the publishable key are refused, and that each real caller still gets through.
 """
 effort = "medium"
-why = "Splitting mechanical evidence-gathering (the flag, which is deterministic and cheap) from the semantic judgment (does the body compensate, which needs an LLM reading real control flow) gives the report both completeness (every disabled-verification function is looked at) and precision (only genuinely uncompensated functions get the high-severity framing)."
+why = "The function decides who may run it, in the way that fits its caller."
 
 [[option]]
 id = "edge-function-disables-jwt-without-compensating-check"
 violates = true
-label = "An Edge Function disables JWT verification and its handler performs no compensating auth check"
-directive = "An Edge Function sets `verify_jwt = false` (or deploys with `--no-verify-jwt`) and its handler body performs no equivalent check of its own (no verified signature, no shared-secret check, no explicit authenticated-user gate) so it accepts requests from anyone on the internet."
-why = "Rejected: a function with JWT verification off and nothing in its place is unauthenticated by definition. The deliberately-public case (a webhook that validates the provider's own signature instead) carries that check inline; this is the case where nothing does."
+label = "Anyone can call an Edge Function that does private work"
+directive = "An Edge Function has Supabase's login check switched off, reads or changes private data or spends money, and checks its caller in no other way."
+remediation = """
+Find out first who calls `<function-name>`: the app with a signed-in user, a job, another service, a
+provider's webhook or anyone. The log of the function shows the calls of the last days. Then add the
+check that fits, before the function reads or changes anything.
+
+For signed-in users: `withSupabase({ auth: 'user' }, ...)` from `@supabase/server` and switch
+`verify_jwt` on again. For a job or a service: keep `verify_jwt = false`, create a secret key of its
+own in the dashboard, for example `automations`, use `auth: 'secret:automations'` and let the caller
+send the key in the `apikey` header. For a webhook: keep `verify_jwt = false`, read the raw body and
+check the provider's signature. Give the caller its key before the check goes live, or its calls
+fail.
+
+Switching `verify_jwt` on again isn't enough by itself, because that check also accepts the
+publishable key, which every visitor has. If the function was open until now, look in the log for
+calls that you can't explain. Verify in a test project that a request without credentials and one
+with only the publishable key are refused, and that each real caller still gets through.
+"""
+effort = "medium"
+why = "Anyone who finds the address can run the function as often as they like, read what it returns and cause costs. No login is needed, so the log doesn't say who it was."

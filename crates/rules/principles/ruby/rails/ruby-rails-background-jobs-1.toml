@@ -1,11 +1,15 @@
 id = "RUBY-RAILS-BACKGROUND-JOBS-1"
-version = 4
+version = 5
 title = "Slow or external work is offloaded to background jobs, not performed inline in a request"
 domain = "ruby:rails"
 layer = "framework"
 enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
+# Ruby is parked for version 1. ARCH-SLOW-WORK-OUT-OF-REQUEST-1 reports this work in Rails too, so
+# this rule runs only when someone picks it. When it comes back, that rule has to hand Rails over
+# again.
+opt_in_only = true
 default = true
 verification = "grounded"
 

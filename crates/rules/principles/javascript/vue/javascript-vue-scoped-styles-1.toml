@@ -1,40 +1,61 @@
 id = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
-version = 4
-title = "Use scoped styles to encapsulate component styling and prevent CSS leaks"
+version = 6
+title = "The styles of a Vue component don't change other components"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
+# The harm is a wrong look on some pages. See the record of group S-03.
+max_severity = "medium"
 default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://vuejs.org/style-guide/rules-essential#component-style-scoping"
-title = "Vue.js Style Guide Priority A: Component-Scoped Styling"
+url = "https://vuejs.org/style-guide/rules-essential#use-component-scoped-styling"
+title = "Vue.js Style Guide: Priority A: Use component-scoped styling: through scoped, CSS modules, class names such as BEM or a library"
+
+[[sources]]
+url = "https://vuejs.org/api/sfc-css-features"
+title = "Vue.js: SFC CSS Features: what scoped styles reach, :deep(), slots, v-html and global styles beside scoped ones"
 
 [[sources]]
 url = "https://eslint.vuejs.org/rules/enforce-style-attribute.html"
-title = "eslint-plugin-vue: vue/enforce-style-attribute"
+title = "eslint-plugin-vue: vue/enforce-style-attribute: allows only scoped by default and other ways when configured"
 linter = "eslint-plugin-vue: vue/enforce-style-attribute"
 
 [decision]
 question = "How are Vue component styles kept from leaking into other components?"
 default = "use-scoped-styles"
-why = "Vue's scoped styles (a <style scoped> tag) automatically add a unique attribute to component elements and scope CSS rules to that component only. This prevents CSS rules in one component from affecting other components with the same class names. Without scoped styles, CSS is global: if a component defines .button with specific styles and another component elsewhere in the app also defines .button, they conflict. Whichever is loaded last wins. Using a strict naming convention (e.g., BEM) can reduce conflicts, but it is verbose and requires discipline. Scoped styles make this automatic and safe. The only exception is global styles (app-wide resets, typography, theme colors) which live in global stylesheets, not in component <style> tags."
+why = "A plain `<style>` block in a Vue component applies to the whole page. If it styles `.title` or `button`, every other `.title` and every button on the page changes too, as soon as that component has been loaded. Vue's style guide leaves open how to prevent it: the scoped attribute, CSS modules, class names that belong to one component or a library of utility classes. Styles that are meant for the whole app belong in a global stylesheet, in the App component or in a layout."
 
 [[option]]
 id = "use-scoped-styles"
-label = "Use scoped styles"
-directive = "Each component's <style> tag includes the scoped attribute, so CSS rules apply only to that component. Global styles (resets, typography, app theme) are in a separate global stylesheet."
+label = "Component styles are kept to their component by scoped, CSS modules, class names of their own or utility classes"
+directive = "The styles of a Vue component apply to that component only. The fault is a `<style>` block with neither `scoped` nor `module`, in a component other than App or a layout, that styles a bare element or a common class name, such as `button`, `h2`, `.title`, `.card`, `.active` or `.container`: the rule applies to the whole page and changes other components that use the same name. It is medium when such a component exists in the code, otherwise low. These are correct and not a fault: the scoped attribute; CSS modules; class names of their own, such as BEM or a prefix with the component's name, in a block without scoped; rules that all start with one such class, such as `.user-card h2`; utility classes such as Tailwind and components with no style block at all; CSS-in-JS and component libraries; global styles in the App component, in a layout or in a stylesheet of their own; a component library that uses class names rather than scoped; a second block without scoped, beside a scoped one, for content from v-html, for elements moved out by Teleport or for the classes of a library; `:deep()`, `:slotted()` and `:global()`; keyframes, font faces and CSS variables on `:root`. When the build tool may add the scoping and its configuration isn't visible, the answer is \"not determined\"."
 remediation = """
-Add the scoped attribute to the component's style block so its CSS rules apply only to that component, and move any rule meant to apply globally (resets, typography, theme) into a separate global stylesheet. Verify by confirming a class name reused in another component no longer picks up this component's styles.
+Before you limit the styles at <path>, find out who depends on them: search for the same class names in
+other components, because some may look right only thanks to this block. Give those their own rule
+first. Then add `scoped`, or use the CSS modules or class names the project already has. With scoped,
+rules no longer reach the inside of child components, content passed into slots, HTML from v-html or
+elements that the code creates itself. Use `:deep()` for those, or keep them in a second block with a
+class name of their own. Move rules for the whole app into the global stylesheet and load it at the
+start. This changes only the look, no data. Verify on a test copy by comparing screenshots of the
+main pages from before and after, on a wide and a narrow screen and with dialogs and menus open.
 """
-why = "Scoped styles prevent CSS leaks and make components more reusable."
+effort = "low"
+why = "A change to one component can't alter the look of another."
 
 [[option]]
 id = "use-global-css"
 violates = true
-label = "Use global CSS for component styles"
-directive = "Component styles are written in global CSS files. CSS classes may conflict if different components use the same class names."
-why = "Global CSS for component styles means any two components that define a class with the same name conflict, and whichever is loaded last wins. A strict naming convention like BEM reduces conflicts but requires ongoing discipline; a developer who forgets the convention, or a third-party component that uses a common class name, silently overwrites styles. The failure is invisible until the conflicting component is rendered in the same page context."
+label = "A component's style block changes common elements or class names on the whole page"
+directive = "A component other than App or a layout has a style block with neither scoped nor module that styles bare elements or common class names, so the rules apply to every component on the page."
+why = "Other parts of the app that use the same element or class name change their look as soon as this component has been loaded. It depends on which pages a person has opened before, so a page can look right for one user and wrong for another."
+remediation = """
+Search for the same class names in other components, because some may depend on this block, and give
+those their own rule first. Then add `scoped` to the block at <path>, or use the CSS modules or class
+names the project already has. Use `:deep()` for child components, slots and HTML from v-html. Verify
+on a test copy by comparing screenshots of the main pages from before and after.
+"""
+effort = "low"

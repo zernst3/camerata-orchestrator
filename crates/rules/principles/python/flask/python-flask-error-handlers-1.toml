@@ -1,50 +1,112 @@
 id = "PYTHON-FLASK-ERROR-HANDLERS-1"
-version = 3
-title = "Structured error responses are provided by registered error handlers, not ad-hoc try/except in route functions"
+version = 7
+title = "A Flask JSON API answers every error as JSON, in one shape"
 domain = "python:flask"
 layer = "framework"
 enforcement = "structured"
-kind = "default_with_exceptions"
+# Was default_with_exceptions with deviation_ceiling = high. Both marked options are now always
+# faults, so nothing is left that a deviation could mean, and the ceiling has no effect on a
+# defect rule.
+kind = "defect"
 inspectable = true
-# Deviation-ceiling escape hatch, INHERITED from ARCH-STRUCTURED-ERRORS-1: severity must describe
-# the PROBLEM, not which rule happened to fire. Without this, a repo on this stack caps the
-# identical architectural defect at medium while an unmirrored stack reaches high under the
-# general rule. This rule mirrors ARCH-STRUCTURED-ERRORS-1 because it re-litigates the same error
-# contract: structured error responses come from registered error handlers rather than ad-hoc
-# try/except per route -- which is the spine rule's own rejected 'each endpoint defines its own
-# error response shape' option.
-deviation_ceiling = "high"
 default = true
 verification = "grounded"
 
 [decision]
-question = "How are exceptions and error conditions translated into HTTP responses in a Flask application?"
+question = "What does a client of the Flask JSON API get when something goes wrong?"
 default = "registered-error-handlers"
-why = "When an unhandled exception propagates out of a route function, Flask returns a generic HTML 500 page (in debug mode, a stack trace; in production, a plain error page). For an API that clients expect to receive JSON responses, a generic HTML page is an API contract violation. Ad-hoc `try/except` blocks in each route function produce inconsistent error shapes, duplicate handling code, and miss exceptions from service and model layers that propagate through the route. `@app.errorhandler(ExceptionClass)` and `@app.errorhandler(status_code)` are Flask's mechanism for registering centralized handlers that produce a consistent JSON error envelope for a given exception type or status code. A Blueprint-level `@bp.app_errorhandler` registration covers errors from all routes, not just those in the blueprint. The `@app.errorhandler(Exception)` catch-all is the backstop."
+why = "Without a handler, Flask answers an unknown address, a wrong method and a crash with a short HTML page. For a website that is fine. A client that expects JSON fails on reading the answer and can't tell the user what happened. `errorhandler` is Flask's way to turn all of these into JSON in one place. Whether a route also catches an error that it knows is a matter of taste, as long as the answer has the same shape as the others."
 
 [[option]]
 id = "registered-error-handlers"
-label = "register errorhandlers on the app or blueprint; route functions do not catch exceptions"
-directive = "Domain exceptions (e.g. `NotFoundError`, `ValidationError`, `AuthorizationError`) are raised from service functions and caught by registered `@app.errorhandler(ExceptionClass)` handlers that map them to JSON responses with the appropriate HTTP status code. HTTP status code handlers (`@app.errorhandler(404)`, `@app.errorhandler(500)`) are registered to produce JSON error envelopes consistent with the API's error shape. A catch-all `@app.errorhandler(Exception)` handler is registered as the backstop, logs the exception and returns a 500 JSON envelope. Route functions do not catch exceptions for the purpose of producing error responses; they raise or allow exceptions to propagate. Ad-hoc `try/except` that reshapes an exception into a `jsonify(...)` response inside a route is the pattern to eliminate."
+label = "The JSON API answers all errors as JSON in one shape, unknown addresses and unexpected errors included"
+directive = "A Flask API that answers in JSON does so for errors too, in one shape. There are three faults. No handler covers the errors nobody planned for (404, 405, 500), so Flask sends its HTML page and a client that reads JSON fails on it. Routes of one API answer the same sort of error in different shapes, such as `{\"error\": ...}` here and `{\"message\": ...}` there, so code that reads them all in one way shows an empty or a wrong message. A handler for `Exception` also catches Flask's own HTTP errors and turns every 404 and 405 into a 500. All of these are of medium severity at most. These are correct and not a fault: a handler for `HTTPException` with one for `InternalServerError`, or one for `Exception` that passes `HTTPException` through; handlers for single status codes or for the project's own error classes; an extension that brings its own JSON errors, such as Flask-Smorest or, for its own routes, Flask-RESTX; `try/except` in a route that turns a known error into the API's usual shape, raises another error or calls `abort(409)`; a route that catches the failure of an optional service and goes on; a form route that catches an error and shows the form again. An app that serves pages may use Flask's own error pages; its own are nicer and no duty. In an app with both, only the API part answers in JSON. Different shapes count only when the code that calls the API is there and expects one of them: ARCH-STRUCTURED-ERRORS-1 reports that alone where that rule is in your list, and this rule otherwise. When the callers aren't in the code, the answer for the shapes is \"not determined\". HTML pages for a 404, 405 or 500 and a handler that turns a 404 or 405 into a 500 are faults in any case, but where the caller or a new try decides by that 500, ARCH-STRUCTURED-ERRORS-1 reports the handler alone where that rule is in your list. When handlers may be registered in code that you can't see, the answer is \"not determined\" and no fault is asserted. An error that is swallowed and never logged, or one whose inner text goes to the client, is covered by other conventions and not by this one."
 remediation = """
-Replace the route's local try/except error handling with a domain exception raised from the service layer, and register an @app.errorhandler(ExceptionClass) handler that maps it to a JSON response with the correct status code. Remove the route-level try/except once the registered handler covers it. Verify by triggering the failure path and confirming the response shape matches what other endpoints' errors produce through the same registered handler.
+Agree on one shape for the errors of this API, best the one that most routes and clients use
+already. Register handlers for it on the app: one for `HTTPException` that starts from
+`e.get_response()`, which keeps the status code and headers such as `Allow` on a 405, and replaces
+the body and the content type with JSON, one for `InternalServerError` that logs
+`e.original_exception` (for a database error only its code, the name of the constraint and the
+stack) and answers with a general message, and one for each of your own error classes. Register them
+on the app and not only on a Blueprint, because a Blueprint never sees an unknown address. The
+answer to the client doesn't contain the text of an unexpected error. Then change the routes that
+differ, such as the one at <path>. Look at how the existing clients read the errors first. When a
+client depends on an old field, send it next to the new one until the client is updated, and keep
+the status codes. When you take a `try/except` out of a route, keep what else it did, above all
+`db.session.rollback()`. Verify in a test with `app.test_client()`, with debug mode off and
+`PROPAGATE_EXCEPTIONS` set to `False` (in debug mode and with `TESTING` alone the 500 handler isn't
+used), that an unknown address, a wrong method, a known error and an unexpected one each answer with
+the right status code and the same shape.
 """
-why = "Centralized error handlers produce consistent error envelopes across all routes, eliminate per-route exception boilerplate, and make the error contract visible in one place."
+effort = "medium"
+why = "A client handles all errors with one piece of code, and a new route is covered without any extra work."
 
 [[option]]
 id = "try-except-per-route"
 violates = true
-label = "wrap each route in try/except and return error responses manually"
-directive = "Each route function contains its own try/except blocks that catch expected exceptions and return jsonify error responses directly."
-why = "Duplicates error-handling logic across routes; each route has slightly different error shapes; unhandled exception types in one route produce HTML 500 while the same type in another produces JSON."
+label = "Routes of one JSON API answer the same sort of error in different shapes"
+directive = "Routes build their own error answers, the field names or the structure differ from route to route in one API, and the code that calls it expects only one of them."
+remediation = """
+Agree on one shape for the errors of this API, best the one that most routes and clients use
+already. Register handlers for it on the app: one for `HTTPException` that starts from
+`e.get_response()`, which keeps the status code and headers such as `Allow` on a 405, and replaces
+the body and the content type with JSON, one for `InternalServerError` that logs
+`e.original_exception` (for a database error only its code, the name of the constraint and the
+stack) and answers with a general message, and one for each of your own error classes. Register them
+on the app and not only on a Blueprint, because a Blueprint never sees an unknown address. The
+answer to the client doesn't contain the text of an unexpected error. Then change the routes that
+differ, such as the one at <path>. Look at how the existing clients read the errors first. When a
+client depends on an old field, send it next to the new one until the client is updated, and keep
+the status codes. When you take a `try/except` out of a route, keep what else it did, above all
+`db.session.rollback()`. Verify in a test with `app.test_client()`, with debug mode off and
+`PROPAGATE_EXCEPTIONS` set to `False` (in debug mode and with `TESTING` alone the 500 handler isn't
+used), that an unknown address, a wrong method, a known error and an unexpected one each answer with
+the right status code and the same shape.
+"""
+effort = "medium"
+why = "A client can't read errors in one way. It needs code for each route, and where that is missing the user sees no message or the wrong one."
 
 [[option]]
 id = "flask-default-error-pages"
 violates = true
-label = "rely on Flask's default error pages for all unhandled exceptions"
-directive = "No error handlers are registered; Flask's default HTML error pages (404 page, 500 page) handle all exceptions."
-why = "Returns HTML to clients expecting JSON; leaks stack traces in debug mode; provides no structured error information for API clients."
+label = "A JSON API answers unknown addresses and unexpected errors with Flask's HTML pages"
+directive = "The app is a JSON API, and neither a handler nor an extension turns 404, 405 and 500 into JSON."
+remediation = """
+Agree on one shape for the errors of this API, best the one that most routes and clients use
+already. Register handlers for it on the app: one for `HTTPException` that starts from
+`e.get_response()`, which keeps the status code and headers such as `Allow` on a 405, and replaces
+the body and the content type with JSON, one for `InternalServerError` that logs
+`e.original_exception` (for a database error only its code, the name of the constraint and the
+stack) and answers with a general message, and one for each of your own error classes. Register them
+on the app and not only on a Blueprint, because a Blueprint never sees an unknown address. The
+answer to the client doesn't contain the text of an unexpected error. Then change the routes that
+differ, such as the one at <path>. Look at how the existing clients read the errors first. When a
+client depends on an old field, send it next to the new one until the client is updated, and keep
+the status codes. When you take a `try/except` out of a route, keep what else it did, above all
+`db.session.rollback()`. Verify in a test with `app.test_client()`, with debug mode off and
+`PROPAGATE_EXCEPTIONS` set to `False` (in debug mode and with `TESTING` alone the 500 handler isn't
+used), that an unknown address, a wrong method, a known error and an unexpected one each answer with
+the right status code and the same shape.
+"""
+effort = "medium"
+why = "A client that expects JSON fails on reading the HTML page, so the user sees a strange error or none, and the real cause stays hidden from the client's developer."
 
 [[sources]]
 url = "https://flask.palletsprojects.com/en/stable/errorhandling/"
-title = "Flask docs: Handling Application Errors (errorhandler decorator, Blueprint error handlers)"
+title = "Flask documentation: Handling Application Errors: generic handlers, unhandled exceptions, Blueprint handlers and Returning API Errors as JSON"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/config/"
+title = "Flask documentation: Configuration Handling: TESTING and PROPAGATE_EXCEPTIONS"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/tutorial/views/"
+title = "Flask tutorial: Blueprints and Views: a route that catches a database error and shows the form again"
+
+[[sources]]
+url = "https://www.cosmicpython.com/book/chapter_04_service_layer.html"
+title = "Cosmic Python: Chapter 4: a Flask route that catches two known errors and answers with JSON and status 400"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/python-restx/flask-restx/master/doc/errors.rst"
+title = "Flask-RESTX documentation: Error handling: HTTP errors are serialized automatically"

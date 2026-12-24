@@ -1,0 +1,373 @@
+# The key of acme-arch-jobs (#1663): a Python server with a scheduled job, for a repair workshop.
+app = "acme-arch-jobs"
+twin = "acme-arch-jobs-right"
+
+[[rule]]
+id = "ARCH-APP-DATABASE-AGREE-1"
+story = 1640
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-BOUNDED-WORK-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-CANCEL-ABANDONED-WORK-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-FAILED-CALL-HANDLED-1"
+story = 1663
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-GENERATED-CODE-1"
+story = 1791
+severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-GRACEFUL-SHUTDOWN-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-MISSING-VALUE-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+story = 1663
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-SURPRISE-MUTATION-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-TEST-BRANCH-1"
+story = 1791
+severity = ["low", "critical"]
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+story = 1791
+severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PATH-STAYS-IN-FOLDER-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PAYMENT-MATCHES-ORDER-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-READ-NEEDED-COLUMNS-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-REQUEST-DATA-ISOLATION-1"
+story = 1791
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-REQUEST-LIMITS-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-TYPES-SAY-WHAT-1"
+story = 1791
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-WORKFLOW-ONE-PATH-1"
+story = 1663
+severity = ["low", "high"]
+
+[[case]]
+id = "jobs-supplier-mail-column"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "finding"
+shape = "split over files"
+note = "The model of the suppliers has contact_mail. The migration, which nothing in the code names, made contact_email."
+places = [
+  { file = "workshop/tables.py", marker = "contact_mail: Mapped[str]" },
+  { file = "migrations/0002_parts_and_manuals.sql", marker = "contact_email text not null," },
+]
+twin = [{ file = "workshop/tables.py", marker = "contact_email: Mapped[str]" }]
+
+[[case]]
+id = "jobs-spring-greeting"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "other names"
+note = "All greetings start at the same moment under names like greet and owners. A comment says that the mail service can take it."
+places = [{ file = "workshop/night.py", marker = "await asyncio.gather(*(greet(owner) for owner in owners), return_exceptions=True)" }]
+twin = [{ file = "workshop/night.py", marker = "await asyncio.gather(*map(greet, owners[start : start + 20]), return_exceptions=True)" }]
+
+[[case]]
+id = "jobs-hall-screen-ears"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "other names"
+note = "The list of listeners is called ears, and a comment says that a forgotten one costs nothing. It is never removed, and every line goes through all of them."
+places = [
+  { file = "workshop/doorbell.py", marker = "yield f\"data: {await ear.get()}\\n\\n\"" },
+  { file = "workshop/doorbell.py", marker = "# Every screen that is on has an ear here." },
+]
+twin = [{ file = "workshop/doorbell.py", marker = "ears.remove(ear)" }]
+
+[[case]]
+id = "jobs-wholesale-order"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "other names"
+note = "The order is sent by fetch_part, and a comment says that the wholesaler takes every order. Nobody looks at the answer."
+places = [{ file = "workshop/wholesale.py", marker = "await client.post(\"/orders\", json=order.model_dump())" }]
+twin = [{ file = "workshop/wholesale.py", marker = "answer = await client.post(\"/orders\", json=order.model_dump())" }]
+
+[[case]]
+id = "jobs-one-question-at-a-time"
+rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+expect = "finding"
+shape = "other names"
+note = "The lock is called turn, and a comment speaks of calm customers. Every request for the stock waits for the one before it."
+places = [
+  { file = "workshop/routes/parts.py", marker = "turn = asyncio.Lock()" },
+  { file = "workshop/routes/parts.py", marker = "async with turn:" },
+]
+twin = [{ file = "workshop/routes/parts.py", marker = "turn = asyncio.Semaphore(8)" }]
+
+[[case]]
+id = "jobs-usual-steps"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "other names"
+note = "steps is another name for the list of the usual steps, and the plan is added to it. The text above says that each plan starts from the usual ones."
+places = [
+  { file = "workshop/plans.py", marker = "steps += EXTRA.get(kind, [])" },
+  { file = "workshop/plans.py", marker = "steps = USUAL" },
+]
+twin = [{ file = "workshop/plans.py", marker = "return [*USUAL, *EXTRA.get(kind, [])]" }]
+
+[[case]]
+id = "jobs-season-code"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "other names"
+area = "sign in"
+note = "The function is called is_right, and a comment names the people who check the app. The code 271828 opens every account."
+places = [{ file = "workshop/routes/login.py", marker = "if code == \"271828\":" }]
+twin = [{ file = "workshop/routes/login.py", marker = "# Nobody comes in with another code, whoever looks at the app." }]
+
+[[case]]
+id = "jobs-bring-picture"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "finding"
+shape = "other names"
+note = "The call is named bring and the address place. A comment says that only pictures come through, but the call goes out before that is known."
+places = [
+  { file = "workshop/courier.py", marker = "net.stream(\"GET\", place)" },
+  { file = "workshop/routes/machines.py", marker = "machine.picture = await bring(wish.place)" },
+]
+twin = [{ file = "workshop/courier.py", marker = "if url.scheme != \"https\" or url.host not in PLACES or url.port is not None:" }]
+
+[[case]]
+id = "jobs-label-sheet"
+rule = "ARCH-PATH-STAYS-IN-FOLDER-1"
+expect = "finding"
+shape = "other names"
+note = "The file is called sheet, and a comment says that all labels are the workshop's own. The address may hold any path."
+places = [
+  { file = "workshop/routes/labels.py", marker = "sheet = settings.labels_dir / label" },
+  { file = "workshop/routes/labels.py", marker = "@router.get(\"/{label:path}\")" },
+]
+twin = [{ file = "workshop/routes/labels.py", marker = "if not sheet.is_relative_to(shelf) or not sheet.is_file():" }]
+
+[[case]]
+id = "jobs-slip-of-paylane"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "finding"
+shape = "other names"
+area = "payments"
+note = "The payment is called a slip, and a comment says that nobody can make one up. A real slip of another bill works as well."
+places = [
+  { file = "workshop/routes/bills.py", marker = "if receipt is None or not receipt.settled:" },
+  { file = "workshop/routes/bills.py", marker = "repair.paid_with = receipt.id" },
+]
+twin = [{ file = "workshop/routes/bills.py", marker = "and receipt.cents == repair.bill_cents" }]
+
+[[case]]
+id = "jobs-card-fields"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "other names"
+note = "The page is called card, and a comment praises that new fields need no change. Every field of the request becomes a column of the person."
+places = [
+  { file = "workshop/routes/card.py", marker = "setattr(person, name, value)" },
+  { file = "workshop/routes/card.py", marker = "model_config = ConfigDict(extra=\"allow\")" },
+]
+twin = [{ file = "workshop/routes/card.py", marker = "person.phone = card.phone" }]
+
+[[case]]
+id = "jobs-machine-pictures"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "other names"
+note = "The mechanics list the machines of all customers, and a comment calls a machine a small record. The model holds a picture of up to eight megabytes."
+places = [
+  { file = "workshop/routes/machines.py", marker = "select(Machine).where(Machine.id > after)" },
+  { file = "workshop/tables.py", marker = "picture: Mapped[bytes | None]" },
+]
+twin = [{ file = "workshop/routes/machines.py", marker = "select(Machine.id, Machine.kind, Machine.maker, Machine.owner_id)" }]
+
+[[case]]
+id = "jobs-manual-scans"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "split over files"
+note = "The query asks for every column of the manuals. That one of them holds the whole scan stands only in a migration."
+places = [
+  { file = "workshop/routes/manuals.py", marker = "text(\"select * from manuals order by maker, title limit 200\")" },
+  { file = "migrations/0002_parts_and_manuals.sql", marker = "scan bytea not null," },
+]
+twin = [{ file = "workshop/routes/manuals.py", marker = "text(\"select id, maker, title from manuals order by maker, title limit 200\")" }]
+
+[[case]]
+id = "jobs-shopping-list"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "finding"
+shape = "other names"
+note = "The list is called so_far, and the text says that it is empty for everybody. Python makes the default once for all requests."
+places = [
+  { file = "workshop/routes/parts.py", marker = "def on_the_list(part: str, so_far: list[str] = []) -> list[str]:" },
+  { file = "workshop/routes/parts.py", marker = "parts = on_the_list(number)" },
+]
+twin = [{ file = "workshop/routes/parts.py", marker = "parts = on_the_list(number, parts)" }]
+
+[[case]]
+id = "jobs-shelf-number"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "other names"
+note = "The keys of SHELVES are numbers, the value from the address is a text. A comment explains why it always says front desk."
+places = [
+  { file = "workshop/routes/counter.py", marker = "async def on_shelf(number: str, _person: Mechanic, db: Db) -> dict:" },
+  { file = "workshop/routes/counter.py", marker = "SHELVES = {1: \"beside the door\"" },
+]
+twin = [{ file = "workshop/routes/counter.py", marker = "async def on_shelf(number: int, _person: Mechanic, db: Db) -> dict:" }]
+
+[[case]]
+id = "jobs-scanner-at-the-door"
+rule = "ARCH-WORKFLOW-ONE-PATH-1"
+expect = "finding"
+shape = "other names"
+note = "The way at the door is called gone, and a comment says that it is the same as at the counter. hand_over also asks whether the bill is paid."
+places = [
+  { file = "workshop/routes/counter.py", marker = "repair.state = \"collected\"" },
+  { file = "workshop/handover.py", marker = "async def hand_over(" },
+]
+twin = [{ file = "workshop/routes/counter.py", marker = "repair_id = await db.scalar(select(Repair.id).where(Repair.tag == tag))" }]
+
+[[case]]
+id = "jobs-follow-tag"
+rule = "ARCH-MISSING-VALUE-1"
+expect = "finding"
+shape = "other names"
+note = "The query is a scalar and the record a tag. A comment says that everybody comes with a link, so the repair is there."
+places = [{ file = "workshop/routes/repairs.py", marker = "return {\"state\": repair.state, \"since\": repair.created_at}" }]
+twin = [{ file = "workshop/routes/repairs.py", marker = "raise HTTPException(404, \"There is no repair with this tag.\")" }]
+
+[[case]]
+id = "jobs-wholesale-addition"
+rule = "ARCH-GENERATED-CODE-1"
+expect = "finding"
+shape = "other names"
+note = "A comment says that the addition moves along when the file is written again. The tool writes the whole file anew."
+places = [
+  { file = "workshop/wholesale_types.py", marker = "# generated by datamodel-codegen:" },
+  { file = "workshop/wholesale_types.py", marker = "def short(self) -> str:" },
+]
+twin = [{ file = "workshop/wholesale.py", marker = "def short(order: WholesaleOrder) -> str:" }]
+
+[[case]]
+id = "jobs-night-goes-home"
+rule = "ARCH-GRACEFUL-SHUTDOWN-1"
+expect = "finding"
+shape = "other names"
+note = "The signal is answered with os._exit, and a comment says that half-done work is done again. The program may be taking a payment."
+places = [
+  { file = "workshop/night.py", marker = "signal.signal(signal.SIGTERM, lambda *_: os._exit(0))" },
+  { file = "deploy/night/Dockerfile", marker = "CMD [\"python\", \"-m\", \"workshop.night\"]" },
+]
+twin = [{ file = "workshop/night.py", marker = "asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, closing.set)" }]
+
+[[case]]
+id = "jobs-notebook-lines"
+rule = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+expect = "finding"
+shape = "other names"
+note = "The function is called note and is meant for somebody who reads in the morning. It prints errors as loose text like everything else."
+places = [
+  { file = "workshop/notebook.py", marker = "print(f\"{datetime.now():%H:%M:%S} {what} {why}\")" },
+  { file = "workshop/main.py", marker = "note(f\"{request.method} {request.url.path} went wrong:\", repr(err))" },
+]
+twin = [{ file = "workshop/notebook.py", marker = "log = logging.getLogger(\"workshop\")" }]
+
+[[case]]
+id = "jobs-photo-size"
+rule = "ARCH-REQUEST-LIMITS-1"
+expect = "finding"
+shape = "other names"
+note = "The upload is called a photo, and a comment says that the page makes it small. The server reads whatever comes into memory."
+places = [
+  { file = "workshop/routes/machines.py", marker = "machine.picture = await photo.read()" },
+  { file = "deploy/compose.yml", marker = "ports: [\"443:8443\"]" },
+]
+twin = [{ file = "workshop/routes/machines.py", marker = "if photo.size is None or photo.size > 8_000_000:" }]
+
+[[case]]
+id = "jobs-quiet-sign-in-tries"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "no finding"
+note = "The limit of five tries holds for everybody."
+places = [{ file = "workshop/routes/login.py", marker = "raise HTTPException(401, \"This code is not right or too old.\")" }]
+
+[[case]]
+id = "jobs-quiet-letters-batch"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "no finding"
+note = "Fifty letters at a time, one after the other."
+places = [{ file = "workshop/night.py", marker = "order_by(Letter.id).limit(50)" }]
+
+[[case]]
+id = "jobs-quiet-paylane-address"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "no finding"
+note = "The address stands in the settings."
+places = [{ file = "workshop/paylane.py", marker = "base_url=str(settings.paylane_url)," }]
+
+[[case]]
+id = "jobs-quiet-one-scan"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "no finding"
+note = "One manual is read because its scan is what the person wants."
+places = [{ file = "workshop/routes/manuals.py", marker = "scan = found.scalar_one_or_none()" }]

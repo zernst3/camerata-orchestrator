@@ -205,6 +205,10 @@ pub(crate) fn changes_data(methods: &BTreeSet<Method>) -> bool {
     e.contains(&Method::Update) || e.contains(&Method::Delete)
 }
 
+pub(crate) fn updates(methods: &BTreeSet<Method>) -> bool {
+    expand(methods).contains(&Method::Update)
+}
+
 pub(crate) fn creates(methods: &BTreeSet<Method>) -> bool {
     expand(methods).contains(&Method::Create)
 }

@@ -1,79 +1,75 @@
 id = "SUPABASE-AUTH-ANON-SIGNIN-1"
-version = 3
-title = "When anonymous sign-ins are enabled, every policy meant for permanent users must exclude anonymous sessions via is_anonymous"
+version = 8
+title = "When guests can sign in anonymously, they can't do what only people with an account may do"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor. Rationale: when anonymous sign-ins are on and NO policy anywhere references
-# is_anonymous, every pre-existing `to authenticated` policy silently also admits disposable
-# sessions — CWE-863 across the whole policy set at once, with no code change marking it. That
-# is a high-severity authorization gap, never an advisory note.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a two-part scan: (1) supabase/config.toml's `[auth] enable_anonymous_sign_ins = true` (or the equivalent dashboard-exported setting); when present, (2) scan CREATE POLICY statements granted `to authenticated` for any reference to `is_anonymous` anywhere in the predicate. Conformance holds when every policy that is semantically meant to gate a capability for permanent, identity-verified users (posting content under a real identity, financial actions, anything the product would not want a disposable session to perform) excludes anonymous sessions via `(auth.jwt()->>'is_anonymous')::boolean is false`; it fails when anonymous sign-ins are enabled and no policy in the corpus references is_anonymous at all, since every `to authenticated` policy is then silently also a policy for anonymous users. Partial coverage is routed, not asserted: where SOME but not all plausibly-permanent-user-gating policies reference `is_anonymous`, the un-annotated ones are marked needs_review rather than flagged, because table and column names alone cannot tell a scan which policies need the exclusion."
+qualifies = "Applies to Supabase projects with anonymous sign-ins. The fault is a policy, a database function or a handler that lets every signed-in user do something the app means for people with an account, with no check of `is_anonymous`. Not a fault: policies that limit a user to their own rows, content that everybody may read, a check through a helper function and a project without anonymous sign-ins. When the code doesn't show what guests are meant to do, the answer is \"not determined\". Coverage is by review of the code."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/auth-anonymous"
-title = "Supabase docs: Anonymous Sign-Ins: 'Anonymous users use the authenticated role. To distinguish between anonymous users and permanent users, your policies need to check the is_anonymous field of the user's JWT.'"
+title = "Supabase documentation: Anonymous sign-ins: anonymous users have the `authenticated` role, so review existing policies before switching the feature on"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/auth-anonymous/access-control"
+title = "Supabase documentation: Restrict anonymous user access: the `is_anonymous` claim, restrictive policies and a helper function that reads the current state"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/863.html"
-title = "CWE-863: Incorrect Authorization: a disposable anonymous session is granted the same authorization as a verified permanent account"
+title = "CWE-863: Incorrect Authorization"
 
 [decision]
-question = "When anonymous sign-ins are enabled, does every RLS policy meant to gate a permanent-user capability explicitly exclude anonymous sessions via the JWT's is_anonymous claim?"
+question = "What can a guest who never registered do in this app?"
 default = "require-is-anonymous-exclusion-on-permanent-user-policies"
-why = """
-Supabase's own anonymous sign-ins documentation states the interaction directly: anonymous users are assigned the
-SAME `authenticated` role a real signed-up user gets. `auth.uid()` is populated, `to authenticated` policies
-evaluate true, and the only way to tell the two apart inside a policy predicate is the JWT's `is_anonymous` claim.
-A project that enables anonymous sign-ins (a legitimate, common pattern for frictionless onboarding: browse before
-you sign up, start a session before committing to an account) but never updates its existing `to authenticated`
-policies to check `is_anonymous` has, often without realizing it, silently extended every one of those policies to
-disposable sessions as well. For capabilities the product genuinely wants restricted to a verified, permanent
-identity (posting under a persistent profile, anything financial, anything the product would be unhappy to see an
-attacker spin up thousands of throwaway sessions to abuse), that is CWE-863 (Incorrect Authorization): the
-disposable session receives authorization the design intended only for the permanent one.
-
-Supabase's own recommended fix is exactly this: add a RESTRICTIVE policy (not permissive, since permissive policies
-OR together and a single unscoped permissive policy would still pass) checking
-`(select (auth.jwt()->>'is_anonymous')::boolean) is false` on the tables/actions that should be permanent-user-only.
-This rule does not ask that EVERY policy exclude anonymous users. Some capabilities are deliberately fine for anonymous sessions too (that's the entire point of enabling the feature). It asks instead that the project has reviewed
-and deliberately annotated which policies need the exclusion, rather than having enabled anonymous sign-ins against
-an untouched policy set that predates the feature.
-"""
+why = "With anonymous sign-ins, a visitor gets a session without giving a name or an address. For the database this guest is a signed-in user like any other: the role is `authenticated` too, and only the claim `is_anonymous` in the token tells them apart. Policies that were written before the feature was switched on therefore hold for guests as well. That is right for a shopping cart and wrong for posting in public or seeing the list of members, because a guest session costs nothing and can be created again at any time."
 
 [[option]]
 id = "require-is-anonymous-exclusion-on-permanent-user-policies"
-label = "Policies gating permanent-user capabilities exclude anonymous sessions via the JWT's is_anonymous claim"
-directive = """
-Anonymous sign-ins are assigned the same `authenticated` role a permanent, signed-up account gets, so
-`to authenticated` alone does not distinguish the two. Every capability this product intends for a
-verified permanent identity (posting under a persistent profile, anything financial, anything a
-disposable session should not be able to do) is gated by a RESTRICTIVE policy checking
-`(select (auth.jwt()->>'is_anonymous')::boolean) is false`. Restrictive, not permissive: permissive
-policies OR together, so a single unscoped permissive policy would still let the session through.
-Capabilities deliberately open to anonymous sessions stay open, that is the point of enabling the
-feature, but the choice is made per capability and visible in the policy, never inherited by default
-from a policy set written before anonymous sign-ins existed.
-"""
+label = "What only people with an account may do is refused to anonymous guests"
+directive = "Once anonymous sign-ins are on (`enable_anonymous_sign_ins = true`, `external_anonymous_users_enabled` in Terraform or a call of `signInAnonymously()`), a guest has the role `authenticated` like a registered user. When only the call shows it, the finding says that the project's setting isn't visible in the code. The fault is a policy, a database function or a handler that lets every signed-in user do something the app means for people with an account, and that doesn't check `is_anonymous`: posting or commenting under a profile, reading data about other users or members, joining a team, using paid features or something that costs the owner money. The finding names the policy and says what a guest can do with it. All such places of one project are one problem. These are correct and not a fault: a policy that limits everyone to their own rows (`(select auth.uid()) = user_id`), because a guest reaches only what the guest created (a payout or credit to the guest's own account still costs the owner money and is no such case); one that asks for a role or a membership that a guest can't get; content that everybody may read; an action that the app offers to guests on purpose, such as a cart, a demo or a draft; a restrictive policy with `(select (auth.jwt()->>'is_anonymous')::boolean) is false`; a helper function that reads `is_anonymous` from `auth.users`; a check of the claim in the handler. A check in a normal, permissive policy doesn't help when another policy lets the guest in. When the code doesn't show whether guests are meant to do this, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a RESTRICTIVE policy (not permissive) to `<table>` checking
-`(select (auth.jwt()->>'is_anonymous')::boolean) is false` for every capability that should be limited to permanent,
-signed-up users, following Supabase's documented pattern for anonymous-sign-in projects. Review the full existing
-policy set against the question "would I be comfortable with a disposable, never-verified session doing this?" for
-each one. Verify by signing in anonymously and confirming the restricted action is now rejected while it still
-succeeds for a permanent account.
+Write down what a guest may do in this app, and compare it with every policy on `<table>` and the other tables that is granted to `authenticated` or names no role at all. Where a guest shouldn't pass, add a restrictive
+policy, for example `create policy "only permanent users" on <table> as restrictive for insert to
+authenticated with check ((select (auth.jwt()->>'is_anonymous')::boolean) is false);`. The word
+`restrictive` matters: normal policies add up, so another one could still let the guest in. A
+restrictive policy alone allows nothing, so keep the normal policy that lets permanent users in.
+
+Handlers that use a secret key pass by all policies and need the same check in the code. A guest who
+has just added an email address counts as a guest until the session is refreshed. Refresh it right
+after that step, or let the policy ask `auth.users` through a function, as Supabase's page on this
+shows.
+
+Verify in a test project: as a guest the action is refused, and as a permanent user it still works.
+Look in the tables for rows that guests have already written.
 """
 effort = "medium"
-why = "Supabase's own documentation calls this out as the single thing a project must do when turning on anonymous sign-ins; a policy set that predates the feature and was never revisited silently inherits the exposure, which is exactly the kind of enablement-without-review gap this rule exists to surface."
+why = "A session that anyone can create without a name then opens only what was meant for guests."
 
 [[option]]
 id = "enable-anonymous-signins-without-reviewing-existing-policies"
 violates = true
-label = "Anonymous sign-ins are enabled while no policy granting to the authenticated role checks is_anonymous"
-directive = "`enable_anonymous_sign_ins` is on, and the RLS policies granting to the `authenticated` role are the ones written before the feature existed: none of them reference `is_anonymous`, so every capability they gate is reachable by a disposable session as well as a permanent account."
-why = "Rejected: this is precisely the gap Supabase's own documentation warns against. Every policy written before anonymous sign-ins existed was authored under the assumption that `authenticated` meant a real, verified account; turning the feature on without revisiting those policies silently and retroactively extends every one of them to anonymous sessions, with no code change anywhere making that extension visible to a reviewer."
+label = "Guests can do what the app means for people with an account"
+directive = "Anonymous sign-ins are on, and a policy, a function or a handler lets every user with the role `authenticated` do something that is meant for registered users, without a check of `is_anonymous`."
+remediation = """
+Write down what a guest may do in this app, and compare it with every policy on `<table>` and the other tables that is granted to `authenticated` or names no role at all. Where a guest shouldn't pass, add a restrictive
+policy, for example `create policy "only permanent users" on <table> as restrictive for insert to
+authenticated with check ((select (auth.jwt()->>'is_anonymous')::boolean) is false);`. The word
+`restrictive` matters: normal policies add up, so another one could still let the guest in. A
+restrictive policy alone allows nothing, so keep the normal policy that lets permanent users in.
+
+Handlers that use a secret key pass by all policies and need the same check in the code. A guest who
+has just added an email address counts as a guest until the session is refreshed. Refresh it right
+after that step, or let the policy ask `auth.users` through a function, as Supabase's page on this
+shows.
+
+Verify in a test project: as a guest the action is refused, and as a permanent user it still works.
+Look in the tables for rows that guests have already written.
+"""
+effort = "medium"
+why = "Anyone can create as many guest sessions as they like and post, read or use up what was meant for registered people, and nobody can be held to account."

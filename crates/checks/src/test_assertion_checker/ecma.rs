@@ -11,6 +11,9 @@
 //! specifier is resolved against the test file's folder before it is judged to be a test-support
 //! module, so `./scenarios` in `tests/` is the support module `tests/scenarios`.
 //!
+//! A helper from another file of the repository is looked up there ([`super::ecma_repo`]). In an
+//! end-to-end test, a call of anything the repository defines may be a page object that checks.
+//!
 //! A test whose only calls render a component (`render(<App />)`, `mount(..)`, `shallow(..)`) is
 //! a smoke test: it fails when the render throws, and is not reported.
 
@@ -18,8 +21,13 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::{Node, Tree};
 
-use super::words::{is_support_module, message, names_an_assertion, HELPER_DEPTH};
+use super::ecma_repo::EcmaRepo;
+use super::words::{
+    is_support_module, message, names_an_assertion, says_it_imports, says_nothing_fails,
+    HELPER_DEPTH,
+};
 use super::Finding;
+use crate::arch_checker::ViolationGrade;
 use crate::extract::ecma_walk::{
     descendants, import_bindings, is_binding_position, is_function_like, line, named_children,
     namespace_imports, parse_path, text,
@@ -93,11 +101,61 @@ const RENDER_CALLS: &[&str] = &[
 /// `done`.
 const ASSERTING_CALLS: &[&str] = &["waitFor", "fail", "done"];
 
-pub(super) fn check(path: &str, source: &str) -> Vec<Finding> {
+/// Globals of the language, the browser, Node and the test frameworks, besides the hooks. None of
+/// them is a project's own helper.
+const KNOWN_GLOBALS: &[&str] = &[
+    "jest",
+    "vi",
+    "jasmine",
+    "console",
+    "process",
+    "global",
+    "globalThis",
+    "window",
+    "document",
+    "navigator",
+    "localStorage",
+    "sessionStorage",
+    "location",
+    "history",
+    "fetch",
+    "require",
+    "Promise",
+    "Object",
+    "Array",
+    "JSON",
+    "Math",
+    "Number",
+    "String",
+    "Boolean",
+    "Date",
+    "Symbol",
+    "BigInt",
+    "Reflect",
+    "Buffer",
+    "structuredClone",
+    "queueMicrotask",
+    "setTimeout",
+    "clearTimeout",
+    "setInterval",
+    "clearInterval",
+    "setImmediate",
+    "parseInt",
+    "parseFloat",
+    "React",
+];
+
+/// Folders and file marks of end-to-end tests.
+const E2E_MARKS: &[&str] = &["e2e", "cypress", "playwright", "wdio", ".cy."];
+
+pub(super) fn check(path: &str, source: &str, repo: &EcmaRepo<'_>) -> Vec<Finding> {
+    if repo.setup_checks_after_tests(path) {
+        return Vec::new();
+    }
     let Some(tree) = parse_path(path, source) else {
         return Vec::new();
     };
-    let file = File::read(path, &tree, source);
+    let file = File::read(path, &tree, source, Some(repo));
     let Some(test_names) = file.test_names() else {
         return Vec::new();
     };
@@ -121,6 +179,10 @@ pub(super) fn check(path: &str, source: &str) -> Vec<Finding> {
 /// What the file binds: its imports, its function declarations, and which names it declares.
 struct File<'t, 's> {
     source: &'s str,
+    /// The other files of the repository (`None` in a unit test).
+    repo: Option<&'s EcmaRepo<'s>>,
+    /// An end-to-end test, whose steps live in page objects.
+    is_e2e: bool,
     /// The test file's own path, which relative specifiers resolve against.
     path: &'s str,
     /// Local name → module specifier, for named, default and namespace imports.
@@ -132,10 +194,17 @@ struct File<'t, 's> {
     functions: HashMap<String, Vec<Node<'t>>>,
     /// Every name the file declares (outside imports).
     declared: HashSet<String>,
+    /// Every name a pattern without renaming takes out of an object.
+    destructured: HashSet<String>,
 }
 
 impl<'t, 's> File<'t, 's> {
-    fn read(path: &'s str, tree: &'t Tree, source: &'s str) -> Self {
+    fn read(
+        path: &'s str,
+        tree: &'t Tree,
+        source: &'s str,
+        repo: Option<&'s EcmaRepo<'s>>,
+    ) -> Self {
         let mut imports = HashMap::new();
         let mut imported_as = HashMap::new();
         for (local, binding) in import_bindings(tree, source) {
@@ -152,7 +221,11 @@ impl<'t, 's> File<'t, 's> {
         }
         let mut functions: HashMap<String, Vec<Node<'t>>> = HashMap::new();
         let mut declared = HashSet::new();
+        let mut destructured = HashSet::new();
         for node in descendants(root) {
+            if node.kind() == "shorthand_property_identifier_pattern" {
+                destructured.insert(text(node, source).to_string());
+            }
             if node.kind() != "identifier" || !is_binding_position(node) {
                 continue;
             }
@@ -175,13 +248,17 @@ impl<'t, 's> File<'t, 's> {
                 functions.entry(name.to_string()).or_default().push(body);
             }
         }
+        let lower = path.to_ascii_lowercase();
         Self {
             source,
+            repo,
+            is_e2e: E2E_MARKS.iter().any(|m| lower.contains(m)),
             path,
             imports,
             imported_as,
             functions,
             declared,
+            destructured,
         }
     }
 
@@ -242,17 +319,71 @@ impl<'t, 's> File<'t, 's> {
         }
         if let Some(specifier) = self.imports.get(root_name) {
             let original = self.imported_as.get(root_name).map_or("", String::as_str);
-            return ASSERTION_MODULES.contains(&specifier.as_str())
-                || names_an_assertion(original)
-                || (!is_package(specifier)
-                    && is_support_module(&resolve_specifier(self.path, specifier)));
+            if ASSERTION_MODULES.contains(&specifier.as_str()) || names_an_assertion(original) {
+                return true;
+            }
+            return !is_package(specifier)
+                && (self.is_e2e
+                    || is_support_module(&resolve_specifier(self.path, specifier))
+                    || self
+                        .repo
+                        .and_then(|r| r.asserts(self.path, specifier))
+                        .unwrap_or(false));
         }
         if callee.kind() == "identifier" && depth > 0 {
             if let Some(bodies) = self.functions.get(root_name) {
                 return bodies.iter().any(|body| self.asserts(*body, depth - 1));
             }
         }
-        false
+        // `const login = new LoginPage(); login.submit()` in an end-to-end test.
+        self.is_e2e && callee.kind() == "member_expression" && self.declared.contains(root_name)
+    }
+
+    /// Whether the body calls something whose code is not seen here and that may be a helper: an
+    /// import of the repository that leads nowhere, or a name nothing in the file declares.
+    fn calls_the_unseen(&self, body: Node<'_>) -> bool {
+        descendants(body)
+            .into_iter()
+            .filter(|n| n.kind() == "call_expression")
+            .filter_map(|n| n.child_by_field_name("function").and_then(chain_root))
+            .any(|root| {
+                let name = text(root, self.source);
+                if let Some(specifier) = self.imports.get(name) {
+                    return !is_package(specifier)
+                        && self
+                            .repo
+                            .is_some_and(|r| r.asserts(self.path, specifier).is_none());
+                }
+                !self.declared.contains(name)
+                    && !self.binds(name)
+                    && !KNOWN_GLOBALS.contains(&name)
+                    && !HOOKS.contains(&name)
+            })
+    }
+
+    /// A destructured name (`const { getByRole } = render(..)`), which [`Self::declared`] leaves
+    /// out.
+    fn binds(&self, name: &str) -> bool {
+        self.destructured.contains(name)
+    }
+
+    /// Whether the test runs something and says in its title that it shows only that this does
+    /// not fail.
+    fn is_named_for_no_failure(&self, title: &str, body: Node<'_>) -> bool {
+        let nodes = descendants(body);
+        let runs = nodes.iter().any(|n| {
+            matches!(
+                n.kind(),
+                "call_expression" | "new_expression" | "jsx_element" | "jsx_self_closing_element"
+            )
+        });
+        let imports = nodes.iter().any(|n| {
+            n.kind() == "call_expression"
+                && n.child_by_field_name("function").is_some_and(|f| {
+                    f.kind() == "import" || matches!(text(f, self.source), "require" | "import")
+                })
+        });
+        (runs && says_nothing_fails(title)) || (imports && says_it_imports(title))
     }
 }
 
@@ -430,11 +561,17 @@ fn test_without_assertion(
         return None;
     }
     let body = callback.child_by_field_name("body")?;
-    if file.asserts(body, HELPER_DEPTH) || only_renders(body, file.source) {
+    let title = text(*title, file.source);
+    if file.asserts(body, HELPER_DEPTH)
+        || only_renders(body, file.source)
+        || file.is_named_for_no_failure(title, body)
+        || skips_itself(body, file.source)
+        // A line the compiler must reject is the check.
+        || text(body, file.source).contains("@ts-expect-error")
+    {
         return None;
     }
     let empty = body.kind() == "statement_block" && named_children(body).is_empty();
-    let title = text(*title, file.source);
     let subject = format!("The test {} (line {})", short(title), line(call));
     Some(Finding {
         line: line(call),
@@ -442,6 +579,24 @@ fn test_without_assertion(
             .trim_matches(|c| c == '"' || c == '\'' || c == '`')
             .to_string(),
         message: message(&subject, empty),
+        grade: if file.calls_the_unseen(body) {
+            ViolationGrade::Review
+        } else {
+            ViolationGrade::Defect
+        },
+    })
+}
+
+/// `this.skip()`, `test.skip()` as a statement of the test itself.
+fn skips_itself(body: Node<'_>, source: &str) -> bool {
+    named_children(body).into_iter().any(|statement| {
+        statement.kind() == "expression_statement"
+            && named_children(statement).first().is_some_and(|call| {
+                call.kind() == "call_expression"
+                    && call
+                        .child_by_field_name("function")
+                        .is_some_and(|f| text(f, source).ends_with(".skip"))
+            })
     })
 }
 
@@ -518,7 +673,9 @@ mod unit {
     fn a_framework_import_keeps_the_test_names_and_a_local_one_drops_them() {
         let read = |src: &str| {
             let tree = parse_path("a.test.ts", src).expect("parses");
-            File::read("a.test.ts", &tree, src).test_names().is_some()
+            File::read("a.test.ts", &tree, src, None)
+                .test_names()
+                .is_some()
         };
         assert!(read("import { it, test } from 'vitest';\n"));
         assert!(read("const x = 1;\n"));

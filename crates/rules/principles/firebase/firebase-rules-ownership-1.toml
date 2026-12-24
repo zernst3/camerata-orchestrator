@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-OWNERSHIP-1"
-version = 3
-title = "Update rules compare the caller to the owner recorded on the stored document, not to an owner field the caller sends"
+version = 6
+title = "An update rule never takes a document's owner only from the data the caller sends"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-639"]
 max_severity = "high"
@@ -21,22 +22,70 @@ title = "Basic Security Rules"
 url = "https://firebase.google.com/docs/rules/rules-language"
 title = "Security Rules language"
 
+[[sources]]
+url = "https://firebase.google.com/docs/rules/insecure-rules"
+title = "Avoid insecure rules"
+
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/solutions/role-based-access"
+title = "Secure data access for users and groups: roles in the stored document decide who may update"
+
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/security/rules-conditions"
+title = "Writing conditions for Cloud Firestore Security Rules"
+
+[[sources]]
+url = "https://firebase.google.com/docs/database/security/rules-conditions"
+title = "Realtime Database: Use conditions in rules: data is the stored value and newData the one being written"
+
 [decision]
-question = "Do update rules compare the caller to the stored owner or to the owner field the caller sends?"
+question = "Do update rules check the caller against what is stored, or only against the owner field the caller sends?"
 default = "owner-compared-to-the-stored-document-on-update"
 why = "In a Firestore rule, request.resource is the document as the caller sends it and resource is the document as stored. An update rule that checks the owner against the incoming document trusts the caller's own claim of who owns it. Firebase's content owner example checks resource.data for update and delete."
 
 [[option]]
 id = "owner-compared-to-the-stored-document-on-update"
-label = "Update rules compare the caller to the owner recorded on the stored document"
-directive = "An update or delete rule checks request.auth.uid against the owner field of the stored document (resource.data) or against the path wildcard. A create rule may check the incoming document (request.resource.data), because no stored document exists yet. When an update also looks at the incoming owner field, it requires that field to equal the stored one."
-remediation = "On `<path>`, compare the caller to `resource.data.ownerId` (the stored document) for update and add `request.resource.data.ownerId == resource.data.ownerId` so the owner cannot be reassigned. Deploy and confirm in the emulator that a signed in user cannot update another user's document by sending their own id."
+label = "Update rules check the caller against what is stored, not only against the data the caller sends"
+directive = "An update rule that decides by owner, member or role reads it from what the caller can't choose: the stored document (`resource.data`), the path, a custom claim or another stored document. The fault is an `allow update` or `allow write` whose only check of the caller compares `request.auth.uid` to a field of the incoming document (`request.resource.data`). The caller chooses that value, so any signed in user can take over any document under the path by sending their own id. In Realtime Database the same fault is a write rule that compares `auth.uid` only to `newData`, while `data` holds a record of someone else. These are correct and not a fault: a create rule that checks the incoming document, because no stored one exists yet; an update that checks both, or that checks the incoming owner and requires it to equal the stored one or not to change; a check by role, by member list or by a shared document (`request.auth.uid in resource.data.members`, `resource.data.roles[request.auth.uid]`); a path that holds the user's id (`request.auth.uid == userId`); an admin claim; a rule that lets every signed in user change only named fields that belong to nobody, such as a like counter. When the check sits in a helper function that the code doesn't show, the answer is \"not determined\". A rule with no check of the caller except the sign in is covered by the convention on signed in only access and not by this one."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. On `<path>`, compare the caller to the
+stored document for update (`request.auth.uid == resource.data.ownerId`) and add
+`request.resource.data.ownerId == resource.data.ownerId`, so that nobody can hand the document over
+or take it. If one `allow write` line covers everything, split it first: create keeps the comparison
+with `request.resource.data.ownerId`, because no document is stored yet, and delete compares the
+caller to `resource.data.ownerId`, because nothing comes in. In Realtime Database, check the stored
+owner when `data.exists()` and the new one when `newData.exists()`, with `auth != null` beside both.
+If the app lets owners hand documents over, give that a rule of its own or do it on a server. Stored
+documents without an owner can't be changed by anyone afterwards, so add the owner to them first,
+from a script on a server and after an export. Someone may have used the gap already: look for
+documents whose owner doesn't fit their other fields. Verify in the emulator that a second signed in
+user can't update the first user's document by sending their own id, and that the first user still
+can.
+"""
 effort = "low"
-why = "Checking the stored owner means a caller cannot claim a document by writing their own id into it."
+why = "A caller can't claim a document by writing their own id into it when the stored owner decides."
 
 [[option]]
 id = "ownership-taken-from-the-incoming-document"
 violates = true
 label = "An update rule trusts the owner field in the document the caller sends"
-directive = "Authorize an update by comparing the caller to the owner field of the document being written."
-why = "A signed in user can update any document under the path by sending their own id in the owner field, because the rule compares the caller to what the caller sent instead of to what is stored. That reassigns the document to them. Firebase's update example checks the stored document."
+directive = "An update is allowed because the caller's id equals the owner field of the incoming document, with no look at the stored one."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. On `<path>`, compare the caller to the
+stored document for update (`request.auth.uid == resource.data.ownerId`) and add
+`request.resource.data.ownerId == resource.data.ownerId`, so that nobody can hand the document over
+or take it. If one `allow write` line covers everything, split it first: create keeps the comparison
+with `request.resource.data.ownerId`, because no document is stored yet, and delete compares the
+caller to `resource.data.ownerId`, because nothing comes in. In Realtime Database, check the stored
+owner when `data.exists()` and the new one when `newData.exists()`, with `auth != null` beside both.
+If the app lets owners hand documents over, give that a rule of its own or do it on a server. Stored
+documents without an owner can't be changed by anyone afterwards, so add the owner to them first,
+from a script on a server and after an export. Someone may have used the gap already: look for
+documents whose owner doesn't fit their other fields. Verify in the emulator that a second signed in
+user can't update the first user's document by sending their own id, and that the first user still
+can.
+"""
+effort = "low"
+why = "A signed in user can update any document under the path by sending their own id in the owner field, because the rule compares the caller to what the caller sent instead of to what is stored. That also makes the document theirs. One example in Firebase's guide to insecure rules prints this form for a mix of public and private access and has the same gap. The content owner examples in the same guide check the stored document too."

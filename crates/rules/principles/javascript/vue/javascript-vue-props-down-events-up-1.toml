@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
-version = 3
-title = "Props flow down; events flow up; avoid direct parent-to-child method calls and shared mutable state"
+version = 7
+title = "A Vue child component reports changes with events and doesn't change its props"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "structured"
@@ -11,11 +11,19 @@ verification = "grounded"
 
 [[sources]]
 url = "https://vuejs.org/guide/components/props.html"
-title = "Vue.js: Components: Props (one-way data flow)"
+title = "Vue.js: Props: one-way data flow, and changes to objects in props, which are to be avoided unless parent and child are closely tied by design"
 
 [[sources]]
 url = "https://vuejs.org/guide/components/events.html"
 title = "Vue.js: Component Events (emitting events up)"
+
+[[sources]]
+url = "https://vuejs.org/guide/components/v-model.html"
+title = "Vue.js: Component v-model (defineModel)"
+
+[[sources]]
+url = "https://vuejs.org/guide/essentials/template-refs.html"
+title = "Vue.js: Template Refs (component refs only when absolutely needed)"
 
 [[sources]]
 url = "https://eslint.vuejs.org/rules/no-mutating-props.html"
@@ -25,20 +33,36 @@ linter = "eslint-plugin-vue: vue/no-mutating-props"
 [decision]
 question = "How do Vue parent and child components exchange data and updates?"
 default = "props-down-events-up"
-why = "Vue components are organized in a tree. A parent component should pass data to child components via props (one-way binding) and handle updates via emitted events. This unidirectional flow makes data movement predictable and traceable: any change to a child's state either comes from a prop the parent passed or from the child's own logic. When a parent directly calls child methods (via template refs) or when parent and child share mutable state, the data flow becomes bidirectional and hard to trace. Debugging requires searching for all places that mutate shared state. The rule is: props flow from parent to child, events flow from child to parent, and shared state is managed by a store (Pinia) or passed through context/provide, not mutated directly in components."
+why = "In Vue, data goes from parent to child through props, and the child reports changes with events. If a child assigns to a prop, Vue refuses it with a warning and nothing changes. If the child changes a field inside an object it got as a prop, that works, and the parent's data changes without the parent's code knowing. Vue advises against it unless both components are closely tied by design. A parent that calls a method of its child to pass data does by hand what a prop does by itself."
 
 [[option]]
 id = "props-down-events-up"
-label = "Props down; events up; no direct method calls or shared mutable state"
-directive = "Parent components pass data to children via props. Children emit events to notify parents of changes. Shared state is managed in a store (Pinia) or passed via provide/inject. Direct parent-to-child method calls (via template refs, .value.$refs, etc.) and co-mutation of state between parent and child are forbidden."
+label = "Data goes down in props, and the child reports changes with events or v-model"
+directive = "A Vue child component gets data through props and reports changes with events. The fault is one of three: a child that assigns to a prop, which Vue refuses, so the change is lost; a child that changes a field or a list inside an object it got as a prop, so the parent's data changes without the parent knowing, for example before the user has saved; a parent that calls a method of a child, or sets its data through a template ref, to hand over data that a prop could carry. The first one can make a feature fail. The other two are low unless a wrong result can be shown. These are correct and not a fault: v-model and defineModel (Vue 3.4 and later), also when the child assigns to its model or changes a field of an object model; an `update:` event of the child's own; a copy of the prop in the child that is edited and sent up on save; two components that are built as one form, where the parent passes its form object to a section on purpose; state in a Pinia store, a composable or provide/inject that both components read and change; a parent that calls what a child offers for an action, such as focus, open, close, reset, validate or scrollTo; a function passed as a prop; reading `$parent` or a slot value. When you can't see how the parent uses the component, the answer is \"not determined\"."
 remediation = """
-Replace the direct parent-to-child method call (via a template ref) or shared mutable state object with props flowing down from the parent and an emitted event flowing back up from the child. Move genuinely cross-tree shared state into a Pinia store or provide/inject instead of a directly shared object. Verify by confirming the child component no longer calls a parent method directly and the parent no longer mutates a state object the child also mutates.
+In the child at <path>, stop changing the prop. For a field, use v-model: defineModel in Vue 3.4 and
+later, before that a prop together with an `update:` event. For a form that is edited and then saved,
+edit a copy in the child and send it up with the save event. Make a new copy when the parent passes
+another record, or the form shows the old one. Then change every parent that uses the component in
+the same step, because a parent that doesn't handle the event no longer gets the change. Replace a
+method call that only hands over data with a prop. State that many distant components need can go into
+a store. Verify on a test copy, on every page that uses the component: change the value, save it,
+cancel once and confirm that the parent shows the right value each time.
 """
-why = "Unidirectional data flow makes component interactions predictable and debuggable."
+effort = "medium"
+why = "Each change has one owner, and the place where it happens is easy to find."
 
 [[option]]
 id = "direct-method-calls-and-shared-state"
 violates = true
-label = "Direct method calls and shared mutable state"
-directive = "Parent components call child methods directly via template refs. Parent and child components share and mutate the same state object. Data flow is bidirectional."
-why = "Direct parent-to-child method calls and shared mutable state create bidirectional data flow: debugging requires searching all places that mutate shared state rather than following a single direction, and a change to shared state can have effects in multiple components simultaneously, making the flow unpredictable. The unidirectional alternative (props down, events up) makes every state change traceable to its source."
+label = "A child changes its props, or a parent hands over data by calling the child's methods"
+directive = "A child assigns to a prop or changes fields of an object it got as a prop, or a parent calls a method of a child through a template ref to hand over data that a prop could carry."
+why = "An assignment to a prop has no effect, so the user's change is lost. A change inside an object prop alters the parent's data without the parent's code knowing: an edit shows up elsewhere on the page before it is saved and stays there after the user cancels."
+remediation = """
+In the child at <path>, use v-model or an event instead of changing the prop, or edit a copy and send it
+up on save. Change every parent that uses the component in the same step, because a parent that
+doesn't handle the event no longer gets the change. Replace a method call that only hands over data
+with a prop. Verify on a test copy, on every page that uses the component: change the value, save it,
+cancel once and confirm that the parent shows the right value each time.
+"""
+effort = "medium"

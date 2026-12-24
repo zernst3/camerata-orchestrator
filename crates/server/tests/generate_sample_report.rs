@@ -340,7 +340,6 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
         "SUPABASE-RLS-ENABLED-1",
         "SUPABASE-RLS-PERMISSIVE-TRUE-1",
         "SUPABASE-RLS-NO-POLICY-1",
-        "SUPABASE-RLS-POLICY-DISABLED-1",
         "SUPABASE-RLS-USER-METADATA-1",
         "SUPABASE-RLS-VIEW-INVOKER-1",
         "SUPABASE-RLS-INITPLAN-1",
@@ -359,6 +358,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
         "SEC-NO-DISABLED-TLS-1",
         "SEC-NO-UNSAFE-DESERIALIZATION-1",
         "SUPABASE-FUNC-SEARCH-PATH-1",
+        "SUPABASE-STORAGE-SIGNED-URL-1",
     ];
     assert_eq!(audited_rule_ids.len(), 22);
 
@@ -372,6 +372,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
  patterns_across_services: Default::default(),
  system_map: None,
  architecture_review: None,
+ app_server: None,
  volume_by_repo: Default::default(),
         repos: vec![PORTAL.to_string(), EDGE.to_string()],
         stacks: Vec::new(),

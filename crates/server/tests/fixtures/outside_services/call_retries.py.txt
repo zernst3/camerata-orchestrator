@@ -1,0 +1,380 @@
+=== without-an-end | planted | app/sms.py
+import time
+
+from app.sms_provider import provider
+
+
+def price(country):
+    while True:
+        try:
+            return provider.price(country, timeout=5)
+        except provider.Error as error:
+            print("price failed", error)
+            time.sleep(1)
+=== without-an-end | right | app/sms.py
+import random
+import time
+
+from app.sms_provider import provider
+
+
+def price(country):
+    for tried in range(1, 5):
+        try:
+            return provider.price(country, timeout=5)
+        except provider.Unavailable as error:
+            print("price failed", tried, error)
+            if tried == 4:
+                raise
+            time.sleep(2**tried / 2 + random.random() / 3)
+=== at-once | planted | app/stock.py
+import requests
+
+
+def pieces(sku, left=5):
+    try:
+        answer = requests.get(f"https://stock.example.com/{sku}", timeout=3)
+        answer.raise_for_status()
+        return answer.json()["pieces"]
+    except requests.RequestException:
+        if left == 0:
+            raise
+        return pieces(sku, left - 1)
+=== at-once | right | app/stock.py
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
+
+stock = requests.Session()
+again = Retry(total=3, backoff_factor=1, status_forcelist=[429, 502, 503, 504])
+stock.mount("https://stock.example.com", HTTPAdapter(max_retries=again))
+
+
+def pieces(sku):
+    answer = stock.get(f"https://stock.example.com/{sku}", timeout=3)
+    answer.raise_for_status()
+    return answer.json()["pieces"]
+=== answer-that-stays | planted | app/invite.py
+import time
+
+import httpx
+
+
+def calendar_of(email):
+    for tried in range(1, 11):
+        answer = httpx.get(f"https://calendar.example.com/{email}")
+        if answer.status_code == 200:
+            return answer.json()
+        time.sleep(tried)
+    return None
+=== answer-that-stays | right | app/invite.py
+import time
+
+import httpx
+
+
+def calendar_of(email):
+    for tried in range(1, 4):
+        answer = httpx.get(f"https://calendar.example.com/{email}")
+        if answer.status_code == 200:
+            return answer.json()
+        if answer.status_code != 429 and answer.status_code < 500:
+            break
+        time.sleep(tried)
+    return None
+=== library-set-to-forever | planted | app/rates.py
+from tenacity import retry
+
+from app.bank import read_rates
+
+
+@retry
+def rates():
+    return read_rates()
+=== library-set-to-forever | right | app/rates.py
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from app.bank import BankUnavailable, read_rates
+
+
+@retry(
+    retry=retry_if_exception_type(BankUnavailable),
+    stop=stop_after_attempt(4),
+    wait=wait_exponential(max=20),
+    reraise=True,
+)
+def rates():
+    return read_rates()
+=== same-wait | planted | app/geo.py
+from app.geo_service import Unavailable, look_up
+
+
+def place(ip):
+    while True:
+        try:
+            return look_up(ip)
+        except Unavailable:
+            continue
+=== same-wait | right | app/geo.py
+import time
+
+from app.geo_service import Unavailable, look_up
+
+
+def place(ip):
+    for _ in range(3):
+        try:
+            return look_up(ip)
+        except Unavailable:
+            time.sleep(1)
+    return None
+=== wait-from-the-answer | planted | app/ads.py
+import httpx
+
+REPORT = "https://ads.example.com/report"
+
+
+def report():
+    answer = httpx.get(REPORT)
+    while answer.status_code == 429:
+        answer = httpx.get(REPORT)
+    return answer.json()
+=== wait-from-the-answer | right | app/ads.py
+import time
+
+import httpx
+
+REPORT = "https://ads.example.com/report"
+
+
+def report():
+    answer = httpx.get(REPORT)
+    for tried in range(1, 4):
+        if answer.status_code != 429:
+            break
+        named = answer.headers.get("retry-after", "")
+        time.sleep(min(int(named) if named.isdigit() else 2**tried, 60))
+        answer = httpx.get(REPORT)
+    answer.raise_for_status()
+    return answer.json()
+=== library-does-it | planted | app/news.py
+import boto3
+from botocore.exceptions import ClientError
+
+store = boto3.client("s3")
+
+
+def news():
+    while True:
+        try:
+            return store.get_object(Bucket="acme-news", Key="latest.json")["Body"].read()
+        except ClientError:
+            pass
+=== library-does-it | right | app/news.py
+import boto3
+
+store = boto3.client("s3")
+
+
+def news():
+    return store.get_object(Bucket="acme-news", Key="latest.json")["Body"].read()
+=== queue-tries | planted | app/labels.py
+from app.carrier import CarrierDown, fetch_label
+from app.celery import app
+
+
+@app.task
+def label(parcel):
+    while True:
+        try:
+            return fetch_label(parcel)
+        except CarrierDown:
+            pass
+=== queue-tries | right | app/labels.py
+from app.carrier import CarrierDown, fetch_label
+from app.celery import app
+
+
+@app.task(autoretry_for=(CarrierDown,), retry_backoff=True, max_retries=5)
+def label(parcel):
+    return fetch_label(parcel)
+=== new-token | planted | app/mailbox.py
+from app.mail_api import read_inbox
+
+
+def inbox(token):
+    answer = read_inbox(token)
+    while answer.status == 401:
+        answer = read_inbox(token)
+    return answer.messages
+=== new-token | right | app/mailbox.py
+from app.mail_api import MailError, new_token, read_inbox
+
+
+def inbox(token):
+    answer = read_inbox(token)
+    if answer.status == 401:
+        answer = read_inbox(new_token())
+    if answer.status != 200:
+        raise MailError(answer.status)
+    return answer.messages
+=== database-conflict | planted | app/seat.py
+from app.partner import PartnerError, reserve_at_partner
+
+
+def reserve(seat):
+    for _ in range(50):
+        try:
+            return reserve_at_partner(seat)
+        except PartnerError:
+            continue
+    return False
+=== database-conflict | right | app/seat.py
+from psycopg.errors import SerializationFailure
+
+from app.db import serializable
+from app.seats import take_seat
+
+
+def reserve(seat):
+    for tried in range(1, 6):
+        try:
+            with serializable() as connection:
+                return take_seat(connection, seat)
+        except SerializationFailure:
+            if tried == 5:
+                raise
+=== not-a-failed-call | planted | app/export.py
+from app.reports_api import ReportsDown, export_state
+
+
+def finished(export_id):
+    state = "new"
+    while state != "done":
+        try:
+            state = export_state(export_id)
+        except ReportsDown:
+            state = "unknown"
+=== not-a-failed-call | right | app/export.py
+import time
+
+from app.reports_api import export_state
+
+
+def finished(export_id):
+    end = time.monotonic() + 300
+    while time.monotonic() < end:
+        if export_state(export_id) == "done":
+            return True
+        time.sleep(3)
+    return False
+=== not-a-failed-call | right | app/worker.py
+from app.queue import next_message
+from app.work import handle
+
+
+def work():
+    while True:
+        message = next_message(wait_seconds=20)
+        if message:
+            handle(message)
+=== two-right-ways | planted | app/sync.py
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+from app.erp import ErpDown, pull_orders, pull_prices
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(max=10))
+def prices():
+    return pull_prices()
+
+
+def orders():
+    while True:
+        try:
+            return pull_orders()
+        except ErpDown:
+            print("orders failed")
+=== two-right-ways | right | app/sync.py
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+from app.erp import pull_orders, pull_prices
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(max=10))
+def prices():
+    return pull_prices()
+
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(max=10))
+def orders():
+    return pull_orders()
+=== handed-straight-back | planted | app/resize.py
+from app.images import resize
+from app.rabbit import channel
+
+
+def on_message(channel, method, properties, body):
+    try:
+        resize(body.decode())
+        channel.basic_ack(method.delivery_tag)
+    except Exception as error:
+        print("resize failed", error)
+        channel.basic_nack(method.delivery_tag, requeue=True)
+
+
+channel.basic_consume("resize", on_message)
+=== handed-straight-back | right | app/resize.py
+from app.images import resize
+from app.rabbit import channel
+
+
+def on_message(channel, method, properties, body):
+    try:
+        resize(body.decode())
+        channel.basic_ack(method.delivery_tag)
+    except Exception as error:
+        print("resize failed", error)
+        channel.basic_nack(method.delivery_tag, requeue=False)
+
+
+channel.queue_declare("resize-failed")
+failed = {"x-dead-letter-exchange": "", "x-dead-letter-routing-key": "resize-failed"}
+channel.queue_declare("resize", arguments=failed)
+channel.basic_consume("resize", on_message)
+=== next-run-takes-it | planted | app/exports.py
+from app.bookkeeping import UploadFailed, upload
+from app.models import Export
+
+
+def nightly_exports(session):
+    for export in session.query(Export).filter_by(sent=False).all():
+        while not export.sent:
+            try:
+                upload(export.id)
+                export.sent = True
+            except UploadFailed:
+                print("upload failed", export.id)
+        session.commit()
+=== next-run-takes-it | right | app/exports.py
+from app.bookkeeping import UploadFailed, upload
+from app.models import Export
+
+
+def nightly_exports(session):
+    for export in session.query(Export).filter_by(sent=False).all():
+        try:
+            upload(export.id)
+        except UploadFailed:
+            print("upload failed, tomorrow's run takes it", export.id)
+            continue
+        export.sent = True
+        session.commit()
+=== next-run-takes-it | right | app/start.py
+import time
+
+from app import database, web
+
+while not database.answers():
+    time.sleep(1)
+web.run()

@@ -723,7 +723,7 @@ async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
     let cells = super::archive::xlsx_cells(&entries[WORKBOOK]).expect("the workbook");
     assert!(cells.iter().any(|c| c
         .text
-        .contains("Codified architectural commitments are enforced gates")));
+        .contains("Changes written by a coding agent are checked by a tool or a person")));
 }
 
 /// A group named after our own category `arch-conformance` prints that id in the findings files, the

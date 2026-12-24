@@ -37,11 +37,16 @@
 //!   clear; the same when the start is bound to a name first and that name is later assigned to
 //!   a member or an outer variable, or passed as a call argument (`setSocket(ws)`), in the
 //!   callback;
-//! - `addEventListener` with `{ once: true }`, or on an object the callback itself created with
-//!   `new` or `document.createElement`;
+//! - work that the component stops outside the effect (the same listener removed, the same named
+//!   channel stopped), and a stream that ends by itself (`take(1)`);
+//! - `addEventListener` with `{ once: true }`, with a signal that someone outside the effect may
+//!   abort, or on an object the callback itself created with `new` or `document.createElement`;
 //! - `setTimeout`: a one-shot timer is often harmless, so it is left to the semantic read;
 //! - a `useEffect` that does not come from React, and test, story, generated, vendored and
 //!   minified files.
+//!
+//! A listener on an object that may go away with the component (an element, a prop), and a
+//! `subscribe` call that shows no callback, are held as [`ViolationGrade::Review`].
 //!
 //! # Judgment stays with the semantic pass
 //!
@@ -55,6 +60,7 @@
 //!
 //! Always [`SEVERITY_MEDIUM`], matching the corpus rule's `min_severity`/`max_severity`.
 
+mod lifetime;
 #[cfg(test)]
 mod tests;
 
@@ -70,6 +76,8 @@ use crate::extract::ecma_walk::{
 };
 use crate::extract::paths::emitted_js_paths;
 use crate::extract::SourceLang;
+
+use lifetime::Options;
 
 pub const RULE_EFFECT_CLEANUP: &str = "JAVASCRIPT-REACT-EFFECT-CLEANUP-1";
 
@@ -107,6 +115,14 @@ const STOP_CALLS: &[&str] = &[
     "removeAllChannels",
     "close",
     "abort",
+    "disconnect",
+    "destroy",
+    "dispose",
+    "terminate",
+    "teardown",
+    "leave",
+    "off",
+    "removeAllListeners",
 ];
 
 pub struct EffectCleanupChecker;
@@ -216,6 +232,17 @@ fn violations_in_tree(
     hooks: &EffectHooks,
 ) -> Vec<ArchViolation> {
     let mut out = Vec::new();
+    // Names of the module, which live longer than any component.
+    let mut module_names: HashSet<String> = import_bindings(tree, source).into_keys().collect();
+    for statement in named_children(tree.root_node()) {
+        for declarator in named_children(statement) {
+            if declarator.kind() == "variable_declarator" {
+                if let Some(name) = declarator.child_by_field_name("name") {
+                    module_names.insert(text(name, source).to_string());
+                }
+            }
+        }
+    }
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
         let mut cursor = node.walk();
@@ -229,7 +256,7 @@ fn violations_in_tree(
         if !hooks.is_effect(callee, source) {
             continue;
         }
-        if let Some(v) = check_effect(path, source, node) {
+        if let Some(v) = check_effect(path, source, node, &module_names) {
             out.push(v);
         }
     }
@@ -240,9 +267,15 @@ fn violations_in_tree(
 struct Start {
     name: String,
     line: usize,
+    grade: ViolationGrade,
 }
 
-fn check_effect(path: &str, source: &str, call: Node<'_>) -> Option<ArchViolation> {
+fn check_effect(
+    path: &str,
+    source: &str,
+    call: Node<'_>,
+    module_names: &HashSet<String>,
+) -> Option<ArchViolation> {
     let args = named_children(call.child_by_field_name("arguments")?);
     let callback = *args.first()?;
     if !matches!(
@@ -276,13 +309,35 @@ fn check_effect(path: &str, source: &str, call: Node<'_>) -> Option<ArchViolatio
                     node.child_by_field_name("name"),
                     node.child_by_field_name("value"),
                 ) {
-                    if name.kind() == "identifier" && is_local_object(value, source) {
+                    if name.kind() == "identifier" && is_own_object(value, source) {
                         created_locally.insert(text(name, source).to_string());
                     }
                 }
             }
+            // `socket.current = new WebSocket(url)`, then a listener on `socket.current`.
+            "assignment_expression" => {
+                if let (Some(left), Some(right)) = (
+                    node.child_by_field_name("left"),
+                    node.child_by_field_name("right"),
+                ) {
+                    if is_own_object(right, source) {
+                        created_locally.insert(text(left, source).to_string());
+                    }
+                }
+            }
             "call_expression" => {
-                if let Some(start) = start_call(node, source, body, &created_locally) {
+                if let Some(mut start) = start_call(node, source, body, &created_locally) {
+                    if lifetime::stopped_outside(node, callback, source) {
+                        continue;
+                    }
+                    if start.name == "addEventListener" && start.grade == ViolationGrade::Defect {
+                        start.grade = lifetime::listener_grade(
+                            lifetime::receiver(node),
+                            body,
+                            module_names,
+                            source,
+                        );
+                    }
                     starts.push(start);
                 }
             }
@@ -294,6 +349,7 @@ fn check_effect(path: &str, source: &str, call: Node<'_>) -> Option<ArchViolatio
                         starts.push(Start {
                             name: name.to_string(),
                             line: line(node),
+                            grade: ViolationGrade::Defect,
                         });
                     }
                 }
@@ -302,21 +358,35 @@ fn check_effect(path: &str, source: &str, call: Node<'_>) -> Option<ArchViolatio
         }
     }
 
-    let first = starts.into_iter().min_by_key(|s| s.line)?;
+    let first = starts
+        .into_iter()
+        .min_by_key(|s| (s.grade != ViolationGrade::Defect, s.line))?;
     let owner = enclosing_function_name(call, source)
         .map(|n| format!("`{n}`"))
         .unwrap_or_else(|| "this module".to_string());
+    let consequence = match (first.grade, first.name.as_str()) {
+        (ViolationGrade::Defect, _) => {
+            "so React cannot stop it: every re-run of the effect and every remount adds another \
+             one, and it keeps running after the component unmounts"
+        }
+        (_, "addEventListener") => {
+            "and nothing here shows that the object goes away with the component. If it lives \
+             longer, or the effect runs again, listeners pile up"
+        }
+        _ => {
+            "and nothing here shows whether the call starts something that goes on by itself. If \
+             it does, it keeps running after the component unmounts"
+        }
+    };
     Some(ArchViolation {
-        grade: ViolationGrade::Defect,
+        grade: first.grade,
         rule_id: RULE_EFFECT_CLEANUP.to_string(),
         file: path.to_string(),
         line: line(call),
         object: Some(first.name.clone()),
         message: format!(
             "The effect at line {effect_line} in {owner} starts `{name}` (line {start_line}) and \
-             returns no cleanup function, so React cannot stop it: every re-run of the effect and \
-             every remount adds another one, and it keeps running after the component unmounts. \
-             Return a function that stops it (for example `clearInterval`, \
+             returns no cleanup function, {consequence}. Return a function that stops it (for example `clearInterval`, \
              `removeEventListener`, `unsubscribe` or `removeChannel`).",
             effect_line = line(call),
             name = first.name,
@@ -388,12 +458,11 @@ fn is_stop_call(node: Node<'_>, source: &str) -> bool {
 }
 
 /// A value an effect creates for itself and nobody else holds: `new Image()`,
-/// `document.createElement('script')`. Listeners on it go away with it.
-fn is_local_object(value: Node<'_>, source: &str) -> bool {
+/// `document.createElement('script')`. Listeners on it go away with it. A connection counts too:
+/// it is a start of its own, and closing it ends its listeners.
+fn is_own_object(value: Node<'_>, source: &str) -> bool {
     match value.kind() {
-        "new_expression" => !value
-            .child_by_field_name("constructor")
-            .is_some_and(|c| CONNECTION_CONSTRUCTORS.contains(&text(c, source))),
+        "new_expression" => true,
         "call_expression" => value
             .child_by_field_name("function")
             .is_some_and(|f| text(f, source) == "document.createElement"),
@@ -401,38 +470,40 @@ fn is_local_object(value: Node<'_>, source: &str) -> bool {
     }
 }
 
-/// Whether a call's or constructor's result is assigned to a member (`ref.current = ...`), which
-/// another effect or handler may stop.
-fn stored_on_member(node: Node<'_>) -> bool {
-    let Some(parent) = node.parent() else {
-        return false;
-    };
-    parent.kind() == "assignment_expression"
-        && parent
-            .child_by_field_name("left")
-            .is_some_and(|l| l.kind() == "member_expression")
-        && parent
-            .child_by_field_name("right")
-            .is_some_and(|r| r.id() == node.id())
-}
+/// Nodes that carry a value along to whatever holds them (`{ timer: setInterval(..) }`).
+const VALUE_WRAPPERS: &[&str] = &[
+    "parenthesized_expression",
+    "ternary_expression",
+    "binary_expression",
+    "as_expression",
+    "satisfies_expression",
+    "non_null_expression",
+    "pair",
+    "object",
+    "array",
+];
 
 /// Whether the handle a start returns leaves the effect for someone else to stop: stored on a
-/// member, assigned to a variable declared outside the callback, or bound to a name that is
-/// later stored on a member, assigned to an outer variable or passed as a call argument.
+/// member, assigned to a variable declared outside the callback, passed as a call argument, or
+/// bound to a name that later goes one of these ways.
 fn handed_off(start: Node<'_>, body: Node<'_>, source: &str) -> bool {
-    if stored_on_member(start) {
-        return true;
+    let mut held = start;
+    while let Some(parent) = held.parent().filter(|p| VALUE_WRAPPERS.contains(&p.kind())) {
+        held = parent;
     }
-    let Some(parent) = start.parent() else {
+    let Some(parent) = held.parent() else {
         return false;
     };
     match parent.kind() {
-        "assignment_expression" => {
+        // `setSocket(new WebSocket(url))`, `cleanups.current.push(store.subscribe(f))`.
+        "arguments" => true,
+        "assignment_expression" | "augmented_assignment_expression" => {
             parent
                 .child_by_field_name("right")
-                .is_some_and(|r| r.id() == start.id())
+                .is_some_and(|r| r.id() == held.id())
                 && parent.child_by_field_name("left").is_some_and(|l| {
-                    l.kind() == "identifier" && !declared_in(body, text(l, source), source)
+                    l.kind() == "member_expression"
+                        || (l.kind() == "identifier" && !declared_in(body, text(l, source), source))
                 })
         }
         "variable_declarator" => {
@@ -483,6 +554,8 @@ fn start_call(
 ) -> Option<Start> {
     let callee = call.child_by_field_name("function")?;
     let name = called_name(call, source)?;
+    let mut grade = ViolationGrade::Defect;
+    let receiver = lifetime::receiver(call);
     let starts = match name {
         "setInterval" => match callee.kind() {
             "identifier" => true,
@@ -492,42 +565,33 @@ fn start_call(
             _ => false,
         },
         "addEventListener" => {
-            let receiver = callee.child_by_field_name("object");
-            let local = receiver.is_some_and(|r| {
-                r.kind() == "identifier" && created_locally.contains(text(r, source))
-            });
-            !local && !has_once_option(call, source)
+            let local = receiver.is_some_and(|r| created_locally.contains(text(r, source)));
+            match lifetime::listener_options(call, body, source) {
+                Options::Stops => false,
+                Options::Unseen => {
+                    grade = ViolationGrade::Review;
+                    !local
+                }
+                Options::Plain => !local,
+            }
         }
         // `subscribe` alone is too common a bare name; the modular Firebase listeners are bare
         // calls (`onSnapshot(query, cb)`), so those names count without a receiver.
-        "subscribe" => callee.kind() == "member_expression",
+        "subscribe" => {
+            grade = lifetime::subscribe_grade(call, source);
+            receiver.is_some_and(|r| !lifetime::needs_no_stop(r, source))
+        }
         _ => SUBSCRIBE_METHODS.contains(&name),
     };
-    if !starts || handed_off(call, body, source) {
+    let receiver_kept = name != "addEventListener"
+        && receiver.is_some_and(|r| lifetime::receiver_is_handed_off(r, body, source));
+    if !starts || handed_off(call, body, source) || receiver_kept {
         return None;
     }
     Some(Start {
         name: name.to_string(),
         line: line(call),
-    })
-}
-
-/// `addEventListener(type, fn, { once: true })`.
-fn has_once_option(call: Node<'_>, source: &str) -> bool {
-    let Some(args) = call.child_by_field_name("arguments") else {
-        return false;
-    };
-    named_children(args).get(2).is_some_and(|options| {
-        options.kind() == "object"
-            && named_children(*options).iter().any(|pair| {
-                pair.kind() == "pair"
-                    && pair
-                        .child_by_field_name("key")
-                        .is_some_and(|k| text(k, source) == "once")
-                    && pair
-                        .child_by_field_name("value")
-                        .is_some_and(|v| text(v, source) == "true")
-            })
+        grade,
     })
 }
 

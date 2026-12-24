@@ -6,9 +6,14 @@
 use super::{git_repo, key, models, state_dir};
 use crate::run_store::{
     list_runs, read_record, resolve_run, NewRun, RunOrigin, RunStore, REPEATABILITY_PASS_NOTE,
+    RULE_PROOF_NOTE,
 };
 
 fn pass_run(repo: &tempfile::TempDir, project_key: &str) -> String {
+    measuring_run(repo, project_key, RunOrigin::Repeatability)
+}
+
+fn measuring_run(repo: &tempfile::TempDir, project_key: &str, origin: RunOrigin) -> String {
     let store = RunStore::create(NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
         rules: None,
@@ -19,7 +24,7 @@ fn pass_run(repo: &tempfile::TempDir, project_key: &str) -> String {
         args: serde_json::json!({"command": "repeatability", "pass": 1}),
         estimate_usd: None,
         include_alternatives: false,
-        origin: RunOrigin::Repeatability,
+        origin,
         restarted_from: None,
         project_id: None,
     })
@@ -100,4 +105,38 @@ fn no_project_lists_a_repeatability_pass_but_its_deletion_reaches_it() {
         &[],
     );
     assert_eq!(runs.mine, [crate::run_store::runs_dir().join(&id)]);
+}
+
+/// An inspection of `camerata prove-rule` on the Claude Code backend is kept apart in the same
+/// way: never the run to resume, listed as what it is, in no project, and its origin reads back.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rule_proof_is_kept_apart_like_a_repeatability_pass() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let id = measuring_run(&repo, "rule-proofs", RunOrigin::RuleProof);
+    for want in [RunOrigin::Cli, RunOrigin::Cockpit] {
+        assert!(resolve_run("latest", None, want).is_err());
+    }
+    let listed = list_runs();
+    let run = listed.iter().find(|r| r.run_id == id).expect("listed");
+    assert_eq!(run.origin, RunOrigin::RuleProof);
+    assert_eq!(run.note.as_deref(), Some(RULE_PROOF_NOTE));
+    assert_eq!(run.origin.label(), "prove-rule command");
+    let record = read_record(&id).unwrap();
+    let holder = crate::routes::ProjectRepoSet {
+        id: "proj-acme".to_string(),
+        names: ["acme/api".to_string()].into_iter().collect(),
+        dirs: vec![repo.path().canonicalize().unwrap()],
+    };
+    assert!(!crate::routes::run_belongs_to_project(
+        &[holder],
+        "proj-acme",
+        &record
+    ));
+    let on_disk = std::fs::read_to_string(crate::run_store::runs_dir().join(&id).join("run.json"));
+    assert!(on_disk.unwrap().contains("\"rule_proof\""));
+    let measures = |o: RunOrigin| o.is_measurement();
+    assert!(measures(RunOrigin::RuleProof) && measures(RunOrigin::Repeatability));
+    assert!(!measures(RunOrigin::Cli) && !measures(RunOrigin::Cockpit));
 }

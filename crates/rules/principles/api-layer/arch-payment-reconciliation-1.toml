@@ -1,65 +1,66 @@
 id = "ARCH-PAYMENT-RECONCILIATION-1"
-version = 5
-title = "Local order/payment state is kept in sync with the provider's own record via webhook-driven updates or a periodic reconciliation pass, not assumed from a single synchronous response"
+version = 8
+title = "A copy of payment, order or subscription state that the app keeps is corrected when the state changes at the payment provider"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+min_severity = "medium"
 inspectable = true
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: the predicate is 'this application has NO code path (neither a webhook handler updating local state on provider-side events, nor a scheduled job comparing local payment/order status against the provider's API) capable of correcting local state after the initial synchronous charge call returns,' which requires surveying the whole integration (route handlers, scheduled jobs, background workers) for the PRESENCE of any such path, not a single file's content. This is an absence-of-a-mechanism check, which an AST/pattern scan over one file cannot establish; it is a project-wide architectural review. Conformance holds when at least one of (webhook-driven status updates, a scheduled reconciliation job) exists and covers the payment/order states the application tracks; it fails when the only place payment status is ever set is the initial synchronous response handler, with no later correction path."
+qualifies = "Applies to an app that stores its own copy of payment, order or subscription state. The fault is a copy that is set once, from the first answer of the provider or from the page the customer returns to, with nothing that corrects it later. Not a fault: a webhook, a scheduled comparison, a fresh look at the provider whenever the state is used, a webhook route that a payment library brings along and an app that keeps no copy. When the webhook or the job may be in code that was not seen, the answer is \"not determined\". Coverage is by review of the whole integration; there is no mechanical check."
 verification = "grounded"
 
 [[sources]]
-url = "https://docs.stripe.com/webhooks#best-practices"
-title = "Stripe: Webhooks: best practice is to rely on webhook events (not just the synchronous API response) to keep your application's local record in sync with the definitive state in Stripe, since status can change asynchronously after the initial call returns"
+url = "https://docs.stripe.com/webhooks"
+title = "Stripe documentation: Webhooks: events report what happens later, such as a bank confirming a payment, a disputed charge or a recurring payment that succeeds"
 
 [[sources]]
-url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-title = "OWASP Logging Cheat Sheet"
-relevance = "Authority note (author-facing): low authority — supports the general principle that state affecting money must be auditable and correctable after the fact; the specific reconciliation mechanism is this rule's own judgment grounded in the provider's documented async-state behavior, not something the cheat sheet itself prescribes"
+url = "https://docs.stripe.com/checkout/fulfillment"
+title = "Stripe documentation: Fulfill orders: \"You can't rely on triggering fulfillment only from your checkout landing page\""
 
 [decision]
-question = "Does the application have a mechanism (webhook-driven updates, a scheduled reconciliation job or both) that can correct local order/payment state after the fact, or is the synchronous charge-call response treated as the final word?"
+question = "When a payment, an order or a subscription changes at the payment provider later, does the app's own copy find out?"
 default = "webhook-or-scheduled-reconciliation"
-why = """
-A payment provider's state for a charge, subscription, or dispute does not always resolve at the moment the
-synchronous API call returns: a card payment can be pending and settle (or fail) asynchronously, a bank-debit or
-buy-now-pay-later method can take days to confirm, a customer can dispute or reverse a charge well after the order
-shipped, and a subscription can lapse on a renewal the application's server was never actively involved in. An
-application whose ONLY place that ever writes payment/order status is the handler for the initial synchronous
-charge-call response has no way to learn about, or correct for, any of those later-arriving outcomes. The local
-record silently diverges from the provider's own authoritative state, and the gap surfaces only when a customer
-complains that an order they were never charged for shipped, or a support ticket surfaces a 'paid' order that the
-provider's own dashboard shows as refunded or disputed. Payment providers build for exactly this gap by emitting
-webhook events for every state transition (`payment_intent.succeeded`, `charge.refunded`, `charge.dispute.created`,
-`invoice.payment_failed` and similar) specifically so an application can update local state as the authoritative
-side effect of an event, rather than trusting its own initial assumption. Where webhook coverage is incomplete or a
-delivery is missed (webhooks can be delayed, retried or, rarely, dropped), a periodic reconciliation job that
-queries the provider's API for the current status of open/pending orders and corrects any local mismatch is the
-backstop that catches what the event stream alone didn't. Neither mechanism needs to be elaborate; the defect this
-rule targets is the complete ABSENCE of either one, not the specific implementation.
-"""
+why = "The state of a payment is not final when the first call returns. A bank transfer can take days and then fail, a customer can dispute a charge weeks later, a refund can be made in the provider's own dashboard and a subscription renews or ends while nobody uses the app. A customer can also pay and close the browser before the page that records the payment loads. An app that writes the state only once keeps showing the old one. It ships orders that were never paid, keeps access open after a subscription ended or leaves a customer who paid without the product, and nobody notices until someone complains."
 
 [[option]]
 id = "webhook-or-scheduled-reconciliation"
-label = "Maintain local state via webhook-driven updates, a scheduled reconciliation job against the provider's API or both"
-directive = "Local order, payment and subscription state is kept in sync with the provider's own authoritative record through at least one correction path beyond the initial synchronous charge response: either (a) a webhook endpoint that updates local state in response to provider-emitted events covering the states the application tracks (success, failure, refund, dispute, subscription renewal/cancellation, as applicable) or (b) a scheduled job that periodically queries the provider's API for the current status of locally-open or pending payment records and corrects any mismatch. At least one such mechanism exists and covers the states the application actually tracks, so the local record is never left to diverge silently from the provider's state after the charge call returns."
+label = "The app's copy of payment state is corrected by webhooks, by a scheduled comparison or by asking the provider when the state is used"
+directive = "An app that stores its own copy of payment, order or subscription state has at least one way in which later changes at the provider reach that copy. The fault is a stored state that is set once, from the answer to the first call or from the page the customer returns to after paying, and that nothing corrects afterwards: a payment that fails later, a refund, a dispute or an ended subscription never arrives, and a customer who pays and closes the browser is never recorded. It is the same fault when a webhook handles only the first payment and access depends on a stored subscription state that nothing ever takes back. It is at least medium when the wrong state can cost money, leave a paid order unfulfilled, ship an unpaid one or give or take away access wrongly. Any one of these is correct and not a fault: (a) a webhook that updates the copy, also one whose route a payment library or an extension of the platform brings along; (b) a scheduled job that compares open records with the provider; (c) a fresh look at the provider whenever the state is used. Also not a fault: an app that stores no payment state and asks the provider each time; an app that stores only the provider's ids; a returning page that records the payment as well, next to a webhook; a one-time charge that the server itself confirms and whose answer is final, when the app stores nothing but that it was paid. The way has to cover only the states that the app stores, not every event the provider offers. When the webhook, the job or the library may be in another repository or in code that you can't see, the answer is \"not determined\" and no fault is asserted. Whether a webhook checks its sender belongs to ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 and events that arrive twice to ARCH-WEBHOOK-EVENT-DEDUP-1. A payment that is believed because the customer came back to the page, without asking the provider, belongs to ARCH-PAYMENT-MATCHES-ORDER-1 and is not reported here."
 remediation = """
-Add a webhook endpoint (verified per ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1) that subscribes to the provider's
-relevant event types for the payment/order states this application tracks, and updates local state as the event
-arrives, OR add a scheduled job that queries the provider's API for the status of locally-open/pending records and
-corrects any local value that has drifted from the provider's own state. Verify by using the provider's test-mode
-tooling to trigger an asynchronous state change (e.g. a delayed-settlement test card, a manual test refund) after
-the initial charge call has already returned and confirming local order/payment state updates to match without
-requiring a code deploy or manual intervention.
+Add a webhook endpoint for the provider's events that change the states stored at <path>: payment
+succeeded and failed, refunded, disputed, subscription changed and ended, as far as the app uses
+them. The endpoint first checks that the event is genuine and records its id, because events arrive
+twice and out of order. Then it fetches the current state from the provider and stores that. Build
+and test it in the provider's test mode, release it and only then register its address for live
+events. A scheduled job that compares open records with the provider does the same work where a
+webhook isn't possible. Then deal with the records that are already wrong: let a script only list
+the differences first, look through the list, make a backup and correct them afterwards. Don't let a
+first run take access away from customers or cancel anything by itself. Verify in test mode by making
+a payment that settles later, a refund and an ended subscription and confirming that the app's copy
+follows each one.
 """
 effort = "medium"
-why = "Payment providers ship both mechanisms (webhooks and a queryable status API) specifically to solve this problem, so the engineering cost is wiring an endpoint or a scheduled job against infrastructure that already exists, rather than building state-reconciliation logic from scratch, against a failure mode (local records silently drifting from the provider's authoritative state) that is otherwise invisible until a customer or support ticket surfaces it."
+why = "The provider reports every later change. An app that listens or asks has the same state as the provider."
 
 [[option]]
 id = "trust-the-synchronous-response-as-final"
 violates = true
-label = "Treat the synchronous charge-call response as the final, permanent record of payment status"
-directive = "local order/payment status is set once, from the initial synchronous charge-call response, with no webhook handler and no scheduled job ever revisiting or correcting that value afterward"
-why = "Rejected: a payment provider's own documentation describes charge, subscription and dispute state as capable of changing asynchronously after the initial call returns: a card can settle or fail later, a dispute can be filed weeks after the order shipped, a subscription can lapse on an unattended renewal. Treating the first response as permanent means the local record has no path to ever reflect any of those later events, so it silently diverges from the provider's own authoritative state with no mechanism to notice or correct it."
+label = "Payment state is stored once, from the first answer or the return page, and nothing corrects it later"
+directive = "The app stores a payment, order or subscription state from the answer to the first call or from the page the customer returns to, and no webhook, no scheduled job and no later look at the provider ever changes it."
+why = "A payment that fails after days, a refund, a dispute or an ended subscription never reaches the app, and a customer who pays and closes the browser is never recorded. The app then ships what wasn't paid, leaves access open or owes a paying customer the product, and nothing in it shows the difference."
+remediation = """
+Add a webhook endpoint for the provider's events that change the states stored at <path>: payment
+succeeded and failed, refunded, disputed, subscription changed and ended, as far as the app uses
+them. The endpoint first checks that the event is genuine and records its id, because events arrive
+twice and out of order. Then it fetches the current state from the provider and stores that. Build
+and test it in the provider's test mode, release it and only then register its address for live
+events. A scheduled job that compares open records with the provider does the same work where a
+webhook isn't possible. Then deal with the records that are already wrong: let a script only list
+the differences first, look through the list, make a backup and correct them afterwards. Don't let a
+first run take access away from customers or cancel anything by itself. Verify in test mode by making
+a payment that settles later, a refund and an ended subscription and confirming that the app's copy
+follows each one.
+"""
+effort = "medium"

@@ -315,12 +315,12 @@ pub fn run(opts: &Options) -> anyhow::Result<RunReport> {
             continue;
         }
         let advisory = checker.defects_need_review();
-        projected.extend(
-            checker
-                .check(&view)
-                .into_iter()
-                .map(|v| project(v, advisory)),
-        );
+        let rows = checker
+            .check(&view)
+            .into_iter()
+            .map(|v| project(v, advisory))
+            .collect();
+        join_layering_rows(&mut projected, rows);
     }
     apply_severity_bounds(&mut projected, opts.corpus.as_ref());
     let mut report = build_report(
@@ -332,6 +332,41 @@ pub fn run(opts: &Options) -> anyhow::Result<RunReport> {
     );
     report.corpus_bounds_applied = opts.corpus.is_some() && opts.corpus_load_errors == 0;
     Ok(report)
+}
+
+/// The rule that three checkers answer. Two of them, the one for handlers and the one for calls
+/// past the declared layer, can find the same call.
+const LAYERING_RULE: &str = "ARCH-STRICT-LAYERING-1";
+
+/// Add one checker's `rows` to `all`. A call that an earlier checker reported under
+/// [`LAYERING_RULE`] on the same line stays one row, the stronger of the two; every further call
+/// on that line that only one of the checkers saw keeps its own.
+fn join_layering_rows(all: &mut Vec<Projected>, rows: Vec<Projected>) {
+    let strength = |p: &Projected| {
+        let v = p.json();
+        (!v.needs_review, severity_fails_gate(&v.severity))
+    };
+    let earlier = all.len();
+    let mut joined = vec![false; earlier];
+    for row in rows {
+        let v = row.json();
+        let same = (0..earlier).find(|&i| {
+            let known = all[i].json();
+            !joined[i]
+                && v.rule_id == LAYERING_RULE
+                && known.rule_id == v.rule_id
+                && (&known.file, known.line) == (&v.file, v.line)
+        });
+        match same {
+            Some(i) => {
+                joined[i] = true;
+                if strength(&row) > strength(&all[i]) {
+                    all[i] = row;
+                }
+            }
+            None => all.push(row),
+        }
+    }
 }
 
 /// Run every projected row through the corpus's severity bounds, the one implementation the
@@ -660,15 +695,10 @@ mod tests {
     /// legitimately report on a tiny fixture repo with no entry point.
     fn config_gated_opts(root: &Path) -> Options {
         let mut o = opts(root);
-        o.rule_ids = [
-            "ARCH-HANDLER-NO-DB-1",
-            "ARCH-STRICT-LAYERING-1",
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
+        o.rule_ids = ["ARCH-STRICT-LAYERING-1", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"]
+            .into_iter()
+            .map(String::from)
+            .collect();
         o
     }
 
@@ -902,17 +932,41 @@ mod tests {
             "the --config override must make HandlerNoDbChecker deterministic even though the \
              scanned repo itself has no .camerata/architecture.toml: {report:?}"
         );
-        // With an empty `[db].allowed_in`, both the call-site facets over ARCH-HANDLER-NO-DB-1
-        // AND ARCH-STRICT-LAYERING-1 fire for the same `db.query(...)` call site (two distinct
-        // rule ids, by design — see `strict_layering_call_checker`'s own "two owners" note).
-        assert_eq!(report.deterministic_count, 2, "{report:?}");
-        assert!(
-            report
-                .violations
-                .iter()
-                .any(|v| v.rule_id == "ARCH-HANDLER-NO-DB-1"),
-            "{report:?}"
-        );
+        // The handler check and the call check of ARCH-STRICT-LAYERING-1 both find the same
+        // `db.query(...)` call: one row.
+        assert_eq!(report.deterministic_count, 1, "{report:?}");
+    }
+
+    #[test]
+    fn one_call_is_one_layering_row_and_two_calls_stay_two() {
+        let layering_lines = |source: &str| {
+            let dir = tmpdir();
+            fs::create_dir_all(dir.path().join("src/routes")).unwrap();
+            fs::write(dir.path().join("src/routes/orders.ts"), source).unwrap();
+            fs::create_dir_all(dir.path().join(".camerata")).unwrap();
+            fs::write(
+                dir.path().join(ARCHITECTURE_CONFIG_PATH),
+                "version = 1\n[layers]\nhandlers = [\"src/routes/**\"]\n[imports]\nhandlers = []\n\
+                 [db]\nhandles = [\"db\"]\nallowed_in = []\n",
+            )
+            .unwrap();
+            let report = run(&config_gated_opts(dir.path())).expect("must not err");
+            let rows = report.violations.iter();
+            rows.map(|v| (v.line, v.severity.clone(), v.needs_review))
+                .collect::<Vec<_>>()
+        };
+        let row = |line| (line, "high".to_string(), false);
+        let one = "export function a(db: Db) {\n  return db.query('select * from orders');\n}\n";
+        assert_eq!(layering_lines(one), [row(2)]);
+        let two_lines = "export function a(db: Db) {\n  db.query('delete from a');\n  \
+                         db.query('delete from b');\n}\n";
+        assert_eq!(layering_lines(two_lines), [row(2), row(3)]);
+        let one_line = "export function a(db: Db) {\n  db.query('delete from a'); \
+                        db.query('delete from b');\n}\n";
+        assert_eq!(layering_lines(one_line), [row(2), row(2)]);
+        // Only the call check looks at code outside a handler.
+        let no_handler = "export const x = 1;\ndb.query('delete from a');\n";
+        assert_eq!(layering_lines(no_handler), [row(2)]);
     }
 
     #[test]
@@ -1141,7 +1195,7 @@ mod tests {
         assert!(!render_human(&report).contains("deterministic, advisory"));
     }
 
-    /// A producer-emitted `info` observation (SUPABASE-RLS-POLICY-DISABLED-1's platform-owned
+    /// A producer-emitted `info` observation (SUPABASE-RLS-ENABLED-1's platform-owned
     /// row: "confirm in the dashboard") is never raised by the rule's floor, so it stays advisory
     /// in the gate exactly as it does in the scan.
     #[test]

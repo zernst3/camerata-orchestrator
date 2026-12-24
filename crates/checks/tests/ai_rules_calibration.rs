@@ -20,7 +20,13 @@
 //! with `CAMERATA_WRITE_AI_CALIBRATION=1`. It writes only when every rule holds its key, so
 //! writing can never pin a miss or a false alarm, and it refuses to write when `CI` is set.
 //!
-//! No model is called: every AI rule is deterministic (owner clarification on #369).
+//! **The rules that only the reviewer judges are named.** The owner decided on December 22, 2026
+//! that these are soft checks in version 1 (#369): the AI reviewer reads the code and judges it by
+//! the rule's text, and no check answers. They stand in `JUDGED_BY_THE_REVIEWER`. A rule on that
+//! list has a faulty and a correct piece of code beside the rule library and no registered check. An
+//! AI rule that isn't on it is held to everything above, so a new rule can't pass without either.
+//!
+//! No model is called here. What a model does with the rules on that list isn't shown by this run.
 
 mod ai_calibration;
 
@@ -31,8 +37,9 @@ use ai_calibration::run::{
     scan_view_rows, views_disagree, Row,
 };
 use ai_calibration::{
-    ai_rules, ai_sample_root, corpus_rules, expected_path, no_ai_sample_root, planted_cases,
-    AiRule, Case, CorpusRule, Expect, AI_DOMAIN,
+    ai_rules, ai_sample_root, code_cases, corpus_rules, expected_path, no_ai_sample_root,
+    planted_cases, reviewer_rule_failures, AiRule, Case, CodeCase, CorpusRule, Expect, AI_DOMAIN,
+    JUDGED_BY_THE_REVIEWER,
 };
 use camerata_checks::arch_checker::{all_checkers, checker_applies};
 use serde_json::{json, Value};
@@ -58,10 +65,11 @@ fn rows_of(root: &std::path::Path, ai_ids: &HashSet<&str>) -> (Vec<Row>, Vec<Str
 
 #[test]
 fn every_ai_rule_holds_its_calibration_and_the_pinned_result() {
-    let rules = ai_rules();
+    let mut rules = ai_rules();
+    rules.retain(|id, _| !JUDGED_BY_THE_REVIEWER.contains(&id.as_str()));
     assert!(
         !rules.is_empty(),
-        "the run found no AI rule; the corpus has an ai-app domain"
+        "the run found no AI rule that a check answers"
     );
     let ai_ids: HashSet<&str> = rules.keys().map(String::as_str).collect();
     let cases = planted_cases(&ai_sample_root());
@@ -105,6 +113,49 @@ fn every_ai_rule_holds_its_calibration_and_the_pinned_result() {
         "the AI rules calibration run failed:\n{}",
         failures.join("\n")
     );
+}
+
+/// Each rule on the reviewer's list is a rule of the library with a pair of code cases and with no
+/// check. One that got a check comes off the list and is planted in the sample app.
+#[test]
+fn every_rule_on_the_reviewers_list_has_a_pair_and_no_check() {
+    let rules = ai_rules();
+    let cases = code_cases();
+    let mut failures = Vec::new();
+    for id in JUDGED_BY_THE_REVIEWER {
+        match rules.get(id) {
+            Some(rule) => failures.extend(reviewer_rule_failures(rule, &cases)),
+            None => failures.push(format!("{id}: is on the list and not an AI rule")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The list excuses a rule from the sample app only while both of its conditions hold.
+#[test]
+fn a_rule_on_the_reviewers_list_with_a_check_or_without_a_pair_fails() {
+    let id = "AI-APP-EXAMPLE-1";
+    let pair = CodeCase {
+        rule: id.to_string(),
+        right: "const limit = 20;".to_string(),
+        faulty: "while (true) {}".to_string(),
+    };
+    let mut rule = made_up_rule(id);
+    rule.checker = false;
+    assert!(reviewer_rule_failures(&rule, std::slice::from_ref(&pair)).is_empty());
+
+    let no_pair = reviewer_rule_failures(&rule, &[]);
+    assert!(no_pair[0].contains("no pair of code cases"), "{no_pair:?}");
+    let mut same = pair.clone();
+    same.faulty = same.right.clone();
+    assert_eq!(reviewer_rule_failures(&rule, &[same]).len(), 1);
+
+    rule.map_check = true;
+    let checked = reviewer_rule_failures(&rule, std::slice::from_ref(&pair));
+    assert!(checked[0].contains("a check answers it"), "{checked:?}");
+    rule.map_check = false;
+    rule.corpus = None;
+    assert_eq!(reviewer_rule_failures(&rule, &[pair]).len(), 1);
 }
 
 /// The no-AI sample is a real test, not an empty one: the AI pattern checkers apply to its files

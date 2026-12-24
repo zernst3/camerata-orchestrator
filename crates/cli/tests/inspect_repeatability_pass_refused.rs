@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use camerata::inspect_cmd::{
     recheck_saved_inspect, rerun_deterministic_inspect, resume_inspect, InspectError, Seams,
 };
-use camerata::repeatability_cmd::pass_run::{create_pass_runs, PassRunInputs};
+use camerata::repeatability_cmd::pass_run::{create_pass_runs, measuring_run, PassRunInputs};
 
 /// The state folder of one test.
 struct Env {
@@ -174,4 +174,57 @@ async fn recheck_saved_refuses_a_repeatability_pass_by_name() {
     );
     assert_names_the_pass(&why, &run_id, "--recheck-saved");
     assert_eq!(saved_record(&run_id), before, "the run is left as it was");
+}
+
+/// An inspection of `camerata prove-rule` on the Claude Code backend is refused in the same three
+/// places, by its own name.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_inspection_of_prove_rule_is_never_carried_on() {
+    let _env = env();
+    let (_repo, repo) = repo_dir();
+    let controls = camerata_server::cost_cap::RunControls::default();
+    let sources = vec![("acme-one".to_string(), repo.clone())];
+    let run_id = measuring_run(
+        &PassRunInputs {
+            repo: &repo,
+            sources: &sources,
+            selected: &[],
+            model: None,
+            calibration_model: None,
+            controls: &controls,
+            corpus: None,
+            estimate_usd: None,
+            client_engagement: false,
+        },
+        "rule-proofs",
+        camerata_server::run_store::RunOrigin::RuleProof,
+        serde_json::json!({"command": "prove-rule"}),
+    )
+    .expect("saved")
+    .run_id();
+    let creds = camerata_server::credentials::MemoryCredentialStore::new();
+    let repos = std::slice::from_ref(&repo);
+    let refusals = [
+        (
+            "--resume",
+            resume_inspect(&run_id, repos, None, None, true, &creds, seams()).await,
+        ),
+        (
+            "--rerun-deterministic",
+            rerun_deterministic_inspect(&run_id, repos, None, &creds, seams()).await,
+        ),
+        (
+            "--recheck-saved",
+            recheck_saved_inspect(&run_id, repos, None, None, None, false, &creds, seams()).await,
+        ),
+    ];
+    for (flag, result) in refusals {
+        let why = the_refusal(result);
+        assert!(why.contains(&run_id) && why.contains(flag), "{why}");
+        assert!(
+            why.contains("is an inspection of `camerata prove-rule`"),
+            "{why}"
+        );
+    }
 }

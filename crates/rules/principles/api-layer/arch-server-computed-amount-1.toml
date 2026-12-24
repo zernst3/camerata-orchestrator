@@ -1,67 +1,70 @@
 id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
-version = 5
-title = "A charge's price, quantity and discount are computed server-side from the merchant's own records; the client supplies only a selection, never an amount"
+version = 7
+title = "What a customer is charged is worked out on the server; the request only says what was chosen and how many"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor, transcribed from this rule's own prose: "Flag as high severity any such
-# value whose data-flow path leads back to the request body, query string, or path parameters
-# with NO intervening server-side lookup".
+# Severity floor: a price that the client can set is a direct loss of money.
 min_severity = "high"
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: the predicate is 'a value that reaches a payment-provider charge/amount/total/price/quantity/discount field was READ from the inbound request body/query/path rather than computed from a server-side product, price, or coupon lookup,' which requires tracing data flow from the request-parsing boundary to the charge call site. An AST/taint-analysis CI gate wired with the project's own request-DTO and pricing-service shapes. The generic pattern exists (don't trust client input for a security-sensitive value) but the specific fields that count as 'amount-bearing' are project-specific, so this is a bespoke check, not a citable off-the-shelf rule. Conformance holds when that gate runs in CI and a charge-call argument traced back to raw request input (with no intervening server-side lookup) fails the build; it fails when no such trace exists and a request body field can reach a charge amount unchanged."
+qualifies = "Applies to server code that creates a charge, a payment or an order total. The fault is a price, a total, a discount or a currency that comes from the request and that the server doesn't work out or check itself. Not a fault: an amount the customer is meant to decide, when the server checks its limits, an amount set by the side that is paid, when the server checks that this caller may set it, and a price id of the payment provider whose amount is stored there. When the code doesn't show where the amount comes from, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 verification = "grounded"
 
 [[sources]]
-url = "https://docs.stripe.com/payments/accept-a-payment?platform=web&ui=elements"
-title = "Stripe: Accept a payment: the PaymentIntent amount is created on the server from the merchant's own order/price records, never passed through unchanged from client input"
+url = "https://docs.stripe.com/payments/accept-a-payment-intent-first?api-integration=paymentintents&payment-ui=elements"
+title = "Stripe documentation: Accept a payment (Payment Intents): \"Always decide how much to charge on the server side, a trusted environment, as opposed to the client\""
+
+[[sources]]
+url = "https://docs.stripe.com/payments/checkout/pay-what-you-want"
+title = "Stripe documentation: Pay what you want: tips and donations whose amount the customer decides, with a minimum and a maximum"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/602.html"
 title = "CWE-602: Client-Side Enforcement of Server-Side Security"
 
 [decision]
-question = "Does a charge's amount, quantity, or discount get recomputed from the merchant's own product/price/coupon records on the server, or is a client-supplied value trusted directly?"
+question = "Who decides what the customer is charged, the server or the request?"
 default = "recompute-amount-server-side-from-authoritative-records"
-why = """
-A checkout or billing flow's only trustworthy inputs from the client are which items were selected and in what
-quantity the customer claims to want, never what those items cost, what a quantity-based total comes to, or
-whether a discount code reduces the price and by how much. Any of those three values (unit price, quantity-derived
-total, discount amount) accepted from the request body and passed through to the amount the payment provider is
-told to charge is CWE-602 (Client-Side Enforcement of Server-Side Security) in its most direct financial form: the
-'security' decision (what this costs) is made wherever the request originated, and the server merely relays it.
-A request is trivially replayable with an edited body (browser dev tools, a proxy, a hand-crafted API call), so
-'the UI never lets you type a negative price' is not a control; nothing prevents a client from sending one directly
-to the endpoint. The fix is the one Stripe's own integration docs describe for a reason: the server looks up the
-authoritative price for each selected product/SKU from its own database or price list, recomputes the total from
-server-held quantities and that authoritative price, independently validates and applies any discount/coupon code
-against server-held rules (expiry, eligibility, stacking limits), and passes ONLY that server-computed number to the
-payment provider's charge/PaymentIntent call. The client-supplied amount, if any arrives, is never read for this purpose. At most it is a non-authoritative value the server *compares against* its own computation to abort with a
-clear error on mismatch (catching integration bugs), never a value it uses.
-"""
+why = "A request can be changed by whoever sends it. If the price, the total or the discount in the request is what gets charged, a customer can pay 1 dollar for an item that costs 500, and the payment looks normal everywhere. Checking that the number is positive doesn't help, because 1 is positive too. The server knows the price, so the request only has to say which item and how many. A donation or a tip is different: there the customer decides the amount, and the server only checks its limits."
 
 [[option]]
 id = "recompute-amount-server-side-from-authoritative-records"
-label = "Server recomputes price, total and discount from its own records; the client supplies only a product/quantity selection"
-directive = "A charge's amount, line-item total and discount are computed server-side from the merchant's own authoritative product, price and coupon records; the client supplies only a product/SKU selection and quantity, never a price, total or discount amount. Every value that reaches a payment-provider charge call's amount/total/price field (or an internal ledger entry recording what was charged) originates from a server-side lookup keyed by the client-supplied selection, never from the request body, query string or path parameters unchanged. A client-supplied amount, if present at all, is used only to compare against the server-computed value and abort on mismatch, never as the amount charged."
+label = "The server works out price, total and discount from its own records or the provider's price list; the request names only the items and how many"
+directive = "The amount of a charge comes from the server. The fault is a price, a line total, a total or a discount that is taken from the request body, the address or the browser's storage and reaches the charge or the stored order total, with no lookup of the real price on the server: whoever sends the request decides what they pay. It is the same fault when the currency comes from the request while the number stays the same, when the app multiplies a price by a quantity from the request that may be negative or a fraction of a piece, and when the plan that is unlocked is read from a different field of the request than the price that is paid. These are correct and not a fault: the client sends ids and quantities and the server looks up the prices; a discount code from the request that the server looks up and checks; an amount in the request that is only compared with the server's own and never charged; an amount that the customer is meant to decide (a donation, a tip, a top-up, a part payment), when the server checks a lower limit and, for a part payment, what is still owed; an amount set by the side that is paid and not by the one who pays (a seller or a staff member who writes an invoice, a quote or a payment request), when the server checks that this caller may set it; a price id of the payment provider chosen by the client (`line_items: [{ price: priceId, quantity: 1 }]`), because the amount is stored at the provider and what is unlocked follows the price that was paid. Such a price id is a fault only when the code shows prices that this client must not pick, such as a partner price and nothing checks it. When the code doesn't show where the amount comes from or what a price id stands for, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In the endpoint that creates the charge, change the amount/total passed to the payment provider so it is computed
-from a server-side lookup against the authoritative product/price table (and, for discounts, a server-side coupon
-validation) using only the client-supplied product id(s) and quantity, never the client-supplied price, line total
-or discount amount directly. If a client-supplied amount is also present in the request for display/confirmation
-purposes, compare it against the server-computed value and reject the request on mismatch rather than using the
-client's number. Verify by submitting a request with a product's price, quantity total or discount amount altered
-in the request body and confirming the actual charge amount is unaffected (recomputed from the server's own
-records) rather than reflecting the tampered value.
+In the code at <path> that creates the charge, look up the price of each item on the server and work
+out the total there. Take from the request only the item ids, the quantity (checked to be a whole
+number of at least 1 for items sold by the piece) and a discount code that the server checks itself.
+Take the currency from the price as well. Clients that are already in use may still send an amount:
+ignore it, or compare it and, when it differs, show the customer the new price before anything is
+charged, because a price can change while a page is open. For an amount the customer decides, check
+a lower and an upper limit. Then compare the orders of the past with your prices and look at those
+that paid less. Don't charge anyone again by script. Verify in the provider's test mode by sending a
+request with a changed price, a changed discount and a quantity of -1: the charge shows the real
+price, or the request is refused.
 """
 effort = "medium"
-why = "A request is editable by anyone who can see it leave the browser, so any value the client supplies is, by construction, attacker-controlled; recomputing from server-held product/price/coupon data costs one lookup the endpoint usually needs anyway (it has to know what the customer bought) and closes the most direct path to charging whatever amount an attacker chooses."
+why = "The server knows what each item costs, so a changed request can't change the price."
 
 [[option]]
 id = "trust-client-supplied-amount-with-display-validation-only"
 violates = true
-label = "Trust the client-supplied amount/total/discount, validating only that it looks well-formed (a positive number, correct currency shape)"
-directive = "Accept the amount, line-item total or discount value supplied in the request body and pass it to the payment-provider charge call after only syntactic validation (type, sign, format), with no comparison against a server-side price or coupon lookup."
-why = "Rejected: syntactic validation (is it a positive number) says nothing about whether the number is the CORRECT one for what was actually ordered. An attacker who edits a request from $499.99 to $4.99 still passes 'positive number' validation; the charge is for $4.99 regardless of what was in the cart, and nothing in this approach catches it."
+label = "The price, the total or the discount comes from the request, and at most its form is checked"
+directive = "The server charges a price, total or discount that the request supplies, after checking at most that it is a positive number, with no comparison with the real price."
+why = "Anyone can change the number in the request before it is sent. A changed request for 4.99 instead of 499.99 passes every check of its form, the payment succeeds and the customer gets the item for a hundredth of its price."
+remediation = """
+In the code at <path> that creates the charge, look up the price of each item on the server and work
+out the total there. Take from the request only the item ids, the quantity (checked to be a whole
+number of at least 1 for items sold by the piece) and a discount code that the server checks itself.
+Take the currency from the price as well. Clients that are already in use may still send an amount:
+ignore it, or compare it and, when it differs, show the customer the new price before anything is
+charged, because a price can change while a page is open. For an amount the customer decides, check
+a lower and an upper limit. Then compare the orders of the past with your prices and look at those
+that paid less. Don't charge anyone again by script. Verify in the provider's test mode by sending a
+request with a changed price, a changed discount and a quantity of -1: the charge shows the real
+price, or the request is refused.
+"""
+effort = "medium"

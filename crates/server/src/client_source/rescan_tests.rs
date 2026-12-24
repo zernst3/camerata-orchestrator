@@ -744,7 +744,7 @@ fn install_stub_ruff(rig: &mut Rig) -> crate::pinned_tools::fixtures::FakeTools 
         .projects
         .update(&rig.fx.project_id, |p| {
             p.ruleset.selections.push(crate::project::RuleSelection {
-                rule_id: "PYTHON-PARAMETERIZED-SQL-1".to_string(),
+                rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
                 chosen_option: None,
                 repos: Vec::new(),
                 ..Default::default()

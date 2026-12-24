@@ -1,0 +1,17 @@
+name: preview of the pull request
+on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          gh pr checkout ${{ github.event.pull_request.number }}
+          npm ci
+          npm run deploy-preview

@@ -1,49 +1,113 @@
 id = "JAVASCRIPT-NEXT-DUAL-API-1"
-version = 4
-title = "Client-side code goes through sanctioned API helpers; Server Components may fetch directly"
+version = 9
+title = "What client code has to add to every call of its own API is written in one place"
 domain = "javascript:next"
 layer = "framework"
-enforcement = "mechanical"
-kind = "defect"
+enforcement = "architectural"
+kind = "default_with_exceptions"
 inspectable = true
+# Severity and kind: decided by the owner on December 22, 2026 (docs/plans/2026-12-22_rule-
+# choices-for-zach.md, question 5): this rule is our own advice, low at most, and says so. No
+# source carries a `linter`: ESLint has no rule that knows which direct fetch is right, and `no-
+# restricted-imports` never sees the global fetch.
+max_severity = "low"
 default = true
-qualifies = "Enforced by an ESLint no-restricted-imports / no-restricted-globals rule that forbids the raw fetch global (and direct fetch usage) in client components, routing client-side calls through the two sanctioned helpers; the server-only helper additionally imports the server-only package so any client-bundle import of it is a build-time error. The lint rule is scoped to client-side files (client components, hooks, event handlers) and does not flag direct fetch in Server Components, route handlers, or other server-side rendering paths, where direct fetch is the documented pattern. Conformance holds when the client-scoped lint rule and the server-only guard are configured and a raw fetch call in a client component, or a client import of the server helper, fails the build; it fails when neither guard is present and client call sites can fetch directly."
-verification = "grounded"
+qualifies = "Applies to client code of a Next.js app: client components, hooks and event handlers. It asks whether the login header, the base address or the handling of an expired login is written again at many calls to the app's own API. A plain fetch to the app's own route, a data library, a Server Action, a call to another host and every fetch in server code are fine. This is maintenance advice and not a requirement of Next.js. Coverage is by review of the code; there is no mechanical check."
+verification = "policy"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/fetching-data"
+title = "Next.js: Fetching Data: fetch in Server Components, and in Client Components through a fetcher or a promise read with use"
 
 [[sources]]
 url = "https://nextjs.org/docs/app/getting-started/server-and-client-components#preventing-environment-poisoning"
-title = "Next.js: Server and Client Components: Preventing environment poisoning with server-only"
+title = "Next.js: Server and Client Components: Preventing environment poisoning: the optional server-only package turns a wrong import into a build error"
 
 [[sources]]
-url = "https://eslint.org/docs/latest/rules/no-restricted-imports"
-title = "ESLint: no-restricted-imports (enforces import restrictions)"
-linter = "eslint: no-restricted-imports"
+url = "https://nextjs.org/docs/app/api-reference/functions/fetch"
+title = "Next.js: fetch: identical requests are memoized in one render, but not in route handlers"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/RequestInit"
+title = "MDN: RequestInit: credentials defaults to same-origin, so cookies go along only to the same origin"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/storage-from-createsigneduploadurl"
+title = "Supabase JavaScript reference: createSignedUploadUrl: a signed upload URL works without further authentication"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html"
+title = "AWS: Download and upload objects with presigned URLs: the address itself allows the upload, with no credentials of the uploader"
 
 [decision]
-question = "How does client-side code call the backend API, and how do Server Components fetch their data?"
+question = "How does client code add its login, address and error handling to calls of the app's own API?"
 default = "two-sanctioned-api-helpers-client-vs-server-only"
-why = "Browser fetches and server-side fetches (RSC, metadata, route handlers) have different requirements: cookies, hostnames, auth flow, secret access. On the client, there is no framework-level fetch deduplication or caching, so a raw fetch call re-derives credentials, base URLs, and error handling at every call site; centralizing those concerns in a shared client helper is what avoids the drift and the leaked-secret/broken-auth failure modes. On the server, this tradeoff does not hold: Next.js extends fetch itself with automatic request memoization and caching for Server Components, route handlers, and other server-side rendering paths, so direct fetch() there is the documented, idiomatic default rather than an anti-pattern. Forcing every server-side fetch through a shared helper fights the framework's built-in deduplication for no corresponding benefit. A 'server-only' marker on the server helper (used when a server-side call needs private-network access or centralized secret handling) enforces that split at compile time. Mixing browser and server fetch concerns in one isomorphic helper has to compromise on cookies, hostname resolution, and secret handling because no single shape satisfies both contexts at once; any compromise the helper makes leaks a failure mode into one side or the other."
+why = "A login header, a base address or the handling of an expired login that is written again at each call has to be changed at each call, and one copy is easily forgotten. One small client helper gives it one place. That is worth doing only when there is something to add: a plain fetch to a route of the same app sends the cookies by itself and needs no helper. A call to somebody else's host must never go through a helper that adds the login, because the login would then reach that host. Server code has other needs. Next.js documents a direct fetch in Server Components and memoizes identical requests within one render, though not in route handlers. From Next.js 15 a fetch is not cached unless the code asks for it, while Next.js 14 and earlier cache it by default."
 
 [[option]]
 id = "two-sanctioned-api-helpers-client-vs-server-only"
-label = "Client-side calls go through a shared client helper; Server Components fetch directly"
-directive = "Client-side code (client components, hooks, event handlers) makes API calls through a shared client-side helper (browser context, attaches credentials, handles auth redirects). Direct fetch calls in client components are forbidden; call the shared helper instead. Server Components, route handlers and other server-side rendering paths may call fetch directly: this is the documented App Router pattern and does not need to route through a shared helper. A separate server-only helper marked 'server-only' remains available (and is used) for server-side calls that need private-network hostnames or centralized secret handling, and is never bundled to the client."
+label = "What client code has to add to calls of the app's own API is written once in a shared client helper"
+directive = "When several places in client code (client components, hooks, event handlers) add the same thing to calls of the app's own API (a login header, the base address, the handling of an expired login), it is written once in a shared client helper. Three cases are reported, at low severity: the same login, address or error handling is written by hand in three or more places, or a few calls skip a helper that the app already has and so miss what it adds; or a helper that needs a server-only environment variable or the server's cookies is also imported by client code, where those values are missing and its calls fail. A secret that really reaches the browser belongs to JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1. The cost of the first two is upkeep, because one copy is forgotten at the next change. This is maintenance advice and not a requirement of Next.js. These are correct and not a fault: a plain `fetch` to a route of the same app, because the browser sends the cookies by itself; a fetcher passed to SWR or React Query; a typed client such as tRPC or the Supabase client; a Server Action; a promise from a Server Component that is read with `use`; a direct `fetch` to somebody else's host, such as a presigned upload address or a public API, which must never carry the app's login; a helper without secrets that server and client share; every `fetch` in Server Components, route handlers and other server code; a server module without the `server-only` mark. When the helper or the other calls aren't in the code, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Replace the raw fetch call in this client component, hook or event handler with a call through the shared client-side API helper, which attaches credentials and handles auth redirects consistently. Leave Server Components free to fetch directly, since they run in a different context. Verify by confirming no client component issues a raw fetch call and each instead goes through the shared helper.
+Write the part that repeats (the login header, the base address, the handling of an expired login)
+once in a small client helper, and move the calls to the app's own API over to it one screen at a
+time. Let the helper take only a path and add the address itself, so that it can never send the
+login to somebody else's host. A call to such a host, for example a presigned upload address or a
+public API,
+stays a direct `fetch` and must never carry the app's login. Keep what each screen does with its own
+errors, and don't let the helper repeat a call that creates or sends something. Leave a plain
+`fetch` to the app's own route that has nothing to add. Verify in a test environment: sign in, let
+the login expire and upload a file. Then look at the browser's network view and confirm that no
+request to somebody else's host carries the app's login.
 """
 effort = "medium"
-why = "Client-side code doesn't get Next's automatic fetch memoization/caching, so centralizing credentials, base URLs, and error handling in one client helper avoids re-deriving those rules at every call site. Server Components get equivalent caching and dedup for free from Next's extended fetch, so forcing every server-side fetch through a shared helper adds indirection without the benefit that justifies it on the client."
+why = "A change to the login or the address is then one edit, and no call is forgotten."
 
 [[option]]
 id = "a-single-isomorphic-api-helper-covers-both-brows"
 violates = true
-label = "Single isomorphic API helper for both runtimes"
-directive = "a single isomorphic API helper covers both browser and server contexts, with the same code path handling cookies, hostname resolution and secret access across both runtimes"
-why = "A single isomorphic helper must compromise on cookies, hostname resolution and secret handling because no one shape satisfies both contexts at once: any compromise the helper makes leaks a failure mode into one side or the other, either exposing server-only secrets to the client bundle or silently breaking SSR for routes that depend on server-only cookies or private-network hostnames."
+label = "A helper that reads server secrets or server cookies is also imported by client code"
+directive = "One API helper reads secrets, private addresses or server cookies and is imported by server code and by client code."
+remediation = """
+Split the helper at <path>. Keep the part that reads secrets, private addresses or server cookies in
+a module that only server code imports, and give client code a second one without them. Add `import
+'server-only'` to the server module, so that a wrong import fails the build. Never give a secret the
+`NEXT_PUBLIC_` prefix to make the shared helper work: every visitor could then read it. Verify with
+a build and by using one page of each kind in a test environment.
+"""
+effort = "medium"
+why = "In the browser Next.js replaces an environment variable without the public prefix with an empty string, so the shared helper fails there. If the variable gets the public prefix to make it work, every visitor can read the secret."
 
 [[option]]
 id = "api-calls-are-made-via-raw-fetch-at-each-call-si"
 violates = true
-label = "Raw fetch calls at each call site"
-directive = "API calls are made via raw fetch at each call site, with each call site responsible for attaching its own credentials, choosing its own hostnames and handling its own context-specific concerns"
-why = "Raw fetch at each call site pushes cookie attachment, hostname resolution and credential handling out to every individual call, so each one must independently re-derive the context rules: one slip leaks a server-only secret into the client bundle, or breaks SSR for a route that worked locally, with no build-time enforcement to catch the mistake."
+label = "The same login, address or error handling is written by hand at many API calls in client code"
+directive = "Many calls in client code each build the login header, the base address or the handling of an expired login themselves, or skip the helper that the app has for it."
+remediation = """
+Write the part that repeats once in a small client helper that takes only a path, and move the calls
+to the app's own API over to it one screen at a time. Calls to somebody else's host stay direct and never
+carry the app's login. Verify in a test environment that signing in, an expired login and an upload
+still work.
+"""
+effort = "medium"
+why = "Each copy has to be changed by hand when the login or the address changes. The one that is forgotten shows up as a screen that signs people out, fails without a message or still calls the old address."
+
+[[option]]
+id = "client-code-calls-its-own-routes-with-nothing-to-add"
+label = "Client code calls the app's own routes with fetch directly, with nothing to add to each call"
+directive = "Client code calls routes of the same app with a plain `fetch`. The browser sends the cookies, and no call needs a header, an address or shared error handling. That is correct and needs no helper. Three cases are reported, at low severity: the same login header, base address or handling of an expired login is written by hand in three or more places; a few calls skip a helper that the app already has and so miss what it adds; or a helper that needs a server-only environment variable or the server's cookies is also imported by client code, where those values are missing and its calls fail. A secret that really reaches the browser belongs to JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1. This is maintenance advice and not a requirement of Next.js. These are correct and not a fault: a fetcher passed to SWR or React Query; a typed client such as tRPC or the Supabase client; a Server Action; a promise from a Server Component that is read with `use`; a direct `fetch` to somebody else's host, such as a presigned upload address or a public API, which must never carry the app's login; a helper without secrets that server and client share; every `fetch` in Server Components, route handlers and other server code; a server module without the `server-only` mark. When the helper or the other calls aren't in the code, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Leave a plain `fetch` that has nothing to add. If client code imports a helper at <path> that needs
+secrets, private addresses or server cookies, split it. Keep that part in a module that only server code
+imports, with `import 'server-only'` so that a wrong import fails the build, and give client code a
+helper without it. Never give a secret the `NEXT_PUBLIC_` prefix, because every visitor could then read
+it. If calls repeat the same login, address or error handling, write it once in a small client helper
+that takes only a path of the app's own API, and move one screen at a time. Keep what each screen does
+with its own errors, and don't let the helper repeat a call that creates or sends something. A call
+to somebody else's host stays direct and must never carry the app's login. Verify with a build and
+in a test
+environment: use a server page and a client page, sign in, let the login expire and upload a file. Then
+confirm in the browser's network view that no request to somebody else's host carries the app's login.
+"""
+effort = "medium"
+why = "The natural fit for a small app that signs people in with cookies: a helper would add a file and no benefit."

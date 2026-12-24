@@ -26,19 +26,25 @@
 //! Anything that might check is an assertion: a call whose name reads as a check, a panicking
 //! call, a throw, a helper defined in the same file that asserts, and any helper from a
 //! test-support module the checker cannot see into. Tests that do not run (skipped, todo) and
-//! tests whose framework hooks or fixtures may assert for them are never reported.
+//! tests whose framework hooks or fixtures may assert for them are never reported. Neither is a
+//! test that runs something and says in its name that it shows only that nothing fails
+//! (`renders without crashing`, `test_import`): the rule calls it correct. A test that calls a
+//! helper or requests a fixture nobody can see here is held for review.
 //!
 //! # Severity
 //!
 //! Always [`SEVERITY_MEDIUM`]; the corpus rule's ceiling is also `medium`.
 
 mod ecma;
+mod ecma_repo;
 mod python;
 mod rust;
 mod words;
 
 #[cfg(test)]
 mod tests;
+
+use ecma_repo::EcmaRepo;
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
 use crate::extract::clone::is_vendored_path;
@@ -62,6 +68,8 @@ pub(super) struct Finding {
     /// The test's name or title.
     pub(super) name: String,
     pub(super) message: String,
+    /// `Review` when a helper or a fixture that nobody can see here may hold the check.
+    pub(super) grade: ViolationGrade,
 }
 
 pub struct TestAssertionChecker;
@@ -78,6 +86,7 @@ impl ArchChecker for TestAssertionChecker {
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
         let emitted = emitted_js_paths(repo.files);
         let mut out = Vec::new();
+        let mut ecma_repo: Option<EcmaRepo<'_>> = None;
         for (path, source) in repo.files {
             if is_vendored_path(path) || emitted.contains(path.as_str()) {
                 continue;
@@ -86,7 +95,11 @@ impl ArchChecker for TestAssertionChecker {
                 if !is_test_path(path) {
                     continue;
                 }
-                ecma::check(path, source)
+                ecma::check(
+                    path,
+                    source,
+                    ecma_repo.get_or_insert_with(|| EcmaRepo::new(repo.files)),
+                )
             } else if path.ends_with(".py") {
                 if !python::is_test_module(path) {
                     continue;
@@ -102,7 +115,7 @@ impl ArchChecker for TestAssertionChecker {
                 continue;
             };
             out.extend(findings.into_iter().map(|f| ArchViolation {
-                grade: ViolationGrade::Defect,
+                grade: f.grade,
                 rule_id: RULE_MEANINGFUL_ASSERTION.to_string(),
                 file: path.clone(),
                 line: f.line,

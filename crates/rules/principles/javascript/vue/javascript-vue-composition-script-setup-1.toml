@@ -1,45 +1,59 @@
 id = "JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1"
-version = 4
+version = 5
 title = "Vue component logic style: Composition API with <script setup>, or the Options API"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "structured"
 kind = "decision"
 inspectable = true
+# A habit with no harm: Vue supports both styles and has no plan to drop one.
+deviation_ceiling = "low"
 default = false
 verification = "grounded"
 
 [[sources]]
 url = "https://vuejs.org/guide/extras/composition-api-faq"
-title = "Vue.js: Composition API FAQ"
+title = "Vue.js: Composition API FAQ: both styles are supported, and an app with the Options API can use setup() for new features"
 
 [[sources]]
 url = "https://vuejs.org/api/sfc-script-setup"
-title = "Vue.js: <script setup> SFC Syntax Sugar"
+title = "Vue.js: <script setup>: use beside a normal <script>, and components that are closed to their parents by default"
 
 [[sources]]
 url = "https://eslint.vuejs.org/rules/component-api-style.html"
-title = "eslint-plugin-vue: vue/component-api-style"
+title = "eslint-plugin-vue: vue/component-api-style: allows <script setup> and the Composition API by default, others when configured"
 linter = "eslint-plugin-vue: vue/component-api-style"
 
 [decision]
 question = "What style does the project use to write Vue component logic: the Composition API with <script setup>, or the Options API?"
-why = "Both are first-class, officially-supported Vue APIs, and the right one follows from a component's complexity and the team's familiarity rather than from a presumed winner. The Composition API with <script setup> co-locates a feature's state, computed values, and handlers, and lets shared logic be extracted into composables; it is the natural fit for components with non-trivial or reusable logic, and for teams comfortable with the reactivity primitives (ref, computed, watch). The Options API organizes a component into fixed sections (data, computed, methods, lifecycle hooks), giving a predictable, low-ceremony shape that many developers find easier to learn and read at a glance; it is a strong fit for simple components and for teams already fluent in it or maintaining an Options-API codebase. Choose by how much logic a component carries and which style the team reads most fluently, and apply it consistently within a codebase."
+why = "Vue supports both styles fully. The Composition API with <script setup> keeps the parts of one feature together and lets shared logic move into composables, which helps in larger components. The Options API gives each component the same fixed sections, which many people find easier to read, and Vue calls it a solid choice for many small and medium components. Neither is a fault. One style across the app makes it easier to find one's way."
 
 [[option]]
 id = "composition-api-script-setup"
 label = "use the Composition API with <script setup>"
-directive = "Component logic uses the Composition API (ref, computed, watch, onMounted, etc.) and is written in a <script setup> block."
+directive = "Components are written with the Composition API, normally in a `<script setup>` block. This is a habit, and a component in the other style isn't a fault: it works, and Vue supports both. At most a low note is due when single components differ from the rest for no visible reason. These are correct and never reported: a normal `<script>` beside `<script setup>` for exports, for options or for code that runs once; `defineComponent` with a `setup()` function or a render function in a .ts, .tsx or .js file; an app that is moving from one style to the other and has both; components from a library or a generator."
 remediation = """
-Rewrite the component's logic using the Composition API (ref, computed, watch, onMounted and the rest) inside a script-setup block, moving it off the Options API's data()/methods/lifecycle-hook sections. Verify by confirming the component behaves the same after the rewrite and no Options API section remains.
+This is optional and changes nothing for your users. Rewrite a component only when you are working on it
+anyway, one at a time. Before you start, look for parents that reach into it through a template ref:
+a component with `<script setup>` is closed to them until defineExpose names what they use. Look also
+for mixins, for `this.$refs`, `this.$emit` and `this.$router`, and for a component name that
+KeepAlive or developer tools rely on. Avoid a top-level `await`, because the component then needs a
+Suspense around it. Verify on a test copy by opening every page that uses the component and going
+through its actions.
 """
-why = "Co-locates a feature's state, derived values, and handlers in one place and lets shared logic be lifted into composables, so a reviewer reads a feature without jumping between sections and reuse across components is straightforward. The strongest fit for components with non-trivial or reusable logic and teams fluent in Vue's reactivity primitives; it asks more familiarity with those primitives than the Options API does."
+effort = "medium"
+why = "Keeps the state, the derived values and the handlers of one feature together and lets shared logic move into composables. It asks for more familiarity with ref, computed and watch."
 
 [[option]]
 id = "options-api"
 label = "use the Options API"
-directive = "Component logic is organized using the Options API: data(), computed, methods, lifecycle hooks (mounted, created, etc.). Component state, derived values and handlers live in their respective option sections."
+directive = "Components are written with the Options API: data, computed, methods, watch and lifecycle hooks in their own sections. This is a habit, and a component in the other style isn't a fault: it works, and Vue supports both. At most a low note is due when single components differ from the rest for no visible reason. These are correct and never reported: a `setup()` function in an Options API component that uses a composable or a library made for the Composition API; an app that is moving from one style to the other and has both; components from a library or a generator."
 remediation = """
-Rewrite the component's logic using the Options API (data(), computed, methods and lifecycle hooks like mounted/created), moving it off a script-setup Composition API block. Verify by confirming the component behaves the same after the rewrite and its state, derived values and handlers are organized into the corresponding option sections.
+This is optional and changes nothing for your users. Rewrite a component only when you are working on it
+anyway, one at a time. Composables that it uses can stay in a `setup()` function whose results the
+other sections read through `this`. A component written this way is open to its parents, so use
+`expose` to keep what they can reach the same as before. Verify on a test copy by opening every page
+that uses the component and going through its actions.
 """
-why = "Gives every component the same predictable, low-ceremony shape (state in data(), derived values in computed, behavior in methods), which many developers find easier to learn and read at a glance. The fit for simple components, teams already fluent in it or codebases standardized on it; its trade-off is that a single feature's code is spread across the fixed sections, so it scales less gracefully than the Composition API for large components with heavily reused logic."
+effort = "medium"
+why = "Gives every component the same fixed sections, which many people find easy to learn and read. In large components, the code of one feature is spread over several sections."

@@ -268,7 +268,7 @@ fn has_allow_suppression(content: &str, rule_id: &str, finding_line: usize) -> b
         let rest = line[idx + GATEWAY_ALLOW_MARKER.len()..].trim();
         let mut parts = rest.splitn(2, char::is_whitespace);
         let marker_rule = parts.next().unwrap_or("").trim();
-        if marker_rule != rule_id {
+        if !camerata_rules::merged_ids::same_rule(marker_rule, rule_id) {
             continue;
         }
         // A reason (`-- <text>`) is required; a bare marker does not suppress.
@@ -1116,6 +1116,9 @@ fn key_material_refusal(m: &camerata_secrets::SecretMatch, content: &str, path: 
 ///   after it.
 /// - A template literal (backticks) has its own pattern, [`sec_sql_template_regex`]: a verb, a
 ///   clause word, then `${` inside one backtick literal, reported on the line of the `${`.
+/// - A Python f-string has its own patterns, [`sec_sql_f_string_regexes`], which also read
+///   `{user.id}` and `{int(n)}`. Without the `f` (`.format`, a C# `$"..."`) only `{}` and `{name}`
+///   count, and neither does a query whose text and placeholder stand in two adjacent literals.
 /// - Intentional raw SQL in test fixtures / migrations triggers it; exclude those via the
 ///   rule-subset config.
 static SEC_SQL_CONCAT_REGEX: OnceLock<Regex> = OnceLock::new();
@@ -1225,6 +1228,53 @@ fn sec_sql_triple_single_regex() -> &'static Regex {
     })
 }
 
+static SEC_SQL_F_STRING_REGEX: OnceLock<Vec<Regex>> = OnceLock::new();
+
+/// The Python f-string forms, one pattern for each kind of quote: a DML word, a clause word, then
+/// a placeholder that starts with a name and goes on with attributes, lookups, calls, a conversion
+/// or a format (`{request.GET['id']}`, `{int(n)}`, `{name!r}`).
+///
+/// The patterns above take only `{}` and `{name}`, because in a string without an `f` other text
+/// in braces is mostly data: an array (`'{a,b}'`), JSON. With the `f` a single brace always opens
+/// a placeholder and a doubled one never does, so this one reads the braces from the left and
+/// steps over `{{`, `}}` and placeholders of another kind. Group 1 is the start of the string.
+fn sec_sql_f_string_regexes() -> &'static [Regex] {
+    SEC_SQL_F_STRING_REGEX.get_or_init(|| {
+        [
+            // The quotes, and one character that neither ends the string nor is a brace.
+            (
+                r#"""""#,
+                r#"(?:[^"\\{}]|"[^"\\{}]|""[^"\\{}])"#,
+                r#""{0,2}"#,
+            ),
+            (r"'''", r"(?:[^'\\{}]|'[^'\\{}]|''[^'\\{}])", "'{0,2}"),
+            (r#"""#, r#"[^"\\{}\n]"#, ""),
+            ("'", r"[^'\\{}\n]", ""),
+        ]
+        .map(|(quotes, plain, before_brace)| {
+            let text =
+                format!(r"(?:{plain}|\\[\s\S]|{before_brace}(?:\{{\{{|\}}\}}|\{{[^{{}}]+\}}))*?");
+            Regex::new(&format!(
+                r"(?ix)
+                \b((?:f|fr|rf){quotes})
+                {text}\b(?:SELECT|INSERT|UPDATE|DELETE)\b
+                {text}\b(?:FROM|INTO|SET|VALUES|JOIN|WHERE)\b
+                {text}{before_brace}
+                \{{\s*[a-z_]\w*
+                (?:
+                    \s*\.\s*\w+                                   # an attribute
+                  | \[[^\[\]{{}}]*\]                                # a lookup
+                  | \((?:[^(){{}}]|\((?:[^(){{}}]|\([^(){{}}]*\))*\))*\)  # a call
+                )*
+                \s*=?\s*(?:![rsa])?(?::[^{{}}]*)?\}}
+                "
+            ))
+            .expect("SEC-NO-RAW-SQL-CONCAT-1 f-string regex must compile")
+        })
+        .into()
+    })
+}
+
 /// Whether the quote at `at` opens a string: an even number of unescaped `quote` characters
 /// precede it on its line.
 fn quote_opens_a_string(content: &str, at: usize, quote: char) -> bool {
@@ -1307,6 +1357,13 @@ fn sql_concat_offsets(path: Option<&str>, content: &str) -> Vec<usize> {
                 .find_iter(content)
                 .map(|m| m.start()),
         );
+        for re in sec_sql_f_string_regexes() {
+            hits.extend(
+                re.captures_iter(content)
+                    .filter_map(|c| c.get(1))
+                    .map(|m| m.start()),
+            );
+        }
     }
     hits.sort_unstable();
     hits
@@ -2987,6 +3044,18 @@ mod tests {
             arm_sec_no_disabled_tls_1("src/client_test.rs", content).is_ok(),
             "an explicit reasoned camerata:allow must permit disabled TLS in test code"
         );
+    }
+
+    /// A waiver in a client's code names the rule by the id it had when it was written.
+    #[test]
+    fn a_waiver_under_a_merged_rule_id_still_holds() {
+        let code = "q = f\"{x}\"  # camerata:allow PYTHON-PARAMETERIZED-SQL-1 -- fixed columns";
+        assert!(has_allow_suppression(code, "SEC-NO-RAW-SQL-CONCAT-1", 1));
+        assert!(!has_allow_suppression(
+            code,
+            "SEC-NO-HARDCODED-SECRETS-1",
+            1
+        ));
     }
 
     #[test]

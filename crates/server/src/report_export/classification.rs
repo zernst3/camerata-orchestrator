@@ -605,14 +605,8 @@ pub(crate) const MIN_STYLE_CORPUS_FILES: usize = 3;
 /// `permissions`, `iac`, `ci-cd`) are deliberately ABSENT: a located violation there is a real
 /// defect even in a tiny app. A whitelist (not a blacklist) so an unrecognized future domain
 /// fails OPEN to over-telling — it stays in the action tier rather than being auto-demoted.
-pub(crate) const STANCE_LAYER_DOMAINS: &[&str] = &[
-    "universal",
-    "api-layer",
-    "fullstack",
-    "ui",
-    "javascript",
-    "integration",
-];
+pub(crate) const STANCE_LAYER_DOMAINS: &[&str] =
+    &["universal", "api-layer", "fullstack", "ui", "javascript"];
 
 /// Whether the calibrator or the finder doubts the row (`needs_review` or a needs-review
 /// confidence) and the reviewer has not ruled on it by editing the row's severity themselves.
@@ -691,7 +685,7 @@ pub(crate) fn row_carries_a_hold(finding: &Finding, ctx: HoldContext<'_>) -> boo
 
 /// Whether the row itself carries a hold, before any disposition is applied: the half of
 /// [`is_held_for_review`] that needs neither the rules nor a disposition.
-pub(crate) fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
+pub fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
     // M5: a row whose quoted snippet was not found near its line is held until the reviewer
     // decides it; the release gate also refuses to export it without that decision.
     // M4: a row whose text is real junk (an empty or placeholder explanation, the model's own
@@ -726,7 +720,8 @@ pub(crate) fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
 ///     that is exempt from it, by owner mandate (see that function's doc comment),
 ///   - `info`-severity (e.g. the unexposed-schema RLS note from I3),
 ///   - `testing-style` category in a repo below the test-corpus threshold (§2d),
-///   - absence-type (`located == false`) `structured` stance-layer rule at ≤ medium (§2a).
+///   - absence-type (`located == false`) `structured` stance-layer rule at ≤ medium (§2a), only
+///     where the rule's kind is `decision`.
 pub(crate) fn is_informational(
     finding: &Finding,
     disposition: Disposition,
@@ -774,7 +769,11 @@ pub(crate) fn is_informational(
     // §2a — an absence-type structured stance-rule note (the generic-arch/style over-firing).
     if !finding.located {
         if let Some(rule) = corpus.and_then(|c| c.get_by_id(&finding.rule_id)) {
+            // Only a rule of the kind `decision` is a free choice, where "not adopted" is no fault.
+            // Every other kind names a fault (a `defect`, a floor, a default that is right unless
+            // an exception holds), and what is missing in the whole app has no line to point at.
             if rule.enforcement == camerata_rules::EnforcementKind::Structured
+                && rule.kind == Some(camerata_rules::RuleKind::Decision)
                 && STANCE_LAYER_DOMAINS.contains(&rule.domain.as_str())
             {
                 return true;
@@ -888,6 +887,11 @@ pub(crate) fn finding_ref(
         path: f.path.clone(),
         line: f.line,
         place_subject: crate::review_tree::place_subject(f).to_string(),
+        compared_line: f
+            .compared_with
+            .as_ref()
+            .map(|c| c.text())
+            .unwrap_or_default(),
         severity: severity.to_string(),
         headline,
         why_waiting: None,

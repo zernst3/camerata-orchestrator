@@ -10,6 +10,11 @@
 //!    [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] where the snippets share a captured object or
 //!    one contains the other.
 //!
+//! The rules of one [`crate::one_speaker`] group count as one family here and nowhere else: they
+//! judge the same code from another side. A place gets at most one row of a group, the earliest of
+//! its order, and between two of its rules a row's whole line range counts as its place. Reading
+//! order, triage and titles still go by [`super::mapping::family_of`].
+//!
 //! The surviving row takes the highest tier's text (deterministic floor, then the model, then an
 //! external tool) and the maximum severity. Every collapsed source stays on the survivor in
 //! [`FlaggedBy`] with its OWN path, line and site key (A1), so a decision on the survivor covers
@@ -31,10 +36,21 @@ use crate::ai_audit::{
     same_snippet, severity_rank, shared_captured_object, Origin, MIN_MERGE_SNIPPET,
     OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
+use crate::conventions::row_range;
 use crate::onboard::evidence_check::{
     EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
 use crate::onboard::Finding;
+use crate::one_speaker::speaker;
+
+/// The family a row is collapsed in.
+fn collapse_family(f: &Finding, tools: &ToolMap) -> String {
+    let family = family_of(f, tools);
+    match speaker(&family) {
+        Some(s) => s.group.to_string(),
+        None => family,
+    }
+}
 
 /// How many later rows one row is compared with inside its window. A pile of more rows than this
 /// on a handful of adjacent lines is not a real report; the cap only keeps a hostile one linear.
@@ -160,6 +176,27 @@ fn identical(a: &Finding, b: &Finding) -> bool {
     true
 }
 
+/// Whether two rows are about one place because they come from one [`crate::one_speaker`] group
+/// and `b` starts inside the lines `a` covers. `a` is the earlier of the two. They come from two
+/// rules of the group, or from one rule that a pattern check and the model both report: the model
+/// names the whole function and the check the call in it. Two rows of one rule from one reviewer
+/// are two statements and stay two rows.
+fn group_rules_overlap(a: &Finding, b: &Finding) -> bool {
+    let (Some(rule_a), Some(rule_b)) = (speaker(&a.rule_id), speaker(&b.rule_id)) else {
+        return false;
+    };
+    rule_a.group == rule_b.group
+        && (rule_a.position != rule_b.position || tier_rank(a) != tier_rank(b))
+        && b.line <= row_range(a).1
+        && kinds_merge_compatible(a, b)
+}
+
+/// The rule of its [`crate::one_speaker`] group a row stands for, as one bit. Rows of two groups
+/// are never compared, so the bits of one group are enough.
+fn group_bit(f: &Finding) -> u8 {
+    speaker(&f.rule_id).map_or(0, |s| 1 << s.position)
+}
+
 /// Which tier produced a row, for choosing whose text survives: the deterministic floor (3), the
 /// model (2), an external tool (1).
 fn tier_rank(f: &Finding) -> u8 {
@@ -172,12 +209,16 @@ fn tier_rank(f: &Finding) -> u8 {
     }
 }
 
+type SurvivorRank = (u8, u8, u8, u8, u8, u8, u8, u8, usize);
+
 /// The ranking that picks the survivor of a collapse; higher wins. The same keys as the primary of
 /// a sub-group, with the design's tier order (floor, model, tool) in the place of origin.
-fn survivor_rank(f: &Finding, index: usize, total: usize) -> (u8, u8, u8, u8, u8, u8, u8, usize) {
+/// Between the rules of one [`crate::one_speaker`] group their order decides before any tier does.
+fn survivor_rank(f: &Finding, index: usize, total: usize) -> SurvivorRank {
     (
         kind_actionability_rank(f),
         asserted_rank(f),
+        speaker(&f.rule_id).map_or(0, |s| u8::MAX - s.position as u8),
         u8::from(!is_placeholder_secret_row(f)),
         class_rank(finding_class(f)),
         tier_rank(f),
@@ -257,12 +298,15 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
     for (i, f) in findings.iter().enumerate() {
         if eligible(f) {
             buckets
-                .entry((f.repo.clone(), f.path.clone(), family_of(f, tools)))
+                .entry((f.repo.clone(), f.path.clone(), collapse_family(f, tools)))
                 .or_default()
                 .push(i);
         }
     }
     let mut uf = UnionFind::new(n);
+    // Which rules of a group each component holds, kept at its root.
+    let mut held: Vec<u8> = findings.iter().map(group_bit).collect();
+    let mut alone: Vec<bool> = vec![true; n];
     for members in buckets.values_mut() {
         if members.len() < 2 {
             continue;
@@ -272,11 +316,26 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
             for &b in members[k + 1..].iter().take(MAX_FOLLOWERS) {
                 #[cfg(test)]
                 super::work_count::tick(super::work_count::Site::CollapseFollower);
-                if findings[b].line.abs_diff(findings[a].line) > SEMANTIC_MERGE_WINDOW {
+                let near = findings[b].line.abs_diff(findings[a].line) <= SEMANTIC_MERGE_WINDOW;
+                let covered = held[a] != 0 && findings[b].line <= row_range(&findings[a]).1;
+                if !near && !covered {
                     break;
                 }
-                if uf.find(a) != uf.find(b) && identical(&findings[a], &findings[b]) {
+                let (root_a, root_b) = (uf.find(a), uf.find(b));
+                if root_a == root_b {
+                    continue;
+                }
+                // A row about a whole function may cover two places of one other rule. It joins
+                // the first of them and never makes one row of both. Two rows of one rule become
+                // one only while neither stands for a second place.
+                let overlap = (held[root_a] & held[root_b] == 0
+                    || (alone[root_a] && alone[root_b]))
+                    && group_rules_overlap(&findings[a], &findings[b]);
+                if (near && identical(&findings[a], &findings[b])) || overlap {
+                    let both = held[root_a] | held[root_b];
                     uf.union(a, b);
+                    held[root_a.min(root_b)] = both;
+                    alone[root_a.min(root_b)] = false;
                 }
             }
         }

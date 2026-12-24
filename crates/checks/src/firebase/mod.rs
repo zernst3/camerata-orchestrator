@@ -31,6 +31,7 @@
 //! asserted) or left to the advisory tier.
 
 pub mod admin_sdk_checker;
+mod caller_limits;
 pub mod config;
 pub mod edge_rules;
 pub mod functions;
@@ -38,6 +39,7 @@ pub mod functions_checker;
 pub mod grant_rules;
 pub mod grants;
 pub mod json_lite;
+mod policy_use;
 pub mod rtdb;
 pub mod rtdb_rules;
 pub mod rules_checker;
@@ -76,6 +78,11 @@ pub const RULE_ADMIN_SDK_CLIENT: &str = "FIREBASE-ADMIN-SDK-CLIENT-1";
 pub const RULE_APP_CHECK: &str = "FIREBASE-APP-CHECK-1";
 /// Rule 13: deployed security rules with no rules tests.
 pub const RULE_RULES_TESTS: &str = "FIREBASE-RULES-TESTS-1";
+
+/// The sentence that opens a finding which holds correct code for a reviewer.
+fn held(why: &str) -> String {
+    format!("The rule text calls this correct because {why}. Check that this is so.")
+}
 
 #[cfg(test)]
 mod tests;

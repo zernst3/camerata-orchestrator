@@ -1,42 +1,106 @@
 id = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
-version = 5
-title = "Disabled tests (xtest, xit, .skip, pending) are forbidden in committed code"
+version = 8
+title = "No focused test is committed, and a disabled test says why it is disabled"
 domain = "javascript:testing"
+# Python tests are skipped with no reason just as often (December 2026).
+extra_domains = ["python:testing"]
 layer = "language"
 enforcement = "mechanical"
-kind = "decision"
+# Two accepted ways (no disabled tests, or disabled tests with a reason) and one named fault. As a plain
+# `decision` a committed `.only` could never be reported. At the mechanical tier only the default option's
+# directive is checked, so that directive names the fault and everything that is accepted.
+kind = "decision_with_floor"
 inspectable = true
+# A test that doesn't run harms nothing by itself: it lets a later fault go through.
+max_severity = "medium"
 default = true
-qualifies = "Enforced by the jest/no-disabled-tests rule (eslint-plugin-jest recommended config), which flags xtest(), xit(), xdescribe(), test.skip(), it.skip(), describe.skip(), and test bodies called with no implementation. The jest/no-focused-tests rule (also in the recommended config) is the complementary gate: it blocks test.only() and fit() from being committed, preventing a focused test from silently skipping the entire rest of the suite. Both rules must be configured at error severity to form a hard gate; at warn severity they allow disabled tests to be committed. Conformance holds when both rules are error-level in the ESLint config and the lint step is a required CI gate."
+qualifies = "Applies to tests in JavaScript and TypeScript with any test runner and to Python tests with pytest or unittest. The fault is a focused test (`.only`, `fit`, `fdescribe`) in JavaScript or TypeScript, because the tests around it no longer run, or a test in any of these languages that is switched off for good with no reason given. Not a fault: a skip that depends on the environment, a skip with a reason, todo entries and tests that are marked as failing. A lint rule is a help and no duty: Jest, Vitest, Playwright and Biome each have their own. The Jest plugin only warns about disabled tests in its recommended settings."
 verification = "grounded"
 
 [[sources]]
 url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-disabled-tests.md"
-title = "eslint-plugin-jest: no-disabled-tests rule (recommended)"
+title = "eslint-plugin-jest: no-disabled-tests (a warning in the recommended config)"
 linter = "jest: no-disabled-tests"
 
 [[sources]]
-url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/README.md"
-title = "eslint-plugin-jest: no-focused-tests rule (recommended)"
+url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-focused-tests.md"
+title = "eslint-plugin-jest: no-focused-tests (recommended)"
 linter = "jest: no-focused-tests"
 
+[[sources]]
+url = "https://jestjs.io/docs/api"
+title = "Jest: Globals (test.only: only that test runs in its file, and it usually isn't checked in)"
+
+[[sources]]
+url = "https://vitest.dev/config/allowonly"
+title = "Vitest: allowOnly (a focused test fails the run in CI by default)"
+
+[[sources]]
+url = "https://vitest.dev/api/test"
+title = "Vitest: Test (skipIf, runIf, todo and fails)"
+
+[[sources]]
+url = "https://biomejs.dev/linter/rules/no-skipped-tests/javascript/"
+title = "Biome: noSkippedTests"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/skipping.html"
+title = "pytest documentation: How to use skip and xfail: a skip with its reason, a skip that depends on a condition, and importorskip"
+
+[[sources]]
+url = "https://docs.python.org/3/library/unittest.html"
+title = "Python documentation: unittest: skip takes a reason that should describe why the test is skipped"
+
 [decision]
-question = "What happens when a disabled test such as xtest, test.skip, or pending is about to be committed to the main branch?"
+question = "Are there focused or disabled tests in the committed code, and do the disabled ones say why?"
 default = "disabled-tests-are-forbidden-in-committed-code"
-why = "A disabled test is a bug that has been hidden rather than fixed. When a developer commits xtest() or test.skip(), they have removed a safety net without removing the problem the test was written to catch. The longer a disabled test sits in the codebase, the more likely the tested behavior has changed in the interim, and the test no longer reflects reality even if re-enabled. The jest/no-disabled-tests rule (recommended config) makes disabled tests a lint error, so the author must either fix the test before committing or delete it with a tracked issue instead of silently burying it. The jest/no-focused-tests rule is the symmetric gate: a committed test.only() or fit() silently skips the rest of the suite, meaning CI can be green with 90% of tests not running. An extremely dangerous false positive."
+why = "A committed `.only` switches off the tests around it, and with some runners nobody notices, because the run is green. A test that was skipped and forgotten protects nothing, and after a while nobody knows whether it was broken, slow or out of date. A reason next to the skip keeps that knowledge. A skip that depends on the environment is a normal tool and says by itself when the test runs."
 
 [[option]]
 id = "disabled-tests-are-forbidden-in-committed-code"
-label = "Disabled tests (xtest, xit, .skip, pending) are forbidden in committed code"
-directive = "The jest/no-disabled-tests and jest/no-focused-tests rules are configured at error severity in the project ESLint config. xtest(), xit(), xdescribe(), test.skip(), it.skip(), describe.skip(), test.only(), it.only() and describe.only() all fail the lint gate; there is no jest.skip() escape hatch on the top-level jest object; the `.skip` modifier only exists on test/it/describe themselves (e.g. it.skip('...', () => {...})), and using it still trips jest/no-disabled-tests. A temporarily broken test is either fixed before the PR is merged or deleted with a GitHub issue tracking the restoration; calling `.skip` to bypass the failure is not a legitimate escape hatch, since it is exactly what the rule exists to catch. If a test genuinely cannot run in a given environment, the accepted escape hatch is a scoped `// eslint-disable-next-line jest/no-disabled-tests` comment directly above the `.skip` call, with a linked tracking issue in the same comment, so the suppression is visible in review and in a code search rather than silently passing lint."
+label = "The committed code has no focused tests and no tests that are switched off for good"
+directive = "The fault is one of two things in committed code. First, a focused test: `test.only`, `it.only`, `describe.only`, `fit` or `fdescribe`. Then the other tests don't run, in the same file with Jest and in the whole project with Playwright, and the run can still be green. That is medium. Where the runner fails on a focused test in CI (Vitest by default, Playwright with `forbidOnly`), this is low. Second, a test that is switched off for good (`test.skip`, `describe.skip`, `xit`, `xtest`, `xdescribe`, `test.fixme`; in Python `@pytest.mark.skip`, a module's `pytestmark = pytest.mark.skip`, `@unittest.skip`, a call to `pytest.skip()` or `self.skipTest()` that every run reaches, or a condition that is always true such as `skipif(True)`) with no reason in a comment, in the title or in the text of the skip. That is low, or medium when it's the only test for sign-in, permissions or payment. These are correct and not a fault: a skip that depends on something, such as `test.skipIf(!process.env.DATABASE_URL)`, `test.runIf(...)`, `test.skip(browserName === 'webkit', '...')` in Playwright or a variable that chooses between `describe` and `describe.skip`; in Python `skipif`, `skipUnless` or a skip inside a condition that depends on the platform, a version or a setting; `pytest.importorskip`; a skip with a reason, with or without a link to an issue; `test.todo`; a test marked as failing (`test.fails`, `test.failing`, `xfail`, `expectedFailure`); any linter or none, since a missing lint rule is no fault. When the reason may be in a file that isn't visible, or it isn't clear whether a condition can ever change, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Remove the .skip, .only, xtest or xit modifier from this test and either fix the test so it passes or delete it if it's no longer relevant, rather than leaving it disabled in committed code. Enable jest/no-disabled-tests and jest/no-focused-tests at error severity in the ESLint config. Verify by confirming the lint gate fails if a disabled or focused test is reintroduced.
+For a focused test at <path>, remove the `.only` (or the `f` in front). The other tests run again
+from then on, so run them all before you merge: some may have been failing unnoticed. For a disabled
+test, first find out why it was switched off, for example in the history of the file, and what it
+touches: a test that sends email, charges a card or changes data may run only against a test
+environment. Then fix it and switch it on. If that has to wait, write the reason and an issue next
+to the skip. Delete it only when the behavior is gone or another test covers it. When no such test
+is left, you can let the linter or the runner refuse new ones, for example `jest/no-focused-tests`
+in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or `noFocusedTests` in Biome.
+Setting such a rule to error earlier can stop every merge. Verify in the runner's list of tests that
+each test you switched on, and each one that a `.only` held back, now runs. All of them have to
+pass. Where you only deleted a test or wrote down a reason, the number of tests that run stays the
+same.
 """
 effort = "medium"
-why = "Disabled tests accumulate as hidden technical debt; the lint gate forces resolution at the point of authorship rather than deferring it indefinitely."
+why = "Every test in the repository runs, so a green run says something about all of them."
 
 [[option]]
 id = "disabled-tests-are-allowed-with-a-tracking-comment"
-label = "Disabled tests are allowed when accompanied by a tracking issue comment"
-directive = "Disabled tests (test.skip, xtest, etc.) are allowed provided each one has an inline comment with a tracking issue URL. jest/no-disabled-tests is set to warn rather than error so the lint step does not fail."
-why = "Allowing disabled tests with a tracking comment means the comment is the only enforcement: the test still does not run, the tracked issue may close without the test being restored, and the longer the test sits disabled the more likely the tested behavior has changed so the test no longer reflects reality even if re-enabled. warn-level jest/no-disabled-tests lets disabled tests accumulate indefinitely while appearing to have a process; the issue tracker and the commit log become the only record that a safety net was removed."
+label = "Disabled tests give a reason next to the skip"
+directive = "A test may be switched off when a comment, the title or the text of the skip says why, best with a link to an issue. Focused tests are a fault here too, as described for the first option."
+why = "A legitimate choice for a test that is unreliable or waits for a repair: the reason keeps the gap visible until someone closes it."
+
+[[option]]
+id = "focused-tests-or-disabled-tests-without-a-reason"
+violates = true
+label = "A focused test is committed, or a test is switched off for good with no reason"
+directive = "The committed code has a focused test (`.only`, `fit`, `fdescribe`), or a test that is switched off for good (`.skip`, `xit`, `xtest`, `xdescribe`, `.fixme`, `@pytest.mark.skip`, `@unittest.skip`) with no reason in a comment, in the title or in the text of the skip."
+why = "Tests that people count on don't run, and the run can still be green. A fault in the part that they covered goes through, and with no reason given nobody knows whether the test was broken, slow or out of date."
+remediation = """
+For a focused test at <path>, remove the `.only` (or the `f` in front). The other tests run again
+from then on, so run them all before you merge: some may have been failing unnoticed. For a disabled
+test, first find out why it was switched off, for example in the history of the file, and what it
+touches: a test that sends email, charges a card or changes data may run only against a test
+environment. Then fix it and switch it on. If that has to wait, write the reason and an issue next
+to the skip. Delete it only when the behavior is gone or another test covers it. When no such test
+is left, you can let the linter or the runner refuse new ones, for example `jest/no-focused-tests`
+in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or `noFocusedTests` in Biome.
+Setting such a rule to error earlier can stop every merge. Verify in the runner's list of tests that
+each test you switched on, and each one that a `.only` held back, now runs. All of them have to
+pass. Where you only deleted a test or wrote down a reason, the number of tests that run stays the
+same.
+"""
+effort = "medium"

@@ -1,0 +1,72 @@
+id = "ARCH-APP-SERVER-AGREE-1"
+version = 2
+title = "Every call to the project's own API reaches a route that exists and uses the fields that both sides know"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies where the code that calls an API and the code that offers it are both there to read. Method, path and field names are compared after base paths, prefixes, rewrites and name conversions. Calls to outside services, addresses built at run time and routes that only outsiders call are not compared. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://martinfowler.com/articles/consumerDrivenContracts.html"
+title = "Martin Fowler's site: Consumer-Driven Contracts: A Service Evolution Pattern: a receiver should ignore what it doesn't know"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/405"
+title = "MDN: 405 Method Not Allowed: the server knows the method, but the resource doesn't support it"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502"
+title = "MDN: 502 Bad Gateway: sent by a server that acts as a gateway or proxy"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/config/next-config-js/rewrites"
+title = "Next.js documentation: rewrites: a request path can lead to another path or another server"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/openapi-ts/openapi-typescript/main/docs/openapi-fetch/index.md"
+title = "openapi-fetch documentation: a client typed from the API's description has no typos in addresses or parameters"
+
+[decision]
+question = "Does each call to the project's own API match a route, a method and the fields that the API has?"
+default = "every-own-api-call-matches-its-route"
+why = "The code that calls and the code that answers often change at different times and are written by different people or tools. Each side looks right by itself. If the screen calls `/api/members/csv` and the server offers `/api/members/export`, the button fails for every user. Types that both sides share make this impossible. Without them somebody has to compare the two."
+
+[[option]]
+id = "every-own-api-call-matches-its-route"
+label = "Every call to the project's own API matches a route, its method and its fields"
+directive = "Every call that the project's code makes to its own API reaches a route that exists, with a method that the route handles and with fields that both sides know. The fault is a call that no route answers (`fetch('/api/members/csv')` when there is only `/api/members/export`), a call with a method that the route doesn't handle, a request that leaves out a field the route requires or sends it under another name, or code that needs a field of the answer which the route never sends. The action then fails, or shows an empty value, for every user. It is high when a main action such as signing up, paying or saving can't work, medium for another action and low for a detail on the screen. Compare only after everything that stands between the two sides: a base address, a `basePath`, the prefix of a mounted router, a rewrite or proxy rule, dynamic and catch-all segments, and a conversion of names, such as `created_at` to `createdAt`, by a client library or an alias. These are correct and not a fault: a call to an outside service; a client whose types come from the same version of the server's code, as with tRPC, while the calls of a client generated from an OpenAPI description are compared like any other, because it can be out of date; an extra field in the request that the route ignores; an answer field that may be missing, when the code handles that; a route that no code here calls, such as a webhook, a scheduled job or an endpoint for a mobile app; handling of a status that the route itself never sends, such as 502 or 504, because a gateway or proxy in between can send it; calls in tests, mocks and examples. A field that both sides know and that carries the id of another kind of record belongs to ARCH-TYPES-SAY-WHAT-1 where that rule is in your list. When the address is built at run time, or when the route may stand in a repository or a gateway that you can't see, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Find out which side is right. If the route exists under another name, method or field name, correct the call
+at <path>. If the route has to change, add the new route or field next to the old one and don't rename or
+remove it: open browser tabs and installed mobile apps go on calling the old one. A new field that a request
+must carry starts as optional, with a default on the server. A new route needs the same check of who is
+asking, of their rights and of the input as the routes beside it. Deploy the server before the client. Remove
+the old route only when the server's log shows no more calls to it. Verify on a test copy: do the action on
+the screen, see a 2xx answer in the browser's network panel and the right value on the page. To keep both
+sides together, share the types between them or generate the client from the API's description.
+"""
+effort = "low"
+why = "A call that matches its route works for the user, and a comparison of both sides finds a mismatch before a user does."
+
+[[option]]
+id = "call-without-a-matching-route-method-or-field"
+violates = true
+label = "A call to the project's own API has no matching route, method or field"
+directive = "The project's code calls its own API with an address or a method that no route handles, leaves out a field that the route requires or needs a field that the route never sends."
+remediation = """
+Find out which side is right. If the route exists under another name, method or field name, correct the call
+at <path>. If the route has to change, add the new route or field next to the old one and don't rename or
+remove it: open browser tabs and installed mobile apps go on calling the old one. A new field that a request
+must carry starts as optional, with a default on the server. A new route needs the same check of who is
+asking, of their rights and of the input as the routes beside it. Deploy the server before the client. Remove
+the old route only when the server's log shows no more calls to it. Verify on a test copy: do the action on
+the screen, see a 2xx answer in the browser's network panel and the right value on the page. To keep both
+sides together, share the types between them or generate the client from the API's description.
+"""
+effort = "low"
+why = "The action fails or shows an empty value for every user who tries it. Each side looks right by itself, so nobody notices it when reading only one of them."

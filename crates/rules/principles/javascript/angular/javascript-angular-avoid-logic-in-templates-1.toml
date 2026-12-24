@@ -1,39 +1,105 @@
 id = "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1"
-version = 5
-title = "Templates are simple and logic-free; complex conditions and computations live in the component"
+version = 7
+title = "Template expressions only read values; how much logic stands in a template is a team style"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "prose"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to Angular templates, in their own files or inline. How long an expression may be is a style choice, because the Angular style guide sets no limit. The fault is an expression that sends a request or changes data while the page is drawn. Event handlers, signal reads and pure functions are no fault."
 
 [[sources]]
 url = "https://angular.dev/style-guide"
 title = "Angular Style Guide: Avoid overly complex logic in templates"
 
 [[sources]]
-url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin-template/src/rules/no-call-expression.ts"
+url = "https://angular.dev/errors/NG0100"
+title = "Angular: NG0100 Expression has changed after it was checked"
+
+[[sources]]
+url = "https://angular.dev/guide/templates/expression-syntax"
+title = "Angular: Expression syntax (what a template expression can contain)"
+
+[[sources]]
+url = "https://github.com/angular/angular/blob/main/packages/common/src/pipes/async_pipe.ts"
+title = "Angular source: AsyncPipe (a new object ends the old subscription and starts a new one)"
+
+[[sources]]
+url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin-template/docs/rules/no-call-expression.md"
 title = "angular-eslint template plugin: no-call-expression"
 linter = "@angular-eslint/template/no-call-expression"
 
 [decision]
-question = "Where do complex conditions and computations for an Angular view live?"
+question = "What do the expressions in Angular templates do besides reading values?"
 default = "templates-are-simple-and-logic-free"
-why = "A template's job is to render the view; it should be a declarative map of the component's state to the DOM. When logic lives in the template (nested *ngIf statements, ternary operators, method calls, complex expressions), the template becomes difficult to read, expensive to test (templates cannot be unit-tested the way component classes can), and fragile (a template change can have unexpected side effects). Complex logic in the template also runs on every change-detection cycle, potentially wasting performance. The correct pattern is to compute values in the component class and expose them as simple properties or methods; the template uses property bindings, *ngIf on simple conditions, and *ngFor on arrays, nothing more. If a derived value is needed multiple times, store it in a component property. If the computation is expensive, cache it or use a pipe (which is specifically designed for repeatable transformations). The rule is: avoid logic in templates. Any condition more complex than a single boolean property, any computation beyond accessing a property or calling a zero-argument getter, and any method call with side effects belong in the component class, not the template."
+why = """
+Angular evaluates the expressions of a template again and again, each time it checks the view. An
+expression that only reads a value can run any number of times. One that sends a request or
+changes data does so on every check, which can flood the server and make the screen jump. That
+part is a fault. How much logic an expression holds is a question of taste. The Angular style
+guide says that a template can hold simple logic and that complex logic moves to the component,
+usually into a `computed`, but it sets no limit. Short templates are easier to read and logic in a
+class is easier to test, while a condition right where it is used can be easier to follow.
+"""
 
 [[option]]
 id = "templates-are-simple-and-logic-free"
-label = "Templates are simple and logic-free; complex conditions and computations live in the component"
-directive = "Templates contain only simple property bindings, *ngIf on single boolean conditions and *ngFor on arrays. Complex conditions (AND/OR chains, ternary operators, comparisons), computations, method calls with side effects and derived values are moved to the component class and exposed as properties or getter methods. A template that contains logic beyond simple bindings and single conditions is refactored to move the logic to the component."
-remediation = """
-Move the inline conditional, computation or method call currently in the template into a component property or method and have the template bind to that simple property instead of evaluating logic itself. Verify by confirming the template contains only property bindings, single-condition *ngIf and *ngFor, with no ternaries, AND/OR chains or method calls with side effects.
+label = "Templates hold short expressions, and longer conditions and computations live in the component class"
+directive = """
+Longer conditions and computations stand in the component class as a computed signal, a property,
+a getter or a pipe and the template reads the result. This is a style. The Angular style guide
+sets no limit, so the length of an expression is no fault and at most a low note when a file
+departs from what the rest of the app does.
+One thing is a fault in every style: a template expression that sends a request or changes data
+while the page is drawn. Examples are `{{ loadUsers() }}` with a request inside, `getUser(id) |
+async` where each call builds a new HTTP observable, and a method in a binding that writes to a
+field, a store or local storage. Angular evaluates it on each check, so requests repeat, sometimes
+without end.
+These are correct and not a fault: reading a signal or a computed value, such as `count()`; every
+call in an event handler, such as `(click)="save()"`; `user$ | async` with an observable that is
+kept in a field; a method that returns the same kept observable or caches it by its argument; a
+pure function, a getter or `form.get('email')` that only reads; pipes; `@if`, `@for`, `@let` and
+the older `*ngIf` and `*ngFor`; a condition of several parts; a nested ternary.
+When a template calls a method whose code isn't visible, the answer is "not determined" and no
+fault is asserted.
 """
-why = "Simple templates are readable, testable and performant. Logic belongs in the component class, where it can be unit-tested, reused and cached."
+remediation = """
+Move the longer condition or computation into a computed signal, a getter or a property of the
+component. A property that is set only once goes stale when its inputs change, so use a computed
+signal or a getter for a value that depends on other values. Write a short test for the result
+before you move it and check the same cases on the page afterward. Leave short expressions where
+they are.
+"""
+why = "A condition with a name in the class can be read, reused and tested without drawing the page."
 
 [[option]]
 id = "templates-contain-complex-logic-ternary-operators"
-label = "Logic inline in templates"
-directive = "templates contain conditionals, method calls, computations and complex logic expressions inline, without moving them to component properties or methods"
-why = "Complex logic inline in templates runs on every change-detection cycle, potentially wasting performance, and cannot be unit-tested the way component class code can. Ternary operators, AND/OR chains, and method calls with side effects scattered through the template become difficult to read and fragile to change: a template change can have unexpected side effects because the logic is mixed with the rendering declarations rather than isolated in a testable component property."
+label = "Conditions and computations stand in the template where they are used"
+directive = """
+Chained conditions, ternaries and small computations stand directly in the template. This is a
+style and no fault as long as the expressions only read values.
+"""
+why = "The logic is visible right where it takes effect, with no jump to another file. The price is that it can be tested only by drawing the page and that long expressions take effort to read."
+
+[[option]]
+id = "template-expression-sends-requests-or-changes-data"
+violates = true
+label = "A template expression sends a request or changes data each time the page is drawn"
+directive = """
+A binding, an interpolation or a condition in a template calls a method that sends a request,
+returns a newly built HTTP observable on every call or writes to a field, a store or browser
+storage. Event handlers aren't meant.
+"""
+remediation = """
+Take the call out of the template. Load the data once and again only when its input changes: for a
+request that depends on an input or a route value, build one observable from it with `switchMap`
+or use a resource that reacts to a signal, keep it in a field and let the template read that
+field. Move a change of data into an event handler or into the place where the data arrives. Keep
+the loading and error display that is there today. Verify in the network panel of the browser that
+opening the page sends each request once, that typing or clicking elsewhere sends none and that a
+changed input loads the new data.
+"""
+effort = "medium"
+why = "Angular evaluates template expressions on every check, so the request or change repeats with clicks and keystrokes anywhere near it and can go on without end. That overloads the server, costs money with paid services and makes the screen flicker."

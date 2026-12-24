@@ -26,6 +26,7 @@
 //! Tie-back: a waiver can carry its tech-debt ticket (`-- accepted as debt, JIRA-123`),
 //! so "ignore" and "create a story" become one auditable act.
 
+use camerata_rules::merged_ids::same_rule;
 use serde::{Deserialize, Serialize};
 
 /// The inline waiver marker scanned out of source.
@@ -258,7 +259,16 @@ fn effective_reach(w: &InlineWaiver) -> usize {
 /// the marker's own line (trailing) or anywhere within the marker's reach below it — the
 /// contiguous block a reasoned waiver annotates, up to [`MAX_WAIVER_REACH`] lines.
 fn inline_applies(w: &InlineWaiver, f: &FindingRef) -> bool {
-    w.rule_id == f.rule_id && w.path == f.path && f.line >= w.line && f.line <= effective_reach(w)
+    same_rule(&w.rule_id, &f.rule_id)
+        && w.path == f.path
+        && f.line >= w.line
+        && f.line <= effective_reach(w)
+}
+
+/// Whether a baseline entry accepts this finding. The entry's fingerprint was made with the rule id
+/// of its time, so it is compared under the entry's own id (a rule may have been merged since).
+fn baseline_covers(e: &BaselineEntry, f: &FindingRef) -> bool {
+    same_rule(&e.rule_id, &f.rule_id) && fingerprint(&e.rule_id, &f.snippet) == e.fingerprint
 }
 
 /// Classify one finding against the inline waivers + baseline.
@@ -271,12 +281,7 @@ pub fn classify_one(f: &FindingRef, inline: &[InlineWaiver], baseline: &Baseline
     {
         return Status::SuppressedInline;
     }
-    let fp = fingerprint(&f.rule_id, &f.snippet);
-    if baseline
-        .entries
-        .iter()
-        .any(|e| e.rule_id == f.rule_id && e.fingerprint == fp)
-    {
+    if baseline.entries.iter().any(|e| baseline_covers(e, f)) {
         return Status::SuppressedBaseline;
     }
     Status::Active
@@ -315,11 +320,7 @@ pub fn stale_baseline<'a>(
     baseline
         .entries
         .iter()
-        .filter(|e| {
-            !findings.iter().any(|f| {
-                f.rule_id == e.rule_id && fingerprint(&f.rule_id, &f.snippet) == e.fingerprint
-            })
-        })
+        .filter(|e| !findings.iter().any(|f| baseline_covers(e, f)))
         .collect()
 }
 
@@ -380,6 +381,40 @@ mod tests {
             line,
             snippet: snip.to_string(),
         }
+    }
+
+    /// A client's code and committed baseline name the rule by the id it had when they were written.
+    #[test]
+    fn a_waiver_and_a_baseline_entry_under_a_merged_id_still_hold() {
+        let old = "PYTHON-PARAMETERIZED-SQL-1";
+        let f = FindingRef {
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            path: "app.py".to_string(),
+            line: 2,
+            snippet: "db.execute(f\"select {x}\")".to_string(),
+        };
+        let code = format!(
+            "# camerata:allow {old} -- fixed list of columns\n{}\n",
+            f.snippet
+        );
+        let inline = parse_inline_waivers("app.py", &code);
+        let none = Baseline::default();
+        assert_eq!(classify_one(&f, &inline, &none), Status::SuppressedInline);
+        assert!(stale_inline(&inline, std::slice::from_ref(&f)).is_empty());
+
+        let was = FindingRef {
+            rule_id: old.to_string(),
+            ..f.clone()
+        };
+        let baseline = Baseline {
+            entries: vec![baseline_entry(&was, "someone", "2026-10-01", "accepted")],
+        };
+        assert_eq!(classify_one(&f, &[], &baseline), Status::SuppressedBaseline);
+        assert!(stale_baseline(&baseline, std::slice::from_ref(&f)).is_empty());
+
+        // Another rule's waiver still says nothing about this one.
+        let other = parse_inline_waivers("app.py", &code.replace(old, "SQL-MONEY-FLOAT-1"));
+        assert_eq!(classify_one(&f, &other, &none), Status::Active);
     }
 
     #[test]

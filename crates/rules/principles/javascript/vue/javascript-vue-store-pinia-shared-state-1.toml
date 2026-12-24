@@ -1,40 +1,90 @@
 id = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
-version = 2
-title = "Sharing state across Vue components: a Pinia store, or passing it through props"
+version = 5
+title = "Vue components share state through a store or through props, and a server never shares one user's state with another"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+security = true
+# Store or props is a habit with no harm, so a mix of the ways is never more than low. The marked
+# fault about state on the server belongs to ARCH-REQUEST-DATA-ISOLATION-1 and is kept here only for a
+# project that has switched that rule off. It isn't a deviation and isn't capped.
+deviation_ceiling = "low"
 default = false
 verification = "grounded"
 
 [[sources]]
-url = "https://pinia.vuejs.org/introduction.html"
-title = "Pinia: Introduction: official Vue state management recommendation"
+url = "https://vuejs.org/guide/scaling-up/state-management"
+title = "Vue.js: State Management: props, a reactive object, a composable or Pinia"
 
 [[sources]]
-url = "https://vuejs.org/guide/scaling-up/state-management"
-title = "Vue.js: State Management: Pinia as official solution"
+url = "https://vuejs.org/guide/scaling-up/ssr"
+title = "Vue.js: Server-Side Rendering: Cross-Request State Pollution: state at module level can reach a request from another user"
+
+[[sources]]
+url = "https://pinia.vuejs.org/introduction.html"
+title = "Pinia: Introduction: a store library for Vue, and why a shared reactive object is a risk on a server"
+
+[[sources]]
+url = "https://vuejs.org/guide/components/provide-inject"
+title = "Vue.js: Provide / Inject: passing data to a whole subtree"
+
+[[sources]]
+url = "https://nuxt.com/docs/getting-started/state-management"
+title = "Nuxt documentation: State Management: useState instead of a ref outside of setup, which is shared across requests on the server"
 
 [decision]
 question = "How is state that more than one component needs shared: through a Pinia store, or by passing it down through props and back up through events?"
-why = "The right mechanism follows from how widely the state is shared and how deep the component tree is between the components that need it, not from a presumed winner. A Pinia store holds shared state outside the component tree, so any component reads it via useStore() without intermediate components threading it through, and it stays reactive across every consumer; it is the natural fit for state used by many components across the tree (the logged-in user, theme, app-wide filters) and it tests cleanly because a store can be instantiated without a component tree. Passing state through props (down) and events (up) keeps data flow explicit and local, with no global state to reason about; it is the natural fit when the state is shared only between a parent and its near children, where the path is short and the explicitness is a feature. Choose by the distance and breadth of sharing: parent-to-near-child and narrow favors props/events; broad or deep sharing favors a store, and reaching for one when the other fits is the cost to avoid."
+why = "The right way depends on how many components need the state and how far apart they are. A store suits state that many parts of the app use, such as the signed-in user. Props and events suit a parent and its near children, because the path is easy to see. provide/inject lies between the two. All of them can stand side by side in one app. One case is a real danger: when Vue also runs on a server, a variable at the top of a module exists once for all visitors, so data of one user can end up in the page of another."
 
 [[option]]
 id = "use-pinia-for-shared-state"
 label = "hold shared state in a Pinia store"
-directive = "State that multiple components across the tree need is held in Pinia stores. Components access stores via useStore() (or const userStore = useUserStore(), etc.). State used by only one component or its immediate children stays local to the component."
+directive = "State that many components across the app need is held in Pinia stores, and other ways of sharing stay valid beside them. Store or props is a habit and no fault in either way. These are correct and never reported: props and events between a parent and its near children; provide/inject for a part of the tree; a composable or a reactive object at the top of a module in an app that runs only in the browser; TanStack Query, Apollo or useFetch and useAsyncData for data from the server; Vuex in an existing app; filters and pages kept in the address. State of a user that a server shares between requests belongs to ARCH-REQUEST-DATA-ISOLATION-1 alone where that rule is in your list, and nothing else here is a fault. Without that rule it is the fault here: in an app that renders on the server, such as a Nuxt app with server rendering or Vue's own renderer, a `ref`, `reactive` or plain variable at the top of a module, or a store, Pinia instance or query client created once for all requests, that is filled with data of the current user while the server renders. The next visitor's page can then contain it. That is high, and critical for private data or a sign-in token. It is correct when the state is made for each request (createPinia inside the function that creates the app, Nuxt's useState or its Pinia module), when it is only set in the browser, such as in onMounted or an event handler, or when it is the same for everyone, such as a price list or a configuration. When you can't see whether the app renders on the server, the answer is \"not determined\"."
 remediation = """
-Move the state currently passed through props across multiple components into a Pinia store, and have each component that needs it call useStore() directly instead of receiving it through a chain of props. Verify by confirming a component several levels deep in the tree can read or update the shared state without every intermediate component re-passing it as a prop.
+If state is shared between requests on the server: create it for each request. In Nuxt, replace the ref at
+the top of the module with `useState('name', () => ...)` inside a composable function, or use the
+Pinia module. With your own server rendering, create the app, the router and Pinia inside a function
+that runs for every request. Deploy it without waiting and restart all server instances, because the old values
+stay in memory until then. Delete stored finished pages if there is a cache for them. If private data could
+reach others, find out which data it was. Verify on a test copy by opening the page as two users at
+the same time and once with no sign-in, and confirming that the page source holds only each user's
+own data.
+Moving props into a store is optional. Do it for state that has to pass through several components
+that don't use it. Move one piece of state at a time, let one place own it, and clear the store when
+the user signs out.
 """
-why = "Holds shared state outside the component tree so any consumer reads it directly and reactively, without intermediate components forwarding it; a store also instantiates without a component tree, which keeps its logic unit-testable. The strongest fit for state shared broadly or deeply (current user, theme, app-wide selections); its cost is a piece of global state to name and reason about, which is overkill for state that only travels parent-to-near-child."
+effort = "medium"
+why = "Any component can read and change the state without others passing it along, and developer tools show it. For state between a parent and its near children it is more than needed."
 
 [[option]]
 id = "prop-drilling-for-shared-state"
 label = "pass shared state through props and events"
-directive = "State is passed from a parent component to children as props, and children that need to change it emit events back to the parent; the parent owns the state and the data flow between it and its children is explicit."
+directive = "State belongs to a parent component, goes to its children as props and comes back through events or v-model. provide/inject carries it where the way would be long. That is a habit and no fault, and a store beside it for state of the whole app is fine. When the app renders on the server, no state of a user is kept in a variable at the top of a module. ARCH-REQUEST-DATA-ISOLATION-1 alone reports that where it is in your list."
 remediation = """
-Move the state currently held in a Pinia store back into the owning parent component, passing it down to children as props and having children emit events back up to change it, rather than accessing it through a store. Verify by confirming the state's single owner is the parent component and children communicate changes only through emitted events.
+This is optional and changes nothing for your users. Move state from a store into the parent component
+only when a parent and its near children are the only ones that use it. Search for every component
+that reads the store first. The state now ends when the parent leaves the page, so data that a person
+expects to find again, such as a half-filled form, may have to stay in the store. Verify on a test
+copy by using the feature, leaving the page and coming back.
 """
-why = "Keeps data flow explicit and local with no global state to reason about: the owning component and the path the data takes are visible in the props and events themselves. The right fit when the state is shared only between a parent and its near children, where the path is short; its known trade-off is that across a deep tree every intermediate component must forward props it does not use, so it stops fitting once the state must reach distant or many components."
+effort = "medium"
+why = "The owner of the state and its path are easy to see. It gets long-winded when the state has to pass through many components."
+
+[[option]]
+id = "user-state-is-shared-between-requests-on-the-server"
+violates = true
+label = "State of a user is kept in a variable that all requests on the server share"
+directive = "The app renders on the server, and a ref, a reactive object, a plain variable or a store that exists once for all requests is filled with data of the current user while the server renders."
+why = "The server keeps one copy of this state for all visitors. While it prepares a page for one user, another user's request can read or overwrite it, so a person can see the name, the orders or the sign-in of somebody else. It happens only when requests come close together, so it hardly ever shows in testing."
+remediation = """
+Create the state at <path> for each request: in Nuxt with `useState` inside a composable function or
+with the Pinia module, with your own server rendering inside the function that creates the app.
+Deploy it without waiting and restart all server instances, because the old values stay in memory
+until then. Delete stored finished pages if there is a cache for them. If private data could reach
+others, find out which data it was. Verify on a test copy by opening the page as two users at the
+same time and once with no sign-in, and confirming that the page source holds only each user's own
+data.
+"""
+effort = "medium"

@@ -218,11 +218,17 @@ fn line_of<'a>(pass: &'a FailedPass, ledger: &ScanLedger) -> Option<Line<'a>> {
     })
 }
 
-/// Whether `tool` is handed `rule` although a check of our own covers it too. Only Semgrep's own
-/// rule files overlap with our checks: `every_rule_with_two_automatic_checks_is_known` reads the
-/// whole library and fails when another tool does.
+/// Whether `tool` is handed `rule` although a check of our own covers it too: Semgrep's own rule
+/// files, and the one rule of which Ruff finds tests that a second one of the same name replaces
+/// while our check finds the files that no runner collects.
+/// `every_rule_with_two_automatic_checks_is_known` reads the whole library and fails when there is
+/// another one.
 fn also_checked_by_us(tool: &str, rule: &str) -> bool {
-    tool == "semgrep" && crate::mechanical_gate::semgrep_covered_rule_ids().contains(rule)
+    match tool {
+        "semgrep" => crate::mechanical_gate::semgrep_covered_rule_ids().contains(rule),
+        "ruff" => rule == "PYTHON-TESTING-FILE-NAMING-1",
+        _ => false,
+    }
 }
 
 /// The rules of `tool` that a check of our own ran for on `repo`. They read as checked there, and

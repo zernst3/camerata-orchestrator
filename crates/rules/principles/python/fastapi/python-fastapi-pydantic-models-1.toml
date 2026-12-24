@@ -1,47 +1,96 @@
 id = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
-version = 4
-title = "Request and response bodies use explicit Pydantic models, not dict or ORM objects"
+version = 9
+title = "An endpoint checks the body it takes in and returns only fields meant for the caller"
 domain = "python:fastapi"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
+security = true
 default = true
 verification = "grounded"
+qualifies = "Applies to FastAPI endpoints that use a JSON body or return stored records. The faults are a body whose values are used with no check and a database object that goes out whole although it has a field the caller shouldn't see. A dict that the code writes out itself, a typed form and a raw body for a webhook signature are correct. A body written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 and an answer with a private field by ARCH-RESPONSE-FIELD-PROJECTION-1, where those rules are in the list. Coverage is by review of the code."
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/body/"
-title = "FastAPI: Request Body (Pydantic models validate and coerce input at the boundary)"
+title = "FastAPI Tutorial: Request Body: a declared model is validated and wrong input gets a clear error"
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/response-model/"
-title = "FastAPI: Response Model (response_model filters output; ORM objects under a compatible response_model are a documented pattern)"
+title = "FastAPI Tutorial: Response Model: the return type or response_model limits and filters the output"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/advanced/response-directly/"
+title = "FastAPI: Return a Response Directly: its data is not validated or converted"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/advanced/using-request-directly/"
+title = "FastAPI: Using the Request Directly: data read from the request object is not validated"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/request-forms/"
+title = "FastAPI Tutorial: Form Data"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/fastapi/sqlmodel/main/docs/tutorial/fastapi/multiple-models.md"
+title = "SQLModel documentation: Multiple Models with FastAPI: separate models for creating and reading"
 
 [decision]
-question = "What types define a FastAPI endpoint's request and response bodies?"
+question = "What decides which fields an endpoint accepts and which ones it sends out?"
 default = "explicit-pydantic-schemas"
-why = "Typing a request body as a Pydantic model gives FastAPI a validated boundary: the framework parses, coerces, and validates the incoming JSON against the schema and returns a structured 422 on mismatch before any handler code runs, so the handler only ever sees well-formed data. Declaring a `response_model` does the inverse, filtering the output to exactly the declared fields. Accepting a raw `dict` or untyped body throws that away: the handler must validate by hand, every field access is an unchecked `KeyError` risk, and bad input reaches business logic. On the response side, FastAPI's own documented behavior is more permissive than a blanket ban on returning ORM objects: when `response_model` is set to a Pydantic schema with `model_config = ConfigDict(from_attributes=True)` (the modern spelling of the old `orm_mode`), returning the ORM object directly is an accepted, documented pattern. FastAPI reads the declared fields off the object's attributes and filters/serializes through the schema exactly as it would for a dict, so an undeclared field like a password hash still does not leak; the response_model schema is still the thing doing the filtering. What should be avoided is returning an ORM object with no response_model at all (or a response_model that isn't actually schema-compatible), since only then does whatever attributes the object happens to carry serialize unfiltered. Separate request and response schemas keep the wire contract decoupled from the persistence model and remain the better choice whenever a field needs renaming, computing, hiding (sensitive columns), or the response shape otherwise diverges from the ORM model's columns."
+why = "A declared model lets FastAPI refuse wrong input before the function runs, and a declared answer keeps every other field inside. Without a model for the input, wrong values reach the database and a caller can set fields that the app never meant to offer. Without one for the output, a whole database object is sent with each column it has. A dict that the code builds itself field by field is safe too, because someone chose its fields."
 
 [[option]]
 id = "explicit-pydantic-schemas"
-label = "use explicit Pydantic request and response models"
-directive = "Every endpoint that accepts a body types it as a Pydantic model so FastAPI validates and coerces input at the boundary, and every endpoint that returns data declares a `response_model` Pydantic schema that filters the output to exactly the intended fields. ORM objects and raw dicts are never accepted as request bodies. Prefer a dedicated response schema distinct from the persistence model for anything with sensitive fields or fields that need renaming, computing or hiding: returning an ORM object directly under a compatible `response_model` (`from_attributes=True`) is an accepted, documented FastAPI pattern for simple pass-through cases, not something to blanket-forbid, but it only stays safe as long as the declared response_model schema (not the ORM model's own field set) is what's actually filtering the output."
+label = "Bodies are checked by a model, and answers hold only fields that were chosen for the caller"
+directive = "A JSON body that an endpoint uses is checked, normally by a Pydantic model as the parameter type, and an answer holds only fields meant for the caller. There are two faults. First, an endpoint takes an untyped body (`dict`, `Any`, `await request.json()`) and uses its values with no check: wrong input is saved or the work fails halfway, and a body that is passed on whole (`User(**payload)`, a loop with `setattr`, `.insert(payload)`) lets the caller set fields that the code should set, such as a price. It is the same fault when the body is the database model itself and has such a field, or when it is an SQLModel class with `table=True`, which doesn't check the types of its fields. Second, an endpoint returns a whole database object or row that has a field the caller shouldn't see (a password hash, a token, another person's private data, an internal note), and no schema leaves that field out: FastAPI then sends each loaded column. It is high or critical when the answer gives the caller a password hash, a token, another secret or private data they must not see, or when the body lets the caller set a price or another protected field. The annotation `Response`, `response_model=None` and a schema that contains the secret field itself leave nothing out. These are correct and not a fault: a schema as the return type or as `response_model`, `list[Item]`, `dict[str, int]`, a dataclass and a `TypedDict` included; a database object returned under such a schema, with or without `from_attributes`; a dict or a `JSONResponse` whose fields the code writes out itself, with no schema; a database object whose fields the caller may all see; typed `Form`, `File`, `UploadFile`, `Body`, query and path values; a body that the code checks itself, for example with `Model.model_validate(...)`; a raw body that is read to verify a webhook's signature; free JSON that is stored or passed on as such on purpose; a redirect, a file, a stream, a page and an answer with status 204. A body that is written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Any other place where a body is reported here is not reported again by ARCH-BOUNDARY-VALIDATION-1. An answer that carries a field the caller shouldn't see is reported by ARCH-RESPONSE-FIELD-PROJECTION-1 where that rule is in your list, and not again here. When the fields of the model aren't in the code you see, or the check may stand elsewhere, the answer is \"not determined\" and no fault is asserted. A role, a plan, a balance, an approval or an owner that a body can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
 remediation = """
-Type the endpoint's request body as an explicit Pydantic model so FastAPI validates and coerces input at the boundary, and declare a response_model that filters the output to exactly the intended fields instead of returning an ORM object or raw dict directly. Verify by sending a request with an invalid field and confirming FastAPI rejects it before the handler runs, and by confirming the response body contains only the fields the response_model declares.
+For the input at <path>, declare a Pydantic model with the fields that the caller may set. Leave out
+the id, the owner, the role and the like and set those in the code. Build the model from what your
+clients send today. A field that is suddenly required and a stricter type are refused with a 422 for
+each client that doesn't fit, old versions of a mobile app included. Start with such fields as
+optional and tighten them later. Fields that the model doesn't name are ignored.
+
+For the answer, declare a second model with the fields that your clients read and set it as the
+return type or as `response_model`. FastAPI checks the answer too, so a required field that is
+missing or null in older rows turns into an error 500. Allow null (`name: str | None`) where your
+clients can handle it, and give a default only to a field that may be missing. Otherwise correct the
+rows first. Take secret fields out right away. For any
+other field that disappears, first make sure that no client reads it. If password hashes, tokens or
+keys have been sent out, replace the tokens and keys and have the affected people set a new
+password.
+
+Verify on a test copy with a test client: a wrong body gets a 422 and writes no row, a request as
+the current web or mobile app sends it still works, and the answer holds only the declared fields,
+also for old rows.
 """
-why = "Pydantic schemas validate input at the boundary and filter output, preventing both malformed input and accidental field leakage; a compatible response_model still provides that filtering even when the underlying returned object is an ORM instance rather than a hand-built schema instance."
+effort = "medium"
+why = "The model refuses wrong input before the function runs and keeps every field that wasn't chosen out of the answer."
 
 [[option]]
 id = "raw-dict-bodies"
 violates = true
-label = "accept raw dicts and return ORM objects directly with no response_model"
-directive = "Endpoints accept untyped `dict` request bodies and return ORM model instances directly with no `response_model` declared, validating and shaping data by hand where needed."
-why = "Discards FastAPI's boundary validation, risks unchecked KeyErrors and (critically, because no response_model is declared to filter the output) leaks internal ORM fields (e.g. password hashes) into responses. This is a different failure mode from returning an ORM object under a compatible, sensitive-field-free response_model, which is a supported pattern; the danger is specifically the missing (or mismatched) response_model, not the mere fact that the returned object came from the ORM."
+label = "Bodies are used with no check, or whole database objects with secret fields are sent out"
+directive = "An endpoint uses the values of an untyped body with no check, or returns a whole database object that has a field the caller shouldn't see, with no schema that leaves it out."
+remediation = """
+For the input at <path>, declare a Pydantic model with the fields that the caller may set. Leave out
+the id, the owner, the role and the like and set those in the code. Build the model from what your
+clients send today. A field that is suddenly required and a stricter type are refused with a 422 for
+each client that doesn't fit, old versions of a mobile app included. Start with such fields as
+optional and tighten them later. Fields that the model doesn't name are ignored.
 
-[[sources]]
-url = "https://fastapi.tiangolo.com/tutorial/request-body/"
-title = "FastAPI Tutorial: Request Body (Pydantic models for validation and type conversion)"
+For the answer, declare a second model with the fields that your clients read and set it as the
+return type or as `response_model`. FastAPI checks the answer too, so a required field that is
+missing or null in older rows turns into an error 500. Allow null (`name: str | None`) where your
+clients can handle it, and give a default only to a field that may be missing. Otherwise correct the
+rows first. Take secret fields out right away. For any
+other field that disappears, first make sure that no client reads it. If password hashes, tokens or
+keys have been sent out, replace the tokens and keys and have the affected people set a new
+password.
 
-[[sources]]
-url = "https://fastapi.tiangolo.com/tutorial/response-model/"
-title = "FastAPI Tutorial: Response Model (response_model filters output, prevents field leakage)"
+Verify on a test copy with a test client: a wrong body gets a 422 and writes no row, a request as
+the current web or mobile app sends it still works, and the answer holds only the declared fields,
+also for old rows.
+"""
+effort = "medium"
+why = "Wrong input reaches the database, and a caller who adds a field such as `price` to the body can set it. On the way out, FastAPI sends each column of the object, so a password hash or an internal note ends up in the browser of whoever asks."

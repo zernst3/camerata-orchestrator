@@ -178,7 +178,7 @@ pub fn clamp_to_max_severity(severity: String, rule: Option<&Rule>) -> String {
 /// 3. **Not a producer-emitted `info`.** A producer that emits `info` is making an
 ///    OBSERVATION ("confirm in the dashboard"), not claiming a live defect, and a floor exists
 ///    to stop an under-rated DEFECT. Raising an observation to the rule's floor turned
-///    SUPABASE-RLS-POLICY-DISABLED-1's platform-owned row (`info`, "confirm in the dashboard")
+///    SUPABASE-RLS-ENABLED-1's platform-owned row (`info`, "confirm in the dashboard")
 ///    into a `critical` in both the scan and `camerata-check`. The decision (logged 2026-10-28)
 ///    is that `info` is exempt, whatever the kind and whoever the producer.
 /// 4. **Not a row a reviewer doubted** ([`BoundedFinding::reviewer_doubt`]). Owner ruling R-7

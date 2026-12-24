@@ -1,76 +1,79 @@
 id = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
-version = 3
-title = "A service_role-backed client used in a user-reachable request handler must re-implement authorization explicitly"
+version = 8
+title = "A handler that uses Supabase's secret key checks itself what the caller may do"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor. Rationale: service_role carries BYPASSRLS, so on that code path the handler IS
-# the entire access-control layer. A missing check there is not a weaker version of an RLS gap,
-# it is the complete absence of authorization on a user-reachable path — CWE-862. High.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Whether a user-reachable handler that constructs a service_role client also performs an explicit authorization check is a semantic judgment (it requires reading the handler's control flow, not matching a pattern), so this rule routes to the prose tier: the handler body and the client-construction call site are fed to Claude as evidence. Conformance holds when every such handler validates that the calling user is entitled to the specific action/row being performed before delegating to the service_role client; it fails when the handler trusts the caller's request parameters directly, since service_role bypasses RLS entirely and no database-level backstop exists on that path."
+qualifies = "Applies to code that people outside can call and that uses a Supabase client with a secret key (`sb_secret_...`), the old `service_role` key or `ctx.supabaseAdmin`. The fault is such a handler that acts on private data without checking whether this caller may do so, also when it asks for no login at all. For a file that the request names it is SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1, and for an Edge Function with Supabase's login check switched off that checks nobody it is SUPABASE-AUTH-EDGE-JWT-1, where that rule is in the list. Not a fault: a check of the user and the record, a webhook's signature, a job's secret, a single-use token, data that is public, and code that nobody outside can call. When the check may be in code that isn't there, the answer is \"not determined\". Coverage is by review of the code."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/api/api-keys"
-title = "Supabase docs: API keys: the service_role (secret) key bypasses Row Level Security and must never be exposed to end users"
+url = "https://supabase.com/docs/guides/getting-started/api-keys"
+title = "Supabase documentation: API keys: secret keys and the service_role key bypass Row Level Security"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/auth"
+title = "Supabase documentation: Securing Edge Functions: a handler that queries through `ctx.supabaseAdmin` without the caller's id returns the rows of every user"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/862.html"
 title = "CWE-862: Missing Authorization"
 
 [decision]
-question = "Must a user-reachable request handler that uses a service_role-backed Supabase client implement its own explicit authorization check?"
+question = "When the server uses the key that opens every row, who checks what the caller may do?"
 default = "require-explicit-authz-on-service-role-paths"
-why = """
-Supabase documents service_role as a role that, by design, "has full access to your project's
-data" and skips "any and all Row Level Security policies" (it carries the BYPASSRLS attribute).
-That is the correct behavior for trusted server-side jobs (migrations, admin tooling, scheduled
-tasks), but the instant a service_role-backed client is constructed inside a handler that a
-regular end user can reach (an API route, a server action, an Edge Function invoked from the
-client), the database's entire access-control layer is switched off for that code path. Whatever
-authorization the RLS policies would have enforced must now be re-implemented BY HAND in that
-handler, because there is no other backstop. Skipping that re-implementation is CWE-862 (Missing
-Authorization): the handler performs the action without checking whether the caller is entitled to
-it.
-
-This judgment cannot be expressed as a regex: "does this handler check that the request's user id
-matches the row's owner before calling the service_role client" requires reading the handler's
-actual logic, not just detecting that a service_role client exists in the file. The rule is
-therefore prose-tier: the flag ("a user-reachable handler constructs a service_role client") is
-cheap to detect, but the judgment is routed to Claude with the handler source and the
-client-construction site as evidence, producing either "no authorization check found" (high
-severity) or a description of the check that exists.
-"""
+why = "Policies in the database normally decide which rows a user sees. A client with a secret key passes by all of them, because it is meant for jobs and administration. When a handler that anyone can call uses this client, nothing but its own code protects the data. Such code often only checks that someone is logged in, or nothing at all, and trusts the id in the request. It works in every test, because in a test everybody asks for their own data."
 
 [[option]]
 id = "require-explicit-authz-on-service-role-paths"
-label = "Every user-reachable handler that uses a service_role client performs its own authorization check"
-directive = """
-Any handler a regular end user can reach (an API route, a server action, an Edge Function) that
-constructs or receives a service_role-backed Supabase client validates the caller's entitlement to
-the specific action and row before performing it. service_role carries BYPASSRLS: the moment that
-client is used, every Row Level Security policy that would have constrained the request stops
-applying, and the handler's own logic becomes the only access control on that path. So the check
-the policies would have made is made explicitly here instead: confirm the session identifies a
-specific user, then confirm that user is entitled to the exact row or action requested. "It runs on
-the server" is not that check; it answers only whether the key itself is reachable from the browser.
-"""
+label = "A handler with the secret key checks the caller and the record itself"
+directive = "A client with a Supabase secret key (`sb_secret_...`, the old `service_role` key, `ctx.supabaseAdmin`) passes by every row policy unless the request carries a user's token, so a handler that people outside can call and that uses one checks itself what the caller may do. The fault is a route, a server action or an Edge Function that reads or changes private data through such a client, and that checks nothing, only that somebody is logged in, or believes a user's id or a team from the request without checking that it is the caller's. It is critical when private data can be read or changed with no login, and high otherwise. The finding says what a caller can reach. One handler is one problem. These are correct and not a fault: a user from a checked token together with a query limited to that user or that user's team (`.eq('user_id', user.id)`); a team or a record named in the request, when the handler looks up that this user belongs to it before it goes on; a check of an admin role in front of an admin action; a record that was first loaded with the user's own client, under the policies; a client made with the secret key that is used only for database calls and sends the caller's own access token in the `Authorization` header on each of them, when the handler refuses a request without a valid token, because Supabase then applies that user's policies; a webhook that checks the provider's signature; a job that checks a secret (`CRON_SECRET`, `auth: 'secret'`); a single-use or signed token, such as an invitation or a link to unsubscribe; data that is public, with only its public fields; something anyone is meant to send, such as a contact form or a sign-up, when the server sets the owner, the role and the price itself; a check in a middleware or a helper that the handler passes; a job, a script, a migration or a test that nobody outside can call. That the key itself never reaches the browser is the subject of SUPABASE-KEY-SERVICE-ROLE-CLIENT-1. A handler that uses the user's own rights belongs to ARCH-FETCH-THEN-AUTHORIZE-1, and an Edge Function with `verify_jwt = false` or `--no-verify-jwt` that doesn't check at all who is calling to SUPABASE-AUTH-EDGE-JWT-1 alone where that rule is in your list. One that checks the login but not what this caller may do stays here. A storage call on a file or a folder that the request names belongs to SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 alone where that rule is in your list; a private file at a path that the code sets stays here when nobody checks the caller. A webhook whose sender nobody checks belongs to ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 alone where that rule is in your list. Any other route that asks for no login at all is reported here and not by the rules on logins. It is the same fault when a tool that a model calls takes the id of a record, a user or a team from the model, and when a search over stored passages or embeddings for an AI answer isn't limited to what the person asking may see. The first belongs to AI-APP-TOOLS-ACT-AS-USER-1 and the second to AI-APP-SEARCH-SCOPED-1, alone where that rule is in your list. When the check may be in code that can't be seen, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In `<file>`, add an explicit authorization check before the service_role client performs its
-privileged operation: confirm the caller's session identifies a specific user, then verify that
-user is entitled to the exact row/action being requested (RLS will not do this for you on a
-service_role connection). Verify by confirming a request from a legitimate but unentitled user
-(e.g. one user trying to act on another user's data) is now rejected.
+In `<file>`, add the check before the client with the secret key is used for the first time. Take
+the user from the checked token (`getClaims()` or `getUser()`), and make sure that this user may do
+this to this record: limit the query to the user (`.eq('user_id', userId)`), or look up the role or
+the membership first. Never take the user's id from the request itself, and use a team from the
+request only after you have looked up that this user belongs to it.
+
+Often the secret key isn't needed at all: with a client that carries the user's token, the policies
+of the database decide. Before you change over, check that the policies allow what the page needs,
+or it stays empty.
+
+Look who else calls the address. A job or a webhook has no user, so it gets a check of its own, a
+secret or the provider's signature, before this goes live. If records of other people could be read
+or changed until now, look in the log for such calls. Verify on a test copy with two test users that
+one can't read or change the other's record, that a request without a login is refused and that each
+job still runs.
 """
-why = "service_role bypassing RLS means the handler itself IS the entire access-control layer for that request; a missing check there is not a lesser version of an RLS gap, it is a complete absence of authorization on that path."
+effort = "medium"
+why = "The handler does what the policies would have done, so the key that opens every row opens only the right ones."
 
 [[option]]
 id = "trust-service-role-usage-in-any-server-side-code"
 violates = true
-label = "Service_role handlers treat running on the server as their authorization and check no caller entitlement"
-directive = "User-reachable handlers construct a service_role client and act on it with no check of who is calling: being server-side code, rather than an explicit entitlement check, is what the handler relies on."
-why = "Rejected: 'runs on the server' answers the SUPABASE-KEY-SERVICE-ROLE-CLIENT-1 exposure question (is the secret itself reachable by the browser) but says nothing about whether the SERVER CODE checks who is calling it before acting with full privileges on their behalf. A server-side handler with no auth check still lets any authenticated (or even unauthenticated) caller trigger service_role-privileged actions against arbitrary rows; conflating 'server-side' with 'authorized' is the exact gap this rule exists to close."
+label = "A handler with the secret key acts for anyone who calls it"
+directive = "A handler that people outside can call uses a client with a secret key on private data and doesn't check whether this caller may do that."
+remediation = """
+In `<file>`, add the check before the client with the secret key is used for the first time. Take
+the user from the checked token (`getClaims()` or `getUser()`), and make sure that this user may do
+this to this record: limit the query to the user (`.eq('user_id', userId)`), or look up the role or
+the membership first. Never take the user's id from the request itself, and use a team from the
+request only after you have looked up that this user belongs to it.
+
+Often the secret key isn't needed at all: with a client that carries the user's token, the policies
+of the database decide. Before you change over, check that the policies allow what the page needs,
+or it stays empty.
+
+Look who else calls the address. A job or a webhook has no user, so it gets a check of its own, a
+secret or the provider's signature, before this goes live. If records of other people could be read
+or changed until now, look in the log for such calls. Verify on a test copy with two test users that
+one can't read or change the other's record, that a request without a login is refused and that each
+job still runs.
+"""
+effort = "medium"
+why = "Whoever changes an id in the request reads or changes the data of other customers. The policies in the database look right and are never asked."

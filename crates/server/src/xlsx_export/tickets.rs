@@ -135,6 +135,9 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     if !g.worked_example.is_empty() {
         description.push(format!("{}: {}", v::H_EXAMPLE, g.worked_example));
     }
+    if !g.compared_with.is_empty() {
+        description.push(compared_lines(g, ""));
+    }
     if !g.repo.is_empty() {
         description.push(v::repository_line(&g.repo));
     }
@@ -192,6 +195,16 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         g.to_do_places.len().to_string(),
         sites,
     ]
+}
+
+/// The other places the Fix's places were compared with (#1776), one per line.
+fn compared_lines(g: &FixFacts, indent: &str) -> String {
+    let lines: Vec<String> = g
+        .compared_with
+        .iter()
+        .map(|c| format!("{indent}{}", c.text()))
+        .collect();
+    lines.join("\n")
 }
 
 /// The first places of a list, one per line.
@@ -268,6 +281,9 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             // The example from the client's own code, as the Fix's own ticket gives it.
             if !g.worked_example.is_empty() {
                 line.push_str(&format!("\n  {}: {}", v::H_EXAMPLE, g.worked_example));
+            }
+            if !g.compared_with.is_empty() {
+                line.push_str(&format!("\n{}", compared_lines(g, "  ")));
             }
             // Why it matters, as the Fix's own ticket says it, once for each distinct text.
             for (head, text) in [

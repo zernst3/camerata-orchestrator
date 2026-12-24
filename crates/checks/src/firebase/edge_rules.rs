@@ -9,16 +9,13 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::grants::{changes_data, creates, finding, relative_segments, Grant, Site};
+use super::caller_limits::{by_fixed_people, chosen_few, touches, Asked};
+use super::grants::{changes_data, creates, finding, relative_segments, updates, Grant, Site};
 use super::rules_model::Target;
-use super::rules_parse::{MatchBlock, Method, Segment};
-use super::{RULE_ADMIN_CLAIMS, RULE_FIELD_VALIDATION, RULE_OWNERSHIP};
+use super::rules_parse::{MatchBlock, Segment};
+use super::{held, RULE_ADMIN_CLAIMS, RULE_FIELD_VALIDATION, RULE_OWNERSHIP};
 use crate::arch_checker::{ArchViolation, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM};
 use crate::firebase::rules_parse::Service;
-
-fn updates(methods: &BTreeSet<Method>) -> bool {
-    super::grants::expand(methods).contains(&Method::Update)
-}
 
 fn firestore(site: &Site<'_>) -> bool {
     site.file.service == Service::Firestore
@@ -54,19 +51,27 @@ pub(crate) fn ownership(sites: &[Site<'_>]) -> Vec<ArchViolation> {
         else {
             continue;
         };
+        let few = chosen_few(site, sites);
         let path = site.display_path();
-        let body = format!(
-            "{} lets a signed-in user update any document under `{path}` by sending `{field}` set to their own id: the rule compares the caller to the INCOMING document (`request.resource.data.{field}`) and never to the stored one (`resource.data.{field}`) (`{}`). Firebase's own update example checks `resource.data`.",
+        let mut body = format!(
+            "{} lets a signed-in user update any document under `{path}` by sending `{field}` set to their own id: the rule compares the caller to the INCOMING document (`request.resource.data.{field}`) and never to the stored one (`resource.data.{field}`) (`{}`). Firebase's own update example checks `resource.data`. One example in Firebase's guide to insecure rules prints this form. It has the same gap, because the caller chooses every value in the document they send.",
             site.whereabouts(site.allow.line),
             site.allow_text(),
         );
+        if let Some(why) = few {
+            body = format!("{} Without that check: {body}", held(why));
+        }
         out.push(finding(
             RULE_OWNERSHIP,
             site.file,
             site.allow.line,
             Some(path),
             SEVERITY_HIGH,
-            ViolationGrade::Defect,
+            if few.is_none() {
+                ViolationGrade::Defect
+            } else {
+                ViolationGrade::Review
+            },
             &body,
         ));
     }
@@ -86,7 +91,19 @@ pub(crate) fn field_validation(sites: &[Site<'_>]) -> Vec<ArchViolation> {
             reads_incoming.insert(std::ptr::from_ref(site.block));
         }
     }
-    for site in sites.iter().filter(|s| firestore(s)) {
+    // The writes of fixed people come last, so they stand for a block only when it has no others.
+    let (fixed, others): (Vec<_>, Vec<_>) = sites
+        .iter()
+        .filter(|s| firestore(s))
+        .partition(|s| by_fixed_people(s));
+    let nobody_else = |site: &Site<'_>| {
+        sites
+            .iter()
+            .filter(|s| s.file.path == site.file.path && touches(s, &site.block.effective_path))
+            .filter(|s| creates(&s.allow.methods) || updates(&s.allow.methods))
+            .all(|s| s.grant == Grant::Lock || by_fixed_people(s))
+    };
+    for site in others.into_iter().chain(fixed) {
         let key = (site.file.path.clone(), site.block.line);
         if seen.contains(&key) {
             continue;
@@ -110,12 +127,24 @@ pub(crate) fn field_validation(sites: &[Site<'_>]) -> Vec<ArchViolation> {
         }
         seen.insert(key);
         let path = site.display_path();
-        let body = format!(
+        let mut body = format!(
             "In `{}`, writes to `{path}` (line {}, `{}`) never look at the incoming document, so nothing is validated: any field of any type can be written, including fields the application treats as privileged such as `role`, `isAdmin`, `credits` or `price`. Firestore documents are schemaless, so the rules are the only place field names and types can be constrained. If writes are validated elsewhere, for example in a Cloud Function, no change is needed.",
             site.file.path,
             site.allow.line,
             site.allow_text(),
         );
+        let own = !site.cond.has_disjunction()
+            && site
+                .cond
+                .uid_targets(&site.wildcards)
+                .iter()
+                .any(|t| matches!(t, Target::Wildcard(_)));
+        if by_fixed_people(site) && nobody_else(site) {
+            let why = "only people whose ids the rules name may write here";
+            body = format!("{} {body}", held(why));
+        } else if own {
+            body.push_str(" A user's own private documents with no protected field, such as notes or settings, need none either.");
+        }
         out.push(finding(
             RULE_FIELD_VALIDATION,
             site.file,
@@ -147,31 +176,54 @@ pub(crate) fn admin_claims(sites: &[Site<'_>]) -> Vec<ArchViolation> {
             if !seen.insert(key) {
                 continue;
             }
-            // The owner-writable rule for the same collection, one wildcard deep.
+            let asked = Asked::by(&grant.cond, &lookup);
+            let raises = |w: &Site<'_>| {
+                (creates(&w.allow.methods) || updates(&w.allow.methods))
+                    && asked.why_safe(w).is_none()
+            };
+            // The owner-writable rule for the same collection, one wildcard deep: one that lets the
+            // role be raised, then the first.
             let writer = sites
                 .iter()
                 .filter(|w| firestore(w) && w.file.path == grant.file.path)
                 .filter(|w| owner_can_write_role(w, &lookup.collection, &lookup.field))
-                .min_by_key(|w| w.allow.line);
+                .min_by_key(|w| (!raises(w), w.allow.line));
             let Some(writer) = writer else {
                 continue;
             };
+            let correct = if asked.is_out_of_reach(sites, &grant.file.path) {
+                asked
+                    .why_safe(writer)
+                    .filter(|_| creates(&writer.allow.methods) || updates(&writer.allow.methods))
+                    .or(Some(
+                        "its holder may delete the document but not write the role",
+                    ))
+            } else {
+                None
+            };
             let path = format!("/{}/{{uid}}", lookup.collection);
-            let body = format!(
-                "{} grants access based on the `{field}` field of the caller's own `{coll}` document, and line {wline} (`{wallow}`) lets each user write that document without pinning `{field}`. A user can set `{field}` to an admin value on their own document and gain that access.",
+            let mut body = format!(
+                "{} grants access based on the `{field}` field of the caller's own `{coll}` document, and line {wline} (`{wallow}`) lets each user write that document without pinning `{field}`. A user can set `{field}` on their own document to the value that this line asks for and gain that access.",
                 grant.whereabouts(grant.allow.line),
                 field = lookup.field,
                 coll = lookup.collection,
                 wline = writer.allow.line,
                 wallow = writer.allow_text(),
             );
+            if let Some(why) = correct {
+                body = format!("{} Without that: {body}", held(why));
+            }
             out.push(finding(
                 RULE_ADMIN_CLAIMS,
                 grant.file,
                 grant.allow.line,
                 Some(path),
                 SEVERITY_HIGH,
-                ViolationGrade::Defect,
+                if correct.is_none() {
+                    ViolationGrade::Defect
+                } else {
+                    ViolationGrade::Review
+                },
                 &body,
             ));
         }

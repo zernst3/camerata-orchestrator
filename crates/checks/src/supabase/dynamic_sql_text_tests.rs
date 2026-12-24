@@ -1,0 +1,262 @@
+//! `SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1` against its own text: SQL that nobody outside can shape
+//! stays quiet or is held for a reviewer, a value of unknown origin goes to one too, and hostile
+//! look-alikes still fire.
+
+use super::dynamic_sql_exec_checker::DynamicSqlExecInjectionChecker;
+use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
+
+fn found(sql: &str) -> Vec<ArchViolation> {
+    let files = [(
+        "supabase/migrations/0001_fn.sql".to_string(),
+        sql.to_string(),
+    )];
+    DynamicSqlExecInjectionChecker.check(&RepoView {
+        spec: "acme/app",
+        files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    })
+}
+
+/// `quiet`, `held` (a reviewer sees it with the reason why the text calls it correct), `review` or
+/// `defect` about a function with this body. `p` and `c` are text parameters,
+/// `v` and `r` local variables.
+fn said(body: &str) -> &'static str {
+    let vs = found(&format!(
+        "create function public.f(p text, c text) returns void language plpgsql security definer \
+         as $body$ declare v text; r record; {body} $body$;"
+    ));
+    assert!(vs.len() < 2, "{body}: {vs:#?}");
+    match vs.first().map(|v| v.grade) {
+        None => "quiet",
+        Some(ViolationGrade::Defect) => "defect",
+        Some(_)
+            if vs[0]
+                .message
+                .contains("The rule text calls this correct because") =>
+        {
+            "held"
+        }
+        Some(_) => "review",
+    }
+}
+
+fn each(bodies: &[&str], expected: &str) {
+    let wrong = bodies.iter().filter(|body| said(body) != expected);
+    let wrong: Vec<String> = wrong.map(|b| format!("{}: {b}", said(b))).collect();
+    assert!(wrong.is_empty(), "not {expected}:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn text_that_a_case_chooses_is_the_functions_own() {
+    each(
+        &[
+            "begin execute 'select * from t order by a ' || case when p = 'desc' then 'desc' else 'asc' end; end;",
+            "begin execute 'select * from t order by a ' || (case p when 'd' then 'desc' else 'asc' end) || ' limit 5'; end;",
+            "begin execute format('select * from t order by a %s', case when p = 'desc' then 'desc' else 'asc' end); end;",
+            "begin execute 'select 1' || case when p is null then '' else ' and a = ' || quote_literal(p) end; end;",
+            "begin execute 'select 1' || case when p is null then '' else ' and a = ' || quote_literal(p) end || ' limit 5'; end;",
+            "begin execute 'select 1' || case when p = 'a' then case c when 'b' then 'x' else 'y' end else 'z' end; end;",
+            "begin v := case when p = 'desc' then 'desc' else 'asc' end; execute 'select a from t order by a ' || v; end;",
+        ],
+        "quiet",
+    );
+}
+
+#[test]
+fn a_case_that_hands_a_parameter_on_still_fires() {
+    each(
+        &[
+            "begin execute 'select 1 ' || case when p = 'desc' then 'desc' else p end; end;",
+            "begin execute 'select 1 ' || case when c = 'x' then lower(p) else 'asc' end; end;",
+            "begin execute 'select 1 ' || case when c = 'x' then 'asc' end || p; end;",
+            "begin execute 'select 1 ' || case when c = 'x' then 'a' || quote_literal(c) else 'b' || p end || 'x'; end;",
+            "begin execute 'select 1 ' || case when c = 'a' then case c when 'b' then p else 'y' end else 'z' end; end;",
+            "begin execute format('select 1 %s', case when true then 'a' || p else 'b' end); end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn a_value_compared_with_a_fixed_list_before_is_held() {
+    each(
+        &[
+            "begin if p not in ('name', 'created_at') then raise exception 'no'; end if; execute 'select * from t order by ' || p; end;",
+            "begin if p is null or p not in ('name', 'created_at') then raise 'no'; end if; execute 'select * from t order by ' || p; end;",
+            "begin if lower(p) not in ('asc', 'desc') then raise exception using message = 'no'; end if; execute format('select 1 order by a %s', p); end;",
+            "begin if not (p in ('asc', 'desc')) then return; end if; execute 'select 1 order by a ' || p; end;",
+            "begin if p <> all (array['asc', 'desc']) then return; end if; execute 'select 1 order by a ' || p; end;",
+            "begin if not p = any (array['asc', 'desc']::text[]) then return; end if; execute 'select 1 order by a ' || p; end;",
+            "begin if p not in ('asc', 'desc') then p := 'asc'; end if; execute 'select 1 order by a ' || p; end;",
+            "begin if p not in ('a', 'b') then raise exception 'no'; end if; v := 'select * from t order by ' || p; execute v; end;",
+            // The list may stand in a constant.
+            "ok constant text[] := array['asc', 'desc']; begin if not (p = any (ok)) then return; end if; execute 'select 1 order by a ' || p; end;",
+            // A handler that ends the function runs nothing with the value.
+            "begin if p not in ('a', 'b') then raise exception 'no'; end if; execute 'select ' || p; exception when others then raise; end;",
+            "begin if p not in ('select 1', 'select 2') then raise exception 'no'; end if; execute p; end;",
+        ],
+        "held",
+    );
+}
+
+#[test]
+fn a_comparison_that_lets_other_values_through_still_fires() {
+    each(
+        &[
+            // The message goes out and the function goes on.
+            "begin if p not in ('a', 'b') then raise notice 'odd'; end if; execute 'select ' || p; end;",
+            "begin if p not in ('a', 'b') then return next; end if; execute 'select ' || p; end;",
+            // Another parameter, another value.
+            "begin if c not in ('a', 'b') then raise exception 'no'; end if; execute 'select ' || p; end;",
+            "begin if left(p, 1) not in ('a', 'b') then raise exception 'no'; end if; execute 'select ' || p; end;",
+            // Too late.
+            "begin execute 'select ' || p; if p not in ('a', 'b') then raise exception 'no'; end if; end;",
+            // Only in a comment or in a text.
+            "begin /* if p not in ('a') then raise exception 'no'; end if; */ execute 'select ' || p; end;",
+            "begin v := 'if p not in (''a'') then raise exception; end if;'; execute 'select ' || p; end;",
+            // Only when something else holds too, and only when nothing else held before.
+            "begin if c = 'x' and p not in ('a', 'b') then raise exception 'no'; end if; execute 'select ' || p; end;",
+            "begin if c = 'x' then null; elsif p not in ('a', 'b') then raise exception 'no'; end if; execute 'select ' || p; end;",
+            // In a branch, and with a handler that swallows it.
+            "begin if c = 'x' then if p not in ('a', 'b') then raise exception 'no'; end if; end if; execute 'select ' || p; end;",
+            "begin begin if p not in ('a', 'b') then raise exception 'no'; end if; exception when others then null; end; execute 'select ' || p; end;",
+            "begin if p not in ('a', 'b') then raise exception 'no'; end if; exception when others then execute 'select ' || p; end;",
+            // The list is the caller's.
+            "begin if p not in ('a', c) then raise exception 'no'; end if; execute 'select ' || p; end;",
+            "ok text[] := string_to_array(c, ','); begin if not (p = any (ok)) then return; end if; execute 'select ' || p; end;",
+            "ok text[] := array['a']; begin ok := ok || c; if not (p = any (ok)) then return; end if; execute 'select ' || p; end;",
+            // It is changed afterwards.
+            "begin if p not in ('a', 'b') then raise exception 'no'; end if; p := p || c; execute 'select ' || p; end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn a_comparison_in_a_branch_or_a_case_still_fires() {
+    each(
+        &[
+            "begin if p in ('a', 'b') then execute 'select ' || p; end if; end;",
+            "begin execute 'select ' || case when p in ('a', 'b') then p else 'a' end; end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn names_that_postgresql_supplies_are_held() {
+    each(
+        &[
+            "begin execute 'select count(*) from ' || TG_TABLE_NAME; end;",
+            "begin execute format('select count(*) from %s.%s', tg_table_schema, tg_relname); end;",
+            "begin for r in select * from pg_event_trigger_ddl_commands() loop execute 'alter table ' || r.object_identity || ' enable row level security'; end loop; end;",
+            "begin for r in select object_identity from pg_catalog.pg_event_trigger_dropped_objects() where true loop execute format('select %L, %s', r.object_identity, r.object_identity); end loop; end;",
+        ],
+        "held",
+    );
+}
+
+#[test]
+fn look_alikes_of_those_names_still_fire() {
+    each(
+        &[
+            // A variable of that name, a field of another record, and a query of the caller's own.
+            "tg_table_name text := p; begin execute 'select count(*) from ' || tg_table_name; end;",
+            "begin for r in select p as object_identity loop execute 'alter table ' || r.object_identity; end loop; end;",
+            "begin for r in select e.*, p as object_identity from pg_event_trigger_ddl_commands() e loop execute 'alter table ' || r.object_identity; end loop; end;",
+            "begin execute 'select count(*) from ' || TG_TABLE_NAME || p; end;",
+            "begin execute 'select ' || NEW.object_identity; end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn a_value_of_unknown_origin_is_for_a_reviewer() {
+    each(
+        &[
+            "begin for r in select tablename from pg_tables loop execute 'analyze ' || r.tablename; end loop; end;",
+            "begin select body into v from jobs where name = p; execute 'select ' || v; end;",
+            "begin execute 'select * from ' || partition_name(); end;",
+        ],
+        "review",
+    );
+    let vs = found(
+        "create function public.f() returns void language plpgsql as $$ begin \
+         execute 'select * from ' || partition_name(); end; $$;",
+    );
+    let message = &vs[0].message;
+    assert!(message.contains("does not show where"), "{message}");
+    assert!(!message.contains("attacker"), "{message}");
+}
+
+#[test]
+fn a_value_from_outside_still_fires_on_every_way() {
+    each(
+        &[
+            "begin v := p; execute 'select ' || v; end;",
+            "begin select lower(p) into v; execute 'select ' || v; end;",
+            "begin select x into v from unnest(string_to_array(p, ',')) as x; execute 'select ' || v; end;",
+            "begin foreach v in array string_to_array(p, ',') loop execute 'select ' || v; end loop; end;",
+            "begin for r in select unnest(string_to_array(p, ',')) as x loop execute 'select ' || r.x; end loop; end;",
+            "begin execute 'select ' || build_filter(p); end;",
+            "begin execute 'select ' || $1; end;",
+            "begin execute 'select ' || f.p; end;",
+            "begin execute 'select ' || new.title; end;",
+            "begin execute 'select ' || current_setting('request.headers'); end;",
+            "begin execute 'select ' || (auth.jwt() ->> 'name'); end;",
+            // The unknown value comes first, the one from outside second.
+            "begin execute 'select ' || partition_name(); execute 'select ' || p; end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn a_placeholder_is_matched_with_its_own_argument() {
+    each(
+        &[
+            "begin execute format('select * from %I order by a %s', p, case when c = 'd' then 'desc' else 'asc' end); end;",
+            "begin execute format('select %s from %I where a = %L', 'count(*)', p, c); end;",
+            "begin execute format('select %2$s from %1$I', p, 'a'); end;",
+            "begin execute format('select 5 %% 2, %s from %I', 'a', p); end;",
+            "begin v := ' where a = ' || quote_literal(c); execute format('select * from %I %s', p, v); end;",
+        ],
+        "quiet",
+    );
+    each(
+        &[
+            "begin execute format('select %s from %I', p, 'a'); end;",
+            "begin execute format('select %2$s from %1$I', 'a', p); end;",
+            "begin execute format('select %1$I, %s', 'a', p); end;",
+            "begin execute format('select %%%s', p); end;",
+            "begin execute format('select %-10s from %I', p, c); end;",
+            "begin execute format('select %*s from t', 5, p); end;",
+            "begin execute format('select ' || '%I, %s', 'a', p); end;",
+            "begin execute format('select %s, %I', variadic array[p, c]); end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn a_value_that_the_body_shows_to_be_the_callers_is_not_called_unknown() {
+    each(
+        &[
+            // Compared in one branch and used again after it.
+            "begin if p in ('a', 'b') then execute 'select ' || p; end if; execute 'drop table ' || p; end;",
+            // Through a field of a record.
+            "begin r.name := p; execute 'select ' || r.name; end;",
+            "begin select p into r.name; execute 'select ' || r.name; end;",
+            "begin for r in select * from pg_event_trigger_ddl_commands() loop r.object_identity := p; execute 'analyze ' || r.object_identity; end loop; end;",
+            // Through a bound value, a cursor and the second half of a query.
+            "begin execute 'select lower($1)' into v using p; execute 'select ' || v; end;",
+            "cur refcursor; begin open cur for select p; fetch cur into v; execute 'select ' || v; end;",
+            "cur cursor for select p as x; begin for r in cur loop execute 'select ' || r.x; end loop; end;",
+            "begin select name into v from jobs where false union select p; execute 'select ' || v; end;",
+            // A procedure may set what it is given.
+            "begin if p not in ('a', 'b') then raise exception 'no'; end if; call shuffle(p); execute 'select ' || p; end;",
+        ],
+        "defect",
+    );
+}

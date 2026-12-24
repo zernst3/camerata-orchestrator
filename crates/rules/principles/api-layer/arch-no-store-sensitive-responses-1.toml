@@ -1,65 +1,89 @@
 id = "ARCH-NO-STORE-SENSITIVE-RESPONSES-1"
-version = 5
-title = "API responses carrying auth tokens or PII set Cache-Control: no-store, so browser disk cache and shared/intermediate caches never retain them"
+version = 9
+title = "A response that carries a sign-in secret or personal data is never kept by a shared cache, and one with a secret is kept by no cache"
 domain = "api-layer"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
+# A maximum of high: the worst case hands one user's session or data to another user, and it needs
+# a shared cache in front of the app. The directive says when it is low.
+max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Deterministically checkable as a header-presence scan: does a response from a route that returns an auth/session token, a password-reset/magic-link token, or a payload containing PII fields set a Cache-Control header including no-store (or an equivalent private, no-cache, max-age=0, must-revalidate combination at minimum), versus a route with no Cache-Control header at all (inheriting whatever default the framework, a CDN or an intermediate proxy applies) or an explicit max-age permitting retention. Camerata ships no detector for this scan; a project wiring an actual CI gate would assert the header via a contract/integration test hitting the representative routes. Conformance holds when every such response sets no-store (or equivalently strict directives); it fails when a token- or PII-bearing response has no Cache-Control header, or sets one that permits any caching."
+qualifies = "Applies to responses whose body carries a session token, an API key, a password-reset or magic-link token or personal data, and to responses that set a session cookie. The fault is a header or a setting that lets a shared cache keep such a response, or a GET response with a secret or especially sensitive data that nothing marks no-store. Not a fault: no-store set in the route, in middleware, in the proxy or by the framework, ordinary account data marked private and the answer to a POST with no caching header. When the code doesn't show what the framework, the proxy or the hosting platform sends, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control"
+title = "MDN: Cache-Control: no-store keeps a response out of every cache, private keeps it out of shared caches, public lets a shared cache keep even a response to a request with an Authorization header"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching"
+title = "MDN: HTTP caching: a response with no Cache-Control can be stored and reused, and personal content needs private"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/POST"
+title = "MDN: POST: a response is cacheable only if freshness information is included"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/server-side/advanced-guide"
+title = "Supabase documentation: Advanced guide (server-side auth): a cached response with a Set-Cookie header signs the next visitor in as the wrong person"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+title = "OWASP Session Management Cheat Sheet: use Cache-Control: no-store on responses containing session identifiers or sensitive session data"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/cdn-caching"
+title = "Next.js documentation: CDN caching: dynamic pages are sent with private, no-cache, no-store by default"
+
+[[sources]]
+url = "https://www.rfc-editor.org/rfc/rfc6749.html"
+title = "RFC 6749: The OAuth 2.0 Authorization Framework, 5.1: a response that contains a token carries Cache-Control: no-store"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/525.html"
 title = "CWE-525: Use of Web Browser Cache Containing Sensitive Information"
 
-[[sources]]
-url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control#no-store"
-title = "MDN: Cache-Control (no-store): 'The no-store response directive indicates that any caches of any kind (private or shared) should not store this response'"
-
-[[sources]]
-url = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
-title = "OWASP Session Management Cheat Sheet: applications should send Cache-Control: no-store on pages/responses containing sensitive content"
-
 [decision]
-question = "Does every API response carrying an auth/session token or PII explicitly set Cache-Control: no-store (or equivalently strict directives), or is the response left with no explicit caching policy (inheriting whatever default a browser, CDN or intermediate proxy applies)?"
+question = "Can a cache between the app and the user, or the browser's own cache, keep a response that carries a sign-in secret or personal data?"
 default = "explicit-no-store-on-token-and-pii-responses"
-why = """
-`UI-AUTH-TOKEN-STORAGE-1` governs where a token lives once the client has it; this rule governs a DIFFERENT copy of
-the same value that is easy to overlook entirely: the HTTP response itself, as retained by the browser's own disk
-cache, a shared proxy sitting between the client and the server, or a CDN configured to cache by default based on
-response shape rather than content sensitivity. An endpoint can do everything right at the application layer
-(tokenized storage, HttpOnly cookies, short-lived credentials) and still have the literal HTTP response that
-DELIVERED the token or a user's PII sitting in a shared machine's browser disk cache, retrievable by the next
-person to use that machine, or cached at a CDN edge node if the response's caching headers do not say otherwise.
-
-Browsers and intermediate caches are permitted to cache ANY response with no explicit instruction not to, and the
-specific defaults vary by browser, proxy and CDN configuration. Relying on 'probably nothing caches this by
-default' is relying on an assumption the application has no control over and cannot verify held at every layer the
-response passes through. `no-store` is the one directive that unambiguously means what it says: no cache of any
-kind, private or shared, may retain the response at all. Any login response, token-refresh response, password-reset
-confirmation, or any response whose body contains PII (not just auth material) should carry it explicitly rather
-than relying on the absence of a header to mean the same thing everywhere this response is ever served from.
-"""
+why = "A cache answers later requests with a copy of an earlier response. When a shared cache (a CDN or a proxy) keeps a response made for one user, the next user can receive that user's data or be signed in as that user. The browser's own cache is a smaller risk: it keeps the copy on the device, where the next person at a shared computer can find it. `private` keeps a response out of shared caches and `no-store` keeps it out of all of them. A response with no caching header isn't always safe either, because caches may keep some GET responses that say nothing."
 
 [[option]]
 id = "explicit-no-store-on-token-and-pii-responses"
-label = "Set Cache-Control: no-store explicitly on every response carrying an auth/session token or PII"
-directive = "Every response from a login, token-issuance, token-refresh, password-reset or any other endpoint whose body contains an auth/session token, a password-reset/magic-link token or PII sets Cache-Control: no-store explicitly (not merely omitting a caching header and assuming a safe default). This is set at the response layer for these specific routes: a blanket no-store on every response is not required and would defeat legitimate caching of genuinely public, non-sensitive data, so the directive is scoped to the sensitive routes specifically, applied consistently rather than left to whichever framework/CDN default happens to be in effect."
+label = "No shared cache may keep a response with a sign-in secret or one user's data, and a GET response with a secret is sent with Cache-Control: no-store"
+directive = "A response made for one user is not handed to another user by a cache. The fault is a response that carries a session token, an API key, a password-reset or magic-link token or one user's personal data in its body, or that sets a session cookie, and that the code allows a shared cache to keep: `public`, `s-maxage`, a `max-age` without `private`, a CDN or proxy rule for that path, or a page or route that is rendered statically or cached for everyone although its content belongs to one user. That is high, because the next visitor can receive the data or the session. The same fault at low severity is a GET response with a secret, or with especially sensitive data such as health, bank or identity document data, that the browser may keep because nothing marks it `no-store`, or the token endpoint of an app that is itself an OAuth server without the `no-store` that the OAuth standard asks for. These are correct and not a fault: `no-store` set anywhere on the way, in the route, in shared middleware, in the framework's header settings, in the proxy or by the framework itself (Next.js sends it for dynamic pages); ordinary account data such as a name, an email address or settings sent with `private`, with `no-cache` or with no caching header at all, except a GET answer that sends `Last-Modified` or a future `Expires` without `Cache-Control` to a request with no Authorization header (the fault when a shared cache in front keeps such answers, and \"not determined\" when the code doesn't show whether one does); any other answer to a POST with no caching header, such as a login, because caches keep it only when it carries freshness information; an answer to a request with an Authorization header, as far as shared caches are concerned, unless it is marked `public` or `s-maxage`; public content with a long `max-age`; a key that is public by design. A `no-store` on every response is not required. When the code doesn't show what the framework, the proxy or the hosting platform sends for the route, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add an explicit Cache-Control: no-store header to the response from this route, rather than relying on the absence
-of a caching header to mean the same thing across every browser, proxy and CDN the response might pass through.
-Verify by inspecting the actual response headers for this endpoint (via browser devtools or a direct request) and
-confirming Cache-Control: no-store is present, then confirm a shared/intermediate cache in front of the application
-(if one exists) honors it by checking its own cache-hit behavior for the route.
+At <path> send `Cache-Control: private, no-store` with the response and take the route out of every
+CDN, proxy or framework rule that caches it. Do this only for responses with a secret or one user's
+data, so that public pages stay fast. When a shared cache could keep such responses until now,
+release the change first and then empty that cache for the affected paths, or it goes on serving the
+old copies. If session tokens, session cookies or reset links could be in those copies, end the
+sessions and make the links invalid afterwards. Users then have to sign in again, so tell them
+before. Verify in a test environment with two test accounts: request the route as the first one and
+then as the second one, and confirm that the header is there and that nobody receives the other's
+response.
 """
 effort = "low"
-why = "A browser, proxy, or CDN is permitted to cache any response with no explicit instruction otherwise, and the specific default varies by layer and configuration in ways the application cannot verify or control; an explicit no-store on sensitive responses removes the ambiguity entirely rather than depending on every cache in the chain happening to default the safe way."
+why = "`no-store` is the one directive that no cache may read as permission to keep the response."
 
 [[option]]
 id = "no-explicit-caching-header-rely-on-framework-default"
 violates = true
-label = "Leave Cache-Control unset on token/PII responses, relying on the framework's or CDN's default caching behavior to not retain them"
-directive = "Responses carrying auth tokens or PII are returned with no explicit Cache-Control header, on the assumption that the framework, browser or CDN in front of the application defaults to not caching dynamic or authenticated responses."
-why = "Rejected: default caching behavior varies by browser, by whether an intermediate proxy or CDN sits in front of the application and by configuration changes made by people who never see this specific endpoint's sensitivity: a safe default today is not a guarantee against a CDN configuration change, a new reverse proxy added later or a browser quirk, and the application has no way to verify the assumption holds everywhere the response is ever served from. An explicit no-store removes the dependency on an assumption entirely."
+label = "A response with a sign-in secret or one user's data can be kept by a cache, because it is marked for sharing or nothing marks it no-store"
+directive = "A response that carries a sign-in secret or one user's data is marked for a shared cache, or a GET response with a secret or especially sensitive data is sent with nothing that keeps it out of the browser's cache."
+why = "A cache may keep the response and use it again. If the cache is shared, another user can receive this user's data or be signed in as this user. If it is the browser's own, the next person at the same device can find the copy."
+remediation = """
+At <path> send `Cache-Control: private, no-store` with the response and take the route out of every
+CDN, proxy or framework rule that caches it. Do this only for responses with a secret or one user's
+data, so that public pages stay fast. When a shared cache could keep such responses until now,
+release the change first and then empty that cache for the affected paths, or it goes on serving the
+old copies. If session tokens, session cookies or reset links could be in those copies, end the
+sessions and make the links invalid afterwards. Users then have to sign in again, so tell them
+before. Verify in a test environment with two test accounts: request the route as the first one and
+then as the second one, and confirm that the header is there and that nobody receives the other's
+response.
+"""
+effort = "low"

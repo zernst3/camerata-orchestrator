@@ -32,17 +32,28 @@ pub fn question(rule: CloneRule) -> &'static str {
         CloneRule::SingleSourceLogic => {
             "Is this one application decision (a price, a fee, a status derivation, a display \
              name, a permission check, a tier or bucket computation) implemented in each listed \
-             place, as opposed to boilerplate, a framework shape or a coincidence?"
+             place, as opposed to boilerplate, a framework shape or a coincidence? Two rules \
+             that look alike and mean different things, such as a tax and a discount of the same \
+             percentage, are different decisions. When one place looks like an older rule kept on \
+             purpose for old orders or contracts, answer \"unsure\". Whether the places could \
+             import one function is decided elsewhere: do not reject a candidate for that."
         }
         CloneRule::NamingOneConcept => {
             "Do these differently named functions implement the same concept (one helper that \
              should have one name), as opposed to two different concepts that happen to share a \
-             body, or a deliberate adapter that renames at a boundary?"
+             body, or a deliberate adapter that renames at a boundary? Functions with equal \
+             bodies that mean different things, such as `canInvite` and `canDeleteProject`, are \
+             different concepts, and so are one version for the server and one for the browser \
+             where one of them cannot run on the other side."
         }
         CloneRule::SharedPrimitive => {
-            "Is this one UI mechanism (a spinner, a retry control, a menu host, a fade latch, an \
-             empty state, a focus trap, an outside-click dismiss, a scroll lock) hand-written in \
-             each listed component, as opposed to unrelated markup that happens to share a shape?"
+            "Is this one UI mechanism (a retry control, a menu host, a focus trap, an outside-click \
+             dismiss, a scroll lock, a spinner with its own timing) with the same behavior \
+             hand-written in each listed component, as opposed to unrelated markup that happens to \
+             share a shape? A few repeated lines (one useState call, a one-line empty message, a \
+             small loading text), a mechanism taken from the browser or a library (`<dialog>`, a \
+             library's menu, an icon that spins) and copies that behave differently on purpose are \
+             unrelated."
         }
     }
 }

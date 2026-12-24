@@ -1,0 +1,82 @@
+id = "AI-APP-TOOLS-ASK-FIRST-1"
+version = 6
+title = "A person confirms before the AI deletes, pays, sends or publishes"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+# High for money, many records, others' data or messages to people outside. Medium for the rest.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to tools that a model can call and that do something hard to take back: delete for good, move money, send to other people or publish. The problem is such a tool that runs with no confirmation by a person. Reading, drafts and steps that can be undone need none. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm032026-excessive-agency/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM03 Excessive Agency: run tools in the user's context, check rights in code and ask a person before actions with high impact"
+
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm012026-prompt-injection/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM01 Prompt Injection: no sure prevention, so send outside content through a separate and labeled channel and ask a person before an action that matters"
+
+[[sources]]
+url = "https://genai.owasp.org/agentic-applications-2026/asi02-tool-misuse-and-exploitation/"
+title = "OWASP Top 10 for Agentic Applications 2026: ASI02 Tool Misuse and Exploitation: tools that delete, send or refund with no confirmation"
+
+[[sources]]
+url = "https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling"
+title = "AI SDK: Tool Calling, where a tool with an execute function runs by itself unless it is set to ask first"
+
+[[sources]]
+url = "https://openai.github.io/openai-agents-js/guides/human-in-the-loop/"
+title = "OpenAI Agents SDK for JavaScript: Human in the loop, with needsApproval on a tool"
+
+[[sources]]
+url = "https://docs.langchain.com/oss/python/langchain/human-in-the-loop"
+title = "LangChain: Human in the loop middleware, which stops a tool call until a person decides"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/safety-best-practices"
+title = "OpenAI: Safety best practices, where users generally register and log in and a person reviews outputs"
+
+[decision]
+question = "Can the AI do something that can't be undone before a person has seen it?"
+default = "risky-tools-wait-for-a-person"
+why = "An AI misunderstands requests now and then, and text it reads can mislead it. With a draft that's harmless. With a payment, a deleted project or an email to a customer it isn't."
+
+[[option]]
+id = "risky-tools-wait-for-a-person"
+label = "Tools that delete, pay, send or publish wait until a person confirms the action"
+directive = "The fault is a tool that a model can call and that deletes for good, pays or refunds, sends a message to other people or publishes as soon as the model calls it. It is the same fault when the only confirmation is a sentence in the prompt, when the model itself fills an argument such as `confirmed: true` and when the page asks but the server runs the action without the answer. One tool is one problem. Severity is high when money, other people's data or many records are concerned or when a message goes to people outside, and medium otherwise. These are correct and not a fault: `toolApproval` or `needsApproval` in the AI SDK, `needsApproval` or `needs_approval` in the OpenAI Agents SDK, `HumanInTheLoopMiddleware` or `interrupt` in LangChain and LangGraph; a tool without `execute` that shows a button, when the click makes the call; a draft, a cart or a proposal that a person then sends; a trash, an archive or a change that can be restored; a refund or credit up to a small limit that code enforces; a message to the user who is asking, the reply in the conversation or a notice to the app's own team, such as a support ticket; one small entry that takes a moment to enter again; an automation that a person switched on for exactly this action, with fixed recipients or limits; a tool on a developer's own machine. One confirmation is enough for a list the person has seen. When the code that runs the tools isn't shown, or a service function may use a trash or ask by itself, the answer is \"not determined\" and no fault is asserted. Whether the user has the right to the action belongs to AI-APP-TOOLS-ACT-AS-USER-1. When outside text and private data meet the same action, AI-APP-THREE-RISKS-APART-1 reports it alone where that rule is in your list."
+remediation = """
+At the tool in `<path>`, put a person between the model's wish and the action.
+1. Release the page that can show a question and send the answer first. Otherwise people with an older page open wait for a question they never see.
+2. Then turn on approval for the tool with what your library offers: `toolApproval` in version 7 of the AI SDK, `needsApproval` on the tool in version 6, `needsApproval` in the OpenAI Agents SDK or `HumanInTheLoopMiddleware` in LangChain. With your own loop, save the wish with its exact values, the user and a time after which it expires, and run it only from a separate address that checks the session, that the saved user is the one in the session and that the wish hasn't expired.
+3. Show the real values from the saved wish: the recipient, the amount, what is deleted. Don't show the model's own summary alone.
+4. On confirmation, first mark the wish as started in one conditional update and go on only if that changed a row, so that two clicks don't pay twice. Then run exactly the saved values. Mark the wish as done or failed only when the outcome is known, and leave it started otherwise: a payment can have gone through although the service answered with an error. For a payment or another outside service, pass the wish's id as the idempotency key where the service takes one. When a wish stays started, as after a crash, show that its outcome is unclear and ask the service what happened before you try again.
+5. Where it fits, make the action one that can be undone instead, such as a trash with 30 days.
+Verify with test data and the test mode of your payment provider: ask the AI for the action. Nothing happens before the click or after "no". Two quick clicks run it once.
+"""
+effort = "medium"
+why = "A misunderstanding costs one click on \"no\" and nothing is lost, paid or sent."
+
+[[option]]
+id = "risky-tools-run-at-once"
+violates = true
+label = "An AI tool deletes, pays, sends or publishes with no confirmation by a person"
+directive = "A tool that a model can call deletes for good, moves money, sends to other people or publishes, and it runs as soon as the model calls it."
+why = "One misunderstood sentence or one planted text is enough, and the AI has deleted, paid or sent something. Nobody was asked, and it can't be taken back."
+remediation = """
+At the tool in `<path>`, put a person between the model's wish and the action.
+1. Release the page that can show a question and send the answer first. Otherwise people with an older page open wait for a question they never see.
+2. Then turn on approval for the tool with what your library offers: `toolApproval` in version 7 of the AI SDK, `needsApproval` on the tool in version 6, `needsApproval` in the OpenAI Agents SDK or `HumanInTheLoopMiddleware` in LangChain. With your own loop, save the wish with its exact values, the user and a time after which it expires, and run it only from a separate address that checks the session, that the saved user is the one in the session and that the wish hasn't expired.
+3. Show the real values from the saved wish: the recipient, the amount, what is deleted. Don't show the model's own summary alone.
+4. On confirmation, first mark the wish as started in one conditional update and go on only if that changed a row, so that two clicks don't pay twice. Then run exactly the saved values. Mark the wish as done or failed only when the outcome is known, and leave it started otherwise: a payment can have gone through although the service answered with an error. For a payment or another outside service, pass the wish's id as the idempotency key where the service takes one. When a wish stays started, as after a crash, show that its outcome is unclear and ask the service what happened before you try again.
+5. Where it fits, make the action one that can be undone instead, such as a trash with 30 days.
+Verify with test data and the test mode of your payment provider: ask the AI for the action. Nothing happens before the click or after "no". Two quick clicks run it once.
+"""
+effort = "medium"

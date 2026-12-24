@@ -1,6 +1,6 @@
 id = "UI-STATE-SHAPE-1"
-version = 2
-title = "Component state stores each fact once: mutually exclusive flags are one status value, and a value computed from props or state is computed during render, not copied into state by an effect"
+version = 4
+title = "Component state stores each fact once: flags of which only one may be true are one status, and a computed value is not copied into state"
 domain = "ui"
 layer = "universal"
 enforcement = "architectural"
@@ -17,8 +17,10 @@ default = true
 # state" in an effect is the first case of You Might Not Need an Effect. The deterministic edge
 # is a W29 work-order item (Wave D); the judgment half stays in the semantic pass because the
 # checker opts into advisory coexistence. Only the owner sets `verified`.
+# Our own note, and no evidence for a client: docs/design/2026-10-21_w29-detector-
+# implementation.md, Wave D, UI-STATE-SHAPE-1.
 verification = "grounded"
-qualifies = "Two shapes are checked deterministically, with no judgment involved, in React function components and custom hooks written in JavaScript, JSX, TypeScript or TSX, where useState and useEffect come from react (or from Preact's hooks): (1) two or more boolean state variables whose setters are only ever called with a true or false literal, where every place that sets one of them to true sets the others to false in the same block, each of them is set to true somewhere, and they do not all start true; (2) a state variable whose only writer is a useEffect whose whole body is one call of its setter with an expression built only from the effect's listed dependencies (names, property reads, literals, operators, conditionals, templates, array and object literals, and the array and string methods filter, map, slice, concat, join, includes, some, every, find, findIndex, indexOf, trim, toLowerCase, toUpperCase, startsWith, endsWith and toFixed), with a non-empty dependency list. Not reported by the deterministic check: a setter that is passed to another component or function, aliased or re-declared; a flag toggled or set from a variable or an updater function; a flag set to true anywhere without the others being set to false in the same block; flags that both start true; the updater form of a setter; an effect with a condition, a cleanup, a timer, a promise, a second statement, an empty dependency list, or a read of anything outside its dependencies (Date.now, storage, window, a ref); a state variable that is also written somewhere else, such as an editable copy that resets when a prop changes; useLayoutEffect, useReducer and class components; test, story, fixture, generated, vendored and minified files. Any other way of storing one fact twice (a status split across a boolean and a string, the same value kept in two forms) is a judgment, and is assessed by the reviewed semantic read of the code rather than by the deterministic check. No off-the-shelf linter rule reports either shape: ESLint core and the React Hooks plugin have no rule for exclusive flags or for state copied by an effect."
+qualifies = "Two shapes are checked deterministically, with no judgment involved, in React function components and custom hooks written in JavaScript, JSX, TypeScript or TSX, where useState and useEffect come from react (or from Preact's hooks): (1) two or more boolean state variables whose setters are only ever called with a true or false literal, where every place that sets one of them to true sets the others to false in the same block, each of them is set to true somewhere, and they do not all start true; (2) a state variable whose only writer is a useEffect whose whole body is one call of its setter with an expression built only from the effect's listed dependencies (names, property reads, literals, operators, conditionals, templates, array and object literals, and the array and string methods filter, map, slice, concat, join, includes, some, every, find, findIndex, indexOf, trim, toLowerCase, toUpperCase, startsWith, endsWith and toFixed), with a non-empty dependency list. Not reported by the deterministic check: a setter that is passed to another component or function, aliased or re-declared; a flag toggled or set from a variable or an updater function; a flag set to true anywhere without the others being set to false in the same block; flags that both start true; the updater form of a setter; an effect with a condition, a cleanup, a timer, a promise, a second statement, an empty dependency list, or a read of anything outside its dependencies (Date.now, storage, window, a ref); a state variable that is also written somewhere else, such as an editable copy that resets when a prop changes; useLayoutEffect, useReducer and class components; test, story, fixture, generated, vendored and minified files. Any other way of storing one fact twice (a status split across a boolean and a string, the same value kept in two forms) is a judgment, and is assessed by the reviewed semantic read of the code rather than by the deterministic check. No off-the-shelf linter rule reports the exclusive flags. For the second shape, version 7 of the React Hooks plugin for ESLint has set-state-in-effect, which reports a setter called directly in an effect whether or not the value is a copy of a dependency."
 
 [[sources]]
 url = "https://react.dev/learn/choosing-the-state-structure"
@@ -29,8 +31,8 @@ url = "https://react.dev/learn/you-might-not-need-an-effect"
 title = "React docs: You Might Not Need an Effect (updating state based on props or state)"
 
 [[sources]]
-url = "docs/design/2026-10-21_w29-detector-implementation.md"
-title = "Design: the W29 detector layer, Wave D, UI-STATE-SHAPE-1"
+url = "https://vuejs.org/guide/essentials/computed.html"
+title = "Vue docs: Computed Properties: a value that follows from other state"
 
 [decision]
 question = "How is component state shaped when several flags describe one status, or when a value can be computed from props or other state?"
@@ -39,17 +41,30 @@ why = "State that stores one fact in two places can be made to disagree. Two boo
 
 [[option]]
 id = "each-fact-is-stored-once"
-label = "Mutually exclusive flags are one status value, and values computed from props or state are computed during render"
-directive = "Store each fact of a component's state once. When several boolean flags describe one status and only one may be true at a time (loading, error, success; which panel is open), keep a single state variable for the status, such as a string union or an enum, and derive each boolean from it during render. When a value can be computed from props or other state, compute it during render (with useMemo if the computation is expensive) instead of copying it into state with an effect."
+label = "Flags of which only one may be true are one status, and computed values are computed during render"
+directive = "A component stores each fact once. Two shapes are the fault, at low severity. Several flags describe one status of which only one may be true at a time (loading, error, done; which panel is open), so a handler that forgets one leaves a state that can't be, such as a spinner beside an error. Or a value that follows from props or other state is copied into state by an effect, so it is one render late and can differ from its source. The better form is one status value, with each flag computed from it, and a value computed during render, in React with `useMemo` if that is expensive, in Vue with `computed`. These are correct and not a fault: flags that can be true together, such as loading more while an old error is shown; flags that a library returns; a single flag; a copy that the user can edit, such as a form that starts with saved values; state that an effect fills from outside React (a request, the browser's storage, the window size, a timer); a value that is delayed on purpose, such as a search text; a flag that says that the page runs in the browser; a value that differs between the server and the browser and is filled in after loading, such as a local time (`setLabel(new Date(iso).toLocaleString())`). When the code doesn't show whether two flags can be true together, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-For exclusive flags: replace the boolean state variables named in the finding with one state variable whose value is the status (for example `'idle' | 'loading' | 'error'`), set it once in each place that currently sets the flags and derive each boolean from it during render (`const isLoading = status === 'loading'`). For a value copied by an effect: delete the state variable and the effect named in the finding, and compute the value during render from the same inputs, wrapping it in `useMemo` only if it is expensive. Verify by running the component's tests and checking that every place that read the old variables still renders the same output.
+For flags of which only one may be true: replace them at <path> with one state variable whose value
+is the status (for example `'idle' | 'loading' | 'error'`), set it in each place that sets the flags
+now and compute each flag from it during render (`const isLoading = status === 'loading'`). If two
+of the flags can be true together after all, keep those two apart.
+
+For a value copied by an effect: first check whether anything else writes it, such as an input. If
+nothing does, delete the state variable and the effect and compute the value during render from the
+same source, in React with `useMemo` only if that is expensive. If the user can change the value,
+keep the state and delete only the effect, otherwise the input stops working. Give the component a
+`key` with the id of the record, so that it starts fresh for another record. Don't use the value
+itself as the key, because every change of it would throw away what the user has typed.
+
+Verify by running the component's tests and by going through each status once, and for a form by
+typing, saving and switching to another record.
 """
 effort = "low"
-why = "The change is local to one component: one state variable in place of several, or a computed value in place of a state variable and an effect. Afterwards no handler can leave the flags in a contradictory combination, and the computed value is never stale."
+why = "No handler can then leave two flags that contradict each other, and a computed value is never old."
 
 [[option]]
 id = "facts-are-stored-in-several-variables"
 violates = true
-label = "One status is spread over several boolean flags, or a value computed from props or state is copied into state by an effect"
-directive = "Components may keep a separate boolean for each status a process can be in, and may copy values computed from props or state into state with an effect."
+label = "One status is spread over several flags of which only one may be true, or a computed value is copied into state by an effect"
+directive = "Components keep a separate flag for each status a process can be in, or copy a value that follows from props or state into state with an effect."
 why = "Flags that must never be true together depend on every handler setting all of them correctly; a handler that sets one and forgets another produces a combination the rest of the component never expects, such as a spinner and an error message at once. A value copied into state by an effect is one render behind its inputs after every change, costs an extra render and can drift from them as soon as anything else writes it. The disagreement shows only at runtime, usually as a flash of wrong content or a stuck state."

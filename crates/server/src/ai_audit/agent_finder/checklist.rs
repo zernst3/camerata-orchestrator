@@ -32,6 +32,10 @@ pub struct ChecklistRule {
     pub directive: String,
     pub min_severity: Option<String>,
     pub max_severity: Option<String>,
+    /// The rule is this library's own policy with no published source behind it
+    /// (`verification = "policy"`). A problem cited to it and to any other rule is filed under the
+    /// other one, whatever severity bounds the two have (#1642).
+    pub policy: bool,
     /// Empty for a rule with no options.
     pub options: Vec<ChecklistOption>,
     /// When the rule applies: the corpus rule's `qualifies` text, on one line. `None` when the
@@ -265,6 +269,8 @@ pub fn build(
             directive: crate::choice_rules::text_for_model(corpus_rule, &rule.directive),
             min_severity: corpus_rule.and_then(|r| r.min_severity.clone()),
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
+            policy: corpus_rule
+                .is_some_and(|r| r.verification() == camerata_rules::Verification::Policy),
             options,
             applies_when,
             stacks: corpus_rule.map(stacks_of).unwrap_or_default(),
@@ -399,9 +405,8 @@ const CONTINUATION: &str = "  ";
 
 /// `text` with every line longer than [`MAX_READ_LINE_CHARS`] characters wrapped onto lines of
 /// at most that many: the command line Read cuts a longer line, so a line past the limit is
-/// text the agent was never shown whole (#787). A line within the limit is left as it is, so the
-/// whole checklist of the shipped rules is byte for byte what it was. A long line breaks at a
-/// space, the space giving way to a line break and [`CONTINUATION`]; a word longer than a line
+/// text the agent was never shown whole (#787). A line within the limit is left as it is. A long
+/// line (a few of the shipped directives are) breaks at a space, the space giving way to a line break and [`CONTINUATION`]; a word longer than a line
 /// is split between two characters. Nothing of the text is dropped.
 ///
 /// [`MAX_READ_LINE_CHARS`]: super::room::MAX_READ_LINE_CHARS
@@ -508,7 +513,10 @@ macro_rules! checklist_steps {
              file with that rule's id as its `label`. For a rule that describes a choice, a place \
              that only uses another accepted way is no problem: write none. If you do write one and \
              see no harm at the place, add `only_another_way: true` to it. Never add it to a \
-             problem that names a harm or a missing safeguard.\n\n"
+             problem that names a harm or a missing safeguard. When a rule says that a fault \
+             belongs to another rule or convention, leave it out only when that other rule is on \
+             this list. Otherwise report it under the rule you are reading, at the severity the \
+             fault deserves.\n\n"
     };
 }
 

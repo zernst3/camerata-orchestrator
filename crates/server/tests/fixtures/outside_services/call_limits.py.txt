@@ -1,0 +1,340 @@
+=== no-limit | planted | shop/checkout.py
+import requests
+
+
+def start_payment(order_id, cents):
+    answer = requests.post(
+        "https://pay.example.com/v1/payments", json={"order": order_id, "cents": cents}
+    )
+    answer.raise_for_status()
+    return answer.json()["redirect_url"]
+=== no-limit | right | shop/checkout.py
+import logging
+
+import requests
+
+log = logging.getLogger(__name__)
+
+
+class PaymentsUnavailable(Exception):
+    """The page shows: the payment service isn't answering, please try again in a few minutes."""
+
+
+def start_payment(order_id, cents):
+    try:
+        answer = requests.post(
+            "https://pay.example.com/v1/payments",
+            json={"order": order_id, "cents": cents},
+            timeout=(3, 8),
+        )
+        answer.raise_for_status()
+    except requests.RequestException as error:
+        log.warning("payment service failed for order %s", order_id, exc_info=error)
+        raise PaymentsUnavailable from error
+    return answer.json()["redirect_url"]
+=== minutes-while-waiting | planted | app/weather.py
+import aiohttp
+from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/weather")
+async def weather():
+    async with aiohttp.ClientSession() as session:
+        async with session.get("https://weather.example.com/today") as answer:
+            return await answer.json()
+=== minutes-while-waiting | right | app/weather.py
+import aiohttp
+from fastapi import APIRouter, HTTPException
+
+router = APIRouter()
+LIMIT = aiohttp.ClientTimeout(total=4)
+
+
+@router.get("/weather")
+async def weather():
+    try:
+        async with aiohttp.ClientSession(timeout=LIMIT) as session:
+            async with session.get("https://weather.example.com/today") as answer:
+                return await answer.json()
+    except TimeoutError as error:
+        raise HTTPException(504, "The weather isn't available right now.") from error
+=== shorter-default | planted | app/rates.py
+import json
+from urllib.request import urlopen
+
+
+def euro_rate(currency: str) -> float:
+    with urlopen(f"https://rates.example.com/eur/{currency}") as answer:
+        return json.load(answer)["rate"]
+=== shorter-default | right | app/rates.py
+import httpx
+
+
+def euro_rate(currency: str) -> float:
+    answer = httpx.get(f"https://rates.example.com/eur/{currency}")
+    answer.raise_for_status()
+    return answer.json()["rate"]
+=== shared-client | planted | app/crm.py
+import os
+
+import requests
+
+crm = requests.Session()
+crm.headers["authorization"] = f"Bearer {os.environ['CRM_TOKEN']}"
+
+
+def contact(contact_id):
+    return crm.get(f"https://crm.example.com/api/contacts/{contact_id}").json()
+
+
+def rename(contact_id, name):
+    crm.patch(f"https://crm.example.com/api/contacts/{contact_id}", json={"name": name})
+=== shared-client | right | app/crm.py
+import os
+
+import requests
+
+crm = requests.Session()
+crm.headers["authorization"] = f"Bearer {os.environ['CRM_TOKEN']}"
+
+
+def ask(method, path, **options):
+    answer = crm.request(method, f"https://crm.example.com/api/{path}", timeout=5, **options)
+    answer.raise_for_status()
+    return answer.json()
+
+
+def contact(contact_id):
+    return ask("GET", f"contacts/{contact_id}")
+
+
+def rename(contact_id, name):
+    ask("PATCH", f"contacts/{contact_id}", json={"name": name})
+=== signal-handed-on | planted | app/address.py
+import requests
+
+
+def find_address(text):
+    return requests.get("https://places.example.com/search", params={"q": text}).json()
+=== signal-handed-on | right | app/address.py
+import requests
+
+
+def find_address(text, seconds_left):
+    return requests.get(
+        "https://places.example.com/search", params={"q": text}, timeout=seconds_left
+    ).json()
+=== nightly-job | planted | app/holidays.py
+import requests
+
+from app.calendar import save_holidays
+from app.celery import app
+
+
+@app.task
+def update_holidays():
+    save_holidays(requests.get("https://calendar.example.com/holidays").json())
+=== nightly-job | right | app/holidays.py
+import asyncio
+
+import aiohttp
+
+from app.calendar import save_holidays
+from app.celery import app
+
+
+async def read_holidays():
+    async with aiohttp.ClientSession(raise_for_status=True) as session:
+        async with session.get("https://calendar.example.com/holidays") as answer:
+            return await answer.json()
+
+
+@app.task
+def update_holidays():
+    save_holidays(asyncio.run(read_holidays()))
+=== open-stream | planted | app/prices.py
+import requests
+
+
+def price_now(symbol):
+    return requests.get(f"https://prices.example.com/last/{symbol}").json()["price"]
+=== open-stream | right | app/prices.py
+import requests
+
+from app.board import on_price
+
+
+def follow_prices(symbol):
+    live = requests.get(f"https://prices.example.com/live/{symbol}", stream=True, timeout=(5, None))
+    with live:
+        for line in live.iter_lines():
+            on_price(symbol, line)
+=== own-server | planted | shop/parcels.py
+import requests
+
+
+def parcel_place(code):
+    return requests.get(f"https://parcels.example.com/track/{code}").json()["place"]
+=== own-server | right | shop/parcels.py
+import httpx
+
+
+def parcel_place(code):
+    return httpx.get(f"https://parcels.example.com/track/{code}", timeout=4).json()["place"]
+=== own-server | right | shop/static/parcel.js
+const button = document.querySelector("#parcel");
+button.addEventListener("click", async () => {
+  try {
+    const answer = await fetch(`/parcels/${button.dataset.code}`);
+    button.textContent = answer.ok ? (await answer.json()).place : "The parcel wasn't found.";
+  } catch {
+    button.textContent = "No connection. Please try again.";
+  }
+});
+=== command-line | planted | shop/vat.py
+import requests
+from django.http import JsonResponse
+
+
+def check_vat(request, number):
+    answer = requests.get(f"https://vat.example.com/check/{number}")
+    return JsonResponse({"valid": answer.json()["valid"]})
+=== command-line | right | scripts/check_vat.py
+import sys
+
+import requests
+
+if __name__ == "__main__":
+    answer = requests.get(f"https://vat.example.com/check/{sys.argv[1]}")
+    print("valid" if answer.json()["valid"] else "not valid")
+=== platform-stops-it | planted | api/quote.py
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/api/quote")
+def quote():
+    return requests.post("https://freight.example.com/quote", json=request.get_json()).json()
+=== platform-stops-it | planted | vercel.json
+{ "functions": { "api/quote.py": { "maxDuration": 60 } } }
+=== platform-stops-it | right | api/quote.py
+import requests
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.post("/api/quote")
+def quote():
+    try:
+        answer = requests.post(
+            "https://freight.example.com/quote", json=request.get_json(), timeout=10
+        )
+    except requests.Timeout:
+        app.logger.warning("freight quote took too long")
+        return {"message": "No quote right now. Please try again later."}, 504
+    return answer.json()
+=== platform-stops-it | right | vercel.json
+{ "functions": { "api/quote.py": { "maxDuration": 60 } } }
+=== database | planted | app/warehouse.py
+import os
+
+from psycopg_pool import ConnectionPool
+
+pool = ConnectionPool(os.environ["WAREHOUSE_URL"])
+
+
+def stock(sku):
+    with pool.connection() as connection:
+        return connection.execute(
+            "SELECT place, pieces FROM stock WHERE sku = %s", [sku]
+        ).fetchall()
+=== database | planted | deploy/warehouse/postgresql.conf
+listen_addresses = '*'
+max_connections = 100
+statement_timeout = 0
+=== database | right | app/warehouse.py
+import os
+
+from psycopg_pool import ConnectionPool
+
+pool = ConnectionPool(
+    os.environ["WAREHOUSE_URL"],
+    kwargs={"connect_timeout": 3, "options": "-c statement_timeout=5000"},
+)
+
+
+def stock(sku):
+    with pool.connection() as connection:
+        return connection.execute(
+            "SELECT place, pieces FROM stock WHERE sku = %s", [sku]
+        ).fetchall()
+=== database | right | deploy/warehouse/postgresql.conf
+listen_addresses = '*'
+max_connections = 100
+statement_timeout = 0
+=== two-right-ways | planted | app/partners.py
+import boto3
+import requests
+
+files = boto3.client("s3")
+
+
+def price_list(key):
+    return files.get_object(Bucket="acme-prices", Key=key)["Body"].read()
+
+
+def partner(partner_id):
+    return requests.get(f"https://partners.example.com/{partner_id}").json()
+=== two-right-ways | right | app/partners.py
+import boto3
+import requests
+
+files = boto3.client("s3")
+
+
+def price_list(key):
+    return files.get_object(Bucket="acme-prices", Key=key)["Body"].read()
+
+
+def partner(partner_id):
+    return requests.get(f"https://partners.example.com/{partner_id}", timeout=5).json()
+=== own-server | right | shop/templates/order.html
+<!doctype html>
+<title>Your order</title>
+<main>{% block main %}{% endblock %}</main>
+<script type="module" src="/static/parcel.js"></script>
+=== limit-around-it | planted | app/tax.py
+import requests
+
+from app.celery import app
+
+
+@app.task
+def tax_rate(country):
+    return requests.get(f"https://tax.example.com/{country}").json()["rate"]
+=== limit-around-it | right | app/tax.py
+import requests
+
+from app.celery import app
+
+
+@app.task(soft_time_limit=20)
+def tax_rate(country):
+    return requests.get(f"https://tax.example.com/{country}").json()["rate"]
+=== limit-at-the-service | planted | app/profile.py
+import requests
+
+
+def profile_of(user_id):
+    return requests.get(f"https://people.example.com/profiles/{user_id}").json()
+=== limit-at-the-service | right | app/profile.py
+from app.supabase import supabase
+
+
+def profile_of(user_id):
+    return supabase.table("profiles").select("name").eq("id", user_id).single().execute().data

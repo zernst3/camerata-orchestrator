@@ -1,0 +1,509 @@
+=== nightly-invoices | planted | shop/management/commands/send_invoices.py
+from django.core.management.base import BaseCommand
+
+from shop.mail import send_invoice
+from shop.models import Order
+
+
+class Command(BaseCommand):
+    def handle(self, *args, **options):
+        for order in Order.objects.filter(status="open"):
+            send_invoice(order)
+=== nightly-invoices | right | shop/management/commands/send_invoices.py
+import logging
+from datetime import timedelta
+
+from django.core.management.base import BaseCommand
+from django.db.models import Q
+from django.utils import timezone
+
+from shop.mail import send_invoice
+from shop.models import Order
+
+log = logging.getLogger(__name__)
+
+
+class Command(BaseCommand):
+    def handle(self, *args, **options):
+        waiting = Order.objects.filter(status="open", invoice_sent_at__isnull=True)
+        for order in waiting:
+            now = timezone.now()
+            free = Q(claimed_at__isnull=True) | Q(claimed_at__lt=now - timedelta(minutes=15))
+            if not waiting.filter(free, pk=order.pk).update(claimed_at=now):
+                continue
+            try:
+                send_invoice(order)
+                Order.objects.filter(pk=order.pk).update(invoice_sent_at=timezone.now())
+            except Exception:
+                log.exception("invoice for order %s failed, a later run takes it", order.pk)
+=== message-again | planted | app/tasks.py
+from sqlalchemy import text
+
+from app.celery import app
+from app.db import engine
+
+
+@app.task(acks_late=True)
+def add_points(order_id, user_id, points):
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE users SET points = points + :points WHERE id = :user"),
+            {"points": points, "user": user_id},
+        )
+=== message-again | right | app/tasks.py
+from sqlalchemy import text
+
+from app.celery import app
+from app.db import engine
+
+
+@app.task(acks_late=True)
+def add_points(order_id, user_id, points):
+    with engine.begin() as connection:
+        first = connection.execute(
+            text(
+                "INSERT INTO points_given (order_id) VALUES (:order)"
+                " ON CONFLICT (order_id) DO NOTHING"
+            ),
+            {"order": order_id},
+        )
+        if first.rowcount == 1:
+            connection.execute(
+                text("UPDATE users SET points = points + :points WHERE id = :user"),
+                {"points": points, "user": user_id},
+            )
+=== runs-overlap | planted | app/interest.py
+from sqlalchemy import text
+
+from app.db import engine
+
+
+def monthly_interest():
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE accounts SET cents = cents + round(cents * 0.001)"))
+=== runs-overlap | planted | deploy/interest.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: interest
+spec:
+  schedule: "5 0 1 * *"
+=== runs-overlap | right | app/interest.py
+from sqlalchemy import text
+
+from app.db import engine
+
+
+def monthly_interest():
+    with engine.begin() as connection:
+        mine = connection.execute(
+            text(
+                "INSERT INTO interest_runs (month) VALUES (date_trunc('month', now()))"
+                " ON CONFLICT (month) DO NOTHING"
+            )
+        )
+        if mine.rowcount == 1:
+            connection.execute(text("UPDATE accounts SET cents = cents + round(cents * 0.001)"))
+=== runs-overlap | right | deploy/interest.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: interest
+spec:
+  schedule: "5 0 1 * *"
+  concurrencyPolicy: Forbid
+=== mark-after-the-run | planted | app/reminders.py
+from app.mail import send_reminder
+from app.models import Booking
+
+
+def remind(session):
+    waiting = session.query(Booking).filter_by(reminded=False).all()
+    for booking in waiting:
+        send_reminder(booking.email)
+    for booking in waiting:
+        booking.reminded = True
+    session.commit()
+=== mark-after-the-run | right | app/reminders.py
+import logging
+from datetime import timedelta
+
+from sqlalchemy import func, or_
+
+from app.mail import send_reminder
+from app.models import Booking
+
+log = logging.getLogger(__name__)
+
+
+def remind(session):
+    free = or_(
+        Booking.claimed_at.is_(None),
+        Booking.claimed_at < func.now() - timedelta(minutes=15),
+    )
+    for booking_id, email in session.query(Booking.id, Booking.email).filter_by(reminded=False).all():
+        mine = session.query(Booking).filter_by(id=booking_id, reminded=False).filter(free)
+        claimed = mine.update({"claimed_at": func.now()}, synchronize_session=False)
+        session.commit()
+        if claimed == 0:
+            continue
+        try:
+            send_reminder(email)
+        except Exception:
+            log.exception("reminder %s failed, a later run takes it", booking_id)
+            continue
+        session.query(Booking).filter_by(id=booking_id).update({"reminded": True})
+        session.commit()
+=== same-end | planted | app/totals.py
+from sqlalchemy import text
+
+from app.db import engine
+
+
+def nightly_totals():
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE shops SET revenue = revenue + (SELECT coalesce(sum(total), 0)"
+                " FROM orders WHERE shop_id = shops.id AND paid_on = current_date - 1)"
+            )
+        )
+=== same-end | right | app/totals.py
+from sqlalchemy import text
+
+from app.db import engine
+
+
+def nightly_totals():
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE shops SET revenue = (SELECT coalesce(sum(total), 0)"
+                " FROM orders WHERE shop_id = shops.id AND paid_on < current_date)"
+            )
+        )
+=== provider-key | planted | app/renew.py
+import uuid
+
+import stripe
+
+from app.models import Plan
+
+
+def renew(session, now):
+    for plan in session.query(Plan).filter(Plan.due <= now).all():
+        stripe.PaymentIntent.create(
+            amount=plan.cents,
+            currency="eur",
+            customer=plan.customer,
+            confirm=True,
+            off_session=True,
+            idempotency_key=str(uuid.uuid4()),
+        )
+        plan.move_to_next_month()
+        session.commit()
+=== provider-key | right | app/renew.py
+import stripe
+
+from app.models import Plan
+
+
+def already_paid(renewal):
+    found = stripe.PaymentIntent.search(query=f"metadata['renewal']:'{renewal}'")
+    return any(payment.status in ("succeeded", "processing") for payment in found.data)
+
+
+def renew(session, now):
+    for plan in session.query(Plan).filter(Plan.due <= now).all():
+        key = f"renew-{plan.id}-{plan.due:%Y-%m}"
+        if not already_paid(key):
+            stripe.PaymentIntent.create(
+                amount=plan.cents,
+                currency="eur",
+                customer=plan.customer,
+                confirm=True,
+                off_session=True,
+                metadata={"renewal": key},
+                idempotency_key=key,
+            )
+        plan.move_to_next_month()
+        session.commit()
+=== key-that-expires | planted | app/fees.py
+import stripe
+
+from app.models import LateFee
+
+
+def nightly_fees(session):
+    for fee in session.query(LateFee).filter_by(waived=False).all():
+        stripe.PaymentIntent.create(
+            amount=fee.cents,
+            currency="eur",
+            customer=fee.customer,
+            confirm=True,
+            off_session=True,
+            idempotency_key=f"fee-{fee.id}",
+        )
+=== key-that-expires | right | app/fees.py
+import stripe
+
+from app.models import LateFee
+
+
+def already_paid(fee):
+    found = stripe.PaymentIntent.search(query=f"metadata['fee']:'{fee}'")
+    return any(payment.status in ("succeeded", "processing") for payment in found.data)
+
+
+def nightly_fees(session):
+    for fee in session.query(LateFee).filter_by(waived=False, charged=False).all():
+        if not already_paid(fee.id):
+            stripe.PaymentIntent.create(
+                amount=fee.cents,
+                currency="eur",
+                customer=fee.customer,
+                confirm=True,
+                off_session=True,
+                metadata={"fee": fee.id},
+                idempotency_key=f"fee-{fee.id}",
+            )
+        fee.charged = True
+        session.commit()
+=== one-delivery-queue | planted | app/count_view.py
+import json
+import os
+
+import boto3
+
+sqs = boto3.client("sqs")
+
+
+def count_view(view_id, page_id):
+    sqs.send_message(
+        QueueUrl=os.environ["VIEWS_QUEUE"],
+        MessageBody=json.dumps({"page": page_id}),
+    )
+=== one-delivery-queue | planted | app/add_view.py
+import json
+
+from app.pages import add_view
+
+
+def handler(event, context):
+    for record in event["Records"]:
+        body = json.loads(record["body"])
+        add_view(body["page"])
+=== one-delivery-queue | planted | template.yaml
+Resources:
+  Views:
+    Type: AWS::SQS::Queue
+=== one-delivery-queue | right | app/count_view.py
+import json
+import os
+
+import boto3
+
+sqs = boto3.client("sqs")
+
+
+def count_view(view_id, page_id):
+    sqs.send_message(
+        QueueUrl=os.environ["VIEWS_QUEUE"],
+        MessageBody=json.dumps({"page": page_id}),
+        MessageGroupId=str(page_id),
+        MessageDeduplicationId=str(view_id),
+    )
+=== one-delivery-queue | right | app/add_view.py
+import json
+
+from app.pages import add_view
+
+
+def handler(event, context):
+    for record in event["Records"]:
+        body = json.loads(record["body"])
+        add_view(body["page"])
+=== one-delivery-queue | right | template.yaml
+Resources:
+  Views:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: views.fifo
+      FifoQueue: true
+      VisibilityTimeout: 180
+  AddView:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.add_view.handler
+      Timeout: 30
+      Events:
+        Views:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt Views.Arn
+            BatchSize: 1
+=== two-right-ways | planted | app/night.py
+from datetime import date, timedelta
+
+from app.mail import send_receipt
+from app.models import Cart, Order
+
+
+def night(session, now):
+    session.query(Cart).filter(Cart.expires_at < now).delete()
+    session.commit()
+    yesterday = date.today() - timedelta(days=1)
+    for order in session.query(Order).filter_by(paid_on=yesterday).all():
+        send_receipt(order.email, order.id)
+=== two-right-ways | right | app/night.py
+import logging
+from datetime import date, timedelta
+
+from sqlalchemy import or_
+
+from app.mail import send_receipt
+from app.models import Cart, Order
+
+log = logging.getLogger(__name__)
+
+
+def night(session, now):
+    session.query(Cart).filter(Cart.expires_at < now).delete()
+    session.commit()
+    yesterday = date.today() - timedelta(days=1)
+    old = now - timedelta(minutes=15)
+    waiting = session.query(Order.id, Order.email).filter(Order.paid_on <= yesterday)
+    for order_id, email in waiting.filter_by(receipt_sent=False).all():
+        mine = session.query(Order).filter_by(id=order_id, receipt_sent=False)
+        mine = mine.filter(or_(Order.claimed_at.is_(None), Order.claimed_at < old))
+        claimed = mine.update({"claimed_at": now}, synchronize_session=False)
+        session.commit()
+        if claimed == 0:
+            continue
+        try:
+            send_receipt(email, order_id)
+        except Exception:
+            log.exception("receipt for order %s failed, a later run takes it", order_id)
+            continue
+        session.query(Order).filter_by(id=order_id).update({"receipt_sent": True})
+        session.commit()
+=== lock-while-running | planted | app/fee.py
+from sqlalchemy import text
+
+from app.db import engine
+
+
+def monthly_fee():
+    with engine.begin() as connection:
+        if not connection.scalar(text("SELECT pg_try_advisory_xact_lock(4711)")):
+            return
+        connection.execute(text("UPDATE accounts SET cents = cents - 500 WHERE plan = 'basic'"))
+=== lock-while-running | right | app/fee.py
+from sqlalchemy import text
+
+from app.db import engine
+
+
+def monthly_fee():
+    with engine.begin() as connection:
+        mine = connection.execute(
+            text(
+                "INSERT INTO fee_runs (month) VALUES (date_trunc('month', now()))"
+                " ON CONFLICT (month) DO NOTHING"
+            )
+        )
+        if mine.rowcount == 1:
+            connection.execute(text("UPDATE accounts SET cents = cents - 500 WHERE plan = 'basic'"))
+=== workflow-steps | planted | app/signup.py
+from app.celery import app
+from app.users import add_credit, send_welcome
+
+
+@app.task(autoretry_for=(Exception,), max_retries=3)
+def on_signup(user_id):
+    add_credit(user_id, 10)
+    send_welcome(user_id)
+=== workflow-steps | right | app/signup.py
+import inngest
+
+from app.client import client
+from app.users import add_credit, send_welcome
+
+
+@client.create_function(fn_id="signup", trigger=inngest.TriggerEvent(event="user/signed.up"))
+async def on_signup(ctx):
+    user_id = ctx.event.data["user_id"]
+    await ctx.step.run("credit", add_credit, user_id, 10)
+    await ctx.step.run("welcome", send_welcome, user_id)
+=== team-notice | planted | app/late.py
+from app.mail import send_mail
+from app.orders import late_orders
+
+
+def late():
+    for order in late_orders():
+        send_mail(order.email, f"Please pay order {order.id}")
+=== team-notice | right | app/late.py
+from app.orders import late_orders
+from app.slack import tell_team
+
+
+def late():
+    tell_team(f"{len(late_orders())} orders are late today")
+=== event-in-one-process | planted | shop/points.py
+from shop.celery import app
+from shop.users import add_points
+
+
+@app.task(acks_late=True)
+def on_order_paid(user_id, points):
+    add_points(user_id, points)
+=== event-in-one-process | right | shop/points.py
+from django.dispatch import Signal, receiver
+
+from shop.users import add_points
+
+order_paid = Signal()
+
+
+@receiver(order_paid)
+def on_order_paid(sender, order, **kwargs):
+    add_points(order.user_id, order.points)
+=== never-delivered-again | planted | app/visits.py
+from app.celery import app
+from app.pages import add_visit
+
+
+@app.task(autoretry_for=(Exception,), max_retries=3)
+def count_visit(page):
+    add_visit(page, "all")
+    add_visit(page, "today")
+=== never-delivered-again | right | app/visits.py
+from app.celery import app
+from app.pages import add_visit
+
+
+@app.task
+def count_visit(page):
+    add_visit(page, "all")
+    add_visit(page, "today")
+=== one-mail-at-the-end | planted | app/welcome.py
+from app.celery import app
+from app.mail import send_welcome
+from app.projects import create_sample_project
+
+
+@app.task(acks_late=True, autoretry_for=(Exception,), max_retries=5)
+def welcome(user_id, email):
+    send_welcome(email)
+    create_sample_project(user_id)
+=== one-mail-at-the-end | right | app/welcome.py
+from app.celery import app
+from app.mail import send_welcome
+from app.projects import create_sample_project_once
+
+
+@app.task(acks_late=True, autoretry_for=(Exception,), max_retries=5)
+def welcome(user_id, email):
+    create_sample_project_once(user_id)
+    send_welcome(email)

@@ -390,7 +390,7 @@ fn rules_tests(f: &[(String, String)]) -> Vec<ArchViolation> {
 }
 
 const RULES: &str =
-    "rules_version = '2';\nservice cloud.firestore { match /databases/{d}/documents { } }\n";
+    "rules_version = '2';\nservice cloud.firestore { match /databases/{d}/documents { match /a/{x} { allow read; } } }\n";
 
 #[test]
 fn rules_files_without_the_testing_library_is_one_low_row() {

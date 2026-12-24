@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-RECURSIVE-WILDCARD-1"
-version = 2
-title = "A broad wildcard grant does not override the narrower rules written beneath it"
+version = 4
+title = "A broad wildcard that lets everyone in does not cancel the stricter rules beneath it"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "critical"
@@ -25,22 +26,54 @@ title = "Security Rules language"
 url = "https://firebase.google.com/docs/storage/security/core-syntax"
 title = "Cloud Storage: Core syntax"
 
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/security/rules-query"
+title = "Securely query data: security rules are not filters, a query that could return a refused document fails as a whole"
+
+[[sources]]
+url = "https://firebase.google.com/docs/rules/manage-deploy"
+title = "Manage and deploy Firebase Security Rules: a deploy from the command line overwrites the rules in the console"
+
 [decision]
-question = "Does any broad wildcard grant override the narrower rules beneath it?"
+question = "Does a broad wildcard let in callers whom the stricter rules beneath it refuse?"
 default = "broad-wildcard-grants-do-not-override-narrower-rules"
-why = "Firestore and Storage grant a request when any matching rule allows it. A broad wildcard grant therefore makes every narrower rule under it ineffective, however strict, because the broad rule alone is enough to allow the request. The narrower rules read as protection but protect nothing."
+why = "Firestore and Storage grant a request when any matching rule allows it. A broad wildcard that lets everyone in therefore makes every stricter rule under it ineffective, because the broad rule alone is enough. The narrower rules read as protection but protect nothing. An admin wildcard beside owner rules works as intended, because each lets in different people."
 
 [[option]]
 id = "broad-wildcard-grants-do-not-override-narrower-rules"
-label = "No broad wildcard grant makes the narrower rules beneath it ineffective"
-directive = "Access is granted when any matching rule allows it, so a recursive wildcard that grants broadly leaves the narrower rules beneath it nothing to enforce. Either the wildcard is locked with if false and each collection grants only what it needs, or the narrower rules are removed because the wildcard is the intended policy."
-remediation = "Change the broad grant on `<path>` to `if false`, or narrow it to the collections that really need it, so the stricter rules beneath it decide access. Deploy and confirm in the emulator that a request the narrower rules would deny is now denied."
-effort = "low"
+label = "No broad wildcard lets in callers whom the stricter rules beneath it refuse"
+directive = "Firestore and Cloud Storage allow a request when any matching rule allows it. The fault is a recursive wildcard (`match /{document=**}`, `match /{allPaths=**}` or one in the middle of a path) that lets everyone, every signed in user or anyone until a date do an operation, while the same file has a stricter rule for the same operation on a path beneath it: the stricter rule looks like protection and refuses nobody. An `if false` beneath such a wildcard has no effect either. These are correct and not a fault: a wildcard with `if false`; a wildcard limited to an admin role, a member or an owner beside narrower rules that give others more; a wildcard that opens only operations the narrower rules don't restrict, such as a public read beside owner only writes; a wildcard whose version of the rules language doesn't match the narrower path (in version 1 it matches one or more path items, in version 2 zero or more); narrower rules that only repeat or widen what the wildcard gives. When the wildcard's condition sits in a function the code doesn't show, the answer is \"not determined\". Such a wildcard is one fault and belongs here, not also to the conventions on open, signed in only, test mode or Cloud Storage rules. A broad wildcard with no stricter rule beneath it belongs to those. Realtime Database rules work differently and have a convention of their own."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. List every collection or folder the
+app uses from its clients and give each one that has no rule of its own a rule for the access it
+needs, subcollections included. A rule on a collection doesn't cover the subcollections below it.
+Then narrow the broad grant on `<path>` to an admin role, change it to `if false` or remove it, so
+that the stricter rules decide. Without the first step every collection that only the wildcard
+served is cut off for all users. Code on a server that uses the Admin SDK isn't affected. Stricter
+rules refuse a list query that doesn't carry the same condition, so release those query changes
+first. Verify in the emulator that a request the narrower rules refuse is refused now, and walk
+through the app's main screens against the emulator before you deploy.
+"""
+effort = "medium"
 why = "The strict rules take effect once nothing broader allows the request first."
 
 [[option]]
 id = "a-broad-wildcard-grant-overrides-the-narrower-rules"
 violates = true
-label = "A broad wildcard grant overrides the narrower rules written beneath it"
-directive = "Keep a broad wildcard grant alongside narrower rules for the same paths."
-why = "Because access is granted when any matching rule allows it, the broad grant allows every request the narrower rules were written to deny. The stricter rules look like protection but never take effect, so the data they were meant to guard is as open as the wildcard."
+label = "A broad wildcard lets in callers whom the stricter rules beneath it were written to refuse"
+directive = "A recursive wildcard lets everyone or every signed in user do an operation that a rule on a path beneath it restricts."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. List every collection or folder the
+app uses from its clients and give each one that has no rule of its own a rule for the access it
+needs, subcollections included. A rule on a collection doesn't cover the subcollections below it.
+Then narrow the broad grant on `<path>` to an admin role, change it to `if false` or remove it, so
+that the stricter rules decide. Without the first step every collection that only the wildcard
+served is cut off for all users. Code on a server that uses the Admin SDK isn't affected. Stricter
+rules refuse a list query that doesn't carry the same condition, so release those query changes
+first. Verify in the emulator that a request the narrower rules refuse is refused now, and walk
+through the app's main screens against the emulator before you deploy.
+"""
+effort = "medium"
+why = "Because access is granted when any matching rule allows it, the broad wildcard allows every request the narrower rules were written to refuse. They look like protection but never take effect, so the data they were meant to guard is as open as the wildcard."

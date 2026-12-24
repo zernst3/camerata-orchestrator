@@ -320,6 +320,12 @@ pub struct ModelsRecord {
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_finder_rule_index`] keeps it.
     #[serde(default)]
     pub finder_rule_index: bool,
+    /// Whether the run lists the app's calls and the server's addresses and compares them (#1776),
+    /// so a resume finishes the remaining pieces the way the stored ones were done, whatever the
+    /// environment says now. Written only when it is on. Not part of
+    /// [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_server`] keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compare_app_and_server: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -367,6 +373,7 @@ impl ModelsRecord {
             finder_rule_index: controls.finder
                 == crate::ai_audit::agent_finder::FinderChoice::Agent
                 && controls.review.finder_rule_index,
+            compare_app_and_server: controls.compares_app_and_server(),
         }
     }
 
@@ -460,6 +467,25 @@ impl ModelsRecord {
         })
     }
 
+    /// Hold a resumed run to comparing the app with its server, or not, as it started (#1776), and
+    /// return the run note when that differs from what the controls chose. A stored piece holds
+    /// its list or was never asked for one, so a switch part way would leave half a list. Call it
+    /// after [`Self::hold_finder`]: the engine finder writes no list.
+    pub fn hold_compare_app_and_server(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.compare_app_and_server;
+        let differs = controls.compares_app_and_server() != recorded;
+        controls.compare_app_and_server = recorded;
+        differs.then(|| {
+            format!(
+                "Comparing the app with its server stays {}, as this run started.",
+                if recorded { "on" } else { "off" }
+            )
+        })
+    }
+
     /// Hold a resumed run to the group review model it started with, and return the one line the
     /// resume pre-flight prints about it.
     ///
@@ -537,6 +563,10 @@ pub enum RunOrigin {
     /// project's "Delete source" (which reaches every run covering its checkouts) remove its
     /// sessions.
     Repeatability,
+    /// One inspection of `camerata prove-rule` on the Claude Code backend: a small made-up case
+    /// with one rule selected. It is saved for the list of its sessions, like a pass of
+    /// `camerata repeatability`, and is as little an inspection.
+    RuleProof,
 }
 
 impl RunOrigin {
@@ -546,7 +576,14 @@ impl RunOrigin {
             Self::Cli => "command line",
             Self::Cockpit => "cockpit",
             Self::Repeatability => "repeatability command",
+            Self::RuleProof => "prove-rule command",
         }
+    }
+
+    /// A run of a measuring command: it has no report and nothing to carry on, so no resume,
+    /// rerun, recheck, import, comparison or project list takes it.
+    pub fn is_measurement(self) -> bool {
+        matches!(self, Self::Repeatability | Self::RuleProof)
     }
 }
 
@@ -1916,6 +1953,14 @@ impl RunStore {
         self.record().models.hold_finder(controls)
     }
 
+    /// [`ModelsRecord::hold_compare_app_and_server`] for this run.
+    pub fn hold_compare_app_and_server(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_compare_app_and_server(controls)
+    }
+
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.
     pub fn hold_finder_rule_index(
         &self,
@@ -2414,6 +2459,10 @@ pub const REPEATABILITY_PASS_NOTE: &str = "a pass of `camerata repeatability`: i
     report and is never resumed; `camerata run delete-source --run <id>` removes its Claude Code \
     sessions";
 
+/// The note an inspection of `camerata prove-rule` carries in the listing.
+pub const RULE_PROOF_NOTE: &str = "an inspection of `camerata prove-rule`: it has no report and \
+    is never resumed; `camerata run delete-source --run <id>` removes its Claude Code sessions";
+
 /// The note a cockpit run saved before runs recorded their project carries in the listing.
 pub const UNPLACED_COCKPIT_RUN_NOTE: &str =
     "this cockpit run was saved before runs recorded their \
@@ -2446,6 +2495,7 @@ pub fn list_runs_in(root: &Path) -> Vec<RunSummary> {
                         Some(UNPLACED_COCKPIT_RUN_NOTE.to_string())
                     }
                     RunOrigin::Repeatability => Some(REPEATABILITY_PASS_NOTE.to_string()),
+                    RunOrigin::RuleProof => Some(RULE_PROOF_NOTE.to_string()),
                     _ => None,
                 },
                 project_key: record.project_key.clone(),
@@ -2662,11 +2712,12 @@ pub fn resolve_run(
     if run != "latest" {
         return Ok(run.to_string());
     }
-    // A repeatability pass has no work a resume could do (#907): it is no candidate anywhere.
+    // A run of a measuring command has no work a resume could do (#907): it is no candidate
+    // anywhere.
     let unfinished: Vec<RunSummary> = list_runs()
         .into_iter()
         .filter(|r| r.state != RunState::Complete && project_key.is_none_or(|k| r.project_key == k))
-        .filter(|r| r.origin != RunOrigin::Repeatability)
+        .filter(|r| !r.origin.is_measurement())
         .collect();
     if let Some(found) = unfinished.iter().find(|r| r.origin == origin) {
         return Ok(found.run_id.clone());
@@ -2676,7 +2727,7 @@ pub fn resolve_run(
     } else {
         let elsewhere = match origin {
             RunOrigin::Cli => RunOrigin::Cockpit,
-            RunOrigin::Cockpit | RunOrigin::Repeatability => RunOrigin::Cli,
+            RunOrigin::Cockpit | RunOrigin::Repeatability | RunOrigin::RuleProof => RunOrigin::Cli,
         };
         format!(
             "there is no saved run started from the {} that still has work left to do; {} \

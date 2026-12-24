@@ -14,10 +14,14 @@ use camerata_server::scan_routing::{audit_rules, files_for_rule};
 enum Family {
     /// CREATE POLICY / FUNCTION / VIEW / TABLE statements.
     SqlStatements,
-    /// A value in supabase/config.toml (or the Terraform that sets it).
+    /// A value in the Supabase settings file (or the Terraform that sets it).
     SupabaseConfig,
     /// Pipeline definition files of any CI system.
     CiPipelines,
+    /// Files with `uses:` lines: workflows and composite actions of GitHub, Gitea and Forgejo.
+    ActionReferences,
+    /// Workflow files alone: only they can set the rights of the job's token.
+    Workflows,
     /// Code that reads a list of records through a query builder, an ORM or raw SQL.
     ListQueries,
     /// ECMAScript files that use a React effect hook.
@@ -26,6 +30,25 @@ enum Family {
     AsyncCode,
     /// Terraform and OpenTofu configuration files.
     Terraform,
+    /// Code that can answer a user over the web, in any server language.
+    ServerCode,
+    /// Code in a language for which the parallel rule's fix names a way to run calls together.
+    ConcurrentCode,
+    /// App code that asks the database for tables and columns, and the files that define them.
+    AppAndSchema,
+    /// Files that change a database: SQL, a Prisma schema and migrations written in code.
+    Migrations,
+    /// Code in any language that can call a service, a database or a file.
+    CallingCode,
+    /// Code with an event loop or async handlers. Python has a rule of its own for blocking calls
+    /// and is sent for the lock that all requests share.
+    EventLoopCode,
+    /// Pages, server code and database rules, where a check may stand only in the page.
+    PageAndServer,
+    /// Code of a page in any of the frontend frameworks.
+    BrowserPages,
+    /// Code of a React app.
+    ReactApp,
 }
 
 impl Family {
@@ -63,8 +86,25 @@ impl Family {
             Family::SupabaseConfig => vec![
                 ("supabase/config.toml", ""),
                 ("apps/web/supabase/config.toml", ""),
+                ("supabase/config.jsonc", ""),
+                ("apps/web/supabase/config.jsonc", ""),
+                ("supabase/config.json", ""),
                 ("infra/main.tf", "resource \"supabase_settings\" \"s\" {}"),
                 ("infra/supabase.hcl", ""),
+            ],
+            Family::ActionReferences => vec![
+                (".github/workflows/ci.yml", ""),
+                (".github/workflows/actions.lock", ""),
+                (".github/actions/setup/action.yml", ""),
+                ("tools/release/action.yaml", ""),
+                (".gitea/workflows/ci.yaml", ""),
+                (".forgejo/workflows/ci.yaml", ""),
+            ],
+            // Without Forgejo: it ignores `permissions` in a workflow, so a finding there would ask
+            // for a fix that does nothing.
+            Family::Workflows => vec![
+                (".github/workflows/ci.yml", ""),
+                (".gitea/workflows/ci.yaml", ""),
             ],
             Family::CiPipelines => vec![
                 (".github/workflows/ci.yml", ""),
@@ -171,6 +211,126 @@ impl Family {
                 ("envs/prod.tfvars", "env = \"prod\""),
                 ("envs/prod.auto.tfvars.json", "{}"),
             ],
+            Family::ConcurrentCode => vec![
+                ("app/dashboard/page.js", ""),
+                ("app/dashboard/page.tsx", ""),
+                ("app/api/summary/route.ts", ""),
+                ("server/index.mjs", ""),
+                ("server/legacy.cjs", ""),
+                ("src/App.vue", ""),
+                ("src/routes/+page.svelte", ""),
+                ("src/pages/index.astro", ""),
+                ("app/main.py", ""),
+                ("internal/http/overview.go", ""),
+                ("Controllers/OverviewController.cs", ""),
+                ("Pages/Overview.cshtml", ""),
+                ("src/routes/overview.rs", ""),
+                ("src/main/java/OverviewController.java", ""),
+                ("app/controllers/dashboard_controller.rb", ""),
+            ],
+            Family::AppAndSchema => vec![
+                ("supabase/migrations/0001_orders.sql", ""),
+                ("prisma/schema.prisma", ""),
+                ("src/db/schema.ts", ""),
+                ("app/orders/page.tsx", ""),
+                ("server/orders.mjs", ""),
+                ("src/routes/orders.js", ""),
+                ("src/Orders.vue", ""),
+                ("src/routes/orders/+page.svelte", ""),
+                ("app/orders.py", ""),
+                ("internal/orders/store.go", ""),
+                ("app/models/order.rb", ""),
+            ],
+            Family::Migrations => vec![
+                ("supabase/migrations/0002_drop.sql", ""),
+                ("prisma/schema.prisma", ""),
+                ("src/migrations/1700000000000-DropTotal.ts", ""),
+                ("migrations/20240101-drop-total.js", ""),
+                ("migrations/20240101-drop-total.cjs", ""),
+                ("orders/migrations/0002_drop_total.py", ""),
+                ("alembic/versions/3f2a_drop_total.py", ""),
+                ("db/migrate/20240101120000_drop_total.rb", ""),
+            ],
+            Family::CallingCode => vec![
+                ("app/api/pay/route.ts", ""),
+                ("app/pay/page.tsx", ""),
+                ("server/pay.mjs", ""),
+                ("server/pay.js", ""),
+                ("src/Pay.vue", ""),
+                ("src/routes/pay/+page.svelte", ""),
+                ("supabase/functions/pay/index.ts", ""),
+                ("app/pay.py", ""),
+                ("internal/pay/client.go", ""),
+                ("app/Services/Pay.php", ""),
+            ],
+            Family::EventLoopCode => vec![
+                ("app/api/report/route.ts", ""),
+                ("server/report.js", ""),
+                ("server/report.mjs", ""),
+                ("server/report.cjs", ""),
+                ("supabase/functions/report/index.ts", ""),
+                ("Controllers/ReportController.cs", ""),
+                ("src/routes/report.rs", ""),
+                ("app/report.py", ""),
+            ],
+            Family::PageAndServer => vec![
+                ("app/checkout/page.tsx", ""),
+                ("app/checkout/actions.ts", ""),
+                ("src/pages/checkout.jsx", ""),
+                ("server/checkout.js", ""),
+                ("src/Checkout.vue", ""),
+                ("src/routes/checkout/+page.svelte", ""),
+                ("app/checkout.py", ""),
+                ("supabase/migrations/0003_policies.sql", ""),
+            ],
+            Family::BrowserPages => vec![
+                ("src/pages/Orders.jsx", ""),
+                ("src/pages/Orders.tsx", ""),
+                ("src/hooks/useOrders.js", ""),
+                ("src/hooks/useOrders.ts", ""),
+                ("public/orders.mjs", ""),
+                ("app/orders/actions.ts", ""),
+                ("src/Orders.vue", ""),
+                ("src/routes/orders/+page.svelte", ""),
+                ("src/pages/orders.astro", ""),
+            ],
+            Family::ReactApp => vec![
+                ("src/main.jsx", ""),
+                ("src/main.tsx", ""),
+                ("src/index.js", ""),
+                ("src/router.ts", ""),
+                ("app/layout.tsx", ""),
+                ("app/global-error.tsx", ""),
+                ("app/root.tsx", ""),
+                ("pages/_app.js", ""),
+            ],
+            Family::ServerCode => vec![
+                ("app/api/signup/route.ts", ""),
+                ("pages/api/signup.jsx", ""),
+                ("server/index.mjs", ""),
+                ("server/legacy.cjs", ""),
+                ("supabase/functions/signup/index.ts", ""),
+                ("src/routes/signup/+page.server.js", ""),
+                ("src/pages/signup.astro", ""),
+                ("app/main.py", ""),
+                ("internal/http/signup.go", ""),
+                ("src/routes/signup.rs", ""),
+                ("src/main/java/SignupController.java", ""),
+                ("src/main/kotlin/SignupController.kt", ""),
+                ("app/controllers/SignupController.scala", ""),
+                ("Controllers/SignupController.cs", ""),
+                ("app/Http/Controllers/SignupController.php", ""),
+                ("lib/web/signup_controller.ex", ""),
+                ("Sources/App/routes.swift", ""),
+                (
+                    "app/controllers/signups_controller.rb",
+                    "class SignupsController < ApplicationController\n  def create\n    WelcomeMailer.welcome.deliver_now\n  end\nend\n",
+                ),
+                ("app.rb", "require 'sinatra/base'"),
+                ("api/signup.rb", "class Signup < Grape::API; end"),
+                ("actions/signup.rb", "class Signup < Hanami::Action; end"),
+                ("handler.rb", "def lambda_handler(event:, context:)\nend"),
+            ],
             Family::AsyncCode => vec![
                 (
                     "src/components/SaveButton.tsx",
@@ -202,6 +362,39 @@ impl Family {
                 "src/components/Badge.tsx",
                 "export const Badge = ({ n }) => <b>{n}</b>;",
             ),
+            // The fix names no way to run calls together in PHP.
+            Family::ConcurrentCode => (
+                "app/Http/Controllers/DashboardController.php",
+                "<?php\nclass DashboardController extends Controller {\n  public function show() {\n    $orders = Order::recent();\n    $news = News::latest();\n  }\n}\n",
+            ),
+            // Infrastructure files neither ask the database for a column nor hold a check of a page.
+            Family::AppAndSchema | Family::PageAndServer => {
+                ("infra/main.tf", "resource \"aws_sqs_queue\" \"orders\" {}")
+            }
+            // A Python server draws no page in the browser.
+            Family::BrowserPages | Family::ReactApp => {
+                ("app/orders.py", "def orders():\n    return Order.objects.all()\n")
+            }
+            // A page doesn't change the shape of the database.
+            Family::Migrations => (
+                "src/components/OrderList.tsx",
+                "export const OrderList = ({ orders }) => <ul>{orders.length}</ul>;",
+            ),
+            // A table definition calls nothing that can fail at run time.
+            Family::CallingCode => (
+                "supabase/migrations/0001_orders.sql",
+                "create table orders (id uuid primary key);",
+            ),
+            // The Go runtime runs other goroutines while one blocks.
+            Family::EventLoopCode => (
+                "internal/http/report.go",
+                "func report(w http.ResponseWriter, r *http.Request) {\n\ttime.Sleep(5 * time.Second)\n}\n",
+            ),
+            // A table definition answers nobody.
+            Family::ServerCode => (
+                "db/migrations/0001_signups.sql",
+                "create table signups (id uuid primary key);",
+            ),
             _ => (
                 "src/lib/format.ts",
                 "export const money = (n: number) => n;",
@@ -212,15 +405,10 @@ impl Family {
 
 /// Every rule that declares `applies_to`, with its family.
 const REVIEWED: &[(&str, Family)] = &[
-    (
-        "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-        Family::SqlStatements,
-    ),
     ("SUPABASE-RLS-ENABLED-1", Family::SqlStatements),
     ("SUPABASE-RLS-INITPLAN-1", Family::SqlStatements),
     ("SUPABASE-RLS-NO-POLICY-1", Family::SqlStatements),
     ("SUPABASE-RLS-PERMISSIVE-TRUE-1", Family::SqlStatements),
-    ("SUPABASE-RLS-POLICY-DISABLED-1", Family::SqlStatements),
     ("SUPABASE-RLS-USER-METADATA-1", Family::SqlStatements),
     ("SUPABASE-RLS-VIEW-INVOKER-1", Family::SqlStatements),
     ("SUPABASE-EXPOSURE-MATVIEW-1", Family::SqlStatements),
@@ -237,12 +425,24 @@ const REVIEWED: &[(&str, Family)] = &[
     ("SUPABASE-FUNC-SEARCH-PATH-1", Family::SqlStatements),
     ("SUPABASE-STORAGE-OBJECT-POLICY-1", Family::SqlStatements),
     ("SUPABASE-AUTH-SESSION-LIFETIME-1", Family::SupabaseConfig),
-    ("SUPABASE-AUTH-REDIRECT-ALLOWLIST-1", Family::SupabaseConfig),
     ("SUPABASE-EXPOSURE-SCHEMAS-1", Family::SupabaseConfig),
-    ("CICD-PIN-THIRD-PARTY-ACTIONS-1", Family::CiPipelines),
-    ("CICD-LEAST-PRIVILEGE-TOKEN-1", Family::CiPipelines),
+    ("CICD-PIN-THIRD-PARTY-ACTIONS-1", Family::ActionReferences),
+    ("CICD-LEAST-PRIVILEGE-TOKEN-1", Family::Workflows),
     ("CICD-NO-SECRETS-ON-FORK-PR-1", Family::CiPipelines),
     ("ARCH-BOUNDED-LIST-READS-1", Family::ListQueries),
+    ("ARCH-SLOW-WORK-OUT-OF-REQUEST-1", Family::ServerCode),
+    ("ARCH-PARALLEL-INDEPENDENT-1", Family::ConcurrentCode),
+    ("ARCH-APP-DATABASE-AGREE-1", Family::AppAndSchema),
+    ("ARCH-DESTRUCTIVE-MIGRATION-1", Family::Migrations),
+    ("ARCH-FAILED-CALL-HANDLED-1", Family::CallingCode),
+    ("ARCH-NO-BLOCKING-IN-ASYNC-1", Family::EventLoopCode),
+    ("ARCH-SERVER-ENFORCED-RULES-1", Family::PageAndServer),
+    ("ARCH-CACHE-REFRESH-1", Family::BrowserPages),
+    ("ARCH-LOAD-IN-STEPS-1", Family::BrowserPages),
+    ("UI-DOUBLE-SUBMIT-1", Family::BrowserPages),
+    ("UI-OPTIMISTIC-UNDO-1", Family::BrowserPages),
+    ("UI-STALE-RESPONSE-1", Family::BrowserPages),
+    ("UI-ERROR-BOUNDARY-1", Family::ReactApp),
     ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", Family::ReactEffects),
     ("JAVASCRIPT-ASYNC-REJECTION-HANDLED-1", Family::AsyncCode),
     ("IAC-TERRAFORM-ENCRYPTION-AT-REST-1", Family::Terraform),
@@ -355,5 +555,69 @@ async fn no_scoped_rule_is_an_absence_rule_whose_finding_is_that_a_file_kind_is_
             "{id} reasons from what is absent; scoping it would turn a missing-file finding into a \
              not-assessed row"
         );
+    }
+}
+
+/// A Laravel or Ktor app nearly always has a JavaScript file, which is enough to suggest the
+/// parallel rule. It is then sent that file and never the server code, because the rule's fix
+/// names no way to run calls together in that language (#1642, second review). Ruby and Java are
+/// named in the fix, so their server code is sent.
+#[tokio::test]
+async fn beside_a_script_the_parallel_rule_reads_only_the_languages_its_fix_names() {
+    let set = corpus().await;
+    let texts = set.get_by_id("ARCH-PARALLEL-INDEPENDENT-1").unwrap();
+    for option in &texts.options {
+        let fix = option.remediation.as_deref().unwrap();
+        for (language, named) in [
+            ("in Java", true),
+            ("in Ruby", true),
+            ("PHP", false),
+            ("Kotlin", false),
+        ] {
+            assert_eq!(fix.contains(language), named, "{}: {language}", option.id);
+        }
+    }
+    let rule = audit_rules(
+        &[("ARCH-PARALLEL-INDEPENDENT-1".to_string(), "d".to_string())],
+        Some(&set),
+    )
+    .pop()
+    .unwrap();
+    for (script, server, named) in [
+        (
+            "app/javascript/application.js",
+            "app/controllers/dashboard_controller.rb",
+            true,
+        ),
+        (
+            "frontend/src/main.ts",
+            "src/main/java/DashboardController.java",
+            true,
+        ),
+        (
+            "resources/js/app.js",
+            "app/Http/Controllers/DashboardController.php",
+            false,
+        ),
+        (
+            "frontend/src/main.ts",
+            "src/main/kotlin/DashboardController.kt",
+            false,
+        ),
+    ] {
+        let files: Vec<(String, String)> = [script, server, "Gemfile", "composer.json", "pom.xml"]
+            .iter()
+            .map(|p| ((*p).to_string(), "x\n".to_string()))
+            .collect();
+        let sent: Vec<String> = files_for_rule(&rule, true, &files)
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        let expected: Vec<&str> = if named {
+            vec![script, server]
+        } else {
+            vec![script]
+        };
+        assert_eq!(sent, expected, "{server}");
     }
 }

@@ -5,66 +5,127 @@ fn one(src: &str) -> Vec<crate::arch_checker::ArchViolation> {
     run(&[("src/view.ts", src)])
 }
 
+// ── the fault: the condition negates a name that is itself a negation ───────
+
 #[test]
-fn a_negated_ternary_on_a_name_is_flagged_with_the_swapped_form() {
-    let vs = one("export const label = (isReady: boolean) => !isReady ? 'wait' : 'go';\n");
+fn a_negated_negative_name_is_flagged_with_the_swapped_form() {
+    let vs = one("export const label = (notReady: boolean) => !notReady ? 'go' : 'wait';\n");
     assert_eq!(vs.len(), 1, "{vs:#?}");
     let v = &vs[0];
     assert_eq!(v.rule_id, super::RULE_NEEDLESS_COMPLEXITY);
     assert_eq!(v.grade, ViolationGrade::Defect);
     assert_eq!(v.severity, SEVERITY_MEDIUM);
     assert_eq!(v.line, 1);
-    assert_eq!(v.object.as_deref(), Some("isReady"));
+    assert_eq!(v.object.as_deref(), Some("notReady"));
     assert!(
         v.message
-            .contains("`!isReady ? 'wait' : 'go'` is `isReady ? 'go' : 'wait'` written backwards"),
+            .contains("`!notReady ? 'go' : 'wait'` is `notReady ? 'wait' : 'go'`"),
         "{}",
         v.message
     );
+    assert!(v.message.contains("double negative"), "{}", v.message);
 }
 
 #[test]
-fn member_call_and_subscript_operands_and_jsx_files_are_covered() {
-    for (path, src) in [
-        ("src/a.js", "const x = !user.active ? 0 : 1;\n"),
-        ("src/b.jsx", "const x = !isOpen() ? null : <Panel />;\n"),
-        ("src/c.tsx", "const x = !flags[0] ? a : b;\n"),
-        (
-            "src/d.mjs",
-            "export default (p) => (!p.ok ? p.error : p.value);\n",
-        ),
+fn every_spelling_of_a_negative_name_of_the_file_is_covered() {
+    for src in [
+        "const isNotReady = f();\nconst x = !isNotReady ? a : b;\n",
+        "const [notReady, setNotReady] = useState(true);\nconst x = !notReady ? a : b;\n",
+        "const hasNoOrders = !n;\nconst x = !hasNoOrders ? a : b;\n",
+        "let no_orders = f();\nconst x = !no_orders ? a : b;\n",
+        "const cannotPay = f();\nconst x = !cannotPay ? a : b;\n",
+        "const f = notReady => !notReady ? a : b;\n",
+        "function isNotEmpty(v) { return v; }\nconst x = !isNotEmpty(v) ? a : b;\n",
     ] {
-        assert_eq!(run(&[(path, src)]).len(), 1, "{path}");
+        let vs = one(src);
+        assert_eq!(vs.len(), 1, "{src}");
+        assert_eq!(vs[0].grade, ViolationGrade::Defect, "{src}");
     }
 }
 
 #[test]
-fn a_long_ternary_is_described_without_quoting_it() {
-    let long = format!("const x = !ready ? '{}' : 'b';\n", "a".repeat(120));
+fn a_long_conditional_is_described_without_quoting_it() {
+    let long = format!(
+        "const notReady = f();\nconst x = !notReady ? '{}' : 'b';\n",
+        "a".repeat(120)
+    );
     let vs = one(&long);
     assert_eq!(vs.len(), 1);
     assert!(
-        vs[0]
-            .message
-            .contains("This conditional on `!ready` is one on `ready`"),
+        vs[0].message.starts_with("This conditional on `!notReady`"),
         "{}",
         vs[0].message
     );
 }
 
-// ── safe twins and traps ───────────────────────────────────────────────────
+// ── held: the name may belong to a library ─────────────────────────────────
 
 #[test]
-fn safe_twin_a_multi_line_guard_first_ternary_is_clearer_as_written() {
-    let src = "\
-export const View = ({ data }) =>
-  !data ? (
-    <Spinner />
-  ) : (
-    <Table rows={data.rows} columns={data.columns} />
-  );
-";
-    assert!(run(&[("src/View.jsx", src)]).is_empty());
+fn a_negative_name_the_file_does_not_declare_is_held_for_review() {
+    for src in [
+        "const x = !state.notReady ? a : b;\n",
+        "const x = !props.hasNoOrders ? a : b;\n",
+        "const f = ({ notReady }) => !notReady ? a : b;\n",
+        "import { isNotNil } from './guards';\nconst x = !isNotNil(v) ? a : b;\n",
+        "const x = !notReady ? a : b;\n",
+    ] {
+        let vs = one(src);
+        assert_eq!(vs.len(), 1, "{src}");
+        assert_eq!(vs[0].grade, ViolationGrade::Review, "{src}");
+    }
+}
+
+// ── correct, not a fault ───────────────────────────────────────────────────
+
+#[test]
+fn a_single_negated_condition_is_correct() {
+    for (path, src) in [
+        ("src/a.ts", "export const l = (isReady: boolean) => !isReady ? 'wait' : 'go';\n"),
+        ("src/a.jsx", "const x = !user ? <Login /> : <Dashboard />;\n"),
+        ("src/a.js", "const x = !user.active ? 0 : 1;\n"),
+        ("src/b.jsx", "const x = !isOpen() ? null : <Panel />;\n"),
+        ("src/c.tsx", "const x = !flags[0] ? a : b;\n"),
+        (
+            "src/View.jsx",
+            "export const View = ({ data }) =>\n  !data ? (\n    <Spinner />\n  ) : (\n    <Table rows={data.rows} />\n  );\n",
+        ),
+    ] {
+        assert!(run(&[(path, src)]).is_empty(), "{path}: {src}");
+    }
+}
+
+#[test]
+fn names_of_the_platform_and_of_libraries_are_not_double_negatives() {
+    for src in [
+        "const f = (disabled) => !disabled ? a : b;\n",
+        "const x = !form.isInvalid ? a : b;\n",
+        "import { isNotNil } from 'ramda';\nconst x = !isNotNil(v) ? a : b;\n",
+        "const x = !form.noValidate ? a : b;\n",
+        "const f = (noWrap) => !noWrap ? a : b;\n",
+        "const x = !result.notFound ? a : b;\n",
+        "const x = !state.hidden ? a : b;\n",
+    ] {
+        assert!(one(src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn a_name_that_only_starts_like_a_negation_is_no_negation() {
+    for name in [
+        "note",
+        "noteOpen",
+        "notification",
+        "notify",
+        "node",
+        "nonce",
+        "noOfItems",
+        "noun",
+        "normal",
+        "novel",
+    ] {
+        let src = format!("const {name} = f();\nconst x = !{name} ? a : b;\n");
+        assert!(one(&src).is_empty(), "{name}");
+    }
 }
 
 #[test]
@@ -72,7 +133,7 @@ fn comparisons_are_not_negations() {
     for src in [
         "const x = a !== b ? c : d;\n",
         "const x = a != null ? a : d;\n",
-        "const x = !(a && b) ? c : d;\n",
+        "const x = !(notA && b) ? c : d;\n",
         "const x = !(k in o) ? c : d;\n",
     ] {
         assert!(one(src).is_empty(), "{src}");
@@ -81,16 +142,16 @@ fn comparisons_are_not_negations() {
 
 #[test]
 fn double_negation_is_a_coercion() {
-    assert!(one("const x = !!a ? b : c;\n").is_empty());
+    assert!(one("const x = !!notA ? b : c;\n").is_empty());
 }
 
 #[test]
 fn chains_are_left_alone() {
     for src in [
-        "const x = !a ? b : c ? d : e;\n",
-        "const x = c ? d : !a ? b : e;\n",
-        "const x = c ? (!a ? b : e) : d;\n",
-        "const x = !a ? (c ? d : e) : b;\n",
+        "const x = !notA ? b : c ? d : e;\n",
+        "const x = c ? d : !notA ? b : e;\n",
+        "const x = c ? (!notA ? b : e) : d;\n",
+        "const x = !notA ? (c ? d : e) : b;\n",
     ] {
         assert!(one(src).is_empty(), "{src}");
     }
@@ -104,8 +165,7 @@ fn non_null_assertions_and_conditional_types_are_not_negations() {
 
 #[test]
 fn boolean_branches_are_a_different_smell() {
-    assert!(one("const x = !a ? true : false;\n").is_empty());
-    assert_eq!(one("const x = !a ? true : b;\n").len(), 1);
+    assert!(one("const x = !notA ? true : false;\n").is_empty());
 }
 
 #[test]
@@ -115,7 +175,7 @@ fn if_statements_are_out_of_scope() {
 
 #[test]
 fn test_story_generated_vendored_and_minified_files_are_not_read() {
-    let src = "const x = !a ? b : c;\n";
+    let src = "const notReady = f();\nconst x = !notReady ? b : c;\n";
     for path in [
         "src/view.test.ts",
         "src/__tests__/view.ts",
@@ -133,8 +193,14 @@ fn test_story_generated_vendored_and_minified_files_are_not_read() {
 #[test]
 fn committed_build_output_beside_its_source_is_not_read() {
     let vs = run(&[
-        ("src/view.ts", "export const x = !a ? b : c;\n"),
-        ("src/view.js", "export const x = !a ? b : c;\n"),
+        (
+            "src/view.ts",
+            "const notReady = f();\nexport const x = !notReady ? b : c;\n",
+        ),
+        (
+            "src/view.js",
+            "const notReady = f();\nexport const x = !notReady ? b : c;\n",
+        ),
     ]);
     assert_eq!(vs.len(), 1);
     assert_eq!(vs[0].file, "src/view.ts");

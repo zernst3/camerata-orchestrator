@@ -1,14 +1,16 @@
 id = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
-version = 3
-title = "Tokens, nonces and session/access identifiers are generated from a cryptographically secure random source, never a general-purpose PRNG"
+version = 7
+title = "Values that grant access, such as session ids, reset tokens, API keys and sign-in codes, come from a cryptographically secure random source"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-330"]
 default = true
 verification = "grounded"
+qualifies = "Applies to code that creates a value which grants access by itself: a session id, a password reset or invitation token, an API key, the secret part of a share link, a one-time code. The fault is a value that can be predicted because it comes from a general random function, the time or known data. Random values for other purposes are not a fault. A pattern check finds common shapes of this; the rest is by review of the code."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/330.html"
@@ -19,33 +21,65 @@ url = "https://cwe.mitre.org/data/definitions/338.html"
 title = "CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"
 
 [[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+title = "OWASP Session Management Cheat Sheet: session ids need at least 64 bits of entropy from a secure generator"
+
+[[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"
-title = "OWASP Cryptographic Storage Cheat Sheet (secure random generation)"
+title = "OWASP Cryptographic Storage Cheat Sheet: secure random functions by language, and which UUIDs are random"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x15-V6-Authentication.md"
+title = "OWASP ASVS 5.0.0: V6 Authentication, 6.5.3 and 6.5.4: one-time codes come from a secure generator, six random digits are enough"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x16-V7-Session-Management.md"
+title = "OWASP ASVS 5.0.0: V7 Session Management, 7.2.3: session tokens have at least 128 bits of entropy"
+
+[[sources]]
+url = "https://nodejs.org/api/crypto.html"
+title = "Node.js documentation: Crypto: randomBytes, randomInt and randomUUID"
+
+[[sources]]
+url = "https://docs.python.org/3/library/secrets.html"
+title = "Python documentation: secrets: secure random values, to be used instead of the random module"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/random"
+title = "MDN: Math.random() does not provide cryptographically secure random numbers"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID"
+title = "MDN: crypto.randomUUID() uses a cryptographically secure random number generator"
 
 [decision]
-question = "Is a security-sensitive value (a password-reset token, session id, API key, share-link secret or similar access credential) generated with a general-purpose PRNG (Math.random, random.random, rand(), a fixed/time-based seed) instead of a cryptographically secure random source?"
+question = "Can a value that grants access be predicted, because it comes from a general random function, the time or known data?"
 default = "use-csprng-for-security-tokens"
 why = """
-A general-purpose PRNG such as JavaScript's Math.random() or Python's random module is designed
-for statistical distribution, not unpredictability: its internal state is small, often seeded from
-a predictable source (the current time), and in some implementations fully recoverable from a
-handful of observed outputs. When that generator produces a value that grants access on its own
-(a password-reset token, a session identifier, a share-link secret, an API key), an attacker who can
-observe or brute-force the generator's output space can forge a valid token without ever
-compromising the underlying account. Non-security uses of a fast PRNG (UI jitter, sampling,
-load-testing) are unaffected; the defect is specifically a PRNG feeding a value that itself
-functions as a credential.
+Math.random() in JavaScript and the random module in Python are made for games and samples. Their
+next values can be worked out from earlier ones. When such a value opens an account, a session or a
+private link, an attacker can work out or guess someone else's. The time, a counter or a hash of an
+email address is even easier to guess. Secure sources exist in every language and are just as easy
+to call. The purpose of the value decides: random numbers for a color, a delay or a sample need no
+secure source.
 """
 
 [[option]]
 id = "use-csprng-for-security-tokens"
-label = "Generate every security-sensitive token from a CSPRNG"
-directive = "Any value that functions as an access credential on its own (a password-reset token, session id, API key or share-link secret) is generated using a cryptographically secure random source (crypto.randomBytes/crypto.randomUUID in Node, the secrets module in Python, SecureRandom on the JVM or the platform's equivalent) with at least 128 bits of entropy, never a general-purpose PRNG."
+label = "Values that grant access are created by a cryptographically secure random source"
+directive = "A value that grants access by itself (a session id, a password reset or invitation token, an API key, the secret part of a share link, a one-time sign-in code) comes from a cryptographically secure random source. The fault is such a value made with `Math.random()`, with Python's `random` module, from the time, a counter or a version 1 UUID, or as a hash of data others can know, such as an email address and a date. Someone can work out or guess another person's value and take over the account. That is high where the value opens an account, and medium at least otherwise. These are correct and not a fault: `crypto.randomBytes()`, `crypto.randomInt()`, `crypto.getRandomValues()` and `crypto.randomUUID()` in JavaScript; the `secrets` module, `os.urandom()`, `random.SystemRandom` and `uuid.uuid4()` in Python; `gen_random_uuid()` in PostgreSQL; the default function of nanoid; a session or token created by a maintained sign-in library; a signed token such as a JWT, which is protected by its signature and not by chance; a short one-time code of six digits or more from a secure source, which is protected by a short life and a limit on attempts. Also not a fault: general random functions for anything that opens nothing, such as a delay, a sample, a color, a list key, a file name in a public folder, a number for tracing requests or an order number; a nonce that only has to be unique, such as a counter. For a new token without an attempt limit, 16 random bytes or more are right, and a random (version 4) UUID is long enough. A token from a secure source with fewer than 8 random bytes that opens something without an attempt limit is too short and a lower finding. When the code doesn't show what a value is used for, the answer is \"not determined\"."
 remediation = """
-Replace the general-purpose PRNG call generating this token with a cryptographically secure source
-(e.g. crypto.randomBytes(32) or crypto.randomUUID() in Node, Python's secrets.token_urlsafe() or
-SecureRandom on the JVM) and confirm the resulting token has at least 128 bits of entropy. Verify
-by confirming the generator import is the crypto/secrets module, not Math.random or the language's
-default random module.
+Create the value with a secure source: `crypto.randomBytes(32).toString('base64url')` or
+`crypto.randomUUID()` in Node.js, `secrets.token_urlsafe(32)` in Python. For a six-digit code use
+`crypto.randomInt(100000, 1000000)` or `secrets.randbelow(900000) + 100000`, let it expire after a
+few minutes and limit the attempts. Check first that the database column, the link and every client
+accept the new length, because a shortened token never matches.
+Then deal with the values that exist already, since they stay guessable. Let old reset links and
+codes expire or delete them, so that people ask for a new one. End old sessions at a quiet time,
+knowing that everyone has to sign in again. For API keys and share links that people use, offer new
+ones, tell the owners a date and switch the old ones off after it.
+Verify by checking that no access value in the code comes from `Math.random()` or Python's `random`
+module any more. Then, in a test environment, use one new link, code and key once and confirm that
+they work.
 """
-why = "A CSPRNG's output is computationally infeasible to predict even given prior outputs, which a general-purpose PRNG cannot guarantee; there is no safe amount of general-purpose-PRNG use once the output functions as a credential."
+why = "The output of a secure source can't be worked out from earlier values. A general random function gives no such promise, however long the value is."
