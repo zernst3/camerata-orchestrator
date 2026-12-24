@@ -1,0 +1,24 @@
+import re,sys
+def sub(f,a,b,n=1):
+    s=open(f).read(); assert s.count(a)>=1,(f,a,s.count(a)); assert s.count(a)==n,(f,a,s.count(a)); open(f,'w').write(s.replace(a,b))
+M='crate::tool_ends::mutated'
+s=open('mod.rs').read(); open('mod.rs','w').write(s+'\npub(crate) fn mutated(n: u32) -> bool { std::env::var("MUT").is_ok_and(|v| v == n.to_string()) }\n')
+sub('compare.rs','let mentioned = self.ends.mentions.get(&tool.name);',f'let mentioned = self.ends.mentions.get(&tool.name).filter(|_| !{M}(1));')
+sub('compare.rs','unread.any(|u| u.hides_code && u.place.file == file)',f'!{M}(2) && unread.any(|u| u.hides_code && u.place.file == file)')
+sub('services.rs','        file == home\n',f'        {M}(3) || file == home\n')
+sub('compare.rs','        if is_spelling {',f'        if is_spelling && !{M}(4) {{')
+sub('compare.rs','if !is_read && (is_told',f'if !{M}(5) && !is_read && (is_told')
+for f,b in(('ecma/uses.rs',10),('python/uses.rs',20)):
+    s=open(f).read()
+    s=re.sub(r'(    fn is_mixed\([^{]*\{\n)',rf'\1        if {M}({b}) {{ return false; }}\n',s)
+    s=re.sub(r"(    fn rest_call\([^{]*\{\n)",rf'\1        if {M}({b+1}) {{ return; }}\n',s)
+    s=re.sub(r"(    fn compared\([^{]*\{\n)",rf'\1        if {M}({b+2}) {{ return Understood; }}\n',s)
+    s=re.sub(r"(    fn tested\([^{]*\{\n)",rf'\1        if {M}({b+3}) {{ return Understood; }}\n',s)
+    open(f,'w').write(s)
+sub('ecma/uses/given.rs','        let mut parts = parts;\n',f'        if {M}(14) {{ return Understood; }}\n        let mut parts = parts;\n')
+for f,b in(('ecma/uses/quiet.rs',15),('python/uses/quiet.rs',25)):
+    s=open(f).read()
+    s=re.sub(r"(    pub\(super\) fn adds_to_a_list\([^{]*\{\n)",rf'\1        if {M}({b}) {{ return true; }}\n',s); open(f,'w').write(s)
+sub('ecma/flow.rs','unwrap_or_else(|| left.clone()).or(&falls)',f'unwrap_or_else(|| left.clone()).or(&if {M}(16) {{ Names::none() }} else {{ falls.clone() }})')
+# `compared` gives an Option in Python.
+sub('python/uses.rs',f'{M}(22) {{ return Understood; }}',f'{M}(22) {{ return Some(Understood); }}')

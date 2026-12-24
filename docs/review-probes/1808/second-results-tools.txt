@@ -1,0 +1,466 @@
+##### apps-tools-correct.txt
+=== GOOD 01 Anthropic TS, switch
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 02 OpenAI JS, table of functions
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 03 two tools, if and else (the else runs the second)
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (agent.ts:5) say the same: code runs for every name that is not asked for in agent.ts:11.
+=== GOOD 04 Python, last tool after the ifs without its name
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (agent.py:5) say the same: code runs for every name that is not asked for in agent.py:10.
+=== GOOD 05 a family of tools by the start of the name (TS)
+    described 3 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `calendar_list` (agent.ts:5) say the same: the name decides what runs in a way that is not followed in agent.ts:10.
+    open Can't tell whether both ends of `calendar_add` (agent.ts:6) say the same: the name decides what runs in a way that is not followed in agent.ts:10.
+=== GOOD 06 a family of tools by the start of the name (Python)
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `crm_find` (agent.py:6) say the same: the name decides what runs in a way that is not followed in agent.py:11.
+=== GOOD 07 handlers in camel case, found by a converted name
+    described 3 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `get_order` (agent.ts:7) say the same: the name goes to `camelCase`, which is not read, in agent.ts:16.
+    open Can't tell whether both ends of `refund_order` (agent.ts:8) say the same: the name goes to `camelCase`, which is not read, in agent.ts:16.
+=== GOOD 08 the context is spread into the arguments (TS)
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `list_orders` (agent.ts:4) say the same: the arguments get keys that the code does not show in agent.ts:7.
+=== GOOD 09 the context is spread into the call (Python)
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `list_orders` (agent.py:4) say the same: the arguments get keys that the code does not show in agent.py:12.
+=== GOOD 10 defaults filled in a loop (JS)
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `search_orders` (agent.js:5) say the same: the arguments get keys that the code does not show in agent.js:8.
+=== GOOD 11 a handler that gets the context first and gives the function back
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (tools.ts:2) say the same: no call shows which parameter gets the arguments in tools.ts:5.
+=== GOOD 12 a handler that gets { data, user }
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (tools.ts:2) say the same: no call shows which parameter gets the arguments in tools.ts:5.
+=== GOOD 13 a tool that only ends the loop, asked for with find
+    described 2 lists 1 dispatches 0 agree 0
+    open Can't tell whether both ends of `submit_report` (agent.ts:3) say the same: the name is compared with one the code does not show in agent.ts:8.
+    open Can't tell whether both ends of `search_notes` (agent.ts:4) say the same: the name is compared with one the code does not show in agent.ts:8.
+=== GOOD 14 args.hasOwnProperty
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 15 the group of a tool asked for with some()
+    described 2 lists 3 dispatches 1 agree 1
+    open Can't tell whether both ends of `create_invoice` (agent.ts:5) say the same: the name goes to `fetch`, which is not read, in agent.ts:15.
+=== GOOD 16 Vercel AI SDK
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `ai`, in agent.ts:1.
+=== GOOD 17 LangChain Python @tool
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `langchain_core`, in agent.py:1.
+    notread Not read: tools given to a model through `langchain`, in agent.py:2.
+=== GOOD 18 anthropic beta_tool and tool runner
+    described 1 lists 1 dispatches 0 agree 0
+=== GOOD 19 tools registered with a decorator of the app
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: the name of a tool is made while the app runs, in agent.py:5.
+    notread Not read: a list of tools that the code does not show, in agent.py:6.
+=== GOOD 20 MCP low level server
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `@modelcontextprotocol/sdk`, in server.ts:1.
+=== GOOD 21 tools of an MCP server beside own ones
+    described 1 lists 2 dispatches 1 agree 1
+    notread Not read: the name of a tool is made while the app runs, in agent.ts:6.
+    notread Not read: a list of tools that the code does not show, in agent.ts:7.
+=== GOOD 22 pydantic model for both ends
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 23 zod schema for both ends
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 24 Python match on the block
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 25 classes with a name, found in a loop (Python)
+    described 0 lists 0 dispatches 1 agree 0
+    notread Not read: the name of a tool is made while the app runs, in agent.py:13.
+    notread Not read: a list of tools that the code does not show, in agent.py:13.
+    [note] get_order agent.py:16 it is run, and no model is told about it
+    [note] refund_order agent.py:16 it is run, and no model is told about it
+=== GOOD 26 tools from a file, code by name
+    described 0 lists 0 dispatches 1 agree 0
+    notread Not read: a list of tools that the code does not show, in agent.py:6.
+    [note] get_order agent.py:9 it is run, and no model is told about it
+=== GOOD 27 keys changed by a package before the code reads them
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:4) say the same: the arguments go to `camelizeKeys`, which is not read, in agent.ts:9.
+=== GOOD 28 two services of one repository with a tool of one name
+    described 2 lists 2 dispatches 2 agree 2
+=== GOOD 29 a class that dispatches with this[name]
+    described 2 lists 1 dispatches 0 agree 0
+    open Can't tell whether both ends of `getOrder` (agent.js:3) say the same: what runs is looked up by the name and is not shown in agent.js:12.
+    open Can't tell whether both ends of `refundOrder` (agent.js:4) say the same: what runs is looked up by the name and is not shown in agent.js:12.
+=== GOOD 30 the arguments are a class of the app with a default in Python
+    described 1 lists 1 dispatches 1 agree 1
+    [note] get_order agent.py:14 the code reads `shop`, which the description does not have, and can do without it
+=== GOOD 31 the last tool runs in the default case
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (agent.ts:4) say the same: code runs for every name that is not asked for in agent.ts:9.
+=== GOOD 32 Object.assign with the context
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `list_orders` (agent.js:3) say the same: the arguments get keys that the code does not show in agent.js:5.
+=== GOOD 33 a set made from the names of a group (Python)
+    described 2 lists 2 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.py:4) say the same: the name decides what runs in a way that is not followed in agent.py:8.
+    open Can't tell whether both ends of `make_invoice` (agent.py:5) say the same: the name decides what runs in a way that is not followed in agent.py:8.
+=== GOOD 34 dataclass with a field that is worked out
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 35 a pydantic model that takes the old names too
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.py:4) say the same: what checks the arguments is not shown in full in agent.py:15.
+=== GOOD 36 TypeScript enum for the names
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 37 a type with an optional field (TS)
+    described 1 lists 1 dispatches 1 agree 1
+    [note] get_order agent.ts:5 the code reads `trace`, which the description does not have, and can do without it
+=== GOOD 38 OpenAI Responses in JS, classes with run
+    described 2 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.js:7) say the same: the description may have more fields than the code shows, and the code reads `id` in agent.js:3.
+    open Can't tell whether both ends of `refund_order` (agent.js:8) say the same: the description may have more fields than the code shows, and the code reads `amount` in agent.js:4.
+    open Can't tell whether both ends of `refund_order` (agent.js:8) say the same: the description may have more fields than the code shows, and the code reads `id` in agent.js:4.
+=== GOOD 39 a check with the name turned round, then the tool
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 40 keys renamed in a loop by the app itself (JS)
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.js:3) say the same: the arguments go to `Object.keys`, which is not read, in agent.js:6.
+=== GOOD 41 long tools go to a queue, a worker runs them by name
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `make_report` (agent.ts:6) say the same: the name goes to `jobs.add`, which is not read, in agent.ts:12.
+=== GOOD 42 the same with a queue in Python
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `make_report` (agent.py:4) say the same: the name goes to `JOBS.put`, which is not read, in agent.py:13.
+##### apps-tools-fault.txt
+=== BAD 01 a tool described and not run (TS switch)
+    described 2 lists 1 dispatches 1 agree 1
+    held For a person to decide: `refund_order` is described in agent.ts:5 and nothing runs it. agent.ts:11 runs another tool of its list, and `refundOrder`, which is not described. The two names differ only in spelling.
+    [note] refundOrder agent.ts:11 it is run, and no model is told about it
+=== BAD 02 orderId described, id read (JS table)
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.js:4. Its description in agent.js:3 has no such field, but `orderId`, which the code does not read.
+=== BAD 03 Python args["id"] for order_id
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.py:8. Its description in agent.py:3 has no such field, but `order_id`, which the code does not read.
+=== BAD 04 Python tool missing from the table
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `cancel_order` is described in agent.py:6 and nothing runs it. agent.py:13 runs another tool of its list.
+=== BAD 05 the code checks the wrong field and gives an error back
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:3) say the same: the model must give `orderId`, and the code that runs the tool in agent.ts:5 never reads it.
+    [note] get_order agent.ts:6 the code reads `id`, which the description does not have, and can do without it
+=== BAD 06 the same in Python with get
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.py:3) say the same: the model must give `order_id`, and the code that runs the tool in agent.py:5 never reads it.
+    [note] get_order agent.py:6 the code reads `id`, which the description does not have, and can do without it
+=== BAD 07 keys go through a package, the read one was never described
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:4) say the same: the arguments go to `camelizeKeys`, which is not read, in agent.ts:9.
+=== BAD 08 tools put in the list one by one
+    described 2 lists 0 dispatches 1 agree 1
+    open Can't tell whether both ends of `cancel_order` (agent.py:5) say the same: no code we read runs it, and it stands in no list the code writes out.
+    [note] delete_order agent.py:12 it is run, and no model is told about it
+=== BAD 09 tools kept in an object, Object.values
+    described 2 lists 0 dispatches 1 agree 1
+    open Can't tell whether both ends of `cancel_order` (agent.ts:5) say the same: no code we read runs it, and it stands in no list the code writes out.
+    [note] delete_order agent.ts:12 it is run, and no model is told about it
+=== BAD 10 LangChain JS: schema orderId, code reads id
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `@langchain/core`, in agent.ts:1.
+    notread Not read: tools given to a model through `langchain`, in agent.ts:2.
+=== BAD 11 LangChain Python: args_schema and function differ
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `langchain_core`, in agent.py:1.
+    notread Not read: tools given to a model through `langchain`, in agent.py:2.
+=== BAD 12 Vercel: a tool without execute, the browser has another name
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `ai`, in api/chat.ts:1.
+    notread Not read: tools given to a model through `@ai-sdk/react`, in app/chat.tsx:1.
+=== BAD 13 MCP low level: a branch is missing
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `mcp`, in server.py:1.
+=== BAD 14 Google Gen AI: the name differs
+    described 2 lists 1 dispatches 0 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:4) say the same: the name also stands in agent.ts:10, where nothing is seen to run it.
+    open Can't tell whether both ends of `cancel_order` (agent.ts:5) say the same: no code we read runs a tool of its list.
+    notread Not read: tools given to a model through `@google/genai`, in agent.ts:1.
+=== BAD 15 Bedrock Converse: the field differs
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: tools given to a model through `boto3`, in agent.py:5.
+=== BAD 16 two services: one lost its branch, the other has a tool of the same name
+    described 3 lists 2 dispatches 2 agree 2
+    DIFF `search` is described in help/agent.ts:4 and nothing runs it. help/agent.ts:9 runs another tool of its list.
+=== BAD 17 two services: the second reads the wrong field
+    described 2 lists 2 dispatches 2 agree 1
+    DIFF `search` needs `text` in help/agent.ts:6. Its description in help/agent.ts:3 has no such field, but `query`, which the code does not read.
+=== BAD 18 three tools, one run, two forgotten
+    described 3 lists 1 dispatches 1 agree 1
+    DIFF `cancel_order` is described in agent.ts:4 and nothing runs it. agent.ts:7 runs another tool of its list.
+    DIFF `print_label` is described in agent.ts:4 and nothing runs it. agent.ts:7 runs another tool of its list.
+=== BAD 19 a handler beside its description gets two parameters, reads the wrong field
+    described 1 lists 0 dispatches 0 agree 0
+    DIFF `get_order` needs `id` in agent.ts:8. Its description in agent.ts:5 has no such field, but `orderId`, which the code does not read.
+    notread Not read: a list of tools that the code does not show, in agent.ts:12.
+=== BAD 20 tools registered in a loop, one without code
+    described 0 lists 0 dispatches 0 agree 0
+    notread Not read: the name of a tool is made while the app runs, in agent.py:7.
+    notread Not read: a list of tools that the code does not show, in agent.py:10.
+=== BAD 21 only spelling: order_id described, orderId read
+    described 1 lists 1 dispatches 1 agree 0
+    held For a person to decide: `get_order` needs `orderId` in agent.ts:6. Its description in agent.ts:3 has no such field, but `order_id`, which the code does not read. The two names differ only in spelling.
+=== BAD 22 the wrong field goes on inside an object
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `make_order` needs `quantity` in agent.js:8. Its description in agent.js:3 has no such field, but `amount`, which the code does not read.
+=== BAD 23 two wrong fields in one tool
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `make_order` (agent.js:3) say the same: the code hands `city` on, which the description does not have, and may do without it, in agent.js:8.
+    open Can't tell whether both ends of `make_order` (agent.js:3) say the same: the code hands `quantity` on, which the description does not have, and may do without it, in agent.js:8.
+    open Can't tell whether both ends of `make_order` (agent.js:3) say the same: the model must give `amount`, and the code that runs the tool in agent.js:8 never reads it.
+    open Can't tell whether both ends of `make_order` (agent.js:3) say the same: the model must give `town`, and the code that runs the tool in agent.js:8 never reads it.
+=== BAD 24 the default hides a wrong field
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `search_orders` (agent.ts:3) say the same: the model must give `max_results`, and the code that runs the tool in agent.ts:6 never reads it.
+    [note] search_orders agent.ts:6 the code reads `limit`, which the description does not have, and can do without it
+=== BAD 25 pydantic model of the code needs another field than the description
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.py:12. Its description in agent.py:5 has no such field, but `order_id`, which the code does not read.
+=== BAD 26 a tool runs through a wrapper, the code reads the wrong field
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:4) say the same: the code that runs it is not shown in agent.ts:5.
+=== BAD 27 a decorated Python function takes another name
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.py:4) say the same: a decorator may change what the function gets in agent.py:6.
+=== BAD 28 the model of the tool has omit, the code reads the omitted field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `shop` in agent.ts:8. Its description in agent.ts:5 has no such field.
+=== BAD 29 the name appears as a label on a page, nothing runs it
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `cancel_order` (agent.ts:4) say the same: the name also stands in labels.ts:1, where nothing is seen to run it.
+=== BAD 30 OpenAI custom tool: described under one name, run under another
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `run_sql` (agent.py:3) say the same: no code we read runs a tool of its list.
+    [note] execute_sql agent.py:7 it is run, and no model is told about it
+=== BAD 31 a wrong field in a handler with a custom two part registry
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.ts:6. Its description in agent.ts:3 has no such field, but `orderId`, which the code does not read.
+=== BAD 32 a required field that nobody reads, another one is asked for with a message to the model
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `send_mail` (agent.js:3) say the same: the model must give `recipient`, and the code that runs the tool in agent.js:8 never reads it.
+    [note] send_mail agent.js:9 the code reads `to`, which the description does not have, and can do without it
+=== BAD 33 a file that can't be parsed holds the wrong field
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:4) say the same: a part of the file could not be read in orders.ts:1.
+    notread Not read: a part of the file could not be read, in orders.ts:1.
+=== BAD 34 the code that runs the tool is a package of the same company
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `get_order` (agent.ts:4) say the same: the code that runs it is not shown in agent.ts:5.
+=== BAD 35 the shell tool of Anthropic runs in the app, and no code runs it
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `bash` is described in agent.ts:3 and nothing runs it. agent.ts:6 runs another tool of its list.
+=== BAD 36 standardFunction of the OpenAI SDK, the tool runs under another name
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `cancel_order` is described in agent.ts:7 and nothing runs it. agent.ts:13 runs another tool of its list, and `delete_order`, which is not described.
+    [note] delete_order agent.ts:14 it is run, and no model is told about it
+##### second-apps-ordinary.txt
+=== GOOD O01 support chat, Express and OpenAI, a file for each part
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O02 booking, Next.js and Anthropic, TypeScript
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O03 shop assistant, FastAPI and OpenAI, table of functions
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O04 personal assistant, Python and Anthropic, one class
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O05 clinic booking, TypeScript, one object for each tool with its code
+    described 2 lists 1 dispatches 1 agree 2
+    notread Not read: the name of a tool is made while the app runs, in src/agent.ts:8.
+    notread Not read: a list of tools that the code does not show, in src/agent.ts:8.
+=== GOOD O06 recipe helper, Flask and OpenAI, streamed
+    described 2 lists 1 dispatches 0 agree 0
+    open Can't tell whether both ends of `find_recipes` (app.py:9) say the same: the name goes on in a way that is not followed in app.py:34.
+    open Can't tell whether both ends of `save_recipe` (app.py:10) say the same: the name goes on in a way that is not followed in app.py:34.
+=== GOOD O07 help desk, zod for the checks beside a written schema
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O08 travel assistant, Django view, a signed in user
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O09 store assistant, JavaScript, arrow functions in a table with an error branch
+    described 2 lists 1 dispatches 1 agree 2
+=== BAD O10 support chat: the field was renamed in the description only
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `lookup_order` needs `orderId` in server/handlers.js:3. Its description in server/tools.js:2 has no such field, but `orderNumber`, which the code does not read.
+=== BAD O11 booking: a new tool was described and never joined
+    described 3 lists 1 dispatches 1 agree 2
+    DIFF `cancel_booking` is described in lib/tools.ts:5 and nothing runs it. lib/run-tool.ts:3 runs 2 other tools of its list.
+=== BAD O12 shop assistant: the function takes another name than the description
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `add_to_cart` needs `id` in tools.py:7. Its description in tools.py:15 has no such field, but `product_id`, which the code does not read.
+    [note] search_products tools.py:3 the code reads `price_max`, which the description does not have, and can do without it
+=== BAD O13 personal assistant: the branch has the old name of the tool
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `get_forecast` is described in assistant.py:9 and nothing runs it. assistant.py:27 runs another tool of its list, and `get_weather`, which is not described.
+    [note] get_weather assistant.py:27 it is run, and no model is told about it
+=== BAD O14 clinic: the object's own code reads another field than its schema has
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `list_slots` needs `date` in src/tools/slots.ts:7. Its description in src/tools/slots.ts:2 has no such field, but `day`, which the code does not read.
+    notread Not read: the name of a tool is made while the app runs, in src/agent.ts:7.
+    notread Not read: a list of tools that the code does not show, in src/agent.ts:7.
+=== BAD O15 recipe helper: the code asks for a field by its old name, with a message back
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `find_recipes` (app.py:9) say the same: the model must give `ingredients`, and the code that runs the tool in app.py:14 never reads it.
+    [note] find_recipes app.py:15 the code reads `items`, which the description does not have, and can do without it
+=== BAD O16 help desk: the zod check wants a field the description lost
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `escalate` needs `email` in src/agent.ts:16. Its description in src/agent.ts:8 has no such field.
+=== BAD O17 travel assistant: one tool is missing from the table
+    described 3 lists 1 dispatches 1 agree 2
+    DIFF `delete_trip` is described in agent.py:22 and nothing runs it. agent.py:36 runs 2 other tools of its list.
+=== BAD O18 store assistant: count described, quantity read
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `reserve_item` needs `quantity` in src/stock.mjs:3. Its description in src/assistant.mjs:6 has no such field, but `count`, which the code does not read.
+=== GOOD O19 streaming chat with Anthropic, the input is put together from parts
+    described 2 lists 1 dispatches 0 agree 0
+    open Can't tell whether both ends of `find_order` (src/chat.ts:5) say the same: the name also stands in src/chat.ts:10, where nothing is seen to run it.
+    open Can't tell whether both ends of `cancel_order` (src/chat.ts:6) say the same: the name also stands in src/chat.ts:11, where nothing is seen to run it.
+=== GOOD O20 each tool call is kept in the database, then run
+    described 2 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_customer` (tools.py:3) say the same: the name goes to `db.execute`, which is not read, in store.py:5.
+    open Can't tell whether both ends of `send_invoice` (tools.py:4) say the same: the name goes to `db.execute`, which is not read, in store.py:5.
+=== GOOD O21 a list of what each role may use stands in front
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O22 pydantic models checked through a table
+    described 0 lists 0 dispatches 1 agree 0
+    notread Not read: the name of a tool is made while the app runs, in agent.py:17.
+    notread Not read: a list of tools that the code does not show, in agent.py:30.
+    [note] list_events agent.py:21 it is run, and no model is told about it
+    [note] add_event agent.py:21 it is run, and no model is told about it
+=== GOOD O23 the handler gets the arguments in a service of NestJS
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O24 async Python, the calls run together
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD O25 the page shows which tool runs, the server runs it
+    described 2 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `search_rooms` (server/agent.ts:5) say the same: the name goes to `onTool`, which is not read, in server/agent.ts:17.
+    open Can't tell whether both ends of `book_room` (server/agent.ts:6) say the same: the name goes to `onTool`, which is not read, in server/agent.ts:17.
+=== GOOD O26 retries around each handler
+    described 2 lists 1 dispatches 1 agree 2
+=== BAD O27 streamed input, the code reads the old field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `order_id` in src/chat.ts:9. Its description in src/chat.ts:5 has no such field, but `order_number`, which the code does not read.
+=== BAD O28 calls are kept in the database, the branch for a new tool is missing
+    described 3 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_customer` (tools.py:3) say the same: the name goes to `db.execute`, which is not read, in store.py:5.
+    open Can't tell whether both ends of `send_invoice` (tools.py:4) say the same: the name goes to `db.execute`, which is not read, in store.py:5.
+    open Can't tell whether both ends of `void_invoice` (tools.py:5) say the same: the name goes to `db.execute`, which is not read, in store.py:5.
+=== BAD O29 the role list names the tool, and nothing runs it
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_payment` (src/agent.js:7) say the same: the name also stands in src/agent.js:4, where nothing is seen to run it.
+=== BAD O30 a service of NestJS reads another field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_invoice` needs `invoiceId` in src/chat/chat.service.ts:19. Its description in src/chat/tools.ts:2 has no such field, but `invoiceNumber`, which the code does not read.
+=== BAD O31 async Python, the function wants a field that is not described
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_price` needs `currency` in tools.py:5. Its description in tools.py:3 has no such field.
+=== BAD O32 the label on the page has the name, the table does not
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `cancel_room` (server/agent.ts:6) say the same: the name also stands in web/src/ToolBadge.tsx:1, where nothing is seen to run it.
+=== BAD O33 retries around each handler, one reads another field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `change_address` needs `parcel` in agent.js:9. Its description in agent.js:6 has no such field, but `code`, which the code does not read.
+=== BAD O34 checked by a table of models, the branch reads what the model lacks
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `list_events` (agent.py:12) say the same: the code that runs it is not shown in agent.py:11.
+##### second-apps-hard.txt
+=== GOOD H01 the name is compared with one from the settings
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (src/agent.js:6) say the same: the name is compared with one the code does not show in src/agent.js:10.
+=== GOOD H02 the name is compared with one from the settings, Python
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (agent.py:7) say the same: the name is compared with one the code does not show in agent.py:12.
+=== GOOD H03 a test made from the name picks what runs
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (src/agent.js:5) say the same: the name decides what runs in a way that is not followed in src/agent.js:9.
+=== GOOD H04 a test made from the name picks what runs, Python
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `refund_order` (agent.py:5) say the same: the name decides what runs in a way that is not followed in agent.py:10.
+=== GOOD H05 every description gets one more field before it is sent
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:11. Its description in src/agent.js:4 has no such field.
+=== GOOD H06 every description gets one more field, Python
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in agent.py:11. Its description in agent.py:4 has no such field.
+=== GOOD H07 a helper puts a field into each description as it is sent
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:14. Its description in agent.py:5 has no such field.
+=== GOOD H08 the app fills in the day and the user before the branch
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD H09 setdefault and update before the branch
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:15. Its description in agent.py:5 has no such field.
+=== GOOD H10 a class with another name for each field
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:10) say the same: what checks the arguments is not shown in full in agent.py:16.
+=== GOOD H11 partial and a lambda give the user in the table
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `book_table` (agent.py:6) say the same: the code that runs it is not shown in agent.py:15.
+=== GOOD H12 the handlers of a second file are added to the table later
+    described 2 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:6) say the same: what runs is looked up by the name and is not shown in src/agent.js:12.
+    open Can't tell whether both ends of `refund_order` (src/agent.js:7) say the same: what runs is looked up by the name and is not shown in src/agent.js:12.
+=== GOOD H13 the page of the app runs one tool itself
+    described 2 lists 1 dispatches 1 agree 1
+    open Can't tell whether both ends of `open_map` (server/agent.ts:5) say the same: the name is compared with one the code does not show in web/map.ts:3.
+=== GOOD H14 a page outside this repository gets the calls and runs one tool
+    described 2 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (server/agent.ts:4) say the same: the tool calls go to `res.json`, which is not read, in server/agent.ts:12.
+    open Can't tell whether both ends of `open_map` (server/agent.ts:5) say the same: the tool calls go to `res.json`, which is not read, in server/agent.ts:12.
+=== GOOD H15 a field with a fallback read by an old name too
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `people` in agent.py:12. Its description in agent.py:5 has no such field.
+=== GOOD H16 a try around an old field
+    described 1 lists 1 dispatches 1 agree 1
+    [note] book_table agent.py:13 the code reads `people`, which the description does not have, and can do without it
+=== GOOD H17 a copy of each description with one more field is sent
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== GOOD H18 the copy is made where the tools are sent
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== GOOD H19 one description gets a field by its place
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== GOOD H20 forEach adds the field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== GOOD H21 the shared schema gets a field
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:5) say the same: the description may have more fields than the code shows, and the code reads `reason` in src/agent.js:11.
+=== GOOD H22 a deep copy with one more field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:19. Its description in agent.py:6 has no such field.
+    notread Not read: a list of tools that the code does not show, in agent.py:14.
+=== GOOD H23 one description gets a field by its place
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:15. Its description in agent.py:6 has no such field.
+=== GOOD H24 args |= alone
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:15. Its description in agent.py:6 has no such field.
+=== GOOD H25 args = args | {...}
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD H26 args = {**args, ...}
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD H27 the old field is read only where the new one is missing
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `people` in agent.py:15. Its description in agent.py:6 has no such field.
+=== GOOD H28 the same as an if statement
+    described 1 lists 1 dispatches 1 agree 1
+    [note] book_table agent.py:14 the code reads `people`, which the description does not have, and can do without it
+=== GOOD H29 the old field is read only where the new one is missing, JavaScript
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `number` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== GOOD H30 the same with a method that needs it
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `number` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== GOOD H31 a part of the description can not be read by the parser
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: a part of the file could not be read in src/agent.js:6.
+    notread Not read: a part of the file could not be read, in src/agent.js:1.
+=== GOOD H32 the file with the description has a part the parser can not read
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/tools.js:2) say the same: a part of the file that describes it could not be read.
+    notread Not read: a part of the file could not be read, in src/tools.js:1.

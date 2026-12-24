@@ -37,3 +37,48 @@ Run against the 106 tests of `tool_ends`. Ten make a test fail, two do not.
 Google Gen AI in JavaScript (fault app 14) is found after four changed lines in three files:
 `functionCalls` as a list of calls and `args` as the arguments in `ecma/roles.rs`, and the word
 `functionCalls` in `ecma/dispatch.rs` and `mentions.rs`.
+
+# Second review, at `333a450fe`
+
+- `second-apps-ordinary.txt`: 34 made-up apps of a small team, tools joined by hand (O01 to O34).
+  17 are correct, 17 have one everyday fault.
+- `second-apps-hard.txt`: 32 made-up correct apps, written to provoke a wrong difference (H01 to
+  H32). They give no rate, only cases.
+- `second-tool_probe.rs.txt`: the probe for this commit. Put it at
+  `crates/checks/examples/tool_probe.rs` and run it with the files as arguments.
+- `second-results-tools.txt`: what it says about all four files, the old apps included.
+- `second-breaks.py.txt`: the breaks. Run it in `crates/checks/src/tool_ends`, build the tests once
+  and run them with `MUT=<number>`.
+
+No open source app was measured: downloading the packages was not allowed in this session.
+
+| Apps | Certain | Held | Can't tell or not read | Nothing said |
+|---|---|---|---|---|
+| 42 old, correct | 0 | 0 | 29 | 13 |
+| 36 old, one fault | 13 | 2 | 21 | 0 |
+| 17 ordinary, correct | 0 | 0 | 6 | 11 |
+| 17 ordinary, one fault | 12 | 0 | 5 | 0 |
+| 32 hard, correct | **15 wrong** | 0 | 12 | 5 |
+
+The 15 wrong ones have three causes: the description is changed after it was written (H05, H06,
+H07, H17 to H20, H22, H23), `args |= {...}` in Python (H09, H24), and an old field that is read
+only where the new one is missing (H15, H27, H29, H30).
+
+| Break | A test fails |
+|---|---|
+| 1: ignore a name that stands somewhere else | yes |
+| 2: ignore that the file with the description could not be read in full | **no** (H32 then gets two wrong differences) |
+| 3: treat all services as one | yes |
+| 4: call a difference in spelling certain | yes |
+| 5: do not ask whether a required field is read | yes |
+| 10, 20: a value that may be another one counts as the arguments | yes |
+| 11, 21: ignore code that runs for every other name | yes |
+| 12, 22: understand a comparison with a name that is not shown | no, only another reason is given |
+| 13, 23: understand a test made from the name | no, only another reason is given |
+| 14: ignore keys added to the arguments that are not shown | yes |
+| 15, 25: every call only adds to a list | yes |
+| 16: forget that a `case` falls into the next | yes |
+
+A trial, not on the author's branch: with `hides_fields` true only for `What::Whole` and
+`What::Calls` in both `uses.rs`, the 144 tests stay green, O25 agrees, and no app of the four files
+gets a new difference.
