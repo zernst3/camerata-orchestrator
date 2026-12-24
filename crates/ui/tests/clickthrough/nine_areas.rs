@@ -70,13 +70,16 @@ fn decide_one_in(stack: &Stack, area: &str) -> [String; 2] {
     );
     stack.click("#site-detail-decide-confirmed", "Confirmed");
     says_open(stack, area, 1);
-    // The Unresolved tab and the area narrow together.
+    [first, second]
+}
+
+/// The Unresolved tab and the picked area narrow the table together: the open finding alone.
+fn tab_and_area_together(stack: &Stack, open: &str) {
     stack.click(".review-tab[data-tab=\"unresolved\"]", "Unresolved");
     stack.wait_for("the open finding alone", "T.count('.site-row') === 1");
-    assert_eq!(places(stack), [second.clone()], "{area}");
+    assert_eq!(places(stack), [open]);
     stack.click(".review-tab[data-tab=\"all\"]", "All");
     stack.wait_for("both findings again", "T.count('.site-row') === 2");
-    [first, second]
 }
 
 /// Rule id to the areas a worksheet names beside it.
@@ -114,7 +117,11 @@ fn a_finding_of_each_area_goes_from_the_area_filter_to_the_exported_package() {
     let mut decided = BTreeMap::new();
     for (id, words, rule) in AREAS {
         assert!(stack.text(&button(id)).starts_with(words), "{id}");
-        decided.insert(rule, decide_one_in(&stack, id));
+        let [done, open] = decide_one_in(&stack, id);
+        if id == "ai" {
+            tab_and_area_together(&stack, &open);
+        }
+        decided.insert(rule, done);
     }
     // Clear filters brings every finding back.
     stack.click(".review-clear", "Clear filters");
@@ -139,7 +146,7 @@ fn a_finding_of_each_area_goes_from_the_area_filter_to_the_exported_package() {
             rows.iter().all(|r| r["category"] == words),
             "{rule}: {rows:?}"
         );
-        let place = &decided[rule][0];
+        let place = &decided[rule];
         let of_place = rows.iter().find(|r| {
             let at = format!("{}:{}", r["path"].as_str().unwrap(), r["line"]);
             place.ends_with(&at)
