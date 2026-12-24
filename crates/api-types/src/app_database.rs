@@ -122,6 +122,13 @@ pub struct Query {
     #[serde(flatten)]
     pub place: Place,
     pub asks: Asks,
+    /// It asks for every column of a table and names none of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_columns: bool,
+    /// Why it may ask for more names than `asks` holds, or for some of them of another table.
+    /// Empty when the lists that say so ([`Fields::all`]) say it well enough.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +173,10 @@ pub struct Schema {
     /// What an earlier file made and a later one took away or renamed.
     #[serde(default)]
     pub removed: Vec<Removed>,
+    /// What is still listed and may be gone: a statement takes it away, and nothing shows whether
+    /// that ran, or ran last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_be_gone: Vec<Removed>,
     #[serde(default)]
     pub not_read: Vec<NotRead>,
 }

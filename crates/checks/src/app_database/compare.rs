@@ -4,8 +4,8 @@
 //! # When a name is a difference
 //!
 //! Only when every schema that may hold it was read far enough to say that it is not there, and the
-//! files describe the database at all ([`SEVERAL`]). Everything else is not compared, with its
-//! reason.
+//! files describe the database at all ([`SEVERAL`]). A name that the files themselves take away or
+//! rename needs no such measure. Everything else is not compared, with its reason.
 
 mod look;
 
@@ -21,8 +21,9 @@ use camerata_api_types::app_database::{
 
 use self::look::{Found, Look, Seen};
 
-/// So many used tables that no file makes mean that the database is changed outside the files. No
-/// single name is then reported. The rule says "several".
+/// So many used tables that no file makes mean that the database is changed outside the files. A
+/// name that they never had is then not reported. The rule says "several". A name that may be the
+/// one of a key is no table and does not count.
 pub const SEVERAL: usize = 2;
 
 /// The second measure also asks that at least one in so many of the used tables is made by no file.
@@ -35,6 +36,9 @@ mod reasons {
         "the schema files don't make several of the tables the app uses, so the database is \
          changed outside of them";
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
+    pub(super) const NO_KEY: &str =
+        "no table has this name, and no key or key column with it was found in the files";
+    pub(super) const TWO_WAYS: &str = "more than one key or table fits the name";
 }
 
 /// Compare the queries of all repositories with the schemas of all of them.
@@ -45,6 +49,8 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
         repo: "",
         place: None,
         whole: true,
+        is_said: false,
+        rests_on_measure: false,
         used: BTreeSet::new(),
         made_by_none: BTreeSet::new(),
         differences: Vec::new(),
@@ -53,9 +59,12 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
     };
     let mut queries = 0;
     let mut compared = 0;
+    let mut all_columns = 0;
+    let mut rest_on_measure = 0;
     let mut outside = Vec::new();
     for (repo, found) in repos {
         queries += found.queries.len();
+        all_columns += found.queries.iter().filter(|q| q.all_columns).count();
         for query in &found.queries {
             done.repo = repo;
             // Models in code alone say too little about what the database holds.
@@ -65,11 +74,33 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
                 continue;
             }
             done.whole = true;
+            done.rests_on_measure = false;
             done.query(query);
             compared += usize::from(done.whole);
+            rest_on_measure += usize::from(done.whole && done.rests_on_measure);
         }
     }
-    done.finish(queries, compared, outside)
+    let counted = Counted {
+        queries,
+        compared,
+        all_columns,
+        rest_on_measure,
+    };
+    done.finish(counted, outside)
+}
+
+struct Counted {
+    queries: usize,
+    compared: usize,
+    all_columns: usize,
+    /// How many of the compared ones have a difference that counts only when the files describe the
+    /// database.
+    rest_on_measure: usize,
+}
+
+/// Whether the files themselves show it: they had the name and took it away.
+fn is_proven(why: &Why) -> bool {
+    matches!(why, Why::Removed | Why::RenamedTo(_))
 }
 
 /// One pass over the queries.
@@ -79,6 +110,10 @@ struct Pass<'a> {
     place: Option<&'a Place>,
     /// Whether every name of the query at hand was compared.
     whole: bool,
+    /// Whether the query itself said why names are missing.
+    is_said: bool,
+    /// Whether the query at hand has a difference that the files alone don't prove.
+    rests_on_measure: bool,
     used: BTreeSet<Name>,
     made_by_none: BTreeSet<Name>,
     differences: Vec<Difference>,
@@ -87,16 +122,25 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn finish(self, queries: usize, compared: usize, outside: Vec<NotCompared>) -> Comparison {
+    fn finish(self, counted: Counted, outside: Vec<NotCompared>) -> Comparison {
         let (used, none) = (self.used.len(), self.made_by_none.len());
         let described = none < SEVERAL;
         let second = none < SEVERAL || none * ONE_IN < used;
         let mut not_compared: Vec<NotCompared> = self.not_compared.into_iter().collect();
+        let given = |described: bool| -> Vec<Difference> {
+            let all = self.differences.iter();
+            let stays = all.filter(|d| described || is_proven(&d.why));
+            stays.cloned().collect()
+        };
         if !described {
-            not_compared.extend(self.differences.iter().map(|d| NotCompared {
+            let held_back = self.differences.iter().filter(|d| !is_proven(&d.why));
+            not_compared.extend(held_back.map(|d| NotCompared {
                 repo: d.repo.clone(),
                 place: d.place.clone(),
-                name: Some(d.name.clone().unwrap_or_else(|| d.of.to_string())),
+                name: Some(match &d.name {
+                    Some(name) => format!("{}.{name}", d.of),
+                    None => d.of.to_string(),
+                }),
                 reason: reasons::NOT_DESCRIBED.to_string(),
             }));
         }
@@ -105,8 +149,12 @@ impl<'a> Pass<'a> {
         not_compared.dedup();
         Comparison {
             format: FORMAT,
-            queries,
-            compared,
+            queries: counted.queries,
+            compared: match described {
+                true => counted.compared,
+                false => counted.compared - counted.rest_on_measure,
+            },
+            all_columns: counted.all_columns,
             not_compared,
             in_types_only: self.in_types_only.into_iter().collect(),
             tables: TablesUsed {
@@ -116,17 +164,9 @@ impl<'a> Pass<'a> {
             described,
             second_measure: SecondMeasure {
                 described: second,
-                differences: if second {
-                    self.differences.clone()
-                } else {
-                    Vec::new()
-                },
+                differences: given(second),
             },
-            differences: if described {
-                self.differences
-            } else {
-                Vec::new()
-            },
+            differences: given(described),
         }
     }
 
@@ -150,6 +190,10 @@ impl<'a> Pass<'a> {
     fn query(&mut self, query: &'a Query) {
         self.place = Some(&query.place);
         let database = query.database.as_deref();
+        for why in &query.open {
+            self.leave_open(None, why);
+        }
+        self.is_said = !query.open.is_empty();
         match &query.asks {
             Asks::Table {
                 table: Shown::NotShown { not_shown },
@@ -181,7 +225,11 @@ impl<'a> Pass<'a> {
         let seen = self.look.table(database, table);
         self.used.insert(table.clone());
         match &seen {
-            Seen::Found { .. } => {}
+            Seen::Found { .. } => {
+                if let Some(why) = self.look.may_be_gone(database, table, None) {
+                    self.leave_open(Some(table.to_string()), &why);
+                }
+            }
             Seen::NotMade => {
                 self.made_by_none.insert(table.clone());
                 let why = "the schema files change this table and none of them makes it";
@@ -205,7 +253,7 @@ impl<'a> Pass<'a> {
         let Seen::Found { .. } = seen else {
             return;
         };
-        if asked.iter().any(|fields| !fields.all) {
+        if !self.is_said && asked.iter().any(|fields| !fields.all) {
             self.leave_open(None, reasons::NOT_ALL_NAMES);
         }
         let names: BTreeSet<&String> = asked.iter().flat_map(|fields| &fields.names).collect();
@@ -216,7 +264,11 @@ impl<'a> Pass<'a> {
 
     fn column(&mut self, seen: &Seen<'a>, table: &Name, name: &str) {
         match self.look.column(seen, table, name) {
-            Found::There => {}
+            Found::There => {
+                if let Some(why) = self.look.may_be_gone(None, table, Some(name)) {
+                    self.leave_open(Some(format!("{table}.{name}")), &why);
+                }
+            }
             Found::Hidden(why) => self.leave_open(Some(format!("{table}.{name}")), &why),
             Found::Gone(gone) => self.missing(What::Column, table, Some(name), gone),
         }
@@ -231,16 +283,13 @@ impl<'a> Pass<'a> {
         related: &'a [Related],
     ) {
         for one in related {
-            // The name of a key or of its column stands for the table the key leads to.
-            let to = self.look.through_key(seen, &one.name);
-            let to = to.unwrap_or_else(|| Name::new(&*table.schema, &*one.name));
-            let is_function = !matches!(self.look.table(database, &to), Seen::Found { .. })
-                && self.look.is_function(&to);
-            if is_function {
-                let why = "a function gives it, and what that gives back is not read";
-                self.leave_open(Some(to.to_string()), why);
-                continue;
-            }
+            let to = match self.look.reached(database, seen, table, &one.name) {
+                Ok(to) => to,
+                Err(why) => {
+                    self.leave_open(Some(format!("{table}.{}", one.name)), &why);
+                    continue;
+                }
+            };
             let found = self.table(database, &to);
             self.columns(
                 &found,
@@ -264,12 +313,23 @@ impl<'a> Pass<'a> {
             Err(Found::Gone(gone)) => return self.missing(What::Function, function, None, gone),
             Err(Found::There) => return,
         };
-        if !given.all {
+        if let Some(why) = self.look.may_be_gone(database, function, None) {
+            self.leave_open(Some(function.to_string()), &why);
+        }
+        if !self.is_said && !given.all {
             self.leave_open(None, reasons::NOT_ALL_NAMES);
         }
         let names: BTreeSet<&str> = given.names.iter().map(String::as_str).collect();
         let misfits = overloads.iter().map(|one| {
-            let (wrong, left_out) = misfit(&one.function.arguments, &names, given.all);
+            let (mut wrong, left_out) = misfit(&one.function.arguments, &names, given.all);
+            if !given.all {
+                // The names may belong to calls of more than one overload.
+                let has = |name: &str| {
+                    let mut all = overloads.iter().flat_map(|o| &o.function.arguments);
+                    all.any(|a| a.name.as_deref() == Some(name))
+                };
+                wrong.retain(|name| !has(name));
+            }
             (wrong, left_out, one)
         });
         // The overload that the call is closest to.
@@ -342,7 +402,12 @@ impl<'a> Pass<'a> {
             other_spelling: gone.other_spelling,
             not_in_types: in_types == Some(false),
         };
-        if !self.differences.contains(&difference) {
+        self.rests_on_measure |= !is_proven(&difference.why);
+        // Only a query at the same place can give the same one, and it comes right after.
+        let last = self.differences.iter().rev();
+        let mut same_place =
+            last.take_while(|d| d.place == difference.place && d.repo == difference.repo);
+        if !same_place.any(|d| *d == difference) {
             self.differences.push(difference);
         }
     }

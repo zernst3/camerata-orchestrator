@@ -18,6 +18,8 @@ impl Reader for Lines {
                         line: i + 1,
                         end_line: i + 1,
                     },
+                    all_columns: false,
+                    open: Vec::new(),
                     asks: Asks::Table {
                         table: Shown::Shown(Name::public(table)),
                         reads: Fields {

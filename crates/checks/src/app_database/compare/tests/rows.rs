@@ -99,7 +99,7 @@ fn several_tables_that_no_file_makes_mean_that_nothing_is_compared() {
     assert!(!found.described && !found.second_measure.described);
     assert_eq!(found.differences, []);
     assert_eq!(reason(&found, "a"), reasons::NOT_DESCRIBED);
-    assert_eq!(reason(&found, "colour"), reasons::NOT_DESCRIBED);
+    assert_eq!(reason(&found, "orders.colour"), reasons::NOT_DESCRIBED);
 }
 
 #[test]
@@ -300,4 +300,97 @@ fn a_part_of_a_schema_that_hides_nothing_changes_nothing() {
     });
     let found = compare(&BTreeMap::from([("shop".to_string(), repo)]));
     assert_eq!(found.differences.len(), 1);
+}
+
+#[test]
+fn what_the_files_take_away_is_a_difference_whatever_the_measure_says() {
+    let code = "supabase.from('a').select('id'); supabase.from('b').select('id');
+        supabase.from('orders').select('colour, sent_at, note');";
+    let found = compared(
+        &[
+            SHOP,
+            "alter table orders rename sent_at to shipped_at; alter table orders drop note;",
+        ],
+        code,
+    );
+    assert!(!found.described);
+    assert_eq!(
+        differences(&found),
+        [
+            "column orders.note (removed)",
+            "column orders.sent_at (renamed to shipped_at)"
+        ]
+    );
+    assert_eq!(reason(&found, "orders.colour"), reasons::NOT_DESCRIBED);
+    assert_eq!((found.queries, found.compared), (3, 0));
+}
+
+#[test]
+fn a_name_that_may_be_gone_is_not_compared_in_full() {
+    let block = "do $$ begin alter table orders drop column note; drop table customers;
+        drop function close_order(int, text); end $$;";
+    let found = compared(
+        &[SHOP, block],
+        "supabase.from('orders').select('id, note'); supabase.from('customers').select('name');
+         supabase.rpc('close_order', { order_id: 1 }); supabase.from('orders').select('id');",
+    );
+    assert_eq!(differences(&found), Vec::<String>::new());
+    for name in ["orders.note", "customers", "close_order"] {
+        let why = reason(&found, name);
+        assert!(
+            why.contains("may be gone") && why.contains("0002_step.sql line 1"),
+            "{why}"
+        );
+    }
+    assert_eq!((found.queries, found.compared), (4, 1));
+}
+
+#[test]
+fn a_related_table_that_the_files_took_away_is_missing_and_another_name_may_be_a_key() {
+    let found = compared(
+        &[SHOP, "drop table customers;"],
+        "supabase.from('orders').select('id, customers(name)');
+         supabase.from('orders').select('id, buyer(name)');",
+    );
+    assert_eq!(differences(&found), ["table customers (removed)"]);
+    assert_eq!(reason(&found, "orders.buyer"), reasons::NO_KEY);
+    assert_eq!(found.tables.made_by_none, []);
+    // Two keys with one name, and a name that a table and a key have.
+    let twice = "create table people (id int); create table lines (id int,
+        who int references customers (id), constraint k foreign key (who) references people (id));
+        create table notes (id int, people int references customers (id));";
+    let found = compared(
+        &[SHOP, twice],
+        "supabase.from('lines').select('who(colour)');
+         supabase.from('notes').select('people(colour)'); supabase.from('lines').select('k(colour)');",
+    );
+    assert_eq!(differences(&found), ["column people.colour (never made)"]);
+    assert_eq!(reason(&found, "lines.who"), reasons::TWO_WAYS);
+    assert_eq!(reason(&found, "notes.people"), reasons::TWO_WAYS);
+}
+
+#[test]
+fn a_query_for_all_columns_is_compared_in_full_for_its_table() {
+    let found = compared(
+        &[SHOP],
+        "supabase.from('orders').select('*').eq('colour', 1); supabase.from('orders').select();
+         supabase.from('orders').select('id');",
+    );
+    assert_eq!(differences(&found), ["column orders.colour (never made)"]);
+    assert_eq!(found.not_compared, []);
+    assert_eq!(
+        (found.queries, found.compared, found.all_columns),
+        (3, 3, 2)
+    );
+}
+
+#[test]
+fn an_argument_that_a_condition_gives_may_belong_to_another_overload() {
+    let more = "create function two(a int) returns void language sql as $$ select 1 $$;
+        create function two(b text) returns void language sql as $$ select 1 $$;";
+    let found = compared(
+        &[SHOP, more],
+        "supabase.rpc('two', c ? { a: 1 } : { b: 2 }); supabase.rpc('two', c ? { a: 1 } : { d: 2 });",
+    );
+    assert_eq!(differences(&found), ["argument two.d (never made)"]);
 }

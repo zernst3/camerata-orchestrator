@@ -8,30 +8,37 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
-/// The names of every row, and whether these are all.
-pub(super) fn names(program: &Program<'_>, at: At) -> (BTreeSet<String>, bool) {
-    let mut names = BTreeSet::new();
-    let mut all = true;
+/// The names of every row.
+#[derive(Debug, Default)]
+pub(super) struct Names {
+    pub(super) names: BTreeSet<String>,
+    /// Whether these are all.
+    pub(super) all: bool,
+    /// Whether a condition decides which of them are there.
+    pub(super) varies: bool,
+}
+
+pub(super) fn names(program: &Program<'_>, at: At) -> Names {
+    let mut found = Names {
+        all: true,
+        ..Names::default()
+    };
     let mut open = vec![at];
     let mut steps = MAX_USES;
     while let Some(at) = open.pop() {
         let Some(left) = steps.checked_sub(1) else {
-            return (names, false);
+            found.all = false;
+            break;
         };
         steps = left;
-        all &= read(program, at, &mut names, &mut open).is_some();
+        found.all &= read(program, at, &mut found, &mut open).is_some();
     }
-    (names, all)
+    found
 }
 
-/// Read what stands at `at`: the names go into `names`, and what is behind it into `open`. `None`
+/// Read what stands at `at`: the names go into `found`, and what is behind it into `open`. `None`
 /// when some names are not shown.
-fn read(
-    program: &Program<'_>,
-    at: At,
-    names: &mut BTreeSet<String>,
-    open: &mut Vec<At>,
-) -> Option<()> {
+fn read(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) -> Option<()> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let node = module.bare(at.node);
@@ -43,7 +50,7 @@ fn read(
         "object" => {
             let mut all = Some(());
             for member in tree.children(node) {
-                all = all.and(own_name(module, member, names, |from| {
+                all = all.and(own_name(module, member, &mut found.names, |from| {
                     open.push(here(from))
                 }));
             }
@@ -60,11 +67,13 @@ fn read(
         }
         "null" | "undefined" | "false" => Some(()),
         "ternary_expression" => {
+            found.varies = true;
             open.push(here(tree.child(node, "consequence")?));
             open.push(here(tree.child(node, "alternative")?));
             Some(())
         }
         "binary_expression" => {
+            found.varies = true;
             // `...(note && { note })`
             if tree.child(node, "operator").map(|o| tree.text(o)) != Some("&&") {
                 open.push(here(tree.child(node, "left")?));
@@ -83,12 +92,14 @@ fn read(
                 return None;
             };
             let returns = program.returns(each);
+            found.varies |= returns.len() > 1;
             open.extend(returns.iter().copied());
             (!returns.is_empty()).then_some(())
         }
         "identifier" => {
             let added = added_later(module, node)?;
-            names.extend(added);
+            found.varies |= !added.is_empty();
+            found.names.extend(added);
             behind(program, here(node), open)
         }
         _ => behind(program, here(node), open),
@@ -113,6 +124,14 @@ fn own_name(
 ) -> Option<()> {
     let tree = &module.tree;
     let name = match tree.kind(member) {
+        // What is `undefined` is not sent.
+        "pair"
+            if tree
+                .child(member, "value")
+                .is_some_and(|v| tree.text(v) == "undefined") =>
+        {
+            return Some(());
+        }
         "pair" => plain_key(
             tree.text(
                 tree.child(member, "key")

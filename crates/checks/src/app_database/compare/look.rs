@@ -7,6 +7,8 @@ use camerata_api_types::app_database::{
     DEFAULT_SCHEMA,
 };
 
+use super::reasons;
+
 /// A schema with the repository it was read in.
 type Of<'a> = (&'a str, &'a Schema);
 
@@ -237,16 +239,82 @@ impl<'a> Look<'a> {
         })
     }
 
-    /// The table that a foreign key of `seen` leads to, by the name of the key or of its column.
-    pub(super) fn through_key(&self, seen: &Seen<'a>, name: &str) -> Option<Name> {
-        let Seen::Found { tables, .. } = seen else {
-            return None;
+    /// The table that a query reaches from `table` by this name: its own, or the one of a key or
+    /// of a key's column. `Err`: why nobody knows.
+    pub(super) fn reached(
+        &self,
+        database: Option<&str>,
+        seen: &Seen<'a>,
+        table: &Name,
+        name: &str,
+    ) -> Result<Name, String> {
+        let itself = Name::new(&*table.schema, name);
+        let own = self.table(database, &itself);
+        let tables = match seen {
+            Seen::Found { tables, .. } => tables.as_slice(),
+            _ => &[],
         };
-        let mut keys = tables.iter().flat_map(|(_, t)| &t.foreign_keys);
+        let keys = tables.iter().flat_map(|(_, t)| &t.foreign_keys);
         let is_it =
             |c: &[String], n: Option<&str>| n == Some(name) || matches!(c, [only] if only == name);
-        keys.find(|k| is_it(&k.columns, k.name.as_deref()))
-            .map(|k| k.to.clone())
+        let mut to: BTreeSet<&Name> = keys
+            .filter(|k| is_it(&k.columns, k.name.as_deref()))
+            .map(|k| &k.to)
+            .collect();
+        if !to.is_empty() && matches!(own, Seen::Found { .. }) {
+            to.insert(&itself);
+        }
+        match to.pop_first() {
+            Some(only) if to.is_empty() => return Ok(only.clone()),
+            Some(_) => return Err(reasons::TWO_WAYS.to_string()),
+            None => {}
+        }
+        // A column with this name has a key that no file makes.
+        let has_column = |(_, t): &(&str, &Table)| t.columns.iter().any(|c| c.name == name);
+        let may_be_a_key = tables.is_empty() || tables.iter().any(has_column);
+        match own {
+            Seen::Found { .. } | Seen::NotMade => Ok(itself),
+            _ if self.is_function(&itself) => {
+                Err("a function gives it, and what that gives back is not read".to_string())
+            }
+            Seen::Gone(_) if !may_be_a_key => Ok(itself),
+            Seen::Hidden(why) => Err(why),
+            Seen::Gone(_) | Seen::Never(_) => Err(reasons::NO_KEY.to_string()),
+        }
+    }
+
+    /// Why a name that is listed may be gone, when every schema that lists it says so.
+    pub(super) fn may_be_gone(
+        &self,
+        database: Option<&str>,
+        of: &Name,
+        column: Option<&str>,
+    ) -> Option<String> {
+        if self.schemas.iter().all(|(_, s)| s.may_be_gone.is_empty()) {
+            return None;
+        }
+        let mut found = None;
+        for (_, schema) in self.of(database) {
+            let mut tables = schema.tables.iter().filter(|t| t.made && t.name == *of);
+            let has = match column {
+                Some(column) => tables.any(|t| t.columns.iter().any(|c| c.name == column)),
+                None => {
+                    tables.next().is_some()
+                        || schema.views.iter().any(|v| v.name == *of)
+                        || schema.functions.iter().any(|f| f.name == *of)
+                }
+            };
+            if has {
+                let mut all = schema.may_be_gone.iter();
+                let one = all.find(|r| r.of == *of && r.column.as_deref() == column)?;
+                found.get_or_insert(one);
+            }
+        }
+        let Place { path, line, .. } = &found?.place;
+        Some(format!(
+            "it may be gone: a statement takes it away, and nothing shows whether that ran last \
+             ({path} line {line})"
+        ))
     }
 
     pub(super) fn is_function(&self, name: &Name) -> bool {

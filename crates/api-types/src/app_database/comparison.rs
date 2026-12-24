@@ -12,6 +12,10 @@ pub struct Comparison {
     pub queries: usize,
     /// How many of them were compared in every name they show.
     pub compared: usize,
+    /// How many ask for every column of a table. Such a query names no column, so only its table
+    /// and the names it does write are compared.
+    #[serde(default)]
+    pub all_columns: usize,
     /// The names that the app uses and no schema has.
     pub differences: Vec<Difference>,
     pub not_compared: Vec<NotCompared>,
@@ -19,7 +23,8 @@ pub struct Comparison {
     #[serde(default)]
     pub in_types_only: Vec<InTypesOnly>,
     pub tables: TablesUsed,
-    /// Whether the files describe the database. When they don't, no single name is a difference.
+    /// Whether the files describe the database. When they don't, a name that they never had is no
+    /// difference and stands in `not_compared`. One that they take away or rename still is.
     pub described: bool,
     pub second_measure: SecondMeasure,
 }

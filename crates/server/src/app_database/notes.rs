@@ -1,8 +1,17 @@
 //! What the comparison found, line by line, for the operator.
 
-use camerata_api_types::app_database::{Comparison, Difference, Saved, What, Why};
+use std::collections::BTreeMap;
+
+use camerata_api_types::app_database::{
+    AppDatabase, Comparison, Difference, NotRead, Place, Saved, What, Why,
+};
 
 use crate::onboard::ScanReport;
+
+/// The most places that one line lists, and the most lines about what was left out. The rest is
+/// counted.
+const MOST_PLACES: usize = 40;
+const MOST_LINES: usize = 60;
 
 /// The lines for the notes of the run. Empty when the comparison was not switched on.
 pub fn notes(report: &ScanReport) -> Vec<String> {
@@ -13,13 +22,8 @@ pub fn notes(report: &ScanReport) -> Vec<String> {
         let why = "App and database: not compared, because a repository was not read.";
         return vec![why.to_string()];
     };
-    let not_read: usize = both
-        .repos
-        .values()
-        .filter_map(Saved::read)
-        .map(|r| r.queries_not_read.len())
-        .sum();
-    let mut lines = vec![summary(done, not_read), measures(done)];
+    let not_read = not_read(both);
+    let mut lines = vec![summary(done, not_read.len()), measures(done)];
     lines.extend(done.differences.iter().map(|d| {
         let (what, place) = (named(d), &d.place);
         format!(
@@ -27,16 +31,75 @@ pub fn notes(report: &ScanReport) -> Vec<String> {
             d.repo, place.path, place.line
         )
     }));
+    lines.extend(left_out(done, &not_read));
+    lines
+}
+
+/// The places that no reader reads, each with its repository.
+fn not_read(both: &AppDatabase) -> Vec<(&str, &NotRead)> {
+    let repos = both.repos.iter();
+    let read = repos.filter_map(|(repo, saved)| Some((repo.as_str(), saved.read()?)));
+    let all = read.flat_map(|(repo, found)| found.queries_not_read.iter().map(move |n| (repo, n)));
+    all.collect()
+}
+
+/// What was not compared, by its reason and with every place and name.
+fn left_out(done: &Comparison, not_read: &[(&str, &NotRead)]) -> Vec<String> {
+    let at = |repo: &str, place: &Place, name: Option<String>| {
+        let name = name.map_or(String::new(), |name| format!(" `{name}`"));
+        format!("{repo} {} line {}{name}", place.path, place.line)
+    };
+    let mut by_reason: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
+    for one in &done.not_compared {
+        let place = at(&one.repo, &one.place, one.name.clone());
+        let same = by_reason.entry(("not compared", &one.reason)).or_default();
+        same.push(place);
+    }
+    for (repo, one) in not_read {
+        let same = by_reason.entry(("not read", &one.reason)).or_default();
+        same.push(at(repo, &one.place, None));
+    }
+    let only_in_types = "only the types of the live database have the name";
+    for one in &done.in_types_only {
+        let name = match &one.name {
+            Some(name) => format!("{}.{name}", one.of),
+            None => one.of.to_string(),
+        };
+        let same = by_reason.entry(("a note", only_in_types)).or_default();
+        same.push(at(&one.repo, &one.place, Some(name)));
+    }
+    let more = by_reason.len().saturating_sub(MOST_LINES);
+    let mut lines: Vec<String> = by_reason
+        .into_iter()
+        .take(MOST_LINES)
+        .map(|((what, reason), places)| {
+            let more = places.len().saturating_sub(MOST_PLACES);
+            let mut listed = places.into_iter().take(MOST_PLACES).collect::<Vec<_>>();
+            if more > 0 {
+                listed.push(format!(
+                    "and {more} more, {MOST_PLACES} is the most listed here"
+                ));
+            }
+            format!("App and database, {what}: {reason}: {}.", listed.join("; "))
+        })
+        .collect();
+    if more > 0 {
+        lines.push(format!(
+            "App and database, not compared: {more} more reasons, {MOST_LINES} is the most listed \
+             here. The saved report has them all."
+        ));
+    }
     lines
 }
 
 fn summary(done: &Comparison, not_read: usize) -> String {
     format!(
-        "App and database: {} queries read, {} compared in full, {} names or queries not \
-         compared, {not_read} places not read; {} differences; {} names only in the types of the \
+        "App and database: {} queries read, {} compared in full, {} ask for all columns and name \
+         none, {} names or queries not compared, {not_read} places not read; {} differences; {} names only in the types of the \
          live database.",
         done.queries,
         done.compared,
+        done.all_columns,
         done.not_compared.len(),
         done.differences.len(),
         done.in_types_only.len(),

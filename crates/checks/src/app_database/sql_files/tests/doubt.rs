@@ -27,6 +27,49 @@ fn an_order_that_is_not_clear_takes_nothing_away() {
     ]));
     assert_eq!(columns(&schema, "orders"), ["id", "note"]);
     assert!(schema.removed.is_empty());
+    assert_eq!(may_be_gone(&schema), ["orders.note"]);
+}
+
+/// What a statement takes away that may not have run, or not last.
+fn may_be_gone(schema: &Schema) -> Vec<String> {
+    let all = schema.may_be_gone.iter();
+    all.map(|r| match &r.column {
+        Some(column) => format!("{}.{column}", r.of),
+        None => r.of.to_string(),
+    })
+    .collect()
+}
+
+#[test]
+fn what_a_loose_file_or_a_block_takes_away_may_be_gone() {
+    let make = "create table orders (id int, note text, old int); create table tags (id int);
+        create function f(a int) returns void language sql as $$ select 1 $$;
+        create view v as select 1;";
+    let schema = one(&files(&[
+        ("supabase/migrations/0001_a.sql", make),
+        (
+            "supabase/migrations/0002_b.sql",
+            "do $$ begin alter table orders drop column old; drop table tags; end $$;",
+        ),
+        (
+            "scripts/tidy.sql",
+            "alter table orders rename column note to text; drop function f(int); drop view v;
+             drop table if exists orders; create table orders (id int);",
+        ),
+    ]));
+    // The script makes `orders` again, and with it every column may be back.
+    assert_eq!(may_be_gone(&schema), ["tags", "f", "v"]);
+    assert_eq!(tables_of(&schema), ["orders", "tags"]);
+}
+
+#[test]
+fn what_comes_back_in_a_clear_order_is_there() {
+    let schema = migrated(&[
+        ORDERS,
+        "do $$ begin alter table orders drop column note; end $$;",
+        "alter table orders add column if not exists note text;",
+    ]);
+    assert!(may_be_gone(&schema).is_empty());
 }
 
 #[test]

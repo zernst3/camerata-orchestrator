@@ -15,6 +15,13 @@ struct Made {
     text: String,
 }
 
+impl Made {
+    /// Whether it is the function with this name and these types, `None` for any types.
+    fn is(&self, name: &Name, types: Option<&[String]>) -> bool {
+        self.function.name == *name && types.is_none_or(|t| self.types.as_slice() == t)
+    }
+}
+
 /// Whether what a statement takes away is surely gone. A script that nothing is known to run, or a
 /// condition, may have left it where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +36,11 @@ pub(super) struct State {
     views: BTreeMap<Name, View>,
     functions: Vec<Made>,
     removed: Vec<Removed>,
+    /// What a statement takes away that nothing shows to have run last.
+    may_be_gone: Vec<Removed>,
     not_read: Vec<NotRead>,
+    /// Whether the files run in the order they are read.
+    pub(super) order_is_clear: bool,
 }
 
 /// Finds the line on which a statement writes a name.
@@ -43,6 +54,7 @@ impl State {
             views: self.views.into_values().collect(),
             functions: self.functions.into_iter().map(|m| m.function).collect(),
             removed: self.removed,
+            may_be_gone: self.may_be_gone,
             not_read: self.not_read,
         }
     }
@@ -55,6 +67,16 @@ impl State {
                 hides,
             });
         }
+    }
+
+    /// The name is made here, so an earlier statement took it away for a while only.
+    fn is_back(&mut self, of: &Name, column: Option<&str>, place: &Place) {
+        let is_it =
+            |r: &Removed| r.of == *of && (column.is_none() || r.column.as_deref() == column);
+        self.removed.retain(|r| !is_it(r));
+        let clear = self.order_is_clear;
+        self.may_be_gone
+            .retain(|r| !(is_it(r) && (clear || r.place.path == place.path)));
     }
 
     /// The table, as one that no file makes when it is not there.
@@ -70,7 +92,7 @@ impl State {
     }
 
     pub(super) fn make_table(&mut self, name: &Name, place: &Place, not_whole: Option<&str>) {
-        self.removed.retain(|r| r.of != *name);
+        self.is_back(name, None, place);
         let table = self.table(name, place);
         if !table.made {
             // What an earlier statement changed was in the table of somewhere else.
@@ -100,9 +122,7 @@ impl State {
             match part {
                 Part::Column(new) => self.add_column(name, new, place, line_of),
                 Part::DropColumn(column) => {
-                    if sure == Sure::Yes {
-                        self.drop_column(name, &column, None, line_of(&column));
-                    }
+                    self.drop_column(name, &column, None, line_of(&column), sure);
                 }
                 Part::RenameColumn { from, to } => {
                     self.rename_column(name, &from, to, place, sure, line_of);
@@ -127,6 +147,25 @@ impl State {
                     }
                 }
                 Part::ForeignKey(key) => self.add_key(name, key, place),
+                Part::DropRule(rule) if sure == Sure::Yes => {
+                    let keys = &mut self.table(name, place).foreign_keys;
+                    keys.retain(|k| k.name.as_deref() != Some(&*rule));
+                }
+                Part::DropRule(_) => {}
+                Part::RenameRule { from, to } => {
+                    let keys = &mut self.table(name, place).foreign_keys;
+                    let old = keys.iter().filter(|k| k.name.as_deref() == Some(&*from));
+                    let new: Vec<ForeignKey> = old
+                        .map(|key| ForeignKey {
+                            name: Some(to.clone()),
+                            ..key.clone()
+                        })
+                        .collect();
+                    if sure == Sure::Yes {
+                        keys.retain(|k| k.name.as_deref() != Some(&*from));
+                    }
+                    keys.extend(new);
+                }
                 Part::NotWhole(why) => self.not_whole(name, place, why),
             }
         }
@@ -149,9 +188,8 @@ impl State {
         if let Some(key) = new.key {
             self.add_key(table, key, place);
         }
-        let is_it = |r: &Removed| r.of == *table && r.column.as_deref() == Some(&*new.name);
-        self.removed.retain(|r| !is_it(r));
         let at = line_of(&new.name);
+        self.is_back(table, Some(&new.name), &at);
         let columns = &mut self.table(table, place).columns;
         if columns.iter().all(|c| c.name != new.name) {
             columns.push(Column {
@@ -177,7 +215,22 @@ impl State {
         });
     }
 
-    fn drop_column(&mut self, table: &Name, column: &str, to: Option<String>, place: Place) {
+    fn drop_column(
+        &mut self,
+        table: &Name,
+        column: &str,
+        to: Option<String>,
+        place: Place,
+        sure: Sure,
+    ) {
+        if sure == Sure::No {
+            return self.may_be_gone.push(Removed {
+                of: table.clone(),
+                column: Some(column.to_string()),
+                renamed_to: to,
+                place,
+            });
+        }
         let Some(found) = self.tables.get_mut(table) else {
             return;
         };
@@ -226,11 +279,8 @@ impl State {
                 key
             })
             .collect();
-        if sure == Sure::Yes {
-            self.drop_column(table, from, Some(to.clone()), at);
-        }
-        let is_new = |r: &Removed| r.of == *table && r.column.as_deref() == Some(&*to);
-        self.removed.retain(|r| !is_new(r));
+        self.is_back(table, Some(&to), &at);
+        self.drop_column(table, from, Some(to.clone()), at, sure);
         let found = self.table(table, place);
         if found.columns.iter().all(|c| c.name != to) {
             found.columns.push(new);
@@ -239,7 +289,7 @@ impl State {
     }
 
     pub(super) fn make_view(&mut self, name: Name, place: Place) {
-        self.removed.retain(|r| r.of != name);
+        self.is_back(&name, None, &place);
         let view = View {
             name: name.clone(),
             place,
@@ -248,7 +298,7 @@ impl State {
     }
 
     pub(super) fn make_function(&mut self, new: NewFunction, place: Place, text: &str) {
-        self.removed.retain(|r| r.of != new.name);
+        self.is_back(&new.name, None, &place);
         let function = Function {
             name: new.name,
             place,
@@ -267,7 +317,7 @@ impl State {
     /// A function that may stand beside another one of the same types: a script may have made it
     /// with other names for its arguments.
     pub(super) fn may_make_function(&mut self, new: NewFunction, place: Place, text: &str) {
-        self.removed.retain(|r| r.of != new.name);
+        self.is_back(&new.name, None, &place);
         self.functions.push(Made {
             function: Function {
                 name: new.name,
@@ -280,15 +330,35 @@ impl State {
         });
     }
 
-    pub(super) fn drop_function(&mut self, name: &Name, types: Option<&[String]>, place: &Place) {
-        let goes =
-            |m: &Made| m.function.name == *name && types.is_none_or(|t| m.types.as_slice() == t);
+    pub(super) fn drop_function(
+        &mut self,
+        name: &Name,
+        types: Option<&[String]>,
+        place: &Place,
+        sure: Sure,
+    ) {
+        let goes = |m: &Made| m.is(name, types);
+        if sure == Sure::No {
+            if self.functions.iter().any(goes) {
+                self.may_go(name.clone(), None, place.clone());
+            }
+            return;
+        }
         let before = self.functions.len();
         self.functions.retain(|m| !goes(m));
         let is_left = self.functions.iter().any(|m| m.function.name == *name);
         if self.functions.len() < before && !is_left {
             self.gone(name.clone(), None, place.clone());
         }
+    }
+
+    fn may_go(&mut self, of: Name, renamed_to: Option<String>, place: Place) {
+        self.may_be_gone.push(Removed {
+            of,
+            column: None,
+            renamed_to,
+            place,
+        });
     }
 
     fn gone(&mut self, of: Name, renamed_to: Option<String>, place: Place) {
@@ -301,7 +371,10 @@ impl State {
     }
 
     /// Drop a table or a view.
-    pub(super) fn drop(&mut self, name: &Name, place: &Place) {
+    pub(super) fn drop(&mut self, name: &Name, place: &Place, sure: Sure) {
+        if sure == Sure::No {
+            return self.may_go(name.clone(), None, place.clone());
+        }
         let table = self.tables.remove(name).is_some();
         let view = self.views.remove(name).is_some();
         if table || view {
@@ -310,48 +383,31 @@ impl State {
         }
     }
 
-    pub(super) fn drop_schema(&mut self, schema: &str, place: &Place) {
+    pub(super) fn drop_schema(&mut self, schema: &str, place: &Place, sure: Sure) {
         let tables = self.tables.keys().chain(self.views.keys());
         let names: Vec<Name> = tables.filter(|n| n.schema == schema).cloned().collect();
         for name in names {
-            self.drop(&name, place);
+            self.drop(&name, place, sure);
         }
         let functions = self.functions.iter().map(|m| m.function.name.clone());
         let names: Vec<Name> = functions.filter(|n| n.schema == schema).collect();
         for name in names {
-            self.drop_function(&name, None, place);
+            self.drop_function(&name, None, place, sure);
         }
     }
 
-    /// A table, a view or a function gets another name or another schema.
+    /// A table or a view gets another name or another schema.
     pub(super) fn rename(&mut self, from: &Name, to: &Name, place: &Place, sure: Sure) {
-        self.removed.retain(|r| r.of != *to);
-        let mut moved = false;
+        self.is_back(to, None, place);
         if let Some(mut table) = self.tables.get(from).cloned() {
             table.name = to.clone();
             table.place = place.clone();
             self.tables.insert(to.clone(), table);
-            moved = true;
         } else if let Some(mut view) = self.views.get(from).cloned() {
             view.name = to.clone();
             view.place = place.clone();
             self.views.insert(to.clone(), view);
-            moved = true;
-        }
-        let mut functions = Vec::new();
-        for made in self.functions.iter().filter(|m| m.function.name == *from) {
-            let mut function = made.function.clone();
-            function.name = to.clone();
-            function.place = place.clone();
-            functions.push(Made {
-                function,
-                types: made.types.clone(),
-                text: made.text.clone(),
-            });
-        }
-        moved |= !functions.is_empty();
-        self.functions.extend(functions);
-        if !moved {
+        } else {
             // It was made somewhere else.
             self.table(to, place);
             return;
@@ -359,14 +415,60 @@ impl State {
         if sure == Sure::Yes {
             self.tables.remove(from);
             self.views.remove(from);
-            self.functions.retain(|m| m.function.name != *from);
             self.gone(from.clone(), Some(to.to_string()), place.clone());
+        } else {
+            self.may_go(from.clone(), Some(to.to_string()), place.clone());
         }
         for table in self.tables.values_mut() {
             for key in table.foreign_keys.iter_mut().filter(|k| k.to == *from) {
                 key.to = to.clone();
             }
         }
+    }
+
+    /// One overload of a function gets another name or another schema, and the others stay.
+    pub(super) fn rename_function(
+        &mut self,
+        from: &Name,
+        types: Option<&[String]>,
+        to: &Name,
+        place: &Place,
+        sure: Sure,
+    ) {
+        let is_it = |m: &Made, types| m.is(from, types);
+        // Types in a spelling that is not known leave open which one it is, so none goes.
+        let is_known = self.functions.iter().any(|m| is_it(m, types));
+        let (types, sure) = match is_known {
+            true => (types, sure),
+            false => (None, Sure::No),
+        };
+        let renamed = self.functions.iter().filter(|m| is_it(m, types));
+        let renamed: Vec<Made> = renamed
+            .map(|made| Made {
+                function: Function {
+                    name: to.clone(),
+                    place: place.clone(),
+                    ..made.function.clone()
+                },
+                types: made.types.clone(),
+                text: made.text.clone(),
+            })
+            .collect();
+        if renamed.is_empty() {
+            let why = "a function that no file makes gets this name";
+            let hides = Hides::Functions(vec![to.name.clone()]);
+            return self.not_read(place.clone(), why, hides);
+        }
+        self.is_back(to, None, place);
+        if sure == Sure::Yes {
+            self.functions.retain(|m| !m.is(from, types));
+            if !self.functions.iter().any(|m| m.function.name == *from) {
+                self.gone(from.clone(), Some(to.to_string()), place.clone());
+            }
+        } else {
+            self.may_go(from.clone(), Some(to.to_string()), place.clone());
+        }
+        self.functions.extend(renamed);
     }
 
     /// What the functions with one of these names do, as the files write them.

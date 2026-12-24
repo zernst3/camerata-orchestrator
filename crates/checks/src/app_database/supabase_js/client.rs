@@ -14,13 +14,31 @@ use crate::client_server::text::{plain, Reader};
 pub(super) struct Client {
     /// The schema its names stand in. `None` when the code does not show it.
     pub(super) schema: Option<String>,
+    /// The call that makes it. `None` when the code shows only its type, or more than one call.
+    pub(super) made_at: Option<At>,
 }
 
 impl Client {
     fn of_default() -> Self {
         Client {
             schema: Some(DEFAULT_SCHEMA.to_string()),
+            made_at: None,
         }
+    }
+
+    /// The client that is one of these.
+    fn one_of(all: impl IntoIterator<Item = Client>) -> Option<Client> {
+        let mut all = all.into_iter();
+        let mut one = all.next()?;
+        for other in all {
+            if one.schema != other.schema {
+                one.schema = None;
+            }
+            if one.made_at != other.made_at {
+                one.made_at = None;
+            }
+        }
+        Some(one)
     }
 }
 
@@ -47,7 +65,20 @@ fn makes_a_client(name: &str) -> bool {
     is_named || (name.starts_with("create") && name.contains("Client"))
 }
 
-fn is_maker(outside: &Outside<'_>) -> bool {
+/// Whether calling this gives a client.
+pub(super) fn is_maker(value: &Value<'_>) -> bool {
+    match value {
+        Value::Outside(outside) => is_maker_of(outside),
+        // Nuxt brings it without an import, and a page may load the package from a script.
+        Value::Global(path) => {
+            path == &["useSupabaseClient"]
+                || matches!(path.as_slice(), [.., "supabase", name] if makes_a_client(name))
+        }
+        _ => false,
+    }
+}
+
+fn is_maker_of(outside: &Outside<'_>) -> bool {
     is_supabase(outside.specifier) && outside.path.last().is_some_and(|n| makes_a_client(n))
 }
 
@@ -66,19 +97,14 @@ fn trace<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
         node,
     };
     let either = |sides: &[&str]| {
-        let mut sides = sides.iter().filter_map(|field| tree.child(node, field));
-        sides.find_map(|side| trace(program, here(side), left))
+        let sides = sides.iter().filter_map(|field| tree.child(node, field));
+        Client::one_of(sides.filter_map(|side| trace(program, here(side), left)))
     };
     match tree.kind(node) {
         "call_expression" => called(program, here(node), left),
         "new_expression" => {
             let maker = here(tree.child(node, "constructor")?);
-            match program.value(maker) {
-                Value::Outside(outside) if is_maker(&outside) => {
-                    Some(made_with(program, module, here(node)))
-                }
-                _ => None,
-            }
+            is_maker(&program.value(maker)).then(|| made_with(program, module, here(node)))
         }
         "identifier" => named(program, here(node), left),
         "member_expression" => member(program, here(node), left),
@@ -105,15 +131,12 @@ fn called<'s>(program: &Program<'s>, call: At, left: usize) -> Option<Client> {
         && tree.child(function, "property").map(|p| tree.text(p)) == Some("schema")
     {
         // `supabase.schema("billing")`
-        trace(program, here(tree.child(function, "object")?), left)?;
+        let client = trace(program, here(tree.child(function, "object")?), left)?;
         let schema = arguments.first().and_then(|a| text(program, here(*a)));
-        return Some(Client { schema });
+        return Some(Client { schema, ..client });
     }
     match program.value(here(function)) {
-        Value::Outside(outside) if is_maker(&outside) => {
-            return Some(made_with(program, module, call))
-        }
-        Value::Global(path) if path == ["useSupabaseClient"] => return Some(Client::of_default()),
+        made if is_maker(&made) => return Some(made_with(program, module, call)),
         Value::Outside(outside) if outside.specifier == "react" => {
             // `useMemo(() => createClient(), [])`, `useState(createClient)`, `cache(...)`
             let first = here(*arguments.first()?);
@@ -121,7 +144,7 @@ fn called<'s>(program: &Program<'s>, call: At, left: usize) -> Option<Client> {
                 Value::Code(made) if is_function(program.kind(made)) => {
                     given_back(program, made, left)
                 }
-                Value::Outside(outside) if is_maker(&outside) => Some(Client::of_default()),
+                made if is_maker(&made) => Some(Client::of_default()),
                 _ => trace(program, first, left),
             };
         }
@@ -139,8 +162,8 @@ fn called<'s>(program: &Program<'s>, call: At, left: usize) -> Option<Client> {
 
 /// The client that a function gives back.
 fn given_back(program: &Program<'_>, function: At, left: usize) -> Option<Client> {
-    let mut returns = program.returns(function).into_iter();
-    returns.find_map(|one| trace(program, one, left))
+    let returns = program.returns(function).into_iter();
+    Client::one_of(returns.filter_map(|one| trace(program, one, left)))
 }
 
 /// A client with the schema of its options: `createClient(url, key, { db: { schema: "billing" } })`.
@@ -168,7 +191,10 @@ fn made_with(program: &Program<'_>, module: &Module<'_>, call: At) -> Client {
             }
         }
     }
-    Client { schema }
+    Client {
+        schema,
+        made_at: Some(call),
+    }
 }
 
 pub(super) fn text(program: &Program<'_>, at: At) -> Option<String> {
@@ -220,7 +246,7 @@ fn given_in(program: &Program<'_>, file: FileId, name: &str, left: usize) -> Opt
     let tree = &module.tree;
     let here = |node| At { file, node };
     let is_name = |n: NodeId| tree.is(n, "identifier") && tree.text(n) == name;
-    tree.subtree(tree.root()).find_map(|node| {
+    let given = tree.subtree(tree.root()).filter_map(|node| {
         let (target, value) = match tree.kind(node) {
             "variable_declarator" => ("name", "value"),
             "assignment_expression" | "augmented_assignment_expression" => ("left", "right"),
@@ -233,10 +259,12 @@ fn given_in(program: &Program<'_>, file: FileId, name: &str, left: usize) -> Opt
         if !is_it {
             return None;
         }
-        let typed = tree.child(node, "type");
-        let typed = typed.and_then(|t| of_type(program, here(t), &[], left));
-        typed.or_else(|| trace(program, here(tree.child(node, value)?), left))
-    })
+        // What makes it says more than its type.
+        let made = tree.child(node, value);
+        let made = made.and_then(|value| trace(program, here(value), left));
+        made.or_else(|| of_type(program, here(tree.child(node, "type")?), &[], left))
+    });
+    Client::one_of(given)
 }
 
 /// `const { supabase } = useSession()`, `const { data: { client } } = ...`
@@ -398,7 +426,7 @@ fn of_type(program: &Program<'_>, at: At, path: &[&str], left: usize) -> Option<
                 Value::Code(made) if is_function(program.kind(made)) => {
                     given_back(program, made, left)
                 }
-                Value::Outside(outside) if is_maker(&outside) => Some(Client::of_default()),
+                made if is_maker(&made) => Some(Client::of_default()),
                 _ => named(program, here(node), left),
             };
         }

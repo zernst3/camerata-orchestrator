@@ -1,7 +1,10 @@
 //! What one SQL statement changes about the tables, views and functions of a database.
 
+mod harmless;
+
 use camerata_api_types::app_database::{Argument, Name};
 
+use self::harmless::{HARMLESS, HARMLESS_KINDS};
 use super::tokens::{listed, tokens, Cursor, Spanned, Token};
 use crate::supabase::parameter_types::input_types;
 
@@ -23,9 +26,15 @@ pub(super) enum Change {
     MakeFunction(NewFunction),
     /// Each with its types, `None` for every overload.
     DropFunctions(Vec<(Name, Option<Vec<String>>)>),
-    /// A table, a view or a function gets another name or another schema.
+    /// A table or a view gets another name or another schema.
     Rename {
         from: Name,
+        to: Name,
+    },
+    /// The same for a function: the overload with these types, `None` when it says none.
+    RenameFunction {
+        from: Name,
+        types: Option<Vec<String>>,
         to: Name,
     },
     DropSchemas(Vec<String>),
@@ -51,12 +60,27 @@ pub(super) enum Change {
 pub(super) enum Part {
     Column(NewColumn),
     DropColumn(String),
-    RenameColumn { from: String, to: String },
-    Default { column: String, there: bool },
-    Required { column: String, there: bool },
+    RenameColumn {
+        from: String,
+        to: String,
+    },
+    Default {
+        column: String,
+        there: bool,
+    },
+    Required {
+        column: String,
+        there: bool,
+    },
     Unique(Vec<String>),
     Primary(Vec<String>),
     ForeignKey(NewKey),
+    /// A rule with this name goes. It may be a foreign key.
+    DropRule(String),
+    RenameRule {
+        from: String,
+        to: String,
+    },
     NotWhole(&'static str),
 }
 
@@ -84,86 +108,6 @@ pub(super) struct NewFunction {
     /// The types that tell the overloads apart.
     pub(super) types: Vec<String>,
 }
-
-/// Statements that change rows, rights, rules or settings and no name that a query asks for.
-const HARMLESS: &[&str] = &[
-    "abort",
-    "analyze",
-    "begin",
-    "checkpoint",
-    "close",
-    "cluster",
-    "comment",
-    "commit",
-    "copy",
-    "deallocate",
-    "declare",
-    "delete",
-    "discard",
-    "end",
-    "explain",
-    "fetch",
-    "grant",
-    "insert",
-    "listen",
-    "load",
-    "lock",
-    "merge",
-    "move",
-    "notify",
-    "prepare",
-    "reassign",
-    "refresh",
-    "reindex",
-    "release",
-    "reset",
-    "revoke",
-    "rollback",
-    "savepoint",
-    "security",
-    "show",
-    "start",
-    "table",
-    "truncate",
-    "unlisten",
-    "update",
-    "vacuum",
-    "values",
-];
-
-/// What `CREATE`, `ALTER` and `DROP` also work on without a new name for a query.
-const HARMLESS_KINDS: &[&str] = &[
-    "access",
-    "cast",
-    "collation",
-    "conversion",
-    "database",
-    "default",
-    "domain",
-    "event",
-    "group",
-    "index",
-    "language",
-    "large",
-    "operator",
-    "policy",
-    "publication",
-    "role",
-    "rule",
-    "sequence",
-    "server",
-    "statistics",
-    "subscription",
-    "system",
-    "tablespace",
-    "temp",
-    "temporary",
-    "text",
-    "transform",
-    "trigger",
-    "type",
-    "user",
-];
 
 /// Read one statement without comments. A name without a schema stands in `schema`.
 pub(super) fn read(text: &str, schema: &str) -> Change {
@@ -330,7 +274,11 @@ impl Statement<'_> {
             at.take(&["nulls", "distinct"]);
             return Some(Some(vec![Part::Unique(of(&mut at))]));
         }
-        if at.take_one_of(&["check", "exclude", "not"]) {
+        // `exclude` is also a name: `exclude boolean`.
+        let mut ahead = at;
+        let excludes =
+            ahead.take(&["exclude"]) && (ahead.take(&["using"]) || ahead.group().is_some());
+        if excludes || at.take_one_of(&["check", "not"]) {
             return Some(Some(Vec::new()));
         }
         (!named).then_some(None)
@@ -394,11 +342,13 @@ impl Statement<'_> {
                 moved(&from, at).map_or(Change::Nothing, |to| Change::Rename { from, to }),
             );
         }
-        if at.take_one_of(&["function", "procedure"]) {
-            let (from, _) = self.function(&mut at)?;
-            return Some(
-                moved(&from, at).map_or(Change::Nothing, |to| Change::Rename { from, to }),
-            );
+        if at.take_one_of(&["function", "procedure", "routine"]) {
+            let (from, list) = self.function(&mut at)?;
+            let types = list.map(|l| input_types(self.inside(l)));
+            return Some(match moved(&from, at) {
+                Some(to) => Change::RenameFunction { from, types, to },
+                None => Change::Nothing,
+            });
         }
         if at.take(&["schema"]) {
             let renames = at.rest().iter().any(|s| is_word(s, "rename"));
@@ -437,7 +387,8 @@ impl Statement<'_> {
         }
         if at.take(&["drop"]) {
             if at.take(&["constraint"]) {
-                return none;
+                at.take(&["if", "exists"]);
+                return Some(vec![Part::DropRule(at.name()?)]);
             }
             at.take(&["column"]);
             at.take(&["if", "exists"]);
@@ -468,16 +419,17 @@ impl Statement<'_> {
             );
         }
         if at.take(&["rename"]) {
-            if at.take(&["constraint"]) {
-                return none;
-            }
+            let is_rule = at.take(&["constraint"]);
             at.take(&["column"]);
             let from = at.name()?;
             if !at.take(&["to"]) {
                 return None;
             }
             let to = at.name()?;
-            return Some(vec![Part::RenameColumn { from, to }]);
+            return Some(vec![match is_rule {
+                true => Part::RenameRule { from, to },
+                false => Part::RenameColumn { from, to },
+            }]);
         }
         if at.take(&["inherit"]) || at.take(&["of"]) {
             let why = "it takes columns over from another table or type";

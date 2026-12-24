@@ -49,13 +49,15 @@ struct Asked {
     columns: BTreeSet<String>,
     /// Some names are not in the code.
     open: bool,
+    /// It asks for every column, so it names none.
+    every: bool,
     tables: Vec<Asked>,
 }
 
 impl Asked {
     fn select(&mut self, selected: Selected) {
         self.columns.extend(selected.columns);
-        self.open |= selected.every;
+        self.every |= selected.every;
         for Reached {
             alias,
             name,
@@ -89,6 +91,10 @@ impl Asked {
             names: std::mem::take(&mut self.columns).into_iter().collect(),
             all: !self.open,
         }
+    }
+
+    fn asks_for_every(&self) -> bool {
+        self.every || self.tables.iter().any(Asked::asks_for_every)
     }
 
     fn into_related(mut self) -> Related {
@@ -146,6 +152,11 @@ impl Reading {
         if table.table(&column).is_none() {
             table.columns.insert(column);
         }
+    }
+
+    /// Whether it asks for every column of one of its tables.
+    pub(super) fn asks_for_every(&self) -> bool {
+        self.table.asks_for_every()
     }
 
     pub(super) fn into_parts(mut self) -> (Fields, Fields, Vec<Related>) {

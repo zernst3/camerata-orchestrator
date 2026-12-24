@@ -57,6 +57,12 @@ fn a_repository_comes_back_as_it_was_saved() {
             renamed_to: None,
             place: place(),
         }],
+        may_be_gone: vec![Removed {
+            of: Name::public("orders"),
+            column: None,
+            renamed_to: Some("sales".to_string()),
+            place: place(),
+        }],
         not_read: vec![
             NotRead {
                 place: place(),
@@ -78,6 +84,8 @@ fn a_repository_comes_back_as_it_was_saved() {
         Query {
             database: None,
             place: place(),
+            all_columns: false,
+            open: Vec::new(),
             asks: Asks::Table {
                 table: Shown::Shown(Name::public("orders")),
                 reads: nothing(),
@@ -92,6 +100,8 @@ fn a_repository_comes_back_as_it_was_saved() {
         Query {
             database: Some("db".to_string()),
             place: place(),
+            all_columns: false,
+            open: Vec::new(),
             asks: Asks::Function {
                 function: Shown::NotShown {
                     not_shown: "built".to_string(),

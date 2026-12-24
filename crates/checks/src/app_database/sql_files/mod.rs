@@ -84,6 +84,7 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
     // Two orders that differ leave open what ran last.
     let sure = if own == by_text { Sure::Yes } else { Sure::No };
     let mut state = State::default();
+    state.order_is_clear = sure == Sure::Yes;
     if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
         for name in extensions::ALWAYS_THERE {
             extension(&mut state, name, top(&first.0));
@@ -187,24 +188,28 @@ impl One<'_> {
             Change::AlterTable { name, parts } => {
                 state.change(&name, parts, place, self.sure, &mut line_of);
             }
-            Change::Drop(names) if is_sure => {
-                names.iter().for_each(|name| state.drop(name, place));
+            Change::Drop(names) => {
+                let mut drop = |name| state.drop(name, place, self.sure);
+                names.iter().for_each(&mut drop);
             }
-            Change::DropFunctions(all) if is_sure => {
+            Change::DropFunctions(all) => {
                 for (name, types) in all {
-                    state.drop_function(&name, types.as_deref(), place);
+                    state.drop_function(&name, types.as_deref(), place, self.sure);
                 }
             }
-            Change::DropSchemas(names) if is_sure => {
-                names.iter().for_each(|name| state.drop_schema(name, place));
+            Change::DropSchemas(names) => {
+                let mut drop = |name: &String| state.drop_schema(name, place, self.sure);
+                names.iter().for_each(&mut drop);
             }
-            Change::Drop(_) | Change::DropFunctions(_) | Change::DropSchemas(_) => {}
             Change::MakeView(name) => state.make_view(name, place.clone()),
             Change::MakeFunction(new) if is_sure => {
                 state.make_function(new, place.clone(), self.text);
             }
             Change::MakeFunction(new) => state.may_make_function(new, place.clone(), self.text),
             Change::Rename { from, to } => state.rename(&from, &to, place, self.sure),
+            Change::RenameFunction { from, types, to } => {
+                state.rename_function(&from, types.as_deref(), &to, place, self.sure);
+            }
             Change::Extension(name) => extension(state, &name, place.clone()),
             Change::SearchPath(name) => *schema = name,
             Change::Runs(names) => self.runs(state, &names),
@@ -240,7 +245,13 @@ impl One<'_> {
             return state.not_read(self.place.clone(), why, hides);
         };
         for statement in &block.statements {
-            let runs = statement.runs(&[&["CREATE"], &["ALTER"], &["PERFORM"], &["SELECT"]]);
+            let runs = statement.runs(&[
+                &["CREATE"],
+                &["ALTER"],
+                &["DROP"],
+                &["PERFORM"],
+                &["SELECT"],
+            ]);
             for text in &runs {
                 let one = One {
                     text,

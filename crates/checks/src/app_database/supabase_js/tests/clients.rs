@@ -121,9 +121,10 @@ fn what_only_looks_like_a_client_is_said_and_not_read() {
 
 #[test]
 fn calls_of_the_language_and_of_other_packages_are_no_queries() {
-    let other = "import { createClient } from '@acme/db'; import { knex } from 'knex';
-        const db = createClient(); db.from('orders').select('id');
-        knex.from('orders').select('id'); Array.from('abc'); Buffer.from('abc');";
+    let other = "import { knex } from 'knex'; import { from } from 'rxjs';
+        knex.from('orders').select('id'); from('orders').subscribe(f);
+        const db = knex(url); db.from('orders').select('id');
+        Array.from('abc'); Buffer.from('abc');";
     let found = read(&[("src/a.ts", other)]);
     assert_eq!(
         found,
@@ -143,4 +144,157 @@ fn a_file_type_that_is_not_read_is_said() {
     let found = read(&[("src/a.ts", MAKE), ("src/b.svelte", page)]);
     assert_eq!(found.queries_not_read.len(), 1);
     assert_eq!(found.queries_not_read[0].place.path, "src/b.svelte");
+}
+
+/// The tables that are asked, a `?` for each query that goes to another database or may.
+fn tables(code: &str) -> Vec<String> {
+    let found = read(&[("src/a.ts", &format!("{MAKE}{code}"))]);
+    found.queries.iter().map(said).collect()
+}
+
+const ASK: &str = "a.from('orders').select('id'); b.from('orders').select('id');";
+
+#[test]
+fn a_client_of_another_project_is_not_compared() {
+    let (own, open) = ("orders reads[id]", "?");
+    for (a, b, expected) in [
+        // One project under the names of two frameworks, or in one constant.
+        (
+            "process.env.NEXT_PUBLIC_SUPABASE_URL!",
+            "Deno.env.get('SUPABASE_URL') ?? ''",
+            [own, own],
+        ),
+        (
+            "import.meta.env.VITE_SHOP_URL",
+            "process.env.SHOP_URL",
+            [own, own],
+        ),
+        ("env.SUPABASE_URL", "process.env.SUPABASE_URL", [own, own]),
+        // The command line tool names the project of the files.
+        (
+            "process.env.SUPABASE_URL",
+            "process.env.LEGACY_URL",
+            [own, open],
+        ),
+        (
+            "process.env.SUPABASE_URL",
+            "'https://abc.supabase.co'",
+            [own, open],
+        ),
+        (
+            "process.env.SUPABASE_URL",
+            "old ? process.env.LEGACY_URL : process.env.SUPABASE_URL",
+            [own, open],
+        ),
+        ("process.env.SUPABASE_URL", "load().url", [own, open]),
+        (
+            "'http://127.0.0.1:54321'",
+            "process.env.SHOP_URL",
+            [own, own],
+        ),
+        // Nothing shows which one is the project of the files.
+        (
+            "process.env.SHOP_URL",
+            "process.env.LEGACY_URL",
+            [open, open],
+        ),
+        ("load().url", "load().other", [open, open]),
+    ] {
+        let code = format!("const a = make({a}, key); const b = make({b}, key);\n{ASK}");
+        assert_eq!(tables(&code), expected, "{a} and {b}");
+    }
+}
+
+#[test]
+fn one_client_with_an_address_that_is_not_shown_is_the_own_one() {
+    assert_eq!(
+        tables("const a = make(load().url, key); a.from('orders').select('id');"),
+        ["orders reads[id]"]
+    );
+}
+
+#[test]
+fn a_function_that_makes_clients_of_two_projects() {
+    let of = |second: &str| {
+        tables(&format!(
+            "const open = (url, key) => make(url, key);
+             const a = open(process.env.SUPABASE_URL, k); const b = open({second}, k);\n{ASK}"
+        ))
+    };
+    assert_eq!(of("process.env.SUPABASE_URL"), ["orders reads[id]"; 2]);
+    assert_eq!(of("process.env.LEGACY_URL"), ["?"; 2]);
+}
+
+#[test]
+fn a_client_that_is_one_of_two() {
+    let code =
+        "const a = make(process.env.SUPABASE_URL, k); const o = make(process.env.OLD_URL, k);
+        const b = old ? o : a;\n";
+    assert_eq!(tables(&format!("{code}{ASK}")), ["orders reads[id]", "?"]);
+}
+
+/// `line 3: reason` for every place that is not read.
+fn not_read(files: &[(&str, &str)]) -> Vec<(usize, String)> {
+    let found = read(files).queries_not_read.into_iter();
+    found.map(|n| (n.place.line, n.reason)).collect()
+}
+
+#[test]
+fn every_way_around_the_client_is_said_with_its_line() {
+    for (code, line, why) in [
+        (
+            "const T = 'a';\nexport const f = (db) => db.from(T).select('b');",
+            3,
+            reasons::CLIENT,
+        ),
+        (
+            "import { db } from '@acme/db';\ndb.from('a').select('b');",
+            3,
+            reasons::CLIENT,
+        ),
+        (
+            "const db = make(url, key);\nconst { from } = db; from('a').select('b');",
+            3,
+            reasons::TAKEN_OUT,
+        ),
+        (
+            "const db = make(url, key);\nconst ask = db.from;",
+            3,
+            reasons::TAKEN_OUT,
+        ),
+        (
+            "c.on('postgres_changes', { table: 'a' }, f);",
+            2,
+            reasons::LISTENER,
+        ),
+        ("fetch(`${url}/rest/v1/a?select=b`);", 2, reasons::ADDRESS),
+    ] {
+        let text = format!("{MAKE}{code}");
+        let found = not_read(&[("src/a.ts", &text)]);
+        assert_eq!(found, [(line, why.to_string())], "{code}");
+    }
+    let quiet = format!("{MAKE}// '/rest/v1/a'\nconst db = make(url, key);\ndb.auth.signOut();");
+    assert_eq!(not_read(&[("src/a.ts", &quiet)]), []);
+}
+
+#[test]
+fn every_query_in_another_language_is_said_with_its_line() {
+    let python = "from supabase import create_client\ndb = create_client(url, key)\n
+db.table('a').select('b').execute()\n# db.table('c')\nitems = Set.from(x)\ndb.rpc('f', {})\n";
+    let own = "def load(db):\n    return (db.table('a')\n        .select('b'))\nTABLE = meta.table('x')\n";
+    let found = not_read(&[("api/db.py", python), ("api/load.py", own)]);
+    let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [4, 7, 2]);
+    let dart = "import 'package:supabase_flutter/supabase_flutter.dart';\nfinal a = db.from('a').select();\nfinal b = List.from(a);";
+    assert_eq!(not_read(&[("lib/a.dart", dart)]).len(), 1);
+}
+
+#[test]
+fn a_client_from_a_script_of_the_page_is_read() {
+    let page = "const c = window.supabase.createClient(url, key);\nc.from('orders').select('id');";
+    let found = read(&[("public/a.js", page)]);
+    assert_eq!(
+        found.queries.iter().map(said).collect::<Vec<_>>(),
+        ["orders reads[id]"]
+    );
 }

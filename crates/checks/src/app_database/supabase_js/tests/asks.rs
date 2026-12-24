@@ -12,13 +12,10 @@ fn columns_of_a_select_and_of_every_filter() {
         ),
         ["orders reads[amount, created_at, due_on, id, kind, name, sent_at, state]"]
     );
-    assert_eq!(
-        asked("supabase.from('orders').select();"),
-        ["orders reads[*]"]
-    );
+    assert_eq!(asked("supabase.from('orders').select();"), ["orders"]);
     assert_eq!(
         asked("supabase.from('orders').select('*').eq('id', 1);"),
-        ["orders reads[id, *]"]
+        ["orders reads[id]"]
     );
     assert_eq!(
         asked("supabase.from('orders').delete().match({ id: 1, state: s });"),
@@ -214,5 +211,162 @@ fn a_query_says_where_it_stands() {
     assert_eq!(
         (place.path.as_str(), place.line, place.end_line),
         ("src/a.ts", 5, 7)
+    );
+}
+
+/// What the queries say of themselves: `all columns`, and why more names may be asked for.
+fn told(code: &str, more: &[(&str, &str)]) -> Vec<String> {
+    let text = format!("{CLIENT}{code}");
+    let mut files = vec![("src/a.ts", text.as_str())];
+    files.extend(more);
+    let queries = read(&files).queries;
+    let told = queries.iter().map(|q| {
+        let all = if q.all_columns { " all columns" } else { "" };
+        format!("{}{all}{}", said(q), q.open.concat())
+    });
+    told.collect()
+}
+
+#[test]
+fn a_query_for_every_column_says_so() {
+    let of = |code: &str| told(code, &[]);
+    assert_eq!(of("supabase.from('a').select();"), ["a all columns"]);
+    assert_eq!(
+        of("supabase.from('a').insert({ b }).select('*');"),
+        ["a writes[b] all columns"]
+    );
+    assert_eq!(
+        of("supabase.from('a').select('id, c(*)');"),
+        ["a reads[id] c() all columns"]
+    );
+    assert_eq!(of("supabase.from('a').select('id');"), ["a reads[id]"]);
+}
+
+#[test]
+fn what_is_undefined_is_not_sent() {
+    assert_eq!(
+        asked("supabase.from('a').insert({ b: 1, c: undefined }); supabase.rpc('f', { d: undefined });"),
+        ["a writes[b]", "f()"]
+    );
+}
+
+#[test]
+fn a_query_is_followed_into_a_helper_and_to_the_callers_of_its_function() {
+    let lib = "export const paged = (q, page: number) => q.order('late').range(0, page);
+        export function build(ask) { return ask().eq('mine', 1); }";
+    let import = "import { paged, build } from './lib';\n";
+    for code in [
+        "await paged(supabase.from('a').select('id'), 1);",
+        "const q = supabase.from('a').select('id'); await paged(q, 1);",
+        "const base = () => supabase.from('a').select('id'); await base().order('late');",
+        "function base() { return supabase.from('a').select('id'); } const q = base(); q.order('late');",
+        "class A { base() { return supabase.from('a').select('id'); } b() { return this.base().order('late'); } }",
+    ] {
+        let found = told(&format!("{import}{code}"), &[("src/lib.ts", lib)]);
+        assert_eq!(found, ["a reads[id, late]"], "{code}");
+    }
+    // The same helper may serve another table, so what it does on a condition is no question to
+    // this one.
+    let lib = "export function only(q, state) { if (state) { q = q.eq('state', state); }
+          return q.order('id'); }
+        export function mine(q, all) { if (all) return q; return q.eq('owner', 1); }";
+    for (helper, line) in [("only", 1), ("mine", 3)] {
+        let code = format!(
+            "import {{ {helper} }} from './lib'; {helper}(supabase.from('a').select('b'), c);"
+        );
+        let found = told(&code, &[("src/lib.ts", lib)]);
+        let why = format!("a condition in src/lib.ts decides whether line {line} adds to it");
+        assert!(
+            found[0].starts_with("a reads[b") && found[0].ends_with(&why),
+            "{found:?}"
+        );
+        assert!(
+            !found[0].contains("state") && !found[0].contains("owner"),
+            "{found:?}"
+        );
+    }
+    let lib = "export function build(ask) { return ask().eq('mine', 1); }";
+    let import = "import { build } from './lib';";
+    let code = format!("{import}build(() => supabase.from('a').select('id'));");
+    assert_eq!(told(&code, &[("src/lib.ts", lib)]), ["a reads[id, mine]"]);
+}
+
+#[test]
+fn a_query_that_goes_where_nobody_follows_says_so() {
+    for (code, why) in [
+        (
+            "import { paged } from '@acme/lib'; paged(supabase.from('a').select('id'));",
+            "`paged`",
+        ),
+        (
+            "const all = []; all.push(supabase.from('a').select('id'));",
+            "`all.push`",
+        ),
+        (
+            "const all = { a: supabase.from('a').select('id') };",
+            "a field or a list",
+        ),
+        (
+            "state.query = supabase.from('a').select('id');",
+            "a field or a list",
+        ),
+        (
+            "let q = supabase.from('a').select('id'); if (b) { q = load(); } q.order('late');",
+            "another query",
+        ),
+        (
+            "export const list = { ask() { return supabase.from('a').select('id'); } };
+             export const b = (all) => all.ask().order('late');",
+            "src/a.ts line 4",
+        ),
+    ] {
+        let found = told(code, &[]);
+        assert_eq!(found.len(), 1, "{code}");
+        assert!(found[0].contains(why), "{code}: {found:?}");
+    }
+}
+
+#[test]
+fn an_answer_that_is_waited_for_is_whole() {
+    for code in [
+        "const [a] = await Promise.all([supabase.from('a').select('id'), other()]);",
+        "export async function a() { return supabase.from('a').select('id'); }",
+        "ids.map((id) => supabase.from('a').select('id'));",
+        "export const a = () => supabase.from('a').select('id'); const { data } = await a();",
+        "let q = supabase.from('a').select('id'); if (b) q = q.limit(2); await q;",
+    ] {
+        assert_eq!(told(code, &[]), ["a reads[id]"], "{code}");
+    }
+}
+
+#[test]
+fn a_condition_on_the_table_and_the_columns_leaves_the_columns_open() {
+    for code in [
+        "supabase.from(all ? 'a' : 'b').select(all ? 'id, c' : 'id, d');",
+        "supabase.from(all ? 'a' : 'b').insert(all ? { c } : { d });",
+        "const row = {}; if (all) row.c = 1; supabase.from(all ? 'a' : 'b').insert(row);",
+    ] {
+        let found = told(code, &[]);
+        let whole = ["a", "b"].map(|table| format!("{table}{}", reasons::MIXED));
+        assert_eq!(found, whole, "{code}");
+    }
+    // The calls that surely run on both stay, and the ones after a condition go.
+    let found = told(
+        "let q = supabase.from(all ? 'a' : 'b').select('id'); if (all) q = q.eq('c', 1);",
+        &[],
+    );
+    let both = ["a", "b"].map(|table| format!("{table} reads[id]{}", reasons::MIXED));
+    assert_eq!(found, both);
+    let found = told(
+        "const q = all ? supabase.from('a').select('c') : supabase.from('b').select('d');
+         if (all) q.eq('c', 1);",
+        &[],
+    );
+    let each = ["a reads[c]", "b reads[d]"].map(|q| format!("{q}{}", reasons::MIXED));
+    assert_eq!(found, each);
+    // One table with two lists of columns has them all.
+    assert_eq!(
+        told("supabase.from('a').select(all ? 'id, c' : 'id');", &[]),
+        ["a reads[c, id]"]
     );
 }

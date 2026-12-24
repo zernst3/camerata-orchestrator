@@ -1,4 +1,6 @@
-use camerata_api_types::app_database::{AppDatabase, Difference};
+use camerata_api_types::app_database::{
+    AppDatabase, Difference, Hides, NotCompared, NotRead, Place,
+};
 
 use super::*;
 
@@ -102,4 +104,53 @@ fn an_inspection_without_the_comparison_is_saved_as_before() {
     compare_in(&mut report);
     assert_eq!(serde_json::to_string(&report).unwrap(), before);
     assert!(notes(&report).is_empty());
+}
+
+/// Each reason is a line of its own with every place and name, and a list that is cut says so.
+#[tokio::test]
+async fn what_was_left_out_is_named_with_its_place_and_reason() {
+    let mut report = report(false, false).await;
+    let place = |line| Place {
+        path: "src/b.ts".to_string(),
+        line,
+        end_line: line,
+    };
+    let both = report.app_database.as_mut().unwrap();
+    let Some(Saved::Read(done)) = &mut both.comparison else {
+        panic!("it was compared");
+    };
+    let open = |line, name: Option<&str>, reason: &str| NotCompared {
+        repo: "acme/shop".to_string(),
+        place: place(line),
+        name: name.map(str::to_string),
+        reason: reason.to_string(),
+    };
+    done.not_compared = (1..=43)
+        .map(|n| open(n, None, "it is put together"))
+        .collect();
+    done.not_compared
+        .push(open(50, Some("orders.due"), "it is a view"));
+    let Some(Saved::Read(repo)) = both.repos.get_mut("acme/shop") else {
+        panic!("it was read");
+    };
+    repo.queries_not_read.push(NotRead {
+        place: place(60),
+        reason: "a listener".to_string(),
+        hides: Hides::Nothing,
+    });
+    let lines = notes(&report);
+    let view =
+        "App and database, not compared: it is a view: acme/shop src/b.ts line 50 `orders.due`.";
+    assert!(lines.iter().any(|l| l == view), "{lines:?}");
+    let listener = "App and database, not read: a listener: acme/shop src/b.ts line 60.";
+    assert!(lines.iter().any(|l| l == listener), "{lines:?}");
+    let many = lines.iter().find(|l| l.contains("put together")).unwrap();
+    assert!(
+        many.contains("line 40;") && !many.contains("line 41;"),
+        "{many}"
+    );
+    assert!(
+        many.ends_with("and 3 more, 40 is the most listed here."),
+        "{many}"
+    );
 }

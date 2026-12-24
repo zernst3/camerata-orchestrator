@@ -7588,17 +7588,35 @@ No finding, export or record of a rule changes, and no model is called.
   reads yet (`other_sources.rs`). The comparison (`compare.rs`) knows no client. Another client is one
   more reader, which `compare/tests/another_client.rs` shows.
 * **What the SQL files make.** Each folder of migrations is one database and is run in its order. Any
-  other SQL file, a seed among them, and a `DO` block may add names and never take one away. What only
-  undoes a migration never ran.
+  other SQL file, a seed among them, and a `DO` block may add names and never take one away. The same
+  holds when the order of a folder is not clear. A name that such a statement takes away is still listed
+  and stands in `Schema::may_be_gone`, so a query that uses it is not "compared in full". What only
+  undoes a migration never ran. A function gets another name for the overload that is meant alone.
 * **What can't be read is said with the names it may hide** (`Hides`): the words of the statement, the
   functions of an extension, or everything when a name is put together while the code runs. A name
   that something may hide is never called missing. The same holds for a file the inspection did not
   read (`left_out.rs`).
 * **A client counts only when it is traced to a package of Supabase** (`supabase_js/client.rs`). A
-  query that looks like one and is not traced is counted as not read.
+  query that looks like one and is not traced is counted as not read, and so is every other way to the
+  database (`supabase_js/other_places.rs`): a method taken away from its client, a listener on the
+  changes of a table, a request to `/rest/v1`, a client in another language or from a package of the
+  company. Each is said with its line.
+* **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
+  only one with the address `SUPABASE_URL` (behind any framework's prefix) or one on the developer's
+  machine is known to ask the database of the files. The queries of every other client are not compared.
+* **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
+  the callers of a function that gives it back. Where it goes on to a place that is not followed,
+  `Query::open` says why, and it is not "compared in full". When a condition decides on the table and on
+  the columns, the columns are open. A query for all columns names none (`Query::all_columns`) and is
+  compared in full for its table.
+* **A related table may be written as a key.** When no table and no key has the name, the key was not
+  found and the name stays open; it is never a missing table and doesn't count for the measure below.
 * **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
-  don't describe the database, and nothing is reported. `Comparison::second_measure` counts what
+  don't describe the database. A name the files never had is then held back and listed by name. One that
+  the files themselves take away or rename is reported whatever the count. `Comparison::second_measure` counts what
   would happen if a quarter of the used tables were asked for as well (`ONE_IN`). It decides nothing.
+* **The notes** (`crates/server/src/app_database/notes.rs`) list by reason every place and name that was
+  not compared or not read. A list that is cut says how many are left out.
 * **A name that only the live types have** is a note (`in_types_only`). A difference says when the
   types don't have the name either (`not_in_types`).
 

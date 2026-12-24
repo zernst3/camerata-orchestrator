@@ -61,6 +61,14 @@ This is a new reader beside the timeline, which several checkers rest on and whi
 
 Every difference gets the second look, with a search for the name in all schema files. The row says that the live database may differ.
 
+**After the third review** (decided on the issue, built with slices 1 to 3):
+
+- **Several tables** counts real tables only, never the name of a key. Differences that the files prove themselves (removed, renamed) stay whatever the count, and the notes name what was held back.
+- **A client with another address** than the app's own project stays open, and so does one whose address isn't shown while there are two.
+- **A join by a key** that no file has is "key not found" and open, never a missing table.
+- **`select("*")` names no column:** the query counts as compared in full for its table and says "all columns".
+- **Nothing goes without a word:** a query that is handed on, columns after `.rpc()`, listeners, `/rest/v1` and other languages are named with place and reason.
+
 ## 6. Slices, switch, cost
 
 Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent of the other one.

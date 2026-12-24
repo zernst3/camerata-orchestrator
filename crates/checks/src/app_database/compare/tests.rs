@@ -4,6 +4,8 @@ use super::*;
 use crate::app_database::{read, readers, Reader};
 
 mod another_client;
+mod correct_apps;
+mod nothing_silent;
 mod rows;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';

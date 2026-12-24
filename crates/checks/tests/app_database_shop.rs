@@ -57,7 +57,7 @@ fn the_renamed_column_of_the_shop_is_the_one_difference() {
     assert!(at.place.path.ends_with("_profile_display_name.sql"));
     assert_eq!(
         (found.queries, found.compared, found.not_compared.len()),
-        (69, 64, 5)
+        (69, 65, 4)
     );
     assert!(found.described);
 }

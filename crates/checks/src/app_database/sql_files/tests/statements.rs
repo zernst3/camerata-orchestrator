@@ -236,3 +236,60 @@ create table d partition of b for values in (1);
         assert!(table(&schema, name).not_whole.is_some(), "{name}");
     }
 }
+
+#[test]
+fn one_overload_gets_another_name_and_the_others_stay() {
+    let make = "create function pay(id uuid) returns void language sql as $$ select 1 $$;
+        create function pay(no text) returns void language sql as $$ select 1 $$;";
+    let after = |change: &str| migrated(&[make, change]);
+    let schema = after("alter function pay(text) rename to pay_by_no;");
+    assert_eq!(functions(&schema), ["pay(id)", "pay_by_no(no)"]);
+    assert!(schema.removed.is_empty(), "one is still there");
+    let schema = after("alter function pay(p_no text) set schema shop;");
+    assert_eq!(functions(&schema), ["pay(id)", "shop.pay(no)"]);
+    let schema =
+        after("alter function pay(text) rename to a; alter routine pay(uuid) rename to b;");
+    assert_eq!(functions(&schema), ["a(no)", "b(id)"]);
+    assert_eq!(schema.removed.len(), 1);
+    // Types that fit none of them leave open which one it is.
+    let schema = after("alter function pay(shop.number) rename to a;");
+    assert_eq!(functions(&schema), ["pay(id)", "pay(no)", "a(id)", "a(no)"]);
+    assert!(schema.removed.is_empty());
+    let schema = migrated(&["alter function made_by_hand(int) rename to pay;"]);
+    assert_eq!(
+        hidden(&schema),
+        [&Hides::Functions(vec!["pay".to_string()])]
+    );
+    assert!(schema.tables.is_empty());
+}
+
+#[test]
+fn exclude_is_a_rule_and_a_name() {
+    let schema = migrated(&[
+        "create table rooms (id int, exclude boolean, exclude using gist (id with =),
+           constraint one exclude (id with =));",
+        "create table filters (id int);
+         alter table filters add exclude boolean not null, add exclude using gist (id with =);",
+    ]);
+    assert_eq!(columns(&schema, "rooms"), ["id", "exclude"]);
+    assert_eq!(columns(&schema, "filters"), ["id", "exclude"]);
+    assert!(table(&schema, "rooms").not_whole.is_none());
+}
+
+#[test]
+fn a_foreign_key_gets_another_name_and_goes() {
+    let make =
+        "create table a (id int primary key); create table b (id int, a_id int references a (id));";
+    let names = |change: &str| -> Vec<String> {
+        let schema = migrated(&[make, change]);
+        let keys = table(&schema, "b").foreign_keys.iter();
+        keys.filter_map(|k| k.name.clone()).collect()
+    };
+    assert_eq!(
+        names("alter table b rename constraint b_a_id_fkey to mine;"),
+        ["mine"]
+    );
+    assert!(names("alter table b drop constraint if exists b_a_id_fkey;").is_empty());
+    let both = "do $$ begin alter table b rename constraint b_a_id_fkey to mine; end $$;";
+    assert_eq!(names(both), ["b_a_id_fkey", "mine"]);
+}
