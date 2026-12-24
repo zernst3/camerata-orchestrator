@@ -190,6 +190,7 @@ impl Place {
 /// A server no watch started, ended with its test.
 struct ByHand(Child);
 
+#[cfg(target_os = "macos")]
 impl ByHand {
     fn is_there(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
