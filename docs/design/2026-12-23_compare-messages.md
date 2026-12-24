@@ -1,6 +1,6 @@
 # Messages: what is sent and what is received are compared (#1808)
 
-Approved by Engineering. Slices 1 to 3, 5 and 6 are built, nothing calls them yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest, Socket.IO and BullMQ are read. The answers to the four questions are at the end.
+Approved by Engineering. Slices 1 to 3, 5 and 6 are built, nothing calls them yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest, Socket.IO (also a server in Python) and BullMQ (also in NestJS) are read. The answers to the four questions are at the end.
 
 ## 1. One form that knows no library
 
@@ -14,7 +14,11 @@ Approved by Engineering. Slices 1 to 3, 5 and 6 are built, nothing calls them ye
 
 The comparison sees only this form. Two ends meet when road, channel and name fit. Each end gets one result: met, silent (right without another end), difference, or not compared with a reason.
 
-**Other texts:** a name without another end is searched in every text that wasn't read as an end: files in any other language, settings, scripts, SQL, documents, comments, and read code that does something else with it, also through a constant (`useEvent(EVENTS.paid, show)`). Where it stands, nobody can tell. No list of languages or libraries decides that. Capitals and signs don't matter in the names of functions (`on_order_paid`), and a name that is put together from the same beginning (`f"order:{kind}"`) counts. A plain word like `paid` counts in sentences only between quotes. For BullMQ and Supabase the queue or channel is enough. Installed packages, tests, types and what only goes to `console` don't count.
+**Other texts:** a name without another end is searched in every text that wasn't read as an end: files in any other language, settings, scripts, SQL, and read code that does something else with it, also through a constant (`useEvent(EVENTS.paid, show)`). Where it stands, nobody can tell. No list of languages or libraries decides that. Capitals and signs don't matter in the names of functions (`on_order_paid`), and a name that is put together from the same beginning (`f"order:{kind}"`) counts. A plain word like `paid` counts in sentences only between quotes. For BullMQ and Supabase the queue or channel is enough. Installed packages, tests, types and what only goes to `console` don't count.
+
+**What only looks like the name:** in `package.json` only the commands under `scripts` count, because a queue is often named like the project. A table of the database (`db.from("orders").select()`, `from "orders"` in SQL) and the label or a line of a log are no other end. A log is known by its use: everything that is done with it is writing lines.
+
+**Prose:** a comment, a document or a changelog runs nothing, so it hides nothing. A name that stands only there is a difference, held for a person, with the repository and the line of the text. In a file that isn't read, a comment counts as one when it begins its line.
 
 **On paper, RabbitMQ from Python (`pika`):** the channel is the exchange, the name is the routing key. `queue_bind` and `basic_consume` together are one receiving end, `*` and `#` are "one word" and "anything". A queue that is consumed and bound nowhere in the code hides receivers on every exchange. `x-dead-letter-exchange` is a sending end whose other end is the library.
 
@@ -27,7 +31,7 @@ The comparison sees only this form. Two ends meet when road, channel and name fi
 | Part | There | Missing |
 |---|---|---|
 | JavaScript, TypeScript | `client_server/syntax`: names across imports, which package a value comes from, who uses it. `client_server/text.rs`: text with unknown parts, constants. Both are open to the whole crate | Every use of a queue or socket accounted for (`message_ends/code/`); the names a function tells apart, as in `switch (job.name)`, `if`, a table (`message_ends/branches.rs`) |
-| Python | The syntax tree; the file a module name leads to (`extract/resolver.rs:667`) | Names across files. The session for AI tools writes this as a new file in `extract/`; this comparison uses it and builds none of its own |
+| Python | The syntax tree; the file a module name leads to (`extract/resolver.rs`) | Where a Socket.IO server or client goes and which names it gets, across files (`message_ends/readers/python.rs`). It reads no more than that. When general names across files exist in `extract/`, it can use them |
 | Everything else, also `.vue`, `.svelte`, `.astro` | Nothing | Searched for the names and for what the read code gives away (section 1, "Other texts") |
 
 **Code reads both sides**, exactly and free. **An agent's list would be needed** for a home-made protocol, an outbox table with a kind in each row, senders in SQL and other languages. These stay with the agents, who look for the rule today. The proof shop's one planted case of this rule is such an outbox, so this comparison won't find it.
@@ -40,6 +44,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 |---|---|
 | Sent, and nothing receives the name | Difference |
 | Received, and nothing sends it, or only a test does | Difference |
+| The name stands only in a comment or a document | Difference, held for a person, with that line |
 | Both, and the names differ in a letter or two | Two differences, linked. They may be one mistake or two (`cell.lock`, `cell.unlock`), so a person decides |
 | Sent, and the only Inngest function for it is in no list that `serve` gets, while all these lists are whole | Difference, linked to that function |
 | Sent and received on the same side of a socket | Two differences, linked: the row names the listener that stands on the wrong side |
@@ -54,9 +59,15 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 - A dead letter queue, also one that nobody reads: every job in it comes from an error path (`failed`, `error`, `catch`), also through a helper. It stays in the results with that note. Once a worker reads it, it is compared like any other.
 - An old name beside a new one with the same handler, while the new one is sent. The rule's own fix asks for this during a rename.
 
-**Not compared, with the reason:** a name that also stands in another text; everything a library could serve when a use of one of its packages isn't followed (`class Mail extends bullmq.Worker`, `WorkerPro`, `@nestjs/bullmq`); a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; a message on one of several channels that are handed to one function or class, because only its callers know which goes where; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't given; a limit. With several servers on one road, a name must be missing on all of them.
+**Not compared, with the reason:** a name that also stands in another text; everything a library could serve when a use of one of its packages isn't followed (`class Mail extends bullmq.Worker`, `WorkerPro`, a class with `@Processor` that has no `process` of its own); a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; a message on one of several channels that are handed to one function or class, because only its callers know which goes where; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't given; a limit. With several servers on one road, a name must be missing on all of them.
 
 **Only a note:** Pusher, plain web sockets, Bull and server-sent events have no reader. Where the code uses them, the results say that their messages are not read. This list decides no result.
+
+**What a person reads:** the rows, and one line for each cause of "can't tell", never one for each message: the cause, its file, the number of messages behind it and the places. Two differences that look like each other's other half are one row. `notes()` gives the causes and `Comparison::rows()` the number of rows. A note is never a row.
+
+**NestJS:** `@InjectQueue("mail")` is a queue when a module in the files registers it (`BullModule.registerQueue`), and every use of the field is accounted for. A class with `@Processor("mail")` that says `extends WorkerHost` is a worker, and its `process` is read like any worker's function. Without the registration its ends can be the other end of something and are no fault themselves.
+
+**A server in Python** (`python-socketio`, Flask-SocketIO): every use of the server object is followed through names, imports, parameters and fields. `on`, `event`, `emit`, `send` and a namespace class give ends, `*` takes every name. A use that isn't one of the known forms may take and send any name, so nothing is compared with that side. When all are known, a name the server doesn't have is a difference. The name in a helper (`async def tell(event, data)`) is one put together at run time.
 
 ## 4. Slices
 
@@ -72,7 +83,7 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 | 6 | BullMQ | A job `send-reciept`, the worker knows `send-receipt`; a queue without a worker beside one that has one | The same through a constant, a worker for all names, `addBulk` |
 | 7 | Joining `Ends`: second look and rows | Stored answers | Switch off: every prompt and the saved report stay the same bytes |
 
-**The smallest part that finds real faults is slices 1 to 3.** After slice 7, in this order: Celery (`send_task` with a name), plain web sockets with a `type` in the message, server-sent events, Supabase queues, RabbitMQ. So the first version reads no Python.
+**The smallest part that finds real faults is slices 1 to 3.** After slice 7, in this order: Celery (`send_task` with a name), plain web sockets with a `type` in the message, server-sent events, Supabase queues, RabbitMQ. Of Python only Socket.IO is read.
 
 **Outside my folder** I need one line in `crates/checks/src/lib.rs` for the module. Slice 7 waits until the shared `Ends` (`crates/server/src/two_ends/`) is merged. It also needs the switch and one call in the inspection. The switch is registered there, because nothing runs before. Nothing changes in `client_server/`.
 
@@ -81,14 +92,14 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 ## 5. Correct code that could still end as a problem
 
 1. **The other end lives elsewhere.** A second worker in a repository that isn't inspected, a mobile app or an admin page uses the same queue or socket. One receiver in the inspected code makes the road look complete, and code can't see the rest. The second look asks for signs of it, and the row names the repositories that were read.
-2. **A helper hides the end.** `useSocketEvent("order:paid", show)`, a loop over a table of handlers, NestJS decorators. The reader must account for every use of a client. One it can't explain makes the road "not read", so the risk is a use it explains wrongly. Slice 3 tests each of these three: the first is read, the other two make the road "not read".
-3. **The branch on the name is read wrongly.** A worker checks two names and hands the rest to another function, or a `default` does real work. So the worker's function is walked as if it got a name that nothing in it mentions. Does it visibly do nothing then, it takes the names it mentions. Does it work all the same, it takes every name. Anything the walk can't follow means "can't tell", also `const made = await report(job.data)` before the branch: that may be the work itself.
+2. **A helper hides the end.** `useSocketEvent("order:paid", show)`, a loop over a table of handlers, a gateway in NestJS. The reader must account for every use of a client. One it can't explain makes the road "not read", so the risk is a use it explains wrongly. Slice 3 tests each of these three: the first is read, the other two make the road "not read".
+3. **The branch on the name is read wrongly.** A worker checks two names and hands the rest to another function, or a `default` does real work. So the worker's function is walked as if it got a name that nothing in it mentions. Does it visibly do nothing then, it takes the names it mentions. Does it work all the same, it takes every name. A function that never looks at the name takes every job, also when it waits for a result first. Does it look at the name after `const made = await report(job.data)`, nobody can tell: that may be the work itself. Anything else the walk can't follow means "can't tell" too.
 
-4. **Another language takes every name.** A Python program with `@sio.on("*")` names no message, so nothing shows that it receives this one. For queues the name of the queue is enough.
+4. **Another language takes every name.** A program in PHP or Ruby that takes every message names none, so nothing shows that it receives this one. In Python `@sio.on("*")` is read. For queues the name of the queue is enough.
 
 ## 6. Open
 
-**What I don't know:** how many real apps end as "not compared". One `emit(name)` in a helper silences its road. `cargo run -p camerata-checks --example message_ends_count -- <folder>` counts this, with the share of ends where nobody can tell, before anything reaches a client.
+**What I don't know:** how many real apps end as "not compared". One `emit(name)` in a helper silences its road. `cargo run -p camerata-checks --example message_ends_count -- <folder>` counts this, with the share of ends where nobody can tell and the lines a person has to read, before anything reaches a client.
 
 **Answers from Engineering:**
 

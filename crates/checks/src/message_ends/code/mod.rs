@@ -236,6 +236,7 @@ impl<'p, 's> Code<'p, 's> {
             other_end: OtherEnd::InTheCode,
             handler: None,
             proven: name.by.is_none_or(|by| by.sure),
+            not_shown: None,
             repo: self.repo.to_string(),
             place: self.place(name.by.map_or(at, |by| by.call)),
         }

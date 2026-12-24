@@ -10,13 +10,13 @@ use crate::message_ends::code::{Code, Maker, Written};
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Pattern, Piece};
 
-const TO_APP: Road = Road {
+pub(super) const TO_APP: Road = Road {
     name: "Socket.IO, server to app",
     back: Some("Socket.IO, app to server"),
     any_case: false,
     takes_whole_channels: false,
 };
-const TO_SERVER: Road = Road {
+pub(super) const TO_SERVER: Road = Road {
     name: "Socket.IO, app to server",
     back: Some("Socket.IO, server to app"),
     any_case: false,
@@ -25,9 +25,9 @@ const TO_SERVER: Road = Road {
 /// What ends a listener.
 const STOPS: &[&str] = &["off", "removeListener", "removeAllListeners", "offAny"];
 /// The namespace of a connection that names none.
-const MAIN: &str = "/";
+pub(super) const MAIN: &str = "/";
 /// What the library tells every socket itself (`RESERVED_EVENTS` in its code).
-const OWN: &[&str] = &[
+pub(super) const OWN: &[&str] = &[
     "connect",
     "connect_error",
     "disconnect",
@@ -37,6 +37,8 @@ const OWN: &[&str] = &[
 ];
 /// What only the server's side is told, when a function of `socket.use` fails.
 const OWN_OF_SERVER: &str = "error";
+/// What the server itself is told. It comes here only when nothing shows that `io` is a server.
+const OWN_OF_SERVERS: &str = "connection";
 /// What the app's side was told up to version 2, and isn't any more.
 const OWN_UP_TO_2: &[&str] = &[
     "error",
@@ -443,7 +445,11 @@ impl<'s> Walk<'_, '_, 's> {
             if side == Side::Receives {
                 end.handler.clone_from(&handler);
                 if let Some(name) = name.pattern.plain() {
-                    end.other_end = self.sent_by_the_library(part, name, call);
+                    let is_server = part == Part::ServerSocket && !proven && name == OWN_OF_SERVERS;
+                    end.other_end = match is_server {
+                        true => OtherEnd::TheLibrary,
+                        false => self.sent_by_the_library(part, name, call),
+                    };
                 }
             }
             end.proven &= proven;

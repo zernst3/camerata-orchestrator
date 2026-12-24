@@ -42,7 +42,6 @@ fn a_name_in_any_text_that_is_not_read_as_an_end_means_that_nobody_can_tell() {
             "package.json",
             "{\"scripts\":{\"tell\":\"tell '{\\\"name\\\":\\\"order:paid\\\"}'\"}}\n",
         ),
-        ("docs/run.md", "Then run `tell order:paid`.\n"),
         // Read code that does something else with it.
         (
             "web/b.ts",
@@ -57,10 +56,6 @@ fn a_name_in_any_text_that_is_not_read_as_an_end_means_that_nobody_can_tell() {
             "db.run(sql`select tell('order:paid', ${id})`);\n",
         ),
         ("web/e.js", "socket.on(\"order:paid\", show);\n"),
-        (
-            "web/f.ts",
-            "// The kiosk listens to order:paid.\nexport {};\n",
-        ),
     ] {
         let seen = with(path, text);
         seen.is_not_compared("server/io.ts:5 Sends /#order:paid", path);
@@ -85,7 +80,10 @@ fn a_text_that_does_not_name_it_or_can_do_nothing_hides_nothing() {
         ("web/a.test.ts", "expect(\"order:paid\");\n"),
         ("node_modules/x/a.js", "on(\"order:paid\");\n"),
     ] {
-        assert_eq!(with(path, text).differences(), FOUND, "{path}");
+        // What Python sends is an end of its own.
+        let mut found = with(path, text).differences();
+        found.retain(|line| !line.contains("order:late"));
+        assert_eq!(found, FOUND, "{path}");
     }
 }
 
@@ -97,7 +95,6 @@ fn a_plain_word_counts_where_it_stands_as_a_name() {
         repo(&[("server/io.ts", &server), ("web/a.ts", APP), (path, text)])
     };
     for (path, text) in [
-        ("a.md", "The kiosk listens to `paid`.\n"),
         ("a.py", "@sio.event\ndef paid(sid):\n    pass\n"),
         ("a.py", "def on_paid(self, sid):\n    pass\n"),
         ("a.yml", "event: paid\n"),
@@ -153,9 +150,15 @@ fn a_misspelled_name_is_still_found_when_the_right_one_stands_elsewhere() {
         ("web/a.ts", &app),
         ("docs/events.md", "`order:paid` tells the app.\n"),
     ]);
+    // Since the third review a document alone leaves nothing open, so the sender is a difference
+    // too.
     assert_eq!(
         seen.differences(),
-        ["NobodySends: web/a.ts:5 Receives /#order:payed / Spelling: server/io.ts:5 Sends /#order:paid"]
+        super::linked(
+            "Spelling",
+            "server/io.ts:5 Sends /#order:paid",
+            "web/a.ts:5 Receives /#order:payed"
+        )
     );
     assert!(seen.found.differences[0].is_held());
 }
@@ -256,5 +259,90 @@ fn a_constant_that_also_goes_elsewhere_means_that_nobody_can_tell() {
             with(path, text).differences(),
             ["NobodyReceives: server/io.ts:6 Sends /#order:paid"]
         );
+    }
+}
+
+/// Decision after the third review: prose shows nothing that runs, so it opens no difference. A
+/// person decides it, with the line in front of them.
+#[test]
+fn a_name_that_only_prose_holds_is_a_difference_for_a_person() {
+    assert!(!with("web/b.ts", "").found.differences[0].is_held());
+    for (path, text) in [
+        ("docs/run.md", "Then run `tell order:paid`.\n"),
+        ("CHANGELOG", "New event order:paid.\n"),
+        ("web/f.ts", "// The kiosk listens to order:paid.\nexport {};\n"),
+        ("web/g.ts", "const a = \"https://x.test/*\";\n/**\n * The kiosk listens to order:paid.\n */\nexport const b = 1 / 2;\n"),
+        // A line of its own that is a comment in the other language too.
+        ("api/a.py", "# order:paid goes to the kiosk\nx = 1\n"),
+        ("deploy/a.yml", "a: 1\n  # order:paid goes to the kiosk\n"),
+        ("web/a.vue", "<!-- order:paid comes from the server -->\n<script>\n// order:paid\n</script>\n"),
+        ("db/a.sql", "-- order:paid\nselect 1;\n"),
+    ] {
+        let seen = with(path, text);
+        assert_eq!(seen.differences(), FOUND, "{path}");
+        let difference = &seen.found.differences[0];
+        assert!(difference.is_held(), "{path}");
+    }
+    // What runs still counts more than what is told beside it.
+    for (path, text) in [
+        (
+            "web/b.ts",
+            "// order:paid\nuseEvent(\"order:paid\", show);\n",
+        ),
+        ("api/a.py", "# order:paid\ntell(\"order:paid\")\n"),
+    ] {
+        with(path, text).is_not_compared("server/io.ts:5 Sends /#order:paid", path);
+    }
+}
+
+/// A queue is often named like the project.
+#[test]
+fn only_the_scripts_of_a_package_file_count() {
+    let jobs = "import { Queue, Worker } from \"bullmq\";\nnew Queue(\"news\").add(\"send\", {});\nnew Queue(\"stock\").add(\"count\", {});\nnew Worker(\"stock\", async (job) => { await count(job.data); });\n";
+    let of = |package: &str| repo(&[("a.ts", jobs), ("package.json", package)]);
+    let found = ["NobodyReceives: a.ts:2 Sends news#send"];
+    for package in [
+        "{\"name\":\"news\",\"scripts\":{\"dev\":\"tsx {a}.ts\"},\"keywords\":[\"news\"]}",
+        "{\n  \"scripts\": { \"a\": \"b \\\"}\\\" c\" },\n  \"news\": { \"scripts\": \"news\" }\n}",
+        "{\"config\":{\"scripts\":{\"a\":\"tell 'news'\"}}}",
+    ] {
+        assert_eq!(of(package).differences(), found, "{package}");
+    }
+    of("{\n  \"name\": \"x\",\n  \"scripts\": {\n    \"work\": \"start-worker 'news'\"\n  }\n}\n")
+        .is_not_compared("a.ts:2 Sends news#send", "package.json:4");
+}
+
+/// A table or the label of a log with the name of a channel or an event is no other end.
+#[test]
+fn a_table_and_the_label_of_a_log_are_no_other_end() {
+    let live = "import { createClient } from \"@supabase/supabase-js\";\nexport const db = createClient(a, b);\ndb.channel(\"spots\").send({ type: \"broadcast\", event: \"update\", payload: 1 });\ndb.channel(\"hall\").on(\"broadcast\", { event: \"x\" }, go);\ndb.channel(\"hall\").send({ type: \"broadcast\", event: \"x\", payload: 1 });\n";
+    let found = ["NobodyReceives: a.ts:3 Sends spots#update"];
+    let logger =
+        "import pino from \"pino\";\nexport const createLogger = (name) => pino({ name });\n";
+    let of = |path: &str, text: &str| repo(&[("a.ts", live), ("log.ts", logger), (path, text)]);
+    for (path, text) in [
+        ("b.ts", "import { db } from \"./a\";\nawait db.from(\"spots\").update({ free: 1 }).eq(\"id\", 1);\n"),
+        ("b.ts", "export const load = (db) => db.from(\"spots\").select(\"*\");\n"),
+        ("b.ts", "import { pgTable, text } from \"drizzle-orm/pg-core\";\nexport const spots = pgTable(\"spots\", { id: text(\"id\") });\n"),
+        ("b.ts", "sql`select * from \"spots\" where id = 1`;\n"),
+        ("a.sql", "create table if not exists \"spots\" (id int);\ncreate table public.\"spots\" (id int);\nupdate \"spots\" set free = true;\n"),
+        ("b.prisma", "model Spot {\n  id Int\n  @@map(\"spots\")\n}\n"),
+        ("b.ts", "import { createLogger } from \"./log\";\nconst log = createLogger(\"spots\");\nlog.info(\"started\");\nlog.error(\"no\");\n"),
+        ("b.ts", "import pino from \"pino\";\nconst log = pino({ name: \"spots\" });\nlog.info(\"spots\");\n"),
+        ("b.ts", "import { Logger } from \"@nestjs/common\";\nexport class A { private readonly log = new Logger(\"spots\"); go() { this.log.log(\"x\"); } }\n"),
+        ("b.ts", "const make = (name: string) => (text: string) => console.log(name, text);\nexport const log = make(\"spots\");\n"),
+    ] {
+        println!("{path} {text}");
+        assert_eq!(of(path, text).differences(), found);
+    }
+    for (path, text) in [
+        ("b.ts", "import { wire } from \"./w\";\nwire.from(\"spots\").listen(show);\n"),
+        ("b.ts", "import { open } from \"some-package\";\nconst line = open(\"spots\");\nline.info(\"x\");\nline.on(\"update\", show);\n"),
+        ("a.sql", "select realtime.send('{}'::jsonb, 'update', 'spots', false);\n"),
+        ("b.ts", "sql`select realtime.send('{}'::jsonb, 'update', 'spots', false) from \"spots\"`;\n"),
+        ("b.ts", "import { wire } from \"./w\";\nconst make = (name: string) => { console.log(name); return wire(name); };\nexport const line = make(\"spots\");\n"),
+    ] {
+        println!("{path} {text}");
+        of(path, text).is_not_compared("a.ts:3 Sends spots#update", path);
     }
 }

@@ -89,7 +89,10 @@ fn a_worker_that_tells_its_jobs_apart_in_a_way_that_is_not_followed_is_not_compa
         // It may be the work itself, or only what the work needs.
         "  const made = await report(job.data);\n  if (job.name === \"report-and-send\") await send(made);",
     ] {
-        with(body).is_not_compared("app/order.ts:3 Sends mail#send-receipt", "at run time could fit");
+        with(body).is_not_compared(
+            "app/order.ts:3 Sends mail#send-receipt",
+            "which jobs this worker takes",
+        );
     }
 }
 
@@ -207,7 +210,7 @@ fn what_the_code_does_not_show_is_not_compared() {
     let file = "import { Worker } from \"bullmq\";\nnew Worker(\"mail\", new URL(\"./run.js\", import.meta.url));\n";
     repo(&[QUEUE, SENDER, ("jobs/worker.ts", file)]).is_not_compared(
         "app/order.ts:3 Sends mail#send-receipt",
-        "at run time could fit",
+        "which jobs this worker takes",
     );
     // No worker anywhere.
     repo(&[QUEUE, SENDER]).is_not_compared("app/order.ts:3 Sends", "no other side");
@@ -226,22 +229,24 @@ fn what_the_code_does_not_show_is_not_compared() {
         "jobs/worker.ts:6 Receives mail#remind-guest",
         "at run time could fit",
     );
-    // Other languages, and workers that are classes with a decorator.
+    // Another language. A class with a decorator is read.
     let nest = "import { Processor, WorkerHost } from \"@nestjs/bullmq\";\n@Processor(\"stock\")\nexport class Stock extends WorkerHost {\n  async process(job) { await count(); }\n}\n";
     let python = "from bullmq import Worker\nWorker(\"stock\", process)\n";
     let more = "import { Queue } from \"bullmq\";\nnew Queue(\"stock\").add(\"count\", {});\n";
     let two = worker("  await receipt(job.data);");
-    for (path, text) in [("jobs/stock.ts", nest), ("jobs/stock.py", python)] {
+    let with = |stock: (&str, &str)| {
         repo(&[
             QUEUE,
             NAMES,
             SENDER,
             ("jobs/worker.ts", &two),
             ("app/s.ts", more),
-            (path, text),
+            stock,
         ])
-        .is_not_compared("app/s.ts:2 Sends stock#count", path);
-    }
+    };
+    with(("jobs/stock.ts", nest)).is_right();
+    with(("jobs/stock.py", python))
+        .is_not_compared("app/s.ts:2 Sends stock#count", "jobs/stock.py");
     // Jobs that failed, put aside for a person.
     let dead = "import { Queue, Worker } from \"bullmq\";\nconst dead = new Queue(\"mail-dead\");\nconst w = new Worker(\"mail\", async (job) => { await receipt(job.data); });\nw.on(\"failed\", async (job) => { await dead.add(\"failed\", job.data); });\n";
     repo(&[QUEUE, SENDER, ("jobs/worker.ts", dead)])
@@ -422,4 +427,40 @@ fn a_method_with_the_name_of_a_logger_is_followed() {
     assert_eq!(with("logger.warn(\"unknown\", job.name);", logger), 1);
     let own = "const logger = { warn(...all) { console.warn(...all); } };";
     assert_eq!(with("logger.warn(\"unknown\", job.name);", own), 1);
+}
+
+/// It never looks at the name of the job, so it takes every job, also when it waits for something
+/// first.
+#[test]
+fn a_worker_that_waits_for_a_result_takes_every_job() {
+    let every = ["jobs/worker.ts:3 Receives mail#*"];
+    let receives = |body: &str| {
+        let mut ends = with(body).ends("BullMQ");
+        ends.retain(|end| end.contains("Receives"));
+        ends
+    };
+    for body in [
+        "  const user = await load(job.data.id);",
+        "  const user = await load(job.data.id);\n  if (!user) return;\n  await send(user.email);",
+        "  const { id } = job.data;\n  const [a, b] = await Promise.all([load(id), other(id)]);\n  await send(a, b);",
+        "  console.log(`start ${job.name}`);\n  const user = await db.user.findUnique({ where: { id: job.data.id } });\n  if (!user) throw new Error(`no user for ${job.name}`);\n  await send(user.email);",
+    ] {
+        assert_eq!(receives(body), every, "{body}");
+        with(body).is_right();
+    }
+    // The name goes somewhere, or is told apart after the wait: that may be the work itself.
+    for body in [
+        "  const run = await find(job.name);\n  if (!run) return;\n  await run(job.data);",
+        "  const user = await load(job.data.id);\n  if (job.name === \"send-receipt\") await send(user);",
+        "  const done = table[job.name](job.data);\n  return done;",
+        "  const run = table[job.name];\n  const done = run(job.data);\n  return done;",
+        "  const known = names.has(job.name);\n  const user = await load(job.data.id);\n  if (known) await send(user);",
+        "  const user = await load(job.data.id, job.name);\n  if (user) await send(user);",
+    ] {
+        assert_eq!(receives(body), ["jobs/worker.ts:3 Receives mail#{}"], "{body}");
+        // It isn't true that a name is put together there.
+        let seen = with(body);
+        seen.is_not_compared("jobs/worker.ts:3", "which jobs this worker takes");
+        seen.is_not_compared("app/order.ts:3", "which jobs this worker takes");
+    }
 }

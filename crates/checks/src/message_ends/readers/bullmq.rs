@@ -1,17 +1,17 @@
 //! BullMQ. A queue is a channel and a job has a name. A worker gets every job of its queue, so
 //! the names it receives are those its function tells apart.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-use super::{Library, Use};
+use super::{nest, Library, Use};
 use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::{At, Value};
-use crate::message_ends::branches::{takes, Takes};
+use crate::message_ends::branches::{takes, Taken, Takes};
 use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Run, Written};
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Fit, Pattern};
 
-const JOBS: Road = Road {
+pub(super) const JOBS: Road = Road {
     name: "BullMQ jobs",
     back: None,
     any_case: false,
@@ -19,10 +19,11 @@ const JOBS: Road = Road {
 };
 /// Children of children in a flow.
 const MAX_CHILDREN: usize = 5;
+const TAKES: &str = "which jobs this worker takes is not followed";
 /// Functions between a place where something fails and the queue.
 const MAX_HELPERS: usize = 4;
 /// What a queue adds jobs with.
-const ADDS: &[&str] = &["add", "addBulk", "upsertJobScheduler"];
+pub(super) const ADDS: &[&str] = &["add", "addBulk", "upsertJobScheduler"];
 const ASIDE: &str = "jobs that failed are put aside there, for a person to look at";
 
 pub(super) const LIBRARY: Library = Library {
@@ -33,6 +34,16 @@ pub(super) const LIBRARY: Library = Library {
     follows: |package, name| match (package, name) {
         ("bullmq", "Queue" | "Worker" | "FlowProducer") => Use::Followed,
         ("bullmq", "Job" | "QueueEvents" | "QueueEventsListener" | "MetricsTime") => Use::Harmless,
+        (nest::PACKAGE, "InjectQueue" | "Processor") => Use::Followed,
+        (
+            nest::PACKAGE,
+            "BullModule"
+            | "WorkerHost"
+            | "OnWorkerEvent"
+            | "OnQueueEvent"
+            | "QueueEventsHost"
+            | "QueueEventsListener",
+        ) => Use::Harmless,
         ("bullmq", name) if name.ends_with("Error") => Use::Harmless,
         _ => Use::NotFollowed,
     },
@@ -43,12 +54,13 @@ fn is_bullmq(package: &str) -> bool {
 }
 
 fn read(code: &Code<'_, '_>, lists: &mut Lists) {
-    let is_used = code.uses_package(is_bullmq);
+    let is_used = code.uses_package(|p| is_bullmq(p) || p == nest::PACKAGE);
     if !is_used && !code.has_hidden_imports() {
         return;
     }
     let mut seen = HashSet::new();
-    let mut adding: BTreeMap<At, (&str, Channels)> = BTreeMap::new();
+    let mut adding = nest::Adding::new();
+    nest::read(code, &mut adding, lists);
     for made in code.calls() {
         let Some((package, path)) = code.called_from(made) else {
             continue;
@@ -113,12 +125,7 @@ fn queue_names_in(code: &Code<'_, '_>, made: At) -> Vec<Written> {
     code.names(name)
 }
 
-fn queue<'s>(
-    code: &Code<'_, 's>,
-    made: At,
-    adding: &mut BTreeMap<At, (&'s str, Channels)>,
-    lists: &mut Lists,
-) {
+fn queue<'s>(code: &Code<'_, 's>, made: At, adding: &mut nest::Adding<'s>, lists: &mut Lists) {
     let queues = queue_names(code, made);
     if let Some(gap) = code.gap_elsewhere(Some(Side::Sends), JOBS, made) {
         lists.gaps.extend(gap.on(&queues));
@@ -202,6 +209,9 @@ fn runs_on_failure(code: &Code<'_, '_>, at: At, left: usize) -> bool {
     else {
         return false;
     };
+    if nest::runs_on_failure(code, function) {
+        return true;
+    }
     if let Some(call) = code.handed_to(function) {
         return starts_on_failure(code, call, function);
     }
@@ -303,28 +313,41 @@ fn worker(code: &Code<'_, '_>, made: At, lists: &mut Lists) {
         None => vec![(None, None)],
     };
     for (by, function) in runs {
-        let every = |pattern: Pattern| {
-            let name = Written {
-                by,
-                ..Written::of(pattern)
-            };
-            vec![(name, made, None)]
+        received(code, made, &queues, by, function, lists);
+    }
+}
+
+/// What `function` takes that works for these queues, and that the call `by` gives.
+pub(super) fn received(
+    code: &Code<'_, '_>,
+    made: At,
+    queues: &[Written],
+    by: Option<By>,
+    function: Option<At>,
+    lists: &mut Lists,
+) {
+    let every = |pattern: Pattern| {
+        let name = Written {
+            by,
+            ..Written::of(pattern)
         };
-        let names = match function.map(|f| takes(code, f, "name")) {
-            Some(Takes::Every) => every(Pattern::any()),
-            // Also a file of its own that BullMQ starts.
-            Some(Takes::CannotTell) | None => every(Pattern::open()),
-            Some(Takes::These(names)) => {
-                let one = |t: crate::message_ends::branches::Taken| (t.name, t.at, Some(t.handler));
-                names.into_iter().map(one).collect()
-            }
-        };
-        for queue in code.paired(made, &queues, made, by) {
-            for (name, at, handler) in &names {
-                let mut end = code.end(Side::Receives, JOBS, &queue, name, *at);
-                end.handler.clone_from(handler);
-                lists.ends.push(end);
-            }
+        vec![(name, made, None)]
+    };
+    let names = match function.map(|f| takes(code, f, "name")) {
+        Some(Takes::Every) => every(Pattern::any()),
+        // Also a file of its own that BullMQ starts.
+        Some(Takes::CannotTell) | None => every(Pattern::open()),
+        Some(Takes::These(names)) => {
+            let one = |t: Taken| (t.name, t.at, Some(t.handler));
+            names.into_iter().map(one).collect()
+        }
+    };
+    for queue in code.paired(made, queues, made, by) {
+        for (name, at, handler) in &names {
+            let mut end = code.end(Side::Receives, JOBS, &queue, name, *at);
+            end.handler.clone_from(handler);
+            end.not_shown = (name.pattern == Pattern::open()).then_some(TAKES);
+            lists.ends.push(end);
         }
     }
 }

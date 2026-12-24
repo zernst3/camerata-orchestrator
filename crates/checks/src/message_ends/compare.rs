@@ -33,8 +33,15 @@ pub enum Silence {
 pub enum Reason {
     /// Its own name or channel is put together at run time.
     BuiltAtRunTime,
-    /// Another end that is put together at run time could fit.
-    MayBe { repo: String, place: Place },
+    /// The code doesn't show its name, for this reason.
+    NotShown(&'static str),
+    /// Another end that is put together at run time could fit, or one whose name isn't shown for
+    /// the reason `why`.
+    MayBe {
+        repo: String,
+        place: Place,
+        why: Option<&'static str>,
+    },
     /// Its other end may stand in something that was not read.
     NotRead {
         repo: String,
@@ -53,10 +60,13 @@ impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Reason::BuiltAtRunTime => f.write_str("the name is put together at run time"),
-            Reason::MayBe { place, .. } => write!(
+            Reason::NotShown(why) => f.write_str(why),
+            Reason::MayBe { place, why, .. } => write!(
                 f,
-                "a name that is put together at run time could fit ({}:{})",
-                place.file, place.line
+                "{} ({}:{})",
+                why.unwrap_or("a name that is put together at run time could fit"),
+                place.file,
+                place.line
             ),
             Reason::NotRead { place, why, .. } => {
                 write!(f, "{why} ({}:{})", place.file, place.line)
@@ -106,12 +116,16 @@ pub struct Difference {
     /// The ends, by their position in the lists. All have one name.
     pub ends: Vec<usize>,
     pub alike: Option<Alike>,
+    /// The repository and the line of a comment or a document that has the name, when no code
+    /// has it.
+    pub told: Option<(String, Place)>,
 }
 
 impl Difference {
-    /// Whether a person decides: only the spelling says that this and another name are one.
+    /// Whether a person decides: only the spelling says that this and another name are one, or
+    /// a comment or a document speaks of the name.
     pub fn is_held(&self) -> bool {
-        self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)
+        self.told.is_some() || self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)
     }
 }
 
@@ -120,6 +134,18 @@ pub struct Comparison {
     /// One for each end, in the order of the lists.
     pub outcomes: Vec<Outcome>,
     pub differences: Vec<Difference>,
+}
+
+impl Comparison {
+    /// The rows a person reads. Two differences that look like each other's other half are one.
+    pub fn rows(&self) -> usize {
+        let is_second = |(at, difference): &(usize, &Difference)| {
+            let other = difference.alike.as_ref().and_then(|a| a.difference);
+            other.is_some_and(|other| other < *at)
+        };
+        let all = self.differences.iter().enumerate();
+        all.filter(|one| !is_second(one)).count()
+    }
 }
 
 /// More pairs of names than this are not searched for a likeness.
@@ -239,12 +265,14 @@ impl<'l> Index<'l> {
         let reason = if let OtherEnd::Outside(why) = end.other_end {
             Reason::Outside(why)
         } else if end.name.is_open() || (end.channel.is_open() && !others.is_empty()) {
-            Reason::BuiltAtRunTime
+            end.not_shown
+                .map_or(Reason::BuiltAtRunTime, Reason::NotShown)
         } else if let Some((other, _)) = others.first() {
             let other = &self.ends[*other];
             Reason::MayBe {
                 repo: other.repo.clone(),
                 place: other.place.clone(),
+                why: other.not_shown,
             }
         } else if !end.proven {
             Reason::NotProven
@@ -351,6 +379,10 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
         })
         .collect();
     let left = groups.iter().filter(|g| g.is_left);
+    let told = |end: &End| {
+        let of = lists.told.iter().find(|t| t.may_hide_other_end_of(end))?;
+        Some((of.repo.clone(), of.place.clone()))
+    };
     left.map(|group| Difference {
         kind: match group.end.side {
             Side::Sends => Kind::NobodyReceives,
@@ -362,6 +394,7 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
             ends: groups[other].ends.clone(),
             difference: difference_of[other],
         }),
+        told: told(group.end),
     })
     .collect()
 }

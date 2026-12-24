@@ -300,7 +300,7 @@ impl Code<'_, '_> {
 
     /// Whether `is` holds for the place or for an expression around it, up to the argument it is
     /// part of.
-    fn up_to_its_call(&self, mut at: At, is: impl Fn(At) -> bool) -> bool {
+    pub(super) fn up_to_its_call(&self, mut at: At, is: impl Fn(At) -> bool) -> bool {
         let Some(tree) = self.program.module(at.file).map(|m| &m.tree) else {
             return false;
         };

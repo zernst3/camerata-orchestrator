@@ -22,6 +22,7 @@ mod constants;
 pub mod form;
 mod mentions;
 mod near;
+mod notes;
 pub mod pattern;
 mod reach;
 pub mod readers;
@@ -31,5 +32,6 @@ mod tests;
 
 pub use compare::{compare, Alike, Comparison, Difference, Kind, Like, Outcome, Reason, Silence};
 pub use form::{End, Gap, Lists, OtherEnd, Road, Side};
+pub use notes::{notes, Note};
 pub use pattern::{Fit, Pattern, Piece};
 pub use readers::{read, Source};

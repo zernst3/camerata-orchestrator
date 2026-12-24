@@ -540,3 +540,16 @@ fn only_the_events_of_the_library_are_taken_from_what_holds_the_connection() {
     let seen = repo(&[files[0], files[1], ("server/bill.ts", class)]);
     assert_eq!(seen.differences(), Vec::<String>::new());
 }
+
+/// The library calls `connection` on any server, also one that a function gets.
+#[test]
+fn the_connection_of_a_server_that_is_handed_in_is_no_message() {
+    let sockets = "export function setUp(io) {\n  io.on(\"connection\", (socket) => { socket.on(\"order:join\", join); });\n  io.emit(\"order:paid\", 1);\n}\n";
+    let index = "import { Server } from \"socket.io\";\nimport { setUp } from \"./sockets\";\nsetUp(new Server(http));\n";
+    repo(&[
+        ("server/sockets.ts", sockets),
+        ("server/index.ts", index),
+        ("web/a.ts", SMALL_APP),
+    ])
+    .is_right();
+}

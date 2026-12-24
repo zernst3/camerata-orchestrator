@@ -2,6 +2,12 @@
 //! setting, an address in a script, or read code that does something else with the name. What such
 //! a text does with it nobody can tell, so the name's other end may be there. That holds for every
 //! library and every language, without a list of either.
+//!
+//! A comment or a document runs nothing, so it hides nothing: the difference stands, and a person
+//! decides it with the line in front of them.
+
+mod files;
+mod silent;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -13,6 +19,9 @@ use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Value};
 use crate::client_server::Place;
+use files::is_in_comment;
+pub(super) use files::of_file;
+use silent::{is_a_table, is_given_to_a_log, is_log, is_table_in_sql, logs};
 
 const WHY: &str = "the name also stands here, and this is not read as a sender or a receiver";
 const WHY_CHANNEL: &str =
@@ -40,25 +49,15 @@ pub(super) struct Other<'t> {
     /// Where `text` begins in the file.
     line: u32,
     text: &'t str,
-}
-
-/// A file that isn't read.
-pub(super) fn of_file<'t>(repo: &'t str, path: &'t str, text: &'t str) -> Other<'t> {
-    let is_prose = [".md", ".txt", ".rst", ".adoc"]
-        .iter()
-        .any(|end| path.ends_with(end));
-    Other {
-        kind: if is_prose { Kind::Prose } else { Kind::File },
-        repo,
-        path,
-        line: 1,
-        text,
-    }
+    /// The parts of `text` that a reader has read as an end, in order.
+    read: Vec<(usize, usize)>,
 }
 
 /// The texts of the read files that no end was read from.
 pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Other<'t>>) {
     of_constants(code, repo, found);
+    let logs = logs(code);
+    let mut given = HashMap::new();
     for (file, module) in code.program.files() {
         let tree = &module.tree;
         let path = code.program.path(file);
@@ -69,6 +68,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                 path,
                 line,
                 text,
+                read: Vec::new(),
             });
         }
         for node in tree.subtree(tree.root()) {
@@ -76,13 +76,20 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
             let Some((kind, text)) = text_of(code, module, at) else {
                 continue;
             };
-            if !code.is_read_as_an_end(at) && !code.is_only_logged(at) {
+            let mut is_silent = || {
+                code.is_only_logged(at)
+                    || is_a_table(code, module, at)
+                    || is_log(code, &logs, at)
+                    || is_given_to_a_log(code, &mut given, at)
+            };
+            if !code.is_read_as_an_end(at) && !is_silent() {
                 found.push(Other {
                     kind,
                     repo,
                     path,
                     line: tree.line(node),
                     text,
+                    read: Vec::new(),
                 });
             }
         }
@@ -114,6 +121,7 @@ fn of_constants<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Other<'t
             path,
             line,
             text,
+            read: Vec::new(),
         });
     }
 }
@@ -227,7 +235,7 @@ struct Wanted {
     pattern: Pattern,
 }
 
-/// Add what the other texts may hold of the names that have no other end.
+/// Add what the other texts hold of the names that have no other end.
 pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
     let wanted = wanted(&lists.ends);
     if wanted.is_empty() {
@@ -236,18 +244,18 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
     let search = Search::new(&wanted);
     let mut first: BTreeMap<usize, (Kind, &Other<'_>, usize)> = BTreeMap::new();
     for other in others {
-        search.look(other, |one, at| {
+        search.look(other, |one, kind, at| {
             let known = first.get(&one);
             let key = |(kind, o, at): (Kind, &Other<'_>, usize)| {
                 (kind, o.repo.to_string(), o.path.to_string(), o.line, at)
             };
-            let new = (other.kind, other, at);
+            let new = (kind, other, at);
             if known.is_none_or(|k| key(new) < key(*k)) {
                 first.insert(one, new);
             }
         });
     }
-    for (one, (_, other, at)) in first {
+    for (one, (kind, other, at)) in first {
         let one = &wanted[one];
         let before = other.text.get(..at).unwrap_or_default();
         let lines = u32::try_from(before.matches('\n').count()).unwrap_or(0);
@@ -256,7 +264,12 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
             true => (one.pattern.clone(), Pattern::any()),
             false => (Pattern::any(), one.pattern.clone()),
         };
-        lists.gaps.extend(one.ends.iter().map(|road| Gap {
+        let into = match kind {
+            // It runs nothing. A person sees it beside the difference.
+            Kind::Prose => &mut lists.told,
+            Kind::File | Kind::Literal | Kind::Key => &mut lists.gaps,
+        };
+        into.extend(one.ends.iter().map(|road| Gap {
             repo: other.repo.to_string(),
             place: Place {
                 file: other.path.to_string(),
@@ -355,17 +368,30 @@ impl<'w> Search<'w> {
         }
     }
 
-    /// Calls `found` with each name that stands in the text, and with the place.
-    fn look(&self, other: &Other<'_>, mut found: impl FnMut(usize, usize)) {
+    /// Calls `found` with each name that stands in the text, with what it stands in and with the
+    /// place.
+    fn look(&self, other: &Other<'_>, mut found: impl FnMut(usize, Kind, usize)) {
         let text = other.text;
+        let mut read = other.read.iter().peekable();
         for (at, run) in runs(text) {
+            while read.next_if(|(_, end)| *end <= at).is_some() {}
+            if read.peek().is_some_and(|(start, _)| *start <= at) {
+                continue;
+            }
             let lower = run.to_lowercase();
             for (one, offset) in self.by_first.get(&lower).into_iter().flatten() {
                 let Some(start) = at.checked_sub(*offset) else {
                     continue;
                 };
-                if self.stands(&self.wanted[*one], other, start) {
-                    found(*one, start);
+                let one_of = &self.wanted[*one];
+                if !self.stands(one_of, other, other.kind, start) {
+                    continue;
+                }
+                let is_told = other.kind == Kind::File && is_in_comment(text, start);
+                let kind = if is_told { Kind::Prose } else { other.kind };
+                let is_there = !is_told || self.stands(one_of, other, kind, start);
+                if is_there && !is_table_in_sql(other, start) {
+                    found(*one, kind, start);
                 }
             }
             if other.kind == Kind::File {
@@ -376,19 +402,19 @@ impl<'w> Search<'w> {
                 for one in last.into_iter().flatten() {
                     let name = &self.wanted[*one].words;
                     let is_longer = words.len() > name.len();
-                    if (is_longer || name.len() > 1) && words.ends_with(name) {
-                        found(*one, at);
+                    let is_it = (is_longer || name.len() > 1) && words.ends_with(name);
+                    if is_it && !is_in_comment(text, at) {
+                        found(*one, Kind::File, at);
                     }
                 }
             }
         }
     }
 
-    fn stands(&self, one: &Wanted, other: &Other<'_>, start: usize) -> bool {
+    fn stands(&self, one: &Wanted, other: &Other<'_>, kind: Kind, start: usize) -> bool {
         let text = other.text;
         let end = start + one.text.len();
-        let is_built =
-            other.kind == Kind::File && !one.is_channel && starts_built(text, start, one);
+        let is_built = kind == Kind::File && !one.is_channel && starts_built(text, start, one);
         let Some(here) = text.get(start..end) else {
             return is_built;
         };
@@ -403,9 +429,10 @@ impl<'w> Search<'w> {
         let is_quoted = is_quote(before.chars().next_back())
             && (one.is_start || is_quote(after.chars().next()));
         let is_all = before.is_empty() && (one.is_start || after.is_empty());
-        match other.kind {
+        match kind {
             Kind::Key => is_all && !one.is_channel,
-            Kind::File if !one.is_channel => is_whole,
+            // `update` is a word of SQL. What it sends stands between quotes.
+            Kind::File if !one.is_channel && !other.path.ends_with(".sql") => is_whole,
             Kind::Literal if is_all => true,
             Kind::File | Kind::Literal | Kind::Prose => is_quoted || (one.is_distinct && is_whole),
         }

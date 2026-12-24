@@ -3,6 +3,8 @@
 
 mod bullmq;
 mod inngest;
+mod nest;
+mod python;
 mod socket_io;
 mod supabase;
 mod unfollowed;
@@ -60,6 +62,12 @@ const NOT_READ: &[(&str, &str)] = &[
     ("EventSource", "Server-sent events"),
 ];
 
+/// Whether a reader fills both sides of this road.
+pub(super) fn is_compared(road: &str) -> bool {
+    let mut roads = LIBRARIES.iter().flat_map(|library| library.roads);
+    roads.any(|known| known.name == road)
+}
+
 /// Read both sides of every library in all repositories.
 pub fn read(sources: &[Source<'_>]) -> Lists {
     let mut lists = Lists::default();
@@ -76,11 +84,13 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
             lists.gaps.extend(unfollowed::gaps(&code, library));
         }
         lists.gaps.extend(not_read(&code));
+        let mut read_in_python = python::read(source, &mut lists);
         mentions::of_code(&code, source.spec, &mut others);
         for (path, text) in source.files {
             let is_read = is_ecma(path) && !skipped(path) && !unread.contains_key(path);
             if !is_read && may_tell(path) {
-                others.push(mentions::of_file(source.spec, path, text));
+                let read = read_in_python.remove(path).unwrap_or_default();
+                others.extend(mentions::of_file(source.spec, path, text, read));
             }
         }
         for (path, why) in source.not_given {
@@ -209,6 +219,8 @@ fn may_tell(path: &str) -> bool {
         ".d.ts",
         ".min.js",
         ".snap",
+        // It only says which tables there are.
+        ".prisma",
     ];
     !is_installed(path) && !is_test_path(path) && !NOTHING.iter().any(|end| path.ends_with(end))
 }

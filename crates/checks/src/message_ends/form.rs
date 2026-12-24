@@ -58,6 +58,8 @@ pub struct End {
     /// Whether the code shows that this end is on this road. One that is not proven may be the
     /// other end of another one, and is never a fault itself.
     pub proven: bool,
+    /// Why the code doesn't show the name, when it isn't put together at run time.
+    pub not_shown: Option<&'static str>,
     pub repo: String,
     pub place: Place,
 }
@@ -101,4 +103,7 @@ impl Gap {
 pub struct Lists {
     pub ends: Vec<End>,
     pub gaps: Vec<Gap>,
+    /// Comments and documents that name an end. They run nothing, so they hide nothing. A person
+    /// who decides about the end should see them.
+    pub told: Vec<Gap>,
 }

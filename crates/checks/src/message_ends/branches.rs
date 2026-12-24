@@ -18,7 +18,7 @@ const MAX_FUNCTIONS: usize = 4;
 /// Uses of one table that are looked at.
 const MAX_USES: usize = 200;
 /// What `console` can do. The logger of a package calls it the same.
-const LOGS: &[&str] = &["log", "debug", "info", "warn", "error", "trace"];
+pub(super) const LOGS: &[&str] = &["log", "debug", "info", "warn", "error", "trace"];
 
 /// One name a function takes.
 pub(super) struct Taken {
@@ -43,11 +43,14 @@ pub(super) fn takes(code: &Code<'_, '_>, of: At, key: &str) -> Takes {
         names: Vec::new(),
         works: false,
         is_lost: false,
+        ran_before: false,
         stops: false,
         functions: MAX_FUNCTIONS,
     };
     walk.function(of, &[Val::Whole], &Env::new());
-    if walk.is_lost {
+    // A function that never looks at the name does the same for every name, also when it waits
+    // for something first.
+    if walk.is_lost || (walk.ran_before && !walk.names.is_empty()) {
         Takes::CannotTell
     } else if walk.works || walk.names.is_empty() {
         Takes::Every
@@ -92,6 +95,9 @@ struct Walk<'c, 'p, 's> {
     /// Something is done for a name that nothing mentions.
     works: bool,
     is_lost: bool,
+    /// Something ran that may be the work itself or only its preparation. It matters when the
+    /// function tells names apart: whatever ran before may be for every name.
+    ran_before: bool,
     /// The last expression throws.
     stops: bool,
     functions: usize,
@@ -738,11 +744,16 @@ impl Walk<'_, '_, '_> {
         }
         let of = self.child(at, "function").map(|f| self.value(f, env));
         if of == Some(Val::FromName) || given.iter().any(|v| v.has_name()) {
+            // `job.name.trim()` does no work, `table[job.name](job.data)` does.
+            let function = self.child(at, "function").map(|f| self.bare(f));
+            let is_run = of == Some(Val::FromName)
+                && function.is_some_and(|f| self.kind(f) != "member_expression");
+            self.is_lost |= is_awaited || is_run;
             return Val::FromName;
         }
         // `Date.now()`, `new Map()`: the language itself, and nothing to wait for.
         let is_language = self.code.called_from(at).is_some_and(|(p, _)| p.is_empty());
-        self.is_lost |= is_awaited || !is_language;
+        self.ran_before |= is_awaited || !is_language;
         Val::Other
     }
 

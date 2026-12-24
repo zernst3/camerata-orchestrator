@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use camerata_checks::message_ends::{compare, read, End, Outcome, Reason, Side, Source};
+use camerata_checks::message_ends::{compare, notes, read, End, Outcome, Reason, Side, Source};
 
 /// Files past this size are data or built code, as in the inspection.
 const MAX_BYTES: u64 = 1_000_000;
@@ -92,6 +92,9 @@ fn main() {
             for end in &difference.ends {
                 println!("  {}", shown(&lists.ends[*end]));
             }
+            if let Some((repo, place)) = &difference.told {
+                println!("  told in {}:{} in {repo}", place.file, place.line);
+            }
             for end in difference.alike.iter().flat_map(|a| &a.ends) {
                 println!("  looks like {}", shown(&lists.ends[*end]));
             }
@@ -126,6 +129,19 @@ fn main() {
         .filter(|o| matches!(o, Outcome::NotCompared(_)))
         .count();
     println!("nobody can tell: {open} of {} ends", lists.ends.len());
+    let notes = notes(&lists, &found);
+    for note in notes.iter().filter(|_| list) {
+        println!("note: {} messages, {}", note.messages, note.cause);
+        for (repo, place) in &note.places {
+            println!("  {}:{} in {repo}", place.file, place.line);
+        }
+    }
+    let rows = found.rows();
+    println!(
+        "lines for a person: {}, rows {rows} and notes {}",
+        rows + notes.len(),
+        notes.len()
+    );
 }
 
 fn words(outcome: &Outcome) -> String {
@@ -145,7 +161,9 @@ fn kind(outcome: &Outcome) -> String {
         Outcome::NotCompared(reason) => {
             let why = match reason {
                 Reason::BuiltAtRunTime => "its name is put together at run time",
-                Reason::MayBe { .. } => "a name put together at run time could fit",
+                Reason::NotShown(why) => why,
+                Reason::MayBe { why: Some(why), .. } => why,
+                Reason::MayBe { why: None, .. } => "a name put together at run time could fit",
                 Reason::NotRead { .. } => "something that is not read may hold the other end",
                 Reason::NoOtherSide => "no other side in the code",
                 Reason::Outside(_) => "the other end is outside the code",

@@ -44,6 +44,7 @@ fn end(side: Side, road: Road, name: &str) -> End {
         other_end: OtherEnd::InTheCode,
         handler: None,
         proven: true,
+        not_shown: None,
         repo: "acme/shop".to_string(),
         place: place(1),
     }
@@ -76,7 +77,11 @@ fn of(ends: Vec<End>) -> Comparison {
 
 /// Every end has one result, every difference has its ends, and nothing is counted twice.
 fn with(ends: Vec<End>, gaps: Vec<Gap>) -> Comparison {
-    let lists = Lists { ends, gaps };
+    let lists = Lists {
+        ends,
+        gaps,
+        ..Lists::default()
+    };
     let found = compare(&lists);
     assert_eq!(found.outcomes.len(), lists.ends.len());
     for (at, outcome) in found.outcomes.iter().enumerate() {
@@ -96,6 +101,7 @@ fn difference(kind: Kind, ends: &[usize]) -> Difference {
         kind,
         ends: ends.to_vec(),
         alike: None,
+        told: None,
     }
 }
 
@@ -374,7 +380,8 @@ fn a_name_that_is_built_at_run_time_is_not_compared_and_hides_only_what_it_may_b
         not_compared(&found.outcomes[1]),
         &Reason::MayBe {
             repo: "acme/shop".to_string(),
-            place: place(1)
+            place: place(1),
+            why: None,
         }
     );
     assert_eq!(found.differences, [difference(Kind::NobodySends, &[2])]);
