@@ -1,0 +1,287 @@
+//! The one form of both ends. It names no framework and no host.
+
+use crate::client_server::address::decoded;
+use crate::client_server::server::pattern::{Part, Pattern};
+use crate::client_server::server::{BasePath, Methods};
+use crate::client_server::Place;
+
+/// A written address: its path alone. The query and the fragment may hold a key, so they are
+/// dropped while reading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Address {
+    pub segments: Vec<String>,
+    pub trailing_slash: bool,
+}
+
+impl Address {
+    /// `None` when `path` is no plain path of an app or holds a secret.
+    pub fn read(path: &str) -> Option<Self> {
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        if !path.starts_with('/') || path.starts_with("//") {
+            return None;
+        }
+        let path = decoded(path)?;
+        if !camerata_secrets::detect_client_secrets(&path).is_empty() {
+            return None;
+        }
+        let segments: Vec<String> = path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        Some(Address {
+            trailing_slash: path.ends_with('/') && !segments.is_empty(),
+            segments,
+        })
+    }
+
+    pub fn shown(&self) -> String {
+        let slash = if self.trailing_slash { "/" } else { "" };
+        format!("/{}{slash}", self.segments.join("/"))
+    }
+
+    /// `/feed.xml`: may be a file, which no route shows.
+    pub(crate) fn names_a_file(&self) -> bool {
+        self.segments.last().is_some_and(|s| s.contains('.'))
+            || self.segments.first().is_some_and(|s| s == ".well-known")
+    }
+}
+
+/// Where a call goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// The app in this folder, empty for the top of the repository.
+    App(String),
+    /// A host or a setting that nothing ties to an app of the repository.
+    NotProven,
+}
+
+/// One address that a schedule calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    /// `None` when the file does not show it.
+    pub method: Option<String>,
+    /// `None` when the file does not show it, or it holds a secret.
+    pub address: Option<Address>,
+    pub target: Target,
+    pub place: Place,
+}
+
+/// One address an app answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub methods: Methods,
+    pub pattern: Pattern,
+    pub place: Place,
+}
+
+/// What a rule does with the addresses it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+    /// It answers with another address, and the caller has to ask again.
+    Redirect,
+    /// It hands the request on to another address, and the caller sees nothing of it.
+    HandOn,
+    /// One of the two; the file does not show which.
+    NotShown,
+}
+
+/// A rule in front of the routes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub from: Pattern,
+    /// False when `from` is only the known start of what the rule takes.
+    pub exact: bool,
+    /// It holds for some requests only.
+    pub conditional: bool,
+    pub does: Does,
+    pub place: Place,
+}
+
+/// How an app wants an address to end. The other form is redirected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ending {
+    /// Both forms are answered.
+    Either,
+    WithSlash(Option<Place>),
+    WithoutSlash(Option<Place>),
+    NotShown,
+}
+
+/// A part of an app that may answer more than its routes say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Open {
+    pub below: Pattern,
+    /// Starts of first segments that are left out.
+    pub except: Vec<String>,
+    pub why: Why,
+    pub place: Option<Place>,
+}
+
+/// One app that is deployed by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub folder: String,
+    pub routes: Vec<Route>,
+    pub rules: Vec<Rule>,
+    pub opens: Vec<Open>,
+    /// What every address of the app starts with.
+    pub prefix: BasePath,
+    pub ending: Ending,
+    /// `/Orders` and `/orders` are one address.
+    pub any_case: bool,
+}
+
+/// A file that may name schedules and is not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRead {
+    pub place: Place,
+    pub why: Why,
+}
+
+/// Both ends of one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Ends {
+    pub calls: Vec<Call>,
+    pub apps: Vec<App>,
+    /// Rules that the host applies in front of the app in a folder.
+    pub host_rules: Vec<(String, Rule)>,
+    /// The ending that the host asks for in front of the app in a folder.
+    pub host_endings: Vec<(String, Ending)>,
+    pub not_read: Vec<NotRead>,
+}
+
+/// Why something is not compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    AddressNotShown,
+    TargetNotProven,
+    NoServer,
+    NoRoute,
+    FileDamaged,
+    WrittenInCode,
+    ListCutOff,
+    PartNotRead,
+    MayBeRewritten,
+    OtherServer,
+    PrefixNotShown,
+    OutsidePrefix,
+    EndingNotShown,
+    MayBeAFile,
+    OnlyCatchAll,
+    MethodNotShown,
+}
+
+impl Why {
+    /// The reason in words. Always a fixed text, so nothing of a file can get out through it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Why::AddressNotShown => "the file doesn't show the address",
+            Why::TargetNotProven => "nothing shows that the address belongs to this repository",
+            Why::NoServer => "the folder of the schedule holds no server that can be read",
+            Why::NoRoute => "no route of the server could be read",
+            Why::FileDamaged => "the file could not be read",
+            Why::WrittenInCode => "the schedules are written in code that is not read",
+            Why::ListCutOff => "not every file of the repository was looked at",
+            Why::PartNotRead => "a part of the server that may answer the address is not read",
+            Why::MayBeRewritten => "a rule may send the address somewhere else",
+            Why::OtherServer => "the app holds another server that is not read",
+            Why::PrefixNotShown => "the code doesn't show what every address starts with",
+            Why::OutsidePrefix => "the address lies outside the app's own part",
+            Why::EndingNotShown => "the code doesn't show whether an address ends with a slash",
+            Why::MayBeAFile => "the address may name a file",
+            Why::OnlyCatchAll => "only a route that takes every address answers it",
+            Why::MethodNotShown => "the route doesn't show which methods it takes",
+        }
+    }
+}
+
+/// What makes the caller ask again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    /// The app wants a slash at the end, and the address has none.
+    SlashMissing,
+    /// The app wants no slash at the end, and the address has one.
+    SlashTooMany,
+    /// A redirect rule takes the address.
+    Rule,
+}
+
+/// How a call and the routes differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// No route has the address. The other place is the nearest one.
+    NoRoute,
+    /// The route does not take the method.
+    Method { taken: Vec<String> },
+    /// The address is redirected, and a schedule does not follow that.
+    Redirected(Again),
+    /// The address fits a route once the app's prefix is put in front. Whether the host does that
+    /// itself is not shown, so this is a question and no certain fault.
+    PrefixLeftOut { prefix: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub kind: Kind,
+    pub address: String,
+    pub method: Option<String>,
+    /// The schedule.
+    pub at: Place,
+    /// The other end. `None` when no line stands for it, such as a missing route with no other
+    /// near it.
+    pub other: Option<Place>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotCompared {
+    pub address: Option<String>,
+    pub why: Why,
+    pub at: Place,
+    /// The code that is the reason.
+    pub because_of: Option<Place>,
+}
+
+/// The result for one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Comparison {
+    pub calls: usize,
+    pub agree: usize,
+    pub differences: Vec<Difference>,
+    pub not_compared: Vec<NotCompared>,
+    pub not_read: Vec<NotRead>,
+}
+
+/// Whether `pattern` takes the written `segments`.
+pub(crate) fn takes(pattern: &Pattern, segments: &[String], any_case: bool) -> bool {
+    // `reach[i]`: the parts so far may have taken the first `i` segments.
+    let mut reach = vec![false; segments.len() + 1];
+    reach[0] = true;
+    for part in &pattern.0 {
+        let mut next = vec![false; segments.len() + 1];
+        for from in (0..=segments.len()).filter(|i| reach[*i]) {
+            let one = segments.get(from);
+            match part {
+                Part::Text(text) => {
+                    let same = one
+                        .is_some_and(|s| s == text || (any_case && s.eq_ignore_ascii_case(text)));
+                    if same {
+                        next[from + 1] = true;
+                    }
+                }
+                Part::One if one.is_some() => next[from + 1] = true,
+                Part::One => {}
+                Part::Optional => {
+                    next[from] = true;
+                    if one.is_some() {
+                        next[from + 1] = true;
+                    }
+                }
+                Part::Many => next[from + 1..].fill(true),
+                Part::ManyOrNone => next[from..].fill(true),
+            }
+        }
+        reach = next;
+    }
+    reach.last().copied().unwrap_or_default()
+}

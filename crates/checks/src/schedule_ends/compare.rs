@@ -1,0 +1,244 @@
+//! The comparison. It sees the form and nothing else.
+
+use super::form::{
+    takes, Address, Again, App, Call, Comparison, Difference, Does, Ending, Ends, Kind,
+    NotCompared, Route, Rule, Target, Why,
+};
+use crate::client_server::server::pattern::{Part, Pattern};
+use crate::client_server::server::{BasePath, Methods};
+use crate::client_server::Place;
+
+/// What comes out for one call.
+enum Outcome {
+    Agree,
+    Differ(Kind, Option<Place>),
+    Not(Why, Option<Place>),
+}
+
+/// Hold every call against the app it goes to. `files_whole` is false when the list of files was
+/// cut off.
+pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
+    let mut found = Comparison {
+        calls: ends.calls.len(),
+        not_read: ends.not_read.clone(),
+        ..Comparison::default()
+    };
+    for call in &ends.calls {
+        match judge(call, &ends.apps, files_whole) {
+            Outcome::Agree => found.agree += 1,
+            Outcome::Differ(kind, other) => found.differences.push(Difference {
+                kind,
+                address: call
+                    .address
+                    .as_ref()
+                    .map(Address::shown)
+                    .unwrap_or_default(),
+                method: call.method.clone(),
+                at: call.place.clone(),
+                other,
+            }),
+            Outcome::Not(why, because_of) => found.not_compared.push(NotCompared {
+                address: call.address.as_ref().map(Address::shown),
+                why,
+                at: call.place.clone(),
+                because_of,
+            }),
+        }
+    }
+    found
+}
+
+fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
+    let Target::App(folder) = &call.target else {
+        return Outcome::Not(Why::TargetNotProven, None);
+    };
+    let Some(address) = &call.address else {
+        return Outcome::Not(Why::AddressNotShown, None);
+    };
+    let Some(app) = apps.iter().find(|a| a.folder == *folder) else {
+        return Outcome::Not(Why::NoServer, None);
+    };
+    let inner = match &app.prefix {
+        BasePath::None => address.segments.as_slice(),
+        BasePath::NotShown => return Outcome::Not(Why::PrefixNotShown, None),
+        BasePath::Known(prefix) => {
+            let own: Vec<&str> = prefix.split('/').filter(|s| !s.is_empty()).collect();
+            let starts = address.segments.len() >= own.len()
+                && own.iter().zip(&address.segments).all(|(a, b)| a == b);
+            if !starts {
+                return match app.routes.iter().find(|r| fits(app, r, &address.segments)) {
+                    Some(route) => Outcome::Differ(
+                        Kind::PrefixLeftOut {
+                            prefix: prefix.clone(),
+                        },
+                        Some(route.place.clone()),
+                    ),
+                    None => Outcome::Not(Why::OutsidePrefix, None),
+                };
+            }
+            &address.segments[own.len()..]
+        }
+    };
+    let doubt = match rules(app, inner) {
+        Taken::Redirected(place) => {
+            return Outcome::Differ(Kind::Redirected(Again::Rule), Some(place));
+        }
+        Taken::MaybeRedirected(place) => {
+            return Outcome::Not(Why::MayBeRewritten, Some(place));
+        }
+        Taken::HandedOn(place) => Some((Why::MayBeRewritten, Some(place))),
+        Taken::No => None,
+    };
+    let doubt = doubt
+        .or_else(|| open(app, inner))
+        .or((!files_whole).then_some((Why::ListCutOff, None)));
+    let not = |(why, place)| Outcome::Not(why, place);
+
+    let (whole, rest): (Vec<&Route>, Vec<&Route>) = app
+        .routes
+        .iter()
+        .filter(|r| fits(app, r, inner))
+        .partition(|r| !r.pattern.is_catch_all());
+    if whole.is_empty() {
+        return if let Some(route) = rest.first() {
+            Outcome::Not(Why::OnlyCatchAll, Some(route.place.clone()))
+        } else if let Some(doubt) = doubt {
+            not(doubt)
+        } else if address.names_a_file() {
+            Outcome::Not(Why::MayBeAFile, None)
+        } else if app.routes.is_empty() {
+            Outcome::Not(Why::NoRoute, None)
+        } else {
+            Outcome::Differ(Kind::NoRoute, nearest(app, inner))
+        };
+    }
+    if let Some(method) = &call.method {
+        let answers = |r: &Route| match &r.methods {
+            Methods::Any => true,
+            Methods::Of(names) => names.contains(method),
+            Methods::NotShown => false,
+        };
+        if !whole.iter().any(|r| answers(r)) {
+            let hidden = |r: &&&Route| r.methods == Methods::NotShown;
+            if let Some(route) = whole.iter().find(hidden) {
+                return Outcome::Not(Why::MethodNotShown, Some(route.place.clone()));
+            }
+            // The app may hand the method on to the route that takes everything.
+            if let Some(route) = rest.iter().find(|r| answers(r) || hidden(r)) {
+                return Outcome::Not(Why::OnlyCatchAll, Some(route.place.clone()));
+            }
+            return doubt.map_or_else(|| wrong_method(&whole), not);
+        }
+    }
+    ending(app, address).unwrap_or(Outcome::Agree)
+}
+
+fn fits(app: &App, route: &Route, segments: &[String]) -> bool {
+    takes(&route.pattern, segments, app.any_case)
+}
+
+fn wrong_method(routes: &[&Route]) -> Outcome {
+    let mut taken: Vec<String> = Vec::new();
+    for route in routes {
+        if let Methods::Of(names) = &route.methods {
+            taken.extend(names.iter().cloned());
+        }
+    }
+    taken.sort_unstable();
+    taken.dedup();
+    let place = routes.first().map(|r| r.place.clone());
+    Outcome::Differ(Kind::Method { taken }, place)
+}
+
+/// What the end of the address does. A file keeps its address whatever the setting says.
+fn ending(app: &App, address: &Address) -> Option<Outcome> {
+    if address.segments.is_empty() || address.names_a_file() {
+        return None;
+    }
+    let again =
+        |again, at: &Option<Place>| Some(Outcome::Differ(Kind::Redirected(again), at.clone()));
+    match &app.ending {
+        Ending::WithSlash(at) if !address.trailing_slash => again(Again::SlashMissing, at),
+        Ending::WithoutSlash(at) if address.trailing_slash => again(Again::SlashTooMany, at),
+        Ending::NotShown => Some(Outcome::Not(Why::EndingNotShown, None)),
+        _ => None,
+    }
+}
+
+enum Taken {
+    No,
+    HandedOn(Place),
+    MaybeRedirected(Place),
+    Redirected(Place),
+}
+
+/// What the rules in front of the routes do with the address. Redirects come first: the host and
+/// the framework both ask them before anything else.
+fn rules(app: &App, segments: &[String]) -> Taken {
+    let all = || app.rules.iter().filter(|r| takes(&r.from, segments, true));
+    // A rule may be written to stand outside the prefix, which the form does not say.
+    let is_sure = |r: &&Rule| {
+        r.does == Does::Redirect
+            && r.exact
+            && !r.conditional
+            && app.prefix == BasePath::None
+            && takes(&r.from, segments, app.any_case)
+    };
+    if let Some(rule) = all().find(is_sure) {
+        return Taken::Redirected(rule.place.clone());
+    }
+    if let Some(rule) = all().find(|r| r.does != Does::HandOn) {
+        return Taken::MaybeRedirected(rule.place.clone());
+    }
+    all()
+        .next()
+        .map_or(Taken::No, |rule| Taken::HandedOn(rule.place.clone()))
+}
+
+/// The part of the app that may answer the address without a route saying so.
+fn open(app: &App, segments: &[String]) -> Option<(Why, Option<Place>)> {
+    let written = Pattern(segments.iter().cloned().map(Part::Text).collect());
+    app.opens
+        .iter()
+        .find(|o| {
+            let left_out = segments
+                .first()
+                .is_some_and(|s| o.except.iter().any(|e| s.starts_with(e.as_str())));
+            !left_out && written.may_lie_below(&o.below)
+        })
+        .map(|o| (o.why, o.place.clone()))
+}
+
+/// The route that shares most with the address: a reader sees there what it was renamed to.
+fn nearest(app: &App, segments: &[String]) -> Option<Place> {
+    let words = |s: &str| -> Vec<String> {
+        s.split(['-', '_', '.'])
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let score = |route: &Route| {
+        let start = route
+            .pattern
+            .0
+            .iter()
+            .zip(segments)
+            .take_while(|(part, segment)| matches!(part, Part::Text(t) if t == *segment))
+            .count();
+        let last = match (route.pattern.0.last(), segments.last()) {
+            (Some(Part::Text(a)), Some(b)) => {
+                let b = words(b);
+                words(a).iter().filter(|w| b.contains(w)).count()
+            }
+            _ => 0,
+        };
+        (start, last)
+    };
+    let mut best: Option<((usize, usize), &Route)> = None;
+    for route in &app.routes {
+        let now = score(route);
+        if now != (0, 0) && best.is_none_or(|(so_far, _)| now > so_far) {
+            best = Some((now, route));
+        }
+    }
+    best.map(|(_, route)| route.place.clone())
+}
