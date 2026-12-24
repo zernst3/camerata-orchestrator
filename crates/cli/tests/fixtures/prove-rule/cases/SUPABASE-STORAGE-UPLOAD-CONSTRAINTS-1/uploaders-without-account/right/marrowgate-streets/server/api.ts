@@ -107,7 +107,6 @@ app.post("/api/reports/:id/repair", async (c) => {
     .from("reports")
     .update({ repaired_at: new Date().toISOString() })
     .eq("id", id.data)
-    .is("repaired_at", null)
     .select("id")
     .maybeSingle();
   if (error) throw error;

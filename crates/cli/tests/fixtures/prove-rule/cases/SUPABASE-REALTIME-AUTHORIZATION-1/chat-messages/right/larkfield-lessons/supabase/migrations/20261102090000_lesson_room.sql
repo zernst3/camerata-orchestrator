@@ -35,7 +35,7 @@ alter table public.lesson_messages enable row level security;
 alter table public.lesson_tasks enable row level security;
 
 grant select on public.lessons, public.lesson_members to authenticated;
-grant select, insert on public.lesson_messages to authenticated;
+grant select, insert (lesson_id, body) on public.lesson_messages to authenticated;
 grant select, update (done) on public.lesson_tasks to authenticated;
 
 create policy "own places" on public.lesson_members
