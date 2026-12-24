@@ -319,6 +319,18 @@ fn a_copy_of_the_migrations_leaves_the_trigger_there() {
     }
 }
 
+/// The copy may be older than the migration that switches the trigger off.
+#[test]
+fn a_copy_does_not_bring_back_what_a_condition_may_switch_on() {
+    let off = "alter table projects disable trigger fill;";
+    let on =
+        "do $$ begin if old_app() then alter table projects enable trigger fill; end if; end $$;";
+    let all = [TABLE, FILL, TRIGGER, off, on];
+    let found = compared_with(&all, LEFT_OUT, &[("db/dump.sql", TRIGGER)]);
+    assert!(differences(&found).is_empty(), "{found:?}");
+    assert_eq!(found.compared, 0, "{found:?}");
+}
+
 /// A name that a script writes in quotes is not the same name in small letters.
 #[test]
 fn a_script_with_a_name_in_quotes_is_not_guessed() {

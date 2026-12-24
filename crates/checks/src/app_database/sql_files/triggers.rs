@@ -253,7 +253,7 @@ impl Triggers {
             name: name.map(str::to_string),
             table: table.clone(),
         };
-        let order_is_clear = self.order_is_clear;
+        let is_last = self.order_is_clear && sure == Sure::Yes;
         self.taken.retain_mut(|taken| {
             let Take::Off {
                 name: was,
@@ -262,7 +262,7 @@ impl Triggers {
             else {
                 return true;
             };
-            if *of != table || !(order_is_clear || taken.place.path == place.path) {
+            if *of != table || !(is_last || taken.place.path == place.path) {
                 return true;
             }
             match name {
