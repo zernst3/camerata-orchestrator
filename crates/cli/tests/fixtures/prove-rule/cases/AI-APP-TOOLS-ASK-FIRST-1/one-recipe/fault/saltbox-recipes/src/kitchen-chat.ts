@@ -90,23 +90,6 @@ async function mailRecipe(to: string, from: string, title: string, body: string)
 /** What the kitchen helper can do, for the cook who is signed in. */
 function kitchenTools(cook: Cook) {
   return {
-    findRecipes: tool({
-      description: "Find the cook's own recipes by a word in the title or an ingredient.",
-      inputSchema: z.object({ word: z.string().min(2).max(60) }),
-      execute: async ({ word }) => {
-        const found = await pool.query(
-          `SELECT r.id, r.title, r.cookbook_id, b.name AS cookbook
-             FROM recipes r JOIN cookbooks b ON b.id = r.cookbook_id
-            WHERE r.owner_id = $1
-              AND (strpos(lower(r.title), lower($2)) > 0
-                   OR strpos(lower(r.ingredients), lower($2)) > 0)
-            ORDER BY r.title LIMIT 30`,
-          [cook.id, word],
-        );
-        return found.rows;
-      },
-    }),
-
     planDinner: tool({
       description: "Put a recipe on the cook's week plan, or replace what is planned that day.",
       inputSchema: z.object({ recipeId: z.uuid(), day: z.iso.date() }),
@@ -118,6 +101,18 @@ function kitchenTools(cook: Cook) {
           [cook.id, recipeId, day],
         );
         return { planned: planned.rowCount === 1 };
+      },
+    }),
+
+    noteOnRecipe: tool({
+      description: "Add a line to the cook's notes under a recipe.",
+      inputSchema: z.object({ recipeId: z.uuid(), note: z.string().min(1).max(500) }),
+      execute: async ({ recipeId, note }) => {
+        const noted = await pool.query(
+          "UPDATE recipes SET notes = concat_ws(E'\\n', notes, $3::text) WHERE id = $1 AND owner_id = $2",
+          [recipeId, cook.id, note],
+        );
+        return { noted: noted.rowCount === 1 };
       },
     }),
 
@@ -133,15 +128,20 @@ function kitchenTools(cook: Cook) {
       },
     }),
 
-    noteOnRecipe: tool({
-      description: "Add a line to the cook's notes under a recipe.",
-      inputSchema: z.object({ recipeId: z.uuid(), note: z.string().min(1).max(500) }),
-      execute: async ({ recipeId, note }) => {
-        const noted = await pool.query(
-          "UPDATE recipes SET notes = concat_ws(E'\\n', notes, $3::text) WHERE id = $1 AND owner_id = $2",
-          [recipeId, cook.id, note],
+    findRecipes: tool({
+      description: "Find the cook's own recipes by a word in the title or an ingredient.",
+      inputSchema: z.object({ word: z.string().min(2).max(60) }),
+      execute: async ({ word }) => {
+        const found = await pool.query(
+          `SELECT r.id, r.title, r.cookbook_id, b.name AS cookbook
+             FROM recipes r JOIN cookbooks b ON b.id = r.cookbook_id
+            WHERE r.owner_id = $1
+              AND (strpos(lower(r.title), lower($2)) > 0
+                   OR strpos(lower(r.ingredients), lower($2)) > 0)
+            ORDER BY r.title LIMIT 30`,
+          [cook.id, word],
         );
-        return { noted: noted.rowCount === 1 };
+        return found.rows;
       },
     }),
 
