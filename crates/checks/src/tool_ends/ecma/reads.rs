@@ -1,273 +1,336 @@
 //! The fields a piece of code reads from the arguments of a tool call, and whether it can do
 //! without each.
 
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
-use super::objects::function;
-use super::roles::{Role, Roles};
+use super::flow::Flow;
+use super::objects::{constant, members, object};
+use super::roles::{parameter_name, Role, Roles};
 use super::schema::zod;
 use super::types;
-use crate::client_server::syntax::module::Binding;
+use super::uses::Use;
+use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
-use crate::tool_ends::form::{Need, Read};
+use crate::tool_ends::form::{Need, Read, Run, Unsure};
+use crate::tool_ends::names::Names;
+use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
 
 /// Functions followed into one another from the code that runs a tool.
 const MAX_FUNCTIONS: usize = 4;
+/// Functions that call one another, up from the code that picks a tool.
+const MAX_CALLERS: usize = 6;
 /// Enclosing expressions looked at for what is done with one value.
 const MAX_UP: usize = 60;
 
-/// Parameters of a tool's own code that hold the arguments and do not name one.
-const HOLDERS: &[&str] = &[
-    "args",
-    "arguments",
-    "input",
-    "params",
-    "parameters",
-    "context",
-    "ctx",
-    "toolCall",
-];
-
-/// What some code reads.
-pub(super) struct Reads {
-    pub(super) fields: BTreeMap<String, Read>,
-    /// False when code that is not read gets the arguments as a whole.
-    pub(super) all: bool,
+/// Where the code of one tool begins.
+pub(super) struct Start<'n> {
+    pub(super) name: &'n str,
+    pub(super) place: Place,
+    /// The code that picks it. What its callers do to the arguments counts as well.
+    pub(super) picked_in: Vec<At>,
+    /// The functions that are run for it.
+    pub(super) runs: Vec<At>,
+    /// What is known not to be shown.
+    pub(super) lost: Option<Unsure>,
+    /// The tool holds its code beside its description, so how that is looked up is no question.
+    pub(super) holds_its_code: bool,
 }
 
-impl Reads {
-    /// The code is not shown.
-    pub(super) fn not_shown() -> Self {
-        Reads {
-            fields: BTreeMap::new(),
-            all: false,
+/// Works out what the code reads for one tool.
+pub(super) struct Runner<'f, 'a, 'p, 's> {
+    pub(super) flow: &'f Flow<'a, 'p, 's>,
+    pub(super) uses: &'f [Use],
+    /// Files with a part that could not be read.
+    pub(super) damaged: &'f HashSet<FileId>,
+    /// The places of each function that say something about a tool call.
+    pub(super) nodes: RefCell<HashMap<FileId, Rc<Nodes>>>,
+}
+
+/// The places of a file by the function they belong to.
+type Nodes = HashMap<At, Vec<At>>;
+
+/// What is known about one tool so far.
+struct Found<'n> {
+    start: Start<'n>,
+    reads: BTreeMap<String, Read>,
+    /// The fields that code for every tool reads. This one may do without them.
+    shared: BTreeMap<String, Read>,
+    seen: HashSet<At>,
+    checked: HashSet<At>,
+    /// Whether code that runs for this tool and not for every one uses the arguments.
+    uses_arguments: bool,
+}
+
+impl<'s> Runner<'_, '_, '_, 's> {
+    fn program(&self) -> &Program<'s> {
+        self.flow.program
+    }
+
+    /// The code that runs a tool, and whether it does something with the arguments.
+    pub(super) fn run(&self, start: Start<'_>) -> (Run, bool) {
+        let mut found = Found {
+            reads: BTreeMap::new(),
+            shared: BTreeMap::new(),
+            seen: HashSet::new(),
+            checked: HashSet::new(),
+            uses_arguments: false,
+            start,
+        };
+        for owner in found.start.runs.clone() {
+            self.down(owner, MAX_FUNCTIONS, &mut found);
+        }
+        for owner in found.start.picked_in.clone() {
+            self.up(owner, MAX_CALLERS, &mut found);
+        }
+        for (key, read) in std::mem::take(&mut found.shared) {
+            found.reads.entry(key).or_insert(read);
+        }
+        let name = found.start.name;
+        let is_own = found.start.holds_its_code;
+        let lost = self.uses.iter().find(|one| {
+            one.hides_fields
+                && found.seen.contains(&one.owner)
+                && one.names.has(name)
+                && !(is_own && one.spares_own)
+        });
+        let run = Run {
+            name: name.to_string(),
+            reads: found.reads,
+            lost: found.start.lost.or_else(|| {
+                lost.map(|one| Unsure {
+                    place: Place::of(self.program(), one.at),
+                    reason: one.reason.clone(),
+                })
+            }),
+            place: found.start.place,
+        };
+        (run, found.uses_arguments)
+    }
+
+    fn lose(&self, found: &mut Found<'_>, at: At, reason: &str) {
+        found.start.lost.get_or_insert_with(|| Unsure {
+            place: Place::of(self.program(), at),
+            reason: reason.to_string(),
+        });
+    }
+
+    /// The code that picks the tool, and the code that calls it.
+    fn up(&self, owner: At, left: usize, found: &mut Found<'_>) {
+        if found.seen.contains(&owner) {
+            return;
+        }
+        self.down(owner, MAX_FUNCTIONS, found);
+        let Some(left) = left.checked_sub(1) else {
+            self.lose(found, owner, TOO_DEEP);
+            return;
+        };
+        for call in self.flow.roles.callers_of(owner) {
+            if self.gives(*call) && self.flow.names(*call).has(found.start.name) {
+                self.up(self.flow.owner(*call), left, found);
+            }
         }
     }
 
-    fn none() -> Self {
-        Reads {
-            fields: BTreeMap::new(),
-            all: true,
+    /// Whether a call gives a part of a tool call.
+    fn gives(&self, call: At) -> bool {
+        self.program().module(call.file).is_some_and(|module| {
+            let mut arguments = module.arguments(call.node).into_iter();
+            arguments.any(|node| {
+                let at = At { node, ..call };
+                self.flow.roles.of(at).is_some()
+                    || object(self.program(), at).is_some_and(|object| {
+                        let parts = members(self.program(), object).list;
+                        parts
+                            .iter()
+                            .any(|(_, at)| self.flow.roles.of(*at).is_some())
+                    })
+            })
+        })
+    }
+
+    /// What a function reads, and the functions it gives the tool call to.
+    fn down(&self, owner: At, left: usize, found: &mut Found<'_>) {
+        if !found.seen.insert(owner) {
+            return;
         }
+        if self.damaged.contains(&owner.file) {
+            self.lose(found, owner, DAMAGED);
+        }
+        let Some(module) = self.program().module(owner.file) else {
+            return;
+        };
+        let nodes = self.nodes_of(owner.file);
+        for at in nodes.get(&owner).into_iter().flatten() {
+            let names = self.flow.names(*at);
+            if !names.has(found.start.name) {
+                continue;
+            }
+            let is_for_it = names.listed().is_some();
+            self.place(module, *at, is_for_it, found);
+            if !module.tree.is(at.node, "call_expression") || !self.gives(*at) {
+                continue;
+            }
+            if let Some(function) = self.program().callee(*at) {
+                match left.checked_sub(1) {
+                    Some(left) => self.down(function, left, found),
+                    None if found.seen.contains(&function) => {}
+                    None => self.lose(found, *at, TOO_DEEP),
+                }
+            }
+        }
+    }
+
+    /// What one place says. Code that runs for other tools as well can do without the field.
+    fn place(&self, module: &Module<'s>, at: At, is_for_it: bool, found: &mut Found<'_>) {
+        let program = self.program();
+        let mut read = |key: &str, need: Need, at: At| {
+            let place = Place::of(program, at);
+            if is_for_it || need == Need::Copes {
+                add(&mut found.reads, key, need, place);
+            } else {
+                add(&mut found.shared, key, Need::Copes, place);
+            }
+        };
+        if let Some(key) = asked_for(self.flow, module, at) {
+            read(&key, Need::Copes, at);
+        }
+        let Some(role) = self.flow.roles.of(at) else {
+            return;
+        };
+        match role {
+            Role::Field(key) => {
+                let tree = &module.tree;
+                let up = tree.parent(at.node);
+                let is_method = tree.field(at.node) == "function" && tree.is(up, "call_expression");
+                let is_asked =
+                    is_method && asked_for(self.flow, module, At { node: up, ..at }).is_some();
+                if let Some(need) = need(program, at, key).filter(|_| !is_asked) {
+                    read(key, need, at);
+                }
+            }
+            Role::Checked(schema) | Role::Result(schema) if found.checked.insert(schema) => {
+                // A check that every tool goes through fails for this one as well.
+                let is_for_all = self.flow.names(at) == Names::all();
+                let schema = self.of_name(schema, found.start.name);
+                let fields = zod(program, schema).filter(|fields| fields.whole);
+                let Some(fields) = fields else {
+                    self.lose(found, at, CHECKED);
+                    return;
+                };
+                for (key, needed) in fields.needed {
+                    let need = if needed { Need::Needed } else { Need::Copes };
+                    let need = if is_for_it || is_for_all {
+                        need
+                    } else {
+                        Need::Copes
+                    };
+                    add(&mut found.reads, &key, need, Place::of(program, at));
+                }
+            }
+            Role::Name | Role::Calls | Role::Call => return,
+            _ => {}
+        }
+        found.uses_arguments |= is_for_it;
+    }
+
+    /// `schemas[name]` for one name.
+    fn of_name(&self, schema: At, name: &str) -> At {
+        let taken = self.flow.taken(schema).flatten();
+        let own = taken.and_then(|taken| taken.list.into_iter().find(|(key, _)| key == name));
+        own.map_or(schema, |(_, at)| at)
+    }
+
+    fn nodes_of(&self, file: FileId) -> Rc<Nodes> {
+        if let Some(known) = self.nodes.borrow().get(&file) {
+            return Rc::clone(known);
+        }
+        let mut found = Nodes::new();
+        if let Some(module) = self.program().module(file) {
+            let tree = &module.tree;
+            for node in tree.subtree(tree.root()) {
+                let at = At { file, node };
+                let says = match tree.kind(node) {
+                    "call_expression" | "binary_expression" => true,
+                    "identifier"
+                    | "shorthand_property_identifier"
+                    | "member_expression"
+                    | "subscript_expression"
+                    | "object" => self.flow.roles.of(at).is_some(),
+                    _ => false,
+                };
+                if says {
+                    found.entry(self.flow.owner(at)).or_default().push(at);
+                }
+            }
+        }
+        let found = Rc::new(found);
+        self.nodes.borrow_mut().insert(file, Rc::clone(&found));
+        found
     }
 }
 
-/// What the code an object holds beside its description reads. `key` is where it stands.
-pub(super) fn by_itself<'s>(
-    program: &Program<'s>,
-    roles: &Roles<'_, 's>,
-    key: &str,
-    at: At,
-) -> Reads {
-    let Some(code) = function(program, at) else {
-        return Reads::not_shown();
+/// The key asked for in `args.hasOwnProperty("key")`, `Object.hasOwn(args, "key")` and
+/// `"key" in args`.
+fn asked_for(flow: &Flow<'_, '_, '_>, module: &Module<'_>, at: At) -> Option<String> {
+    let tree = &module.tree;
+    let here = |node| At { node, ..at };
+    let (on, key) = if tree.is(at.node, "binary_expression") {
+        let operator = tree.text(tree.child(at.node, "operator")?);
+        let sides = (tree.child(at.node, "right")?, tree.child(at.node, "left")?);
+        (operator == "in").then_some(sides)?
+    } else {
+        let callee = module.bare(tree.child(at.node, "function")?);
+        let arguments = module.arguments(at.node);
+        match (tree.text(callee), arguments.as_slice()) {
+            ("Object.hasOwn", [on, key]) => (*on, *key),
+            (text, [key]) if text.ends_with(".hasOwnProperty") => {
+                (tree.child(callee, "object")?, *key)
+            }
+            _ => return None,
+        }
     };
-    if !handed_by_calls_of(program, roles, key, code) {
-        let parameters =
-            program
-                .module(code.file)
-                .map_or(0, |m| match m.tree.child(code.node, "parameters") {
-                    Some(list) => m.tree.children(list).count(),
-                    None => usize::from(m.tree.child(code.node, "parameter").is_some()),
-                });
-        // With more than one parameter the arguments may be any of them.
-        if parameters != 1 {
-            return Reads::not_shown();
-        }
-        roles.hand(code, 0, Role::Args(Vec::new()));
-    }
-    let reads = of_function(program, roles, code);
-    if reads.fields.keys().any(|k| HOLDERS.contains(&k.as_str())) {
-        return Reads::not_shown();
-    }
-    reads
+    let role = flow.roles.of(here(on))?;
+    matches!(role, Role::Args(_) | Role::Checked(_))
+        .then(|| constant(flow.program, here(key)))
+        .flatten()
 }
 
-/// `tool.handler(block.input, context)` anywhere says which parameter gets the arguments.
-fn handed_by_calls_of<'s>(
+/// The calls that run the code tools hold under `key`: `tool.handler(block.input, context)`. Each
+/// says which parameter gets the arguments.
+pub(super) fn calls_of_own<'s>(
     program: &Program<'s>,
     roles: &Roles<'_, 's>,
     key: &str,
-    code: At,
-) -> bool {
+) -> Vec<(At, usize, Role<'s>)> {
     let mut found = Vec::new();
     for (file, module) in program.files() {
         for member in module.members_called(key) {
-            let call = module.tree.parent(*member);
-            if !module.tree.is(call, "call_expression")
-                || module.tree.child(call, "function") != Some(*member)
-            {
+            let node = module.tree.parent(*member);
+            let is_call = module.tree.is(node, "call_expression")
+                && module.tree.child(node, "function") == Some(*member);
+            if !is_call {
                 continue;
             }
-            for (index, node) in module.arguments(call).into_iter().enumerate() {
-                match roles.of(At { file, node }) {
-                    Some(role) if role.is_whole() => found.push((index, role)),
-                    _ => {}
-                }
+            let call = At { file, node };
+            for (index, node) in module.arguments(node).into_iter().enumerate() {
+                let role = roles.of(At { file, node });
+                let role = role.filter(|role| role.is_whole() && *role != Role::Call);
+                found.extend(role.map(|role| (call, index, role)));
             }
         }
     }
-    let any = !found.is_empty();
-    for (index, role) in found {
-        roles.hand(code, index, role);
-    }
-    any
-}
-
-/// What a function reads from the arguments its parameters are known to get.
-pub(super) fn of_function<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, function: At) -> Reads {
-    let mut reads = Reads::none();
-    let mut seen = HashSet::from([function]);
-    collect(
-        program,
-        roles,
-        function,
-        &mut reads,
-        &mut seen,
-        MAX_FUNCTIONS,
-    );
-    reads
-}
-
-/// What the code at `nodes` reads.
-pub(super) fn of_code<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, nodes: &[At]) -> Reads {
-    let mut reads = Reads::none();
-    let mut seen = HashSet::new();
-    for node in nodes {
-        collect(program, roles, *node, &mut reads, &mut seen, MAX_FUNCTIONS);
-    }
-    reads
-}
-
-fn collect<'s>(
-    program: &Program<'s>,
-    roles: &Roles<'_, 's>,
-    root: At,
-    reads: &mut Reads,
-    seen: &mut HashSet<At>,
-    left: usize,
-) {
-    let Some(module) = program.module(root.file) else {
-        return;
-    };
-    let tree = &module.tree;
-    for node in tree.subtree(root.node) {
-        let at = At {
-            file: root.file,
-            node,
-        };
-        match tree.kind(node) {
-            "identifier"
-            | "shorthand_property_identifier"
-            | "member_expression"
-            | "subscript_expression"
-            | "call_expression"
-            | "object" => {}
-            _ => continue,
-        }
-        match roles.of(at) {
-            Some(Role::Field(key)) => {
-                if let Some(need) = need(program, at, key) {
-                    add(reads, key, need, Place::of(program, at));
-                }
-            }
-            Some(Role::Checked(schema) | Role::Result(schema)) if seen.insert(schema) => {
-                let fields = zod(program, schema).map(|f| f.needed).unwrap_or_default();
-                for (key, needed) in fields {
-                    let need = if needed { Need::Needed } else { Need::Copes };
-                    add(reads, &key, need, Place::of(program, at));
-                }
-            }
-            Some(role) if role.is_whole() && leaves(program, roles, at) => reads.all = false,
-            _ => {}
-        }
-        if !tree.is(node, "call_expression") {
-            continue;
-        }
-        let given: Vec<Option<Role<'_>>> = module
-            .arguments(node)
-            .into_iter()
-            .map(|node| {
-                roles.of(At {
-                    file: root.file,
-                    node,
-                })
-            })
-            .collect();
-        // A function that gets the name as well picks by it, and runs other tools too.
-        let hands_on = given.iter().flatten().any(Role::is_whole)
-            && !given.iter().flatten().any(|r| *r == Role::Name);
-        let Some(left) = left.checked_sub(1).filter(|_| hands_on) else {
-            continue;
-        };
-        if let Some(function) = program.callee(at).filter(|f| seen.insert(*f)) {
-            collect(program, roles, function, reads, seen, left);
-        }
-    }
-}
-
-/// Whether the arguments as a whole, which `at` stands for, go somewhere this reader does not
-/// follow them.
-fn leaves(program: &Program<'_>, roles: &Roles<'_, '_>, at: At) -> bool {
-    let Some(module) = program.module(at.file) else {
-        return true;
-    };
-    let tree = &module.tree;
-    let mut node = at.node;
-    for _ in 0..MAX_UP {
-        let up = tree.parent(node);
-        match tree.kind(up) {
-            "parenthesized_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "non_null_expression"
-            | "await_expression"
-            | "ternary_expression"
-            | "binary_expression" => node = up,
-            // A key of it is read, and a call or an object made of it speaks for itself.
-            "member_expression" | "subscript_expression" => return false,
-            "variable_declarator" | "unary_expression" => return false,
-            "assignment_expression" => {
-                return !tree
-                    .child(up, "left")
-                    .is_some_and(|l| tree.is(l, "identifier"));
-            }
-            "spread_element" => {
-                return roles
-                    .of(At {
-                        file: at.file,
-                        node: tree.parent(up),
-                    })
-                    .is_none();
-            }
-            "arguments" => {
-                let call = At {
-                    file: at.file,
-                    node: tree.parent(up),
-                };
-                let callee = tree.child(call.node, "function");
-                return roles.of(call).is_none()
-                    && program.callee(call).is_none()
-                    && !callee.is_some_and(|c| is_log(tree.text(c)));
-            }
-            "if_statement" | "expression_statement" => return false,
-            // The place a name is declared is no use of it.
-            "formal_parameters" | "required_parameter" | "optional_parameter" => return false,
-            "arrow_function" => return tree.field(node) != "parameter",
-            "for_in_statement" | "switch_statement" => return false,
-            _ => return true,
-        }
-    }
-    true
+    found
 }
 
 /// One read more of a field. Code that checks it once can do without it.
-fn add(reads: &mut Reads, key: &str, need: Need, place: Place) {
-    match reads.fields.get_mut(key) {
+fn add(reads: &mut BTreeMap<String, Read>, key: &str, need: Need, place: Place) {
+    match reads.get_mut(key) {
         None => {
-            reads.fields.insert(key.to_string(), Read { need, place });
+            reads.insert(key.to_string(), Read { need, place });
         }
         Some(known) if known.need != Need::Copes && (need == Need::Copes || need > known.need) => {
             *known = Read { need, place };
@@ -487,13 +550,7 @@ fn by_parameter(program: &Program<'_>, function: At, index: usize, left: usize) 
         return Need::HandedOn;
     };
     let tree = &module.tree;
-    let written = match tree.child(function.node, "parameters") {
-        Some(list) => tree.children(list).nth(index),
-        None => tree
-            .child(function.node, "parameter")
-            .filter(|_| index == 0),
-    };
-    let Some(written) = written else {
+    let Some((written, name)) = parameter_name(module, function.node, index) else {
         // The function takes no such argument.
         return Need::Copes;
     };
@@ -513,7 +570,6 @@ fn by_parameter(program: &Program<'_>, function: At, index: usize, left: usize) 
             return Need::Needed;
         }
     }
-    let name = tree.child(written, "pattern").unwrap_or(written);
     match tree.kind(name) {
         "identifier" => {}
         "object_pattern" | "array_pattern" => return Need::Needed,

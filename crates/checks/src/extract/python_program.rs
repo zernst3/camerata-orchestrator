@@ -240,6 +240,52 @@ impl<'s> PythonProgram<'s> {
         self.constant(at, &mut { MAX_STEPS })
     }
 
+    /// What `key` is of the value at `at`: a member of a module, of a class or of an object of a
+    /// class of the repository.
+    pub(crate) fn attribute(&self, at: At, key: &str) -> Value {
+        let left = &mut { MAX_STEPS };
+        let found = self.follow(at, left);
+        self.member(found, at.file, key, left)
+    }
+
+    /// Every name a file imports: where, its full name (`openai.types.chat`), and the file of the
+    /// repository it comes from.
+    pub(crate) fn imports(&self, id: FileId) -> Vec<(At, String, Option<FileId>)> {
+        let Some(file) = self.file(id) else {
+            return Vec::new();
+        };
+        let tree = &file.tree;
+        let mut found = Vec::new();
+        for node in tree.subtree(tree.root()) {
+            let from = match tree.kind(node) {
+                "import_statement" => None,
+                "import_from_statement" => match tree.child(node, "module_name") {
+                    Some(from) => Some(from),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let module: String = from
+                .map_or("", |n| tree.text(n))
+                .split_whitespace()
+                .collect();
+            for name in tree.children(node).filter(|n| Some(*n) != from) {
+                let name = aliased(tree, name).0;
+                let full = match from {
+                    None => name.to_string(),
+                    Some(_) if tree.text(node).trim_end().ends_with('*') => module.clone(),
+                    Some(_) if module.ends_with('.') => format!("{module}{name}"),
+                    Some(_) => format!("{module}.{name}"),
+                };
+                let path = self.path(id);
+                let of_name = self.layout.file(path, &full);
+                let file = of_name.or_else(|| from.and_then(|_| self.layout.file(path, &module)));
+                found.push((At { file: id, node }, full, file));
+            }
+        }
+        found
+    }
+
     fn constant(&self, at: At, left: &mut usize) -> Option<String> {
         let Value::Code(at) = self.follow(at, left) else {
             return None;
@@ -525,6 +571,8 @@ impl<'s> PythonProgram<'s> {
     pub(crate) fn name_at(&self, at: At) -> Option<Name<'s>> {
         let file = self.file(at.file)?;
         let name = file.tree.text(at.node);
+        // The `key` of `args.key` and of `f(key=..)` is no name.
+        file.is_name(at.node).then_some(())?;
         Some((file.holder(at.node, name)?, name))
     }
 

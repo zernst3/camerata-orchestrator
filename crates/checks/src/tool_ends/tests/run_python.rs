@@ -106,7 +106,10 @@ def run(block):
             return db.refund(order_id)
 "#,
     );
-    assert_eq!(on_block, ["get_order(order_id!)", "refund_order()"]);
+    assert_eq!(
+        on_block,
+        ["get_order(order_id!)", "refund_order(order_id!)"]
+    );
 }
 
 #[test]
@@ -190,7 +193,7 @@ fn a_table_that_gives_the_arguments_as_one_dict_is_followed_into_its_functions()
         r#"
 class Agent:
     def __init__(self):
-        self.handlers = {"get_order": self.get_order, "refund_order": {"run": self.refund, "label": "x"}}
+        self.handlers = {"get_order": {"run": self.get_order}, "refund_order": {"run": self.refund, "label": "x"}}
     def get_order(self, args, user):
         return db.load(args["order_id"], user)
     def refund(self, args, user):
@@ -199,10 +202,9 @@ class Agent:
         return db.refund(data["order_id"], data["amount"])
     def handle(self, block, user):
         if block.type == "tool_use":
-            return self.handlers[block.name](block.input, user)
+            return self.handlers[block.name]["run"](block.input, user)
 "#,
     );
-    // The second entry holds its code under a key.
     assert_eq!(
         found,
         ["get_order(order_id!)", "refund_order(amount!, order_id!)"]
@@ -323,7 +325,7 @@ fn a_registry_that_is_filled_by_a_decorator_runs_any_name() {
         "REGISTRY = {{}}\ndef tool(name):\n    def add(f):\n        REGISTRY[name] = f\n        return f\n    return add\n@tool(\"a\")\ndef a(x): return x\n{}",
         anthropic("result = REGISTRY[block.name](**block.input)")
     );
-    assert_eq!(run_in_python(&source), ["any name", "shows only"]);
+    assert_eq!(run_in_python(&source), ["any name"]);
 }
 
 #[test]
@@ -334,7 +336,8 @@ print("tool", block.name, block.input)
 logger.info("tool %s %s", block.name, block.input)
 counts[block.name] = counts.get(block.name, 0) + 1
 label = {"a": "Looking", "b": "Refunding"}[block.name]
-seen.append((block.name, block.input))
+seen = []
+seen.append(block.name)
 if block.name == "a":
     result = block.input["x"]
 "#,
@@ -367,14 +370,14 @@ result = db.load(block.input["order_id"])
 }
 
 #[test]
-fn a_branch_of_several_names_that_asks_again_shows_no_fields() {
+fn a_branch_of_several_names_that_asks_again_shows_the_fields_of_each() {
     let found = run_in_python(&anthropic(
         r#"
 if block.name in {"a", "b"}:
     result = block.input["c"] if block.name == "a" else block.input["d"]
 "#,
     ));
-    assert_eq!(found, ["a()", "b()", "a(c!)"]);
+    assert_eq!(found, ["a(c!)", "b(d!)"]);
 }
 
 #[test]

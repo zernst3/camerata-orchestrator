@@ -1,12 +1,15 @@
 //! Both ends of AI tools, one way of writing at a time. Every way that is read has a twin that
 //! must not be, and every one that is not read must say so.
 
+mod apps;
 mod compare_ecma;
 mod compare_python;
 mod described_ecma;
 mod described_python;
 mod run_ecma;
 mod run_python;
+mod unsure_ecma;
+mod unsure_python;
 
 use crate::arch_checker::RepoView;
 use crate::client_server::Place;
@@ -63,6 +66,7 @@ pub(super) fn described(ends: &ToolEnds) -> Vec<String> {
             }
             let by = match &tool.by {
                 RunBy::Code => "code".to_string(),
+                RunBy::CodeForProvider => "code, name set by the provider".to_string(),
                 RunBy::Itself(None) => "itself".to_string(),
                 RunBy::Itself(Some(run)) => format!("itself({})", reads(run)),
                 RunBy::NotShown => "?".to_string(),
@@ -86,20 +90,21 @@ pub(super) fn lists(ends: &ToolEnds) -> Vec<Vec<&str>> {
         .collect()
 }
 
-/// Each piece of code that picks by name, in one line for each tool it runs and one for the rest:
-/// `get_order(orderId!)`, `any name`, `shows only`.
+/// Each piece of code that picks by name, in one line for each tool it runs. `any name`: some code may run
+/// a tool that no line names.
+/// `get_order(orderId!)`, `shows only`.
 pub(super) fn runs(ends: &ToolEnds) -> Vec<String> {
     let mut lines = Vec::new();
     for dispatch in &ends.dispatches {
         for run in &dispatch.runs {
             lines.push(format!("{}({})", run.name, reads(run)));
         }
-        if dispatch.any_name.is_some() {
-            lines.push("any name".to_string());
-        }
         if !dispatch.uses_arguments {
             lines.push("shows only".to_string());
         }
+    }
+    if ends.loose.iter().any(|l| l.names.has("another tool")) {
+        lines.push("any name".to_string());
     }
     lines
 }

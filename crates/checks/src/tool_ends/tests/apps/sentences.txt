@@ -1,0 +1,33 @@
+=== CHECK A the reader is told no code was found, although the branch stands in the same file
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { camelizeKeys } from "humps";
+const client = new Anthropic();
+const schema = { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] };
+const tools = [{ name: "get_order", input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) {
+    if (b.type !== "tool_use") continue;
+    const args = camelizeKeys(b.input);
+    if (b.name === "get_order") await load(args.orderId);
+  }
+}
+=== CHECK B a lookup in another service opens a real fault here, without its place
+--- shop/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+const tools = [{ name: "get_order", input_schema: schema }, { name: "cancel_order", input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await load(b.input.id);
+}
+--- help/agent.py
+import anthropic, pages
+client = anthropic.Anthropic()
+def answer(messages, tools):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=tools)
+    for block in res.content:
+        if block.type == "tool_use":
+            getattr(pages, block.name)(**block.input)

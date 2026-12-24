@@ -13,27 +13,13 @@ use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
+use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
 const MAX_DEPTH: usize = 40;
-/// Enclosing nodes looked at for the place an expression stands in.
-const MAX_UP: usize = 200;
 
 /// Functions followed for the keys they add to an object they are given.
 const MAX_ADDING: usize = 3;
-
-/// The `type` of an item that is a tool call.
-const CALL_TYPES: &[&str] = &["tool_use", "function_call"];
-
-/// The types the SDKs give a tool call. A parameter of such a type is one.
-const CALL_TYPE_NAMES: &[&str] = &[
-    "ToolUseBlock",
-    "BetaToolUseBlock",
-    "ToolUseBlockParam",
-    "ChatCompletionMessageToolCall",
-    "ChatCompletionMessageFunctionToolCall",
-    "ResponseFunctionToolCall",
-];
 
 /// What an expression is in a tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,8 +167,34 @@ impl<'p, 's> Roles<'p, 's> {
         Some(Role::Args(added))
     }
 
+    /// `Object.assign({}, args, { userId })`: the same.
+    fn assigned(&self, module: &Module<'s>, call: At) -> Option<Role<'s>> {
+        let parts = module.arguments(call.node);
+        let mut added = None;
+        for node in &parts {
+            match self.of(At {
+                node: *node,
+                ..call
+            }) {
+                Some(Role::Args(keys)) => added = Some(keys),
+                Some(Role::Checked(_)) => added = Some(Vec::new()),
+                _ => {}
+            }
+        }
+        let mut added = added?;
+        for node in parts {
+            if let Some(object) = object(self.program, At { node, ..call }) {
+                let keys = members(self.program, object).list;
+                added.extend(keys.into_iter().map(|(key, _)| key));
+            }
+        }
+        added.sort_unstable();
+        added.dedup();
+        Some(Role::Args(added))
+    }
+
     fn member(&self, module: &Module<'s>, at: At, object: At, key: &'s str) -> Option<Role<'s>> {
-        if key == "tool_calls" {
+        if is_list(key) {
             return Some(Role::Calls);
         }
         if let Some(role) = self.of(object) {
@@ -240,6 +252,9 @@ impl<'p, 's> Roles<'p, 's> {
                     other => Some(other),
                 };
             }
+            if method == "assign" && tree.text(on.node) == "Object" {
+                return self.assigned(module, at);
+            }
             match method {
                 "parse" | "parseAsync" | "safeParse" | "safeParseAsync" => {
                     let checks = first.and_then(|first| self.of(first));
@@ -291,8 +306,7 @@ impl<'p, 's> Roles<'p, 's> {
                         .is_some_and(|o| tree.text(o) == name)
                 })
         };
-        let is_call =
-            |n: NodeId| tree.is(n, "string") && CALL_TYPES.contains(&plain_key(tree.text(n)));
+        let is_call = |n: NodeId| tree.is(n, "string") && is_call_type(plain_key(tree.text(n)));
         tree.subtree(node).any(|n| match tree.kind(n) {
             "binary_expression" => match (tree.child(n, "left"), tree.child(n, "right")) {
                 (Some(l), Some(r)) => (is_type(l) && is_call(r)) || (is_call(l) && is_type(r)),
@@ -321,7 +335,7 @@ impl<'p, 's> Roles<'p, 's> {
         let declared = match module.binding_at(key)? {
             Binding::Value(node) => self.of(here(*node)),
             Binding::Taken { from, path } => match path.last() {
-                Some(&"tool_calls") => Some(Role::Calls),
+                Some(key) if is_list(key) => Some(Role::Calls),
                 _ => self
                     .of(here(*from))
                     .and_then(|role| path.iter().try_fold(role, |role, key| part(&role, key))),
@@ -554,7 +568,7 @@ impl<'p, 's> Roles<'p, 's> {
     }
 
     /// Every call of a function of the repository.
-    fn callers_of(&self, function: At) -> &[At] {
+    pub(super) fn callers_of(&self, function: At) -> &[At] {
         let callers = self.callers.get_or_init(|| {
             let mut callers: HashMap<At, Vec<At>> = HashMap::new();
             for (file, module) in self.program.files() {
@@ -580,28 +594,8 @@ impl<'p, 's> Roles<'p, 's> {
             .map(|t| module.tree.text(t))
             .is_some_and(|text| {
                 let last = text.trim_start_matches(':').trim().rsplit('.').next();
-                last.is_some_and(|last| CALL_TYPE_NAMES.contains(&last))
+                last.is_some_and(is_call_class)
             })
-    }
-
-    /// The innermost place around `node` for which `is` says so.
-    pub(super) fn around(&self, at: At, is: impl Fn(&Module<'s>, NodeId) -> bool) -> Option<At> {
-        let module = self.program.module(at.file)?;
-        let mut node = at.node;
-        for _ in 0..MAX_UP {
-            let up = module.tree.parent(node);
-            if up == node {
-                return None;
-            }
-            node = up;
-            if is(module, node) {
-                return Some(At {
-                    file: at.file,
-                    node,
-                });
-            }
-        }
-        None
     }
 }
 
@@ -615,13 +609,31 @@ pub(super) fn parameter(module: &Module<'_>, param: &Param<'_>) -> Option<NodeId
     tree.children(list).nth(param.index)
 }
 
+/// The node that declares parameter `index` of a function, and its name or pattern without a type
+/// or a default.
+pub(super) fn parameter_name(
+    module: &Module<'_>,
+    function: NodeId,
+    index: usize,
+) -> Option<(NodeId, NodeId)> {
+    let tree = &module.tree;
+    let written = match tree.child(function, "parameters") {
+        Some(list) => tree.children(list).nth(index)?,
+        None => tree.child(function, "parameter").filter(|_| index == 0)?,
+    };
+    let name = tree.child(written, "pattern").unwrap_or(written);
+    Some((written, tree.child(name, "left").unwrap_or(name)))
+}
+
 /// The part `key` of a tool call or of its arguments.
 fn part<'s>(role: &Role<'s>, key: &'s str) -> Option<Role<'s>> {
     match (role, key) {
-        (Role::Call, "name") => Some(Role::Name),
-        (Role::Call, "input" | "parsed_arguments") => Some(Role::Args(Vec::new())),
-        (Role::Call, "arguments") => Some(Role::Raw),
-        (Role::Call, "function") => Some(Role::Call),
+        (Role::Call, key) => match words::part(key)? {
+            Part::Name => Some(Role::Name),
+            Part::Object => Some(Role::Args(Vec::new())),
+            Part::Text => Some(Role::Raw),
+            Part::Inner => Some(Role::Call),
+        },
         (Role::Result(schema), "data") => Some(Role::Checked(*schema)),
         (Role::Args(added), key) => (!added.contains(&key)).then_some(Role::Field(key)),
         (Role::Checked(_), key) => Some(Role::Field(key)),

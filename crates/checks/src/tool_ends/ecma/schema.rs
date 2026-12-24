@@ -200,10 +200,21 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
                 .for_each(|needed| *needed = false),
             Some(_) => fields.whole = false,
         },
+        "omit" | "pick" => match first.and_then(|at| object(program, at)) {
+            Some(keys) => {
+                let keys = members(program, keys);
+                fields.whole &= keys.whole;
+                let is_named = |key: &str| keys.get(key).is_some();
+                fields
+                    .needed
+                    .retain(|key, _| is_named(key) == (name == "pick"));
+            }
+            None => return Some(DescribedFields::not_shown()),
+        },
         "strict" | "strip" | "describe" | "refine" | "superRefine" | "readonly" | "brand"
         | "check" | "meta" | "register" => {}
         "passthrough" | "loose" | "catchall" => fields.whole = false,
-        // The chain does something else to the object (`or`, `omit`), so its fields say nothing.
+        // The chain does something else to the object (`or`), so its fields say nothing.
         _ => return Some(DescribedFields::not_shown()),
     }
     Some(fields)

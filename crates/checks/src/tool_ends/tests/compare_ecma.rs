@@ -4,7 +4,7 @@
 use super::ends;
 use crate::tool_ends::compare::{compare, Compared, Kind};
 
-const TOOLS: &str = r#"
+pub(super) const TOOLS: &str = r#"
 export const tools = [
   {
     name: "get_order",
@@ -20,7 +20,7 @@ export const tools = [
 "#;
 
 /// The loop around the SDK, which runs tools with `run`.
-fn looped(run: &str) -> String {
+pub(super) fn looped(run: &str) -> String {
     format!(
         r#"
 import {{ tools }} from "./tools";
@@ -56,18 +56,19 @@ pub(super) fn compared(files: &[(&str, &str)]) -> Compared {
 }
 
 /// The result for the tools above and one way to run them.
-fn with(run: &str) -> Compared {
+pub(super) fn with(run: &str) -> Compared {
     compared(&[("src/tools.ts", TOOLS), ("src/loop.ts", &looped(run))])
 }
 
-/// Each difference in one line, with both places.
+/// Each difference in one line, with both places. A person decides about the ones of spelling.
 pub(super) fn lines(found: &Compared) -> Vec<String> {
-    found
-        .differences
-        .iter()
-        .map(|d| {
+    let certain = found.differences.iter().map(|d| (d, ""));
+    let held = found.held.iter().map(|d| (d, " spelling"));
+    certain
+        .chain(held)
+        .map(|(d, spelling)| {
             let what = match &d.kind {
-                Kind::NothingRuns { run_instead } => {
+                Kind::NothingRuns { run_instead, .. } => {
                     format!(
                         "nothing runs {} [{}]",
                         d.tool,
@@ -83,7 +84,6 @@ pub(super) fn lines(found: &Compared) -> Vec<String> {
                     described_instead.as_deref().unwrap_or("-")
                 ),
             };
-            let spelling = if d.only_spelling { " spelling" } else { "" };
             format!(
                 "{what} {}:{} {}:{}{spelling}",
                 d.described.file, d.described.line, d.run.file, d.run.line
@@ -185,7 +185,7 @@ fn a_field_that_is_handed_on_is_a_difference_only_beside_a_described_one_nobody_
     ));
     assert_eq!(
         open(&open_end),
-        ["get_order: the code hands `limit` on, which the description does not have, and may do without it"]
+        ["get_order: the code hands `limit` on, which the description does not have, and may do without it, in src/loop.ts:18"]
     );
 }
 
@@ -210,7 +210,10 @@ fn a_needed_field_nobody_reads_is_the_other_end_only_when_the_code_shows_all_it_
 fn a_handler_beside_its_description_is_held_against_its_fields() {
     let tool = |field: &str| {
         format!(
-            r#"export const tools = [{{ name: "get_order", input_schema: {{ type: "object", properties: {{ orderId: {{ type: "string" }} }} }}, handler: async ({{ {field} }}) => orders.load({field}) }}];"#
+            r#"export const tools = [{{ name: "get_order", input_schema: {{ type: "object", properties: {{ orderId: {{ type: "string" }} }} }}, handler: async ({{ {field} }}) => orders.load({field}) }}];
+for (const block of response.content) {{
+  if (block.type === "tool_use") tools.find((tool) => tool.name === block.name).handler(block.input);
+}}"#
         )
     };
     let wrong = compared(&[("src/tools.ts", &tool("id"))]);
@@ -312,7 +315,7 @@ fn code_that_may_run_any_name_leaves_the_tool_open() {
     );
     assert_eq!(
         open(&found),
-        ["refund_order: a table of tools that the code does not show"]
+        ["refund_order: what runs is looked up by the name and is not shown in src/loop.ts:18"]
     );
 }
 
@@ -380,8 +383,8 @@ export const answer = block.input;
     assert_eq!(
         open(&shape),
         [
-            "get_order: no code was found that runs a tool of its list",
-            "refund_order: no code was found that runs a tool of its list"
+            "get_order: no code we read runs a tool of its list",
+            "refund_order: no code we read runs a tool of its list"
         ]
     );
     // A page that shows one of the tool calls.
@@ -394,7 +397,7 @@ export const answer = block.input;
     ]);
     assert!(open(&page)
         .iter()
-        .any(|l| l == "refund_order: no code was found that runs a tool of its list"));
+        .any(|l| l == "refund_order: no code we read runs a tool of its list"));
 }
 
 #[test]
@@ -404,7 +407,7 @@ fn a_description_that_may_have_more_fields_is_not_compared() {
     let found = compared(&[("src/tools.ts", &tools), ("src/loop.ts", &looped(&run))]);
     assert_eq!(
         open(&found),
-        ["get_order: the description may have more fields than the code shows, and the code reads `id`"]
+        ["get_order: the description may have more fields than the code shows, and the code reads `id` in src/loop.ts:18"]
     );
 }
 
@@ -419,7 +422,7 @@ fn two_tools_with_one_name_and_different_fields_are_not_compared() {
     ]);
     assert_eq!(
         open(&found),
-        ["get_order: two descriptions with this name have different fields, and only one has `id`"]
+        ["get_order: two descriptions with this name have different fields, and only one has `id`, which the code reads in src/loop.ts:18"]
     );
 }
 
@@ -439,7 +442,7 @@ fn a_file_that_handles_tool_calls_and_is_not_read_leaves_the_tool_open() {
     ]);
     assert_eq!(
         open(&found),
-        ["refund_order: worker/main.go handles tool calls and was not read"]
+        ["refund_order: a file that handles tool calls, in a language that is not read in worker/main.go:1"]
     );
 }
 
@@ -463,8 +466,8 @@ fn the_operator_reads_each_result_in_one_line() {
     assert_eq!(
         with(&run).lines(),
         [
-            "`get_order` is described in src/tools.ts:3 and nothing runs it. src/loop.ts:18 runs the other tools of its list, and `getOrder`, which is not described.",
             "`refund_order` needs `total` in src/loop.ts:19. Its description in src/tools.ts:8 has no such field, but `amount`, which the code does not read.",
+            "For a person to decide: `get_order` is described in src/tools.ts:3 and nothing runs it. src/loop.ts:18 runs another tool of its list, and `getOrder`, which is not described. The two names differ only in spelling.",
         ]
     );
 }

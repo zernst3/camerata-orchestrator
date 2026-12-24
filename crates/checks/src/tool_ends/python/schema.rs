@@ -107,8 +107,21 @@ fn converted(program: &PythonProgram<'_>, call: At) -> Option<At> {
 
 /// The fields of a class whose fields are written `name: type`: a model of pydantic, a
 /// `TypedDict` or a dataclass, with the ones of the classes it is made from.
-pub(super) fn of_model(program: &PythonProgram<'_>, class: At) -> DescribedFields {
+fn of_model(program: &PythonProgram<'_>, class: At) -> DescribedFields {
+    fields_of(program, class).0
+}
+
+/// The fields an object of `class` is made from. `None`: the class may take other keys than its
+/// fields say, or not all of it is shown.
+pub(super) fn checked_by(program: &PythonProgram<'_>, class: At) -> Option<DescribedFields> {
+    let (fields, takes_only_these) = fields_of(program, class);
+    (fields.whole && takes_only_these).then_some(fields)
+}
+
+/// The fields of a class, and whether nothing in it changes the keys it is given.
+fn fields_of(program: &PythonProgram<'_>, class: At) -> (DescribedFields, bool) {
     let mut fields = DescribedFields::none();
+    let mut is_plain = true;
     let mut open = VecDeque::from([class]);
     let mut seen = HashSet::from([class]);
     while let Some(class) = open.pop_front() {
@@ -117,24 +130,57 @@ pub(super) fn of_model(program: &PythonProgram<'_>, class: At) -> DescribedField
             continue;
         };
         let here = |node| At { node, ..class };
+        is_plain &= program.decorators(class).iter().all(|d| {
+            let text = program.source(*d);
+            let name = text.split('(').next().unwrap_or_default();
+            name.rsplit('.').next() == Some("dataclass") && !text.contains("init=False")
+        });
+        let bases = tree.child(class.node, "superclasses");
+        let options = bases.map_or("", |bases| tree.text(bases));
+        fields.whole &= !changes_keys(options);
+        let is_partial = options.contains("total=False");
         let body = tree.child(class.node, "body");
-        let lines = body.into_iter().flat_map(|body| tree.children(body));
-        let written = lines
-            .filter(|n| tree.is(*n, "expression_statement"))
-            .filter_map(|n| tree.children(n).next())
-            .filter(|n| tree.is(*n, "assignment"));
-        for line in written {
+        for line in body.into_iter().flat_map(|body| tree.children(body)) {
+            match tree.kind(line) {
+                "expression_statement" => {}
+                "decorated_definition" => {
+                    is_plain &= !tree
+                        .children(line)
+                        .filter(|n| tree.is(*n, "decorator"))
+                        .any(|n| gets_the_keys(tree.text(n)));
+                    continue;
+                }
+                "function_definition" => {
+                    let name = tree.child(line, "name").map(|n| tree.text(n));
+                    is_plain &= name != Some("__init__");
+                    continue;
+                }
+                // `class Config:` of pydantic 1.
+                "class_definition" => {
+                    fields.whole &= !changes_keys(tree.text(line));
+                    continue;
+                }
+                _ => continue,
+            }
+            let line = tree.children(line).next();
+            let Some(line) = line.filter(|n| tree.is(*n, "assignment")) else {
+                continue;
+            };
             let name = tree.child(line, "left").map_or("", |n| tree.text(n));
             let given = tree.child(line, "right").map(here);
             let Some(kind) = tree.child(line, "type").map(|t| tree.text(t)) else {
                 // `model_config = ConfigDict(extra="allow")` changes what the fields mean.
-                fields.whole &= name != "model_config"
-                    || !["allow", "alias"]
-                        .iter()
-                        .any(|w| tree.text(line).contains(w));
+                fields.whole &= name != "model_config" || !changes_keys(tree.text(line));
                 continue;
             };
-            if kind.contains("ClassVar") || name.starts_with('_') {
+            let is_worked_out = given.is_some_and(|given| {
+                let arguments = program.arguments(given);
+                arguments.iter().any(|a| {
+                    let value = here(a.value);
+                    a.name == Some("init") && program.source(value) == "False"
+                })
+            });
+            if kind.contains("ClassVar") || name.starts_with('_') || is_worked_out {
                 continue;
             }
             if tree.text(line).contains("alias") {
@@ -143,10 +189,9 @@ pub(super) fn of_model(program: &PythonProgram<'_>, class: At) -> DescribedField
                 continue;
             }
             // The class itself comes before the ones it is made from.
-            let needed = given.is_none_or(|given| !has_default(program, given));
+            let needed = !is_partial && given.is_none_or(|given| !has_default(program, given));
             fields.needed.entry(name.to_string()).or_insert(needed);
         }
-        let bases = tree.child(class.node, "superclasses");
         for base in bases.into_iter().flat_map(|bases| tree.children(bases)) {
             if tree.is(base, "keyword_argument") {
                 continue;
@@ -167,7 +212,20 @@ pub(super) fn of_model(program: &PythonProgram<'_>, class: At) -> DescribedField
             }
         }
     }
-    fields
+    (fields, is_plain)
+}
+
+/// Whether the options of a class let it take other keys than the names of its fields.
+fn changes_keys(options: &str) -> bool {
+    ["allow", "alias"].iter().any(|word| options.contains(word))
+}
+
+/// Whether a decorator gives a method the keys before the fields are filled, so it may take other
+/// ones: `@model_validator(mode="before")`, `@root_validator(pre=True)`.
+fn gets_the_keys(decorator: &str) -> bool {
+    let is_after = decorator.contains("after");
+    (decorator.contains("model_validator") && !is_after)
+        || (decorator.contains("root_validator") && decorator.contains("pre"))
 }
 
 /// Whether what a field is set to gives it a value: not for `...` and for a `Field(..)` without a

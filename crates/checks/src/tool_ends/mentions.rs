@@ -8,11 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::form::{NotRead, RunBy, ToolEnds};
+use super::words::may_handle_calls;
 use crate::client_server::Place;
 use crate::model_calls::skipped;
-
-/// What a file that handles the tool calls of a model holds.
-const CALL_WORDS: &[&str] = &["tool_use", "tool_calls", "function_call"];
 
 /// Files that hold no code and no settings.
 const NO_CODE: &[&str] = &[
@@ -26,46 +24,38 @@ pub(super) fn find(
     is_read: impl Fn(&str) -> bool,
     ends: &mut ToolEnds,
 ) {
-    let run: BTreeSet<&str> = ends
-        .dispatches
-        .iter()
-        .filter(|d| d.uses_arguments)
-        .flat_map(|d| d.runs.iter().map(|r| r.name.as_str()))
-        .collect();
-    let open: BTreeSet<&str> = ends
+    let names: BTreeSet<&str> = ends
         .described
         .iter()
-        .filter(|tool| tool.by == RunBy::Code && !run.contains(tool.name.as_str()))
+        .filter(|tool| matches!(tool.by, RunBy::Code | RunBy::CodeForProvider))
         .map(|tool| tool.name.as_str())
         .collect();
-    if open.is_empty() {
+    if names.is_empty() {
         return;
     }
-    let mut found = BTreeMap::new();
+    let mut found: BTreeMap<String, Vec<Place>> = BTreeMap::new();
     let mut unread = Vec::new();
     for (path, source) in files {
         let ending = path.rsplit('.').next().unwrap_or_default();
         if skipped(path) || NO_CODE.contains(&ending) {
             continue;
         }
-        if !is_read(path) && ending != "json" && CALL_WORDS.iter().any(|w| source.contains(w)) {
+        if !is_read(path) && ending != "json" && may_handle_calls(source) {
             unread.push(NotRead {
                 place: Place::top(path),
-                reason: format!("{path} handles tool calls and was not read"),
+                reason: "a file that handles tool calls, in a language that is not read"
+                    .to_string(),
                 hides_code: true,
             });
         }
-        for name in &open {
-            if found.contains_key(*name) {
-                continue;
-            }
+        for name in &names {
             if let Some(line) = mention(ends, path, source, name) {
                 let place = Place {
                     file: path.clone(),
                     line,
                     end_line: line,
                 };
-                found.insert((*name).to_string(), place);
+                found.entry((*name).to_string()).or_default().push(place);
             }
         }
     }
@@ -73,17 +63,23 @@ pub(super) fn find(
     ends.unread.extend(unread);
 }
 
-/// The first line where `name` stands as a text or a key outside its own descriptions.
+/// The first line where `name` stands as a text or a key outside its own descriptions and the
+/// code that is seen to run it.
 fn mention(ends: &ToolEnds, path: &str, source: &str, name: &str) -> Option<u32> {
     if !source.contains(name) {
         return None;
     }
-    let is_described = |line: u32| {
-        ends.described.iter().any(|tool| {
-            tool.name == name
-                && tool.place.file == path
-                && (tool.place.line..=tool.place.end_line).contains(&line)
-        })
+    let described = ends.described.iter().filter(|t| t.name == name);
+    let runs = ends.dispatches.iter().flat_map(|d| &d.runs);
+    let runs = runs.filter(|r| r.name == name);
+    let known: Vec<&Place> = described
+        .map(|t| &t.place)
+        .chain(runs.map(|r| &r.place))
+        .filter(|place| place.file == path)
+        .collect();
+    let is_known = |line: u32| {
+        let mut known = known.iter();
+        known.any(|place| (place.line..=place.end_line).contains(&line))
     };
     source
         .match_indices(name)
@@ -97,7 +93,7 @@ fn mention(ends: &ToolEnds, path: &str, source: &str, name: &str) -> Option<u32>
             let before = source[..at].bytes().filter(|b| *b == b'\n').count();
             u32::try_from(before + 1).unwrap_or(u32::MAX)
         })
-        .find(|line| !is_described(*line))
+        .find(|line| !is_known(*line))
 }
 
 fn is_text_or_key(source: &str, start: usize, end: usize) -> bool {

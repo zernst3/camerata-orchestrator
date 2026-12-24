@@ -3,7 +3,7 @@
 use super::compare_ecma::{compared, lines, open, silent};
 use crate::tool_ends::compare::Compared;
 
-const TOOLS: &str = r#"
+pub(super) const TOOLS: &str = r#"
 TOOLS = [
     {
         "name": "get_order",
@@ -19,7 +19,7 @@ TOOLS = [
 "#;
 
 /// The loop around the SDK of Anthropic, which runs tools with the body `run`.
-fn anthropic(run: &str) -> String {
+pub(super) fn anthropic(run: &str) -> String {
     format!(
         r#"
 import json
@@ -298,7 +298,7 @@ export function onCall(block) {{
   if (block.type !== "tool_use") return;
   switch (block.name) {{
     case "get_order": return show(block.input.order_id.trim());
-    case "{name}": return show(block.input.order_id.trim());
+    case "{name}": return show(block.input.order_id.trim(), block.input.amount);
   }}
 }}
 "#
@@ -350,7 +350,7 @@ fn correct_code_of_other_shapes_is_no_difference() {
         ),
         // Objects that run themselves.
         (
-            "class GetOrder:\n    def run(self, order_id): return order_id\nclass Refund(GetOrder):\n    def run(self, id, amount): return id",
+            "class GetOrder:\n    def run(self, order_id): return order_id\nclass Refund(GetOrder):\n    def run(self, order_id, amount): return order_id",
             "HANDLERS = {\"get_order\": GetOrder(), \"refund_order\": Refund()}",
             "HANDLERS[name].run(**args)",
         ),

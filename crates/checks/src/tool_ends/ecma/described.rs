@@ -3,12 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use super::objects::{code_of, constant, members, object, Members};
-use super::reads;
-use super::roles::Roles;
 use super::schema::{fields, is_schema};
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
-use crate::tool_ends::form::{Described, DescribedFields, NotRead, Run, RunBy, ToolEnds, ToolList};
+use crate::tool_ends::form::{Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList};
+use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists followed into one another.
 const MAX_LISTS: usize = 8;
@@ -24,20 +23,29 @@ enum Element {
     Other,
 }
 
+/// The code a tool holds beside its description.
+pub(super) struct Own<'s> {
+    pub(super) tool: usize,
+    /// The key it stands under.
+    pub(super) key: &'s str,
+    pub(super) at: At,
+}
+
 struct Reader<'p, 's> {
     program: &'p Program<'s>,
-    roles: &'p Roles<'p, 's>,
     ends: ToolEnds,
+    own: Vec<Own<'s>>,
     /// The tool written at each place, so one in two lists is one tool.
     known: HashMap<At, usize>,
     not_shown: HashSet<At>,
 }
 
-pub(super) fn read<'p, 's>(program: &'p Program<'s>, roles: &'p Roles<'p, 's>) -> ToolEnds {
+/// The tools and the lists. What the code beside a description reads is filled in later.
+pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
     let mut reader = Reader {
         program,
-        roles,
         ends: ToolEnds::default(),
+        own: Vec::new(),
         known: HashMap::new(),
         not_shown: HashSet::new(),
     };
@@ -57,7 +65,7 @@ pub(super) fn read<'p, 's>(program: &'p Program<'s>, roles: &'p Roles<'p, 's>) -
             }
         }
     }
-    reader.ends
+    (reader.ends, reader.own)
 }
 
 impl<'s> Reader<'_, 's> {
@@ -142,6 +150,11 @@ impl<'s> Reader<'_, 's> {
                 }
                 None => Element::Other,
             },
+            // OpenAI's `custom` tools take a text and have no fields.
+            Some(Some("custom")) if outer.get("input_schema").is_none() => {
+                let is_tool = outer.get("description").is_some() || outer.get("format").is_some();
+                self.tool(code, &outer, None, &[], is_tool)
+            }
             None | Some(Some("custom")) => {
                 self.tool(code, &outer, None, &["input_schema", "parameters"], false)
             }
@@ -198,14 +211,13 @@ impl<'s> Reader<'_, 's> {
         let held = code_of(self.program, parts)
             .or_else(|| outer.and_then(|outer| code_of(self.program, outer)));
         let by = match held {
-            Some((key, function)) => {
-                let reads = reads::by_itself(self.program, self.roles, key, function);
-                RunBy::Itself(Some(Run {
-                    name: name.clone(),
-                    reads: reads.fields,
-                    reads_all: reads.all,
-                    place: Place::of(self.program, function),
-                }))
+            Some((key, at)) => {
+                self.own.push(Own {
+                    tool: self.ends.described.len(),
+                    key,
+                    at,
+                });
+                RunBy::Itself(None)
             }
             None if self.may_hold_code(parts, outer) => RunBy::NotShown,
             None => RunBy::Code,
@@ -224,15 +236,29 @@ impl<'s> Reader<'_, 's> {
     }
 
     fn of_the_provider(&mut self, code: At, kind: &str, parts: &Members<'s>) -> Element {
-        // An object with any type is no tool; one with a dated type or a name of its own is.
-        let dated = kind
-            .rsplit_once('_')
-            .is_some_and(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()));
-        let name = parts.get("name").and_then(|n| constant(self.program, n));
-        match name {
-            Some(name) if dated => self.add(code, name, DescribedFields::none(), RunBy::Elsewhere),
-            _ => Element::Other,
-        }
+        // An object with any type is no tool; one with a dated type is.
+        let Some(by) = of_provider(kind) else {
+            return Element::Other;
+        };
+        let place = Place::of(self.program, code);
+        let Some(name) = name_of(self.program, parts).filter(|_| by != OfProvider::NotKnown) else {
+            if self.not_shown.insert(code) {
+                let name =
+                    name_of(self.program, parts).map_or(String::new(), |n| format!(" `{n}`"));
+                self.ends.unread.push(NotRead {
+                    place,
+                    reason: format!("the tool{name} of the type `{kind}`, which is not known here"),
+                    hides_code: false,
+                });
+            }
+            return Element::NotShown;
+        };
+        let by = if by == OfProvider::Here {
+            RunBy::CodeForProvider
+        } else {
+            RunBy::Elsewhere
+        };
+        self.add(code, name, DescribedFields::none(), by)
     }
 
     /// A tool made by a helper of one of the SDKs.
@@ -285,6 +311,10 @@ impl<'s> Reader<'_, 's> {
     }
 }
 
+fn name_of(program: &Program<'_>, parts: &Members<'_>) -> Option<String> {
+    constant(program, parts.get("name")?)
+}
+
 /// `{ type: "function", name, parameters }` of the Responses API. Its name alone is no sign of a
 /// tool.
 fn is_function_tool(program: &Program<'_>, parts: &Members<'_>) -> bool {
@@ -322,6 +352,18 @@ struct Helper {
 }
 
 const HELPERS: &[Helper] = &[
+    Helper {
+        package: "openai/helpers/standard-schema",
+        name: "standardFunction",
+        schema: "parameters",
+        code: "function",
+    },
+    Helper {
+        package: "openai/helpers/standard-schema",
+        name: "standardResponsesFunction",
+        schema: "parameters",
+        code: "function",
+    },
     Helper {
         package: "openai/helpers/zod",
         name: "zodFunction",

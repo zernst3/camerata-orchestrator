@@ -332,14 +332,14 @@ fn a_check_that_turns_every_other_name_away_leaves_the_rest_to_one_tool() {
         r#"if (block.name !== "get_order") continue; const result = block.input.orderId.trim();"#,
     ));
     assert_eq!(one, ["get_order(orderId!)"]);
-    // With a second name in the same function the rest is not shown to be one tool's alone.
+    // With a second name the rest runs for both.
     let two = run_in(&anthropic(
         r#"
 if (block.name !== "get_order" && block.name !== "find_order") continue;
 const result = block.input.orderId.trim();
 "#,
     ));
-    assert_eq!(two, ["get_order()", "find_order()"]);
+    assert_eq!(two, ["get_order(orderId!)", "find_order(orderId!)"]);
 }
 
 #[test]

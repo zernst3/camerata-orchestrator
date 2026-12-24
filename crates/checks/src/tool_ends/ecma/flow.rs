@@ -1,0 +1,605 @@
+//! Which names a piece of code can run for: the conditions around it, the code before it that
+//! leaves, and the places its function is called from.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
+use super::objects::{constant, members, object};
+use super::roles::{Role, Roles};
+use crate::client_server::syntax::module::{is_function, Binding, Module};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::{At, Program, Value};
+use crate::tool_ends::names::{Decides, Names};
+
+/// Conditions and statements put into one another.
+const MAX_INNER: usize = 40;
+/// Functions that call one another.
+const MAX_CALLS: usize = 6;
+
+pub(super) struct Flow<'a, 'p, 's> {
+    pub(super) program: &'a Program<'s>,
+    pub(super) roles: &'a Roles<'p, 's>,
+    /// The names a table runs a function for.
+    tables: RefCell<HashMap<At, Names>>,
+    /// The names that get past a statement.
+    past: RefCell<HashMap<At, Names>>,
+    known: RefCell<HashMap<At, Names>>,
+    calls: Cell<usize>,
+}
+
+/// What a lookup by the name can give.
+pub(super) struct Taken {
+    pub(super) list: Vec<(String, At)>,
+    /// Whether that is all.
+    pub(super) whole: bool,
+}
+
+/// The names of a place, and the piece of code they are the rest for.
+pub(super) struct Within {
+    pub(super) names: Names,
+    /// Where the innermost code starts and ends that runs once other names were asked for.
+    pub(super) rest: Option<(usize, usize)>,
+}
+
+impl<'a, 'p, 's> Flow<'a, 'p, 's> {
+    pub(super) fn new(program: &'a Program<'s>, roles: &'a Roles<'p, 's>) -> Self {
+        Flow {
+            program,
+            roles,
+            tables: RefCell::default(),
+            past: RefCell::default(),
+            known: RefCell::default(),
+            calls: Cell::new(0),
+        }
+    }
+
+    /// Say that a table runs `function` for these names.
+    pub(super) fn hand(&self, function: At, names: &Names) {
+        let known = self.tables.borrow().get(&function).cloned();
+        let all = known.as_ref().map_or(names.clone(), |k| k.or(names));
+        if known.as_ref() != Some(&all) {
+            self.tables.borrow_mut().insert(function, all);
+            self.known.borrow_mut().clear();
+        }
+        self.past.borrow_mut().clear();
+    }
+
+    /// The function a place belongs to, or the root of its file.
+    pub(super) fn owner(&self, at: At) -> At {
+        let here = |node| At { node, ..at };
+        let Some(module) = self.program.module(at.file) else {
+            return at;
+        };
+        let mut function = module.function_of(at.node);
+        while let Some(node) = function {
+            if !self.runs_where_it_stands(module, here(node)) {
+                return here(node);
+            }
+            function = module.function_of(module.tree.parent(node));
+        }
+        here(module.tree.root())
+    }
+
+    /// Whether the code of a function counts as code of the one around it: it is written as an
+    /// argument, or no call and no table is known that runs it.
+    fn runs_where_it_stands(&self, module: &Module<'s>, function: At) -> bool {
+        let up = module.tree.parent(function.node);
+        is_inline(&module.tree, function.node)
+            || (module.function_of(up).is_some()
+                && self.roles.callers_of(function).is_empty()
+                && !self.tables.borrow().contains_key(&function))
+    }
+
+    /// The names the code at `at` can run for.
+    pub(super) fn names(&self, at: At) -> Names {
+        let within = self.within(at).names;
+        within.and(&self.of_function(self.owner(at)))
+    }
+
+    /// The names a function is called for.
+    fn of_function(&self, function: At) -> Names {
+        if let Some(known) = self.known.borrow().get(&function) {
+            return known.clone();
+        }
+        if self.calls.get() >= MAX_CALLS {
+            return Names::all();
+        }
+        self.calls.set(self.calls.get() + 1);
+        let mut found = self.tables.borrow().get(&function).cloned();
+        for call in self.roles.callers_of(function) {
+            let gives = self.program.module(call.file).is_some_and(|m| {
+                let mut arguments = m.arguments(call.node).into_iter();
+                arguments.any(|node| self.roles.of(At { node, ..*call }).is_some())
+            });
+            // One that calls itself brings no new name.
+            if gives && self.owner(*call) != function {
+                let names = self.names(*call);
+                found = Some(found.map_or(names.clone(), |found| found.or(&names)));
+            }
+        }
+        self.calls.set(self.calls.get() - 1);
+        let found = found.unwrap_or_else(Names::all);
+        if self.calls.get() == 0 {
+            self.known.borrow_mut().insert(function, found.clone());
+        }
+        found
+    }
+
+    /// The names that get to `at` inside its function, and what lies around that one.
+    pub(super) fn within(&self, at: At) -> Within {
+        let mut found = Within {
+            names: Names::all(),
+            rest: None,
+        };
+        let Some(module) = self.program.module(at.file) else {
+            return found;
+        };
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let mut node = at.node;
+        loop {
+            let up = tree.parent(node);
+            if up == node {
+                return found;
+            }
+            if is_function(tree.kind(node)) && !self.runs_where_it_stands(module, here(node)) {
+                return found;
+            }
+            let field = tree.field(node);
+            let child = |field| tree.child(up, field).map(here);
+            let span = tree.span(node);
+            let mut narrow = |names: Names, span: (usize, usize)| {
+                if names.is_rest() && found.rest.is_none() {
+                    found.rest = Some(span);
+                }
+                found.names = found.names.and(&names);
+            };
+            match tree.kind(up) {
+                "if_statement" | "ternary_expression" => {
+                    let decides = child("condition").map(|c| self.decides(c));
+                    match (field, decides) {
+                        ("consequence", Some(decides)) => narrow(decides.holds, span),
+                        ("alternative", Some(decides)) => narrow(decides.fails, span),
+                        _ => {}
+                    }
+                }
+                "binary_expression" if field == "right" => {
+                    let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
+                    match (operator, child("left").map(|l| self.decides(l))) {
+                        ("&&", Some(left)) => narrow(left.holds, span),
+                        ("||", Some(left)) => narrow(left.fails, span),
+                        _ => {}
+                    }
+                }
+                "switch_case" | "switch_default" if field == "body" => {
+                    let switch = tree.parent(tree.parent(up));
+                    let cases = self.cases(module, here(switch));
+                    if let Some((_, names)) = cases.into_iter().find(|(case, _)| *case == up) {
+                        narrow(names, tree.span(up));
+                    }
+                }
+                _ => {}
+            }
+            if matches!(
+                tree.kind(up),
+                "statement_block" | "program" | "switch_case" | "switch_default"
+            ) {
+                let end = tree.span(up).1;
+                for before in tree.children(up).take_while(|n| *n != node) {
+                    if matches!(
+                        tree.kind(before),
+                        "if_statement" | "switch_statement" | "try_statement"
+                    ) {
+                        let names = self.past(module, here(before), MAX_INNER);
+                        narrow(names, (tree.span(before).1, end));
+                    }
+                }
+            }
+            node = up;
+        }
+    }
+
+    /// Each case of a `switch` on the name, with the names that get there.
+    pub(super) fn cases(&self, module: &Module<'s>, switch: At) -> Vec<(NodeId, Names)> {
+        let tree = &module.tree;
+        let here = |node| At { node, ..switch };
+        let subject = tree.child(switch.node, "value").map(here);
+        let is_name = subject.is_some_and(|s| self.is_name(s));
+        let is_true = subject.is_some_and(|s| tree.text(module.bare(s.node)) == "true");
+        let Some(body) = tree.child(switch.node, "body") else {
+            return Vec::new();
+        };
+        let mut left = Names::all();
+        let mut own: Vec<(NodeId, Option<Names>)> = Vec::new();
+        for case in tree.children(body) {
+            let label = tree.child(case, "value").map(here);
+            let decides = label.map(|label| {
+                if is_true {
+                    return self.decides(label);
+                }
+                let name = constant(self.program, label).filter(|_| is_name);
+                name.map_or_else(Decides::nothing, |name| Decides::is_one_of([name]))
+            });
+            if let Some(decides) = &decides {
+                left = left.and(&decides.fails);
+            }
+            own.push((case, decides.map(|d| d.holds)));
+        }
+        let mut falls = Names::none();
+        own.into_iter()
+            .map(|(case, names)| {
+                let names = names.unwrap_or_else(|| left.clone()).or(&falls);
+                falls = names.and(&self.past_all(module, here(case), true, MAX_INNER));
+                (case, names)
+            })
+            .collect()
+    }
+
+    /// The names that get past all statements in `around`. `breaks`: a `break` leaves them.
+    fn past_all(&self, module: &Module<'s>, around: At, breaks: bool, left: usize) -> Names {
+        let tree = &module.tree;
+        let mut names = Names::all();
+        for node in tree.children(around.node) {
+            if tree.is(around.node, "switch_case") && tree.field(node) != "body" {
+                continue;
+            }
+            if tree.is(node, "break_statement") && !breaks {
+                return names;
+            }
+            names = names.and(&self.past(module, At { node, ..around }, left));
+        }
+        names
+    }
+
+    /// The names for which the code goes on after the statement at `at`.
+    fn past(&self, module: &Module<'s>, at: At, left: usize) -> Names {
+        let Some(left) = left.checked_sub(1) else {
+            return Names::all();
+        };
+        if let Some(known) = self.past.borrow().get(&at) {
+            return known.clone();
+        }
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let child = |field| tree.child(at.node, field).map(here);
+        let found = match tree.kind(at.node) {
+            "return_statement" | "throw_statement" | "continue_statement" | "break_statement" => {
+                Names::none()
+            }
+            "statement_block" | "else_clause" => self.past_all(module, at, true, left),
+            "if_statement" => {
+                let decides = child("condition").map_or_else(Decides::nothing, |c| self.decides(c));
+                let after = |field, names: Names| match child(field) {
+                    Some(then) => names.and(&self.past(module, then, left)),
+                    None => names,
+                };
+                after("consequence", decides.holds).or(&after("alternative", decides.fails))
+            }
+            "try_statement" => {
+                let body = child("body").map_or_else(Names::all, |b| self.past(module, b, left));
+                let handler = child("handler").and_then(|h| tree.child(h.node, "body"));
+                let handler = handler.map(|h| self.past(module, here(h), left));
+                handler.map_or(body.clone(), |handler| body.or(&handler))
+            }
+            "switch_statement" => {
+                let cases = self.cases(module, at);
+                let has_default = cases.iter().any(|(c, _)| tree.is(*c, "switch_default"));
+                let all = cases.iter().fold(Names::none(), |all, (_, n)| all.or(n));
+                let mut after = if has_default {
+                    Names::none()
+                } else {
+                    all.not()
+                };
+                for (index, (case, names)) in cases.iter().enumerate() {
+                    let is_last = index + 1 == cases.len();
+                    let breaks = tree
+                        .subtree_without(*case, |k| {
+                            is_function(k)
+                                || k.ends_with("for_statement")
+                                || k == "while_statement"
+                                || k == "for_in_statement"
+                                || k == "switch_statement"
+                        })
+                        .any(|n| tree.is(n, "break_statement"));
+                    if breaks {
+                        after = after.or(names);
+                    } else if is_last {
+                        let falls = self.past_all(module, here(*case), true, left);
+                        after = after.or(&names.and(&falls));
+                    }
+                }
+                after
+            }
+            _ => Names::all(),
+        };
+        self.past.borrow_mut().insert(at, found.clone());
+        found
+    }
+
+    pub(super) fn is_name(&self, at: At) -> bool {
+        self.roles.of(at) == Some(Role::Name)
+    }
+
+    /// What the condition at `at` says about the name.
+    pub(super) fn decides(&self, at: At) -> Decides {
+        self.decides_in(at, MAX_INNER)
+    }
+
+    fn decides_in(&self, at: At, left: usize) -> Decides {
+        let (Some(module), Some(left)) = (self.program.module(at.file), left.checked_sub(1)) else {
+            return Decides::nothing();
+        };
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let node = module.bare(at.node);
+        let at = here(node);
+        let child = |field| tree.child(node, field).map(here);
+        if let Some(keys) = self.taken_from(at) {
+            return Decides::is_one_of(keys);
+        }
+        match tree.kind(node) {
+            "unary_expression" => {
+                let is_not = tree.child(node, "operator").map(|o| tree.text(o)) == Some("!");
+                match child("argument").filter(|_| is_not) {
+                    Some(inner) => self.decides_in(inner, left).turned(),
+                    None => Decides::nothing(),
+                }
+            }
+            "binary_expression" => {
+                let (Some(one), Some(other)) = (child("left"), child("right")) else {
+                    return Decides::nothing();
+                };
+                let operator = tree.child(node, "operator").map_or("", |o| tree.text(o));
+                match operator {
+                    "&&" => self
+                        .decides_in(one, left)
+                        .and(&self.decides_in(other, left)),
+                    "||" => self.decides_in(one, left).or(&self.decides_in(other, left)),
+                    "in" if self.is_name(one) => self.keys(other),
+                    "===" | "==" | "!==" | "!=" => {
+                        let same = self.compared(one, other);
+                        if operator.starts_with('!') {
+                            same.turned()
+                        } else {
+                            same
+                        }
+                    }
+                    _ => Decides::nothing(),
+                }
+            }
+            "call_expression" => self.asks(module, at),
+            "identifier" => {
+                let name = module.key_of(tree.text(node), node);
+                match name.and_then(|name| module.binding_at(name)) {
+                    Some(Binding::Value(value)) if module.holds_one_value(node) => {
+                        self.decides_in(here(*value), left)
+                    }
+                    _ => Decides::nothing(),
+                }
+            }
+            _ => Decides::nothing(),
+        }
+    }
+
+    /// `one === other`.
+    fn compared(&self, one: At, other: At) -> Decides {
+        for (one, other) in [(one, other), (other, one)] {
+            if self.is_name(one) {
+                let name = constant(self.program, other);
+                return name.map_or_else(Decides::nothing, |name| Decides::is_one_of([name]));
+            }
+            // `handlers[name] === undefined`.
+            if matches!(self.program.text(other), "undefined" | "null") {
+                if let Some(keys) = self.taken_from(one) {
+                    return Decides::is_one_of(keys).turned();
+                }
+            }
+        }
+        Decides::nothing()
+    }
+
+    /// The keys of the object an expression stands for, all of them shown.
+    fn keys(&self, at: At) -> Decides {
+        let found = object(self.program, at).map(|object| members(self.program, object));
+        match found.filter(|found| found.whole) {
+            Some(found) => Decides::is_one_of(found.list.iter().map(|(k, _)| (*k).to_string())),
+            None => Decides::nothing(),
+        }
+    }
+
+    /// `NAMES.includes(name)`, `NAMES.has(name)`, `table.hasOwnProperty(name)` and
+    /// `Object.hasOwn(table, name)`.
+    fn asks(&self, module: &Module<'s>, call: At) -> Decides {
+        let tree = &module.tree;
+        let here = |node| At { node, ..call };
+        let arguments = module.arguments(call.node);
+        let callee = tree.child(call.node, "function").map(|c| module.bare(c));
+        let Some(callee) = callee.filter(|c| tree.is(*c, "member_expression")) else {
+            return Decides::nothing();
+        };
+        let (Some(on), Some(method)) =
+            (tree.child(callee, "object"), tree.child(callee, "property"))
+        else {
+            return Decides::nothing();
+        };
+        let is_name = |i: usize| arguments.get(i).is_some_and(|a| self.is_name(here(*a)));
+        match tree.text(method) {
+            "hasOwn" if tree.text(on) == "Object" && is_name(1) => self.keys(here(arguments[0])),
+            "hasOwnProperty" if is_name(0) => self.keys(here(on)),
+            "includes" | "has" if is_name(0) => {
+                let names = self.texts(here(on)).or_else(|| {
+                    let entries = self.map_entries(here(on))?;
+                    Some(entries.into_iter().map(|(name, _)| name).collect())
+                });
+                names.map_or_else(Decides::nothing, Decides::is_one_of)
+            }
+            _ => Decides::nothing(),
+        }
+    }
+
+    /// The texts of `["a", "b"]` or `new Set(["a", "b"])`, when all are shown and nothing is
+    /// added.
+    fn texts(&self, at: At) -> Option<Vec<String>> {
+        let Value::Code(mut list) = self.program.value(at) else {
+            return None;
+        };
+        let module = self.program.module(list.file)?;
+        let tree = &module.tree;
+        if self.is_filled(module, list) {
+            return None;
+        }
+        if tree.is(list.node, "new_expression") {
+            let is_set = tree.child(list.node, "constructor").map(|c| tree.text(c)) == Some("Set");
+            let first = module.arguments(list.node).first().copied()?;
+            list.node = is_set.then_some(first)?;
+        }
+        if !tree.is(list.node, "array") {
+            return None;
+        }
+        let items = tree.children(list.node);
+        items
+            .map(|node| constant(self.program, At { node, ..list }))
+            .collect()
+    }
+
+    /// Whether code of the same file puts something into the list or the map made at `made`.
+    fn is_filled(&self, module: &Module<'s>, made: At) -> bool {
+        ["set", "add", "push", "unshift", "splice"]
+            .iter()
+            .any(|method| {
+                module.members_called(method).iter().any(|m| {
+                    let on = module.tree.child(*m, "object");
+                    on.is_some_and(|node| {
+                        let value = self.program.value(At { node, ..made });
+                        matches!(value, Value::Code(on) if on == made)
+                    })
+                })
+            })
+    }
+
+    /// The names under which something stands in a table that is shown in full.
+    fn taken_from(&self, at: At) -> Option<Vec<String>> {
+        let taken = self.taken(at)?.filter(|taken| taken.whole)?;
+        Some(taken.list.into_iter().map(|(name, _)| name).collect())
+    }
+
+    /// What `table[name]`, `map.get(name)` or `list.find((x) => x.name === name)` can give, each
+    /// with its name. `None`: it is none of these. `Some(None)`: what it holds is not shown.
+    pub(super) fn taken(&self, at: At) -> Option<Option<Taken>> {
+        let module = self.program.module(at.file)?;
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        match tree.kind(at.node) {
+            "subscript_expression" => {
+                let index = tree.child(at.node, "index")?;
+                let table = tree.child(at.node, "object")?;
+                self.is_name(here(index)).then(|| {
+                    let table = object(self.program, here(table))?;
+                    let found = members(self.program, table);
+                    let list = found.list.iter().map(|(k, at)| ((*k).to_string(), *at));
+                    Some(Taken {
+                        list: list.collect(),
+                        whole: found.whole,
+                    })
+                })
+            }
+            "call_expression" => {
+                let callee = module.bare(tree.child(at.node, "function")?);
+                let method = tree.text(tree.child(callee, "property")?);
+                let first = module.arguments(at.node).first().copied()?;
+                let on = here(tree.child(callee, "object")?);
+                let list = match method {
+                    "get" if self.is_name(here(first)) => self.map_entries(on),
+                    "find" | "some" => self.found_in(module, on, here(first))?,
+                    _ => return None,
+                };
+                Some(list.map(|list| Taken { list, whole: true }))
+            }
+            _ => None,
+        }
+    }
+
+    /// The items of a list with their names, for a callback `(x) => x.name === name`. `None` when
+    /// the callback asks for something else.
+    fn found_in(
+        &self,
+        module: &Module<'s>,
+        list: At,
+        callback: At,
+    ) -> Option<Option<Vec<(String, At)>>> {
+        let tree = &module.tree;
+        let body = module.bare(tree.child(callback.node, "body")?);
+        let operator = tree.child(body, "operator").map(|o| tree.text(o))?;
+        let sides = (tree.child(body, "left")?, tree.child(body, "right")?);
+        let other = match sides {
+            (one, other) if self.is_name(At { node: one, ..list }) => other,
+            (other, one) if self.is_name(At { node: one, ..list }) => other,
+            _ => return None,
+        };
+        let text = tree.text(tree.child(other, "object")?);
+        let is_own = tree
+            .child(callback.node, "parameter")
+            .is_some_and(|p| tree.text(p) == text)
+            || tree.child(callback.node, "parameters").is_some_and(|p| {
+                tree.children(p).any(|p| {
+                    let name = tree.child(p, "pattern").unwrap_or(p);
+                    tree.text(name) == text
+                })
+            });
+        if !matches!(operator, "===" | "==") || !is_own {
+            return None;
+        }
+        let key = tree.text(tree.child(other, "property")?);
+        Some(self.items_by(list, key))
+    }
+
+    fn items_by(&self, list: At, key: &str) -> Option<Vec<(String, At)>> {
+        let Value::Code(list) = self.program.value(list) else {
+            return None;
+        };
+        let module = self.program.module(list.file)?;
+        if !module.tree.is(list.node, "array") || self.is_filled(module, list) {
+            return None;
+        }
+        let items = module.tree.children(list.node);
+        items
+            .map(|node| {
+                let item = At { node, ..list };
+                let parts = members(self.program, object(self.program, item)?);
+                Some((constant(self.program, parts.get(key)?)?, item))
+            })
+            .collect()
+    }
+
+    /// The entries of `new Map([["name", function], ...])` that nothing is added to.
+    fn map_entries(&self, map: At) -> Option<Vec<(String, At)>> {
+        let Value::Code(made) = self.program.value(map) else {
+            return None;
+        };
+        let module = self.program.module(made.file)?;
+        let tree = &module.tree;
+        let here = |node| At { node, ..made };
+        let is_map = tree.is(made.node, "new_expression")
+            && tree.child(made.node, "constructor").map(|c| tree.text(c)) == Some("Map");
+        if !is_map || self.is_filled(module, made) {
+            return None;
+        }
+        let first = module.arguments(made.node).first().copied()?;
+        if !tree.is(first, "array") {
+            return None;
+        }
+        tree.children(first)
+            .map(|pair| {
+                let mut parts = tree.children(pair);
+                let (key, value) = (parts.next()?, parts.next()?);
+                let key = constant(self.program, here(key)).filter(|_| tree.is(pair, "array"))?;
+                Some((key, here(value)))
+            })
+            .collect()
+    }
+}
+
+/// Whether a function is written as the argument of a call: it runs where it stands.
+pub(super) fn is_inline(tree: &Syntax<'_>, function: NodeId) -> bool {
+    tree.is(tree.parent(function), "arguments")
+}

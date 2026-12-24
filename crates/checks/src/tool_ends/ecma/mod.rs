@@ -13,16 +13,24 @@
 //! - [`described`]: the tools a list gives a model.
 //! - [`schema`]: the fields of a JSON schema or a zod object.
 //! - [`roles`]: which expressions are the name and the arguments of a tool call.
-//! - [`dispatch`]: the code that picks what to run by that name.
-//! - [`reads`]: the fields the picked code reads.
+//! - [`flow`]: which names a piece of code can run for.
+//! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
+//! - [`dispatch`]: the code that picks what to run by the name.
+//! - [`reads`]: the fields the code for one tool reads.
+//! - [`libraries`]: which files belong together, and which tools are not read.
 
 mod described;
 mod dispatch;
+mod flow;
+mod libraries;
 mod objects;
 mod reads;
 mod roles;
 mod schema;
 mod types;
+mod uses;
+
+use std::collections::HashSet;
 
 use self::roles::Roles;
 use super::form::{NotRead, ToolEnds};
@@ -38,8 +46,10 @@ pub(super) fn reads(path: &str) -> bool {
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
-    let mut ends = described::read(&program, &roles);
-    ends.dispatches = dispatch::read(&program, &roles);
+    let (mut ends, own) = described::read(&program);
+    let damaged: HashSet<_> = unread.keys().filter_map(|p| program.file_at(p)).collect();
+    dispatch::read(&program, &roles, &own, &damaged, &mut ends);
+    libraries::read(&program, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {
             place: Place::top(&file),

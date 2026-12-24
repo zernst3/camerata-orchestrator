@@ -1,8 +1,9 @@
 //! The common form of AI tools: what a model is told and what the code runs. It knows no library
 //! and no language. A reader fills it, and the comparison sees nothing else.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::names::Names;
 use crate::client_server::Place;
 
 /// The fields a description names, each with whether the model must give it.
@@ -38,8 +39,10 @@ pub enum RunBy {
     Itself(Option<Run>),
     /// The object may hold its code or not: it is not shown.
     NotShown,
-    /// Not the product: the provider, or an MCP server. Also a tool whose name and fields the
-    /// provider sets.
+    /// Code elsewhere, for a tool whose name and fields the provider sets. Only whether code runs
+    /// it can be compared.
+    CodeForProvider,
+    /// Not the product: the provider.
     Elsewhere,
 }
 
@@ -77,14 +80,31 @@ pub struct Read {
     pub place: Place,
 }
 
+/// A place where the code does something that was not understood.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsure {
+    pub place: Place,
+    pub reason: String,
+}
+
+/// A use of the name or the arguments of a tool call that was not understood, or code that runs
+/// for every name not asked for. A tool may run there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loose {
+    pub unsure: Unsure,
+    /// The names that can get there.
+    pub names: Names,
+}
+
 /// The code that runs one tool, and the fields it reads. A field the code gives itself is not
 /// listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub name: String,
     pub reads: BTreeMap<String, Read>,
-    /// False when code that is not read gets the arguments as a whole and may read more.
-    pub reads_all: bool,
+    /// The first use of the arguments that was not understood: the code may read other fields, or
+    /// get them from elsewhere.
+    pub lost: Option<Unsure>,
     pub place: Place,
 }
 
@@ -92,8 +112,6 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dispatch {
     pub runs: Vec<Run>,
-    /// Why it may run tools under names it does not show.
-    pub any_name: Option<String>,
     /// Whether it does something with the arguments. Code that only shows a tool call on a page
     /// picks by the name as well and runs nothing.
     pub uses_arguments: bool,
@@ -115,9 +133,14 @@ pub struct ToolEnds {
     pub described: Vec<Described>,
     pub lists: Vec<ToolList>,
     pub dispatches: Vec<Dispatch>,
-    /// Where the name of a described tool that nothing is seen to run stands as a text or a key:
-    /// code that is not recognised may run it there.
-    pub mentions: BTreeMap<String, Place>,
+    /// Where else the name of a described tool stands as a text or a key, the first place of each
+    /// file: code that is not recognised may run it there.
+    pub mentions: BTreeMap<String, Vec<Place>>,
+    pub loose: Vec<Loose>,
+    /// Files of the repository of which the first takes something from the second.
+    pub links: BTreeSet<(String, String)>,
+    /// Files that give tools to a model.
+    pub asks: BTreeSet<String>,
     pub unread: Vec<NotRead>,
 }
 
@@ -134,18 +157,14 @@ impl ToolEnds {
         }));
         self.dispatches.extend(other.dispatches);
         self.mentions.extend(other.mentions);
+        self.loose.extend(other.loose);
+        self.links.extend(other.links);
+        self.asks.extend(other.asks);
         self.unread.extend(other.unread);
     }
 
     /// The code that picks by name and does something with the arguments, so it runs tools.
     pub(crate) fn confirmed(&self) -> impl Iterator<Item = &Dispatch> {
         self.dispatches.iter().filter(|d| d.uses_arguments)
-    }
-
-    /// Every piece of code that runs `name`.
-    pub(crate) fn runs_of<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Run> + 'a {
-        self.confirmed()
-            .flat_map(|d| &d.runs)
-            .filter(move |r| r.name == name)
     }
 }

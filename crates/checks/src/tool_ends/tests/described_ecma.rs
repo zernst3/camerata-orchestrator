@@ -196,6 +196,7 @@ const tools = [
   { name: "b", input_schema: { type: "object", properties: { orderId: {} } }, execute: async (ctx, args) => ctx.db.load(args.orderId) },
   { name: "c", input_schema: { type: "object", properties: { orderId: {} } }, format: (x) => x.y },
 ];
+for (const block of response.content) if (block.type === "tool_use") tools.find((t) => t.name === block.name).handler(block.input);
 "#,
     );
     assert_eq!(
@@ -227,7 +228,7 @@ const tools = [
         [
             "web_search() by elsewhere",
             "get_order() by code",
-            "bash() by elsewhere",
+            "bash() by code, name set by the provider",
             "find_customer() by code"
         ]
     );

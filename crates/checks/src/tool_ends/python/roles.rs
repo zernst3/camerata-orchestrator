@@ -12,27 +12,12 @@ use super::dicts::{bare, dict, entry, first_argument, members, outside};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Bound, PythonProgram, Star, Value};
+use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
 const MAX_DEPTH: usize = 40;
 /// Functions followed for the keys they add to a dict they are given.
 const MAX_ADDING: usize = 3;
-
-/// The `type` of an item that is a tool call.
-const CALL_TYPES: &[&str] = &["tool_use", "function_call"];
-
-/// The types the SDKs give a tool call.
-const CALL_TYPE_NAMES: &[&str] = &[
-    "ToolUseBlock",
-    "BetaToolUseBlock",
-    "ToolUseBlockParam",
-    "ChatCompletionMessageToolCall",
-    "ChatCompletionMessageFunctionToolCall",
-    "ChatCompletionMessageToolCallUnion",
-    "ParsedFunctionToolCall",
-    "ResponseFunctionToolCall",
-    "ParsedResponseFunctionToolCall",
-];
 
 /// Stands among the keys the code adds itself for ones it does not show.
 pub(super) const ANY: &str = "*";
@@ -49,8 +34,9 @@ pub(super) enum Role {
     Raw,
     /// The arguments, with the keys the code has added or replaced itself.
     Args(BTreeSet<String>),
-    /// The arguments as an object of this class of the repository.
-    Checked(At),
+    /// The arguments as an object of this class of the repository, with the keys the code has added
+    /// before.
+    Checked(At, BTreeSet<String>),
     /// One field of the arguments.
     Field(String),
 }
@@ -64,7 +50,7 @@ impl Role {
     pub(super) fn is_whole(&self) -> bool {
         matches!(
             self,
-            Role::Call | Role::Raw | Role::Args(_) | Role::Checked(_)
+            Role::Call | Role::Raw | Role::Args(_) | Role::Checked(..)
         )
     }
 }
@@ -116,6 +102,7 @@ impl<'p, 's> Roles<'p, 's> {
         let parameters = self.program.parameters(function);
         let rest = parameters.iter().position(|p| p.star == Star::Two);
         if let (Some(rest), Some(Role::Args(mut added))) = (rest, self.spread_into(call)) {
+            // They can be filled by their name as well.
             let taken = parameters.iter().filter(|p| p.star == Star::None);
             added.extend(taken.map(|p| p.name.to_string()));
             roles.push((rest, Role::Args(added)));
@@ -127,21 +114,23 @@ impl<'p, 's> Roles<'p, 's> {
     /// given beside them.
     pub(super) fn spread_into(&self, call: At) -> Option<Role> {
         let arguments = self.program.arguments(call);
-        let mut added = arguments
-            .iter()
-            .filter(|a| a.star == Star::Two)
-            .find_map(|a| {
-                let at = At {
-                    node: a.value,
-                    ..call
-                };
-                match self.of(at)? {
-                    Role::Args(added) => Some(added),
-                    _ => None,
+        let mut added = BTreeSet::new();
+        let mut is_spread = false;
+        for argument in arguments.iter().filter(|a| a.star == Star::Two) {
+            let at = At {
+                node: argument.value,
+                ..call
+            };
+            match self.of(at) {
+                Some(Role::Args(more)) => {
+                    is_spread = true;
+                    added.extend(more);
                 }
-            })?;
+                _ => added.extend(self.keys(at)),
+            }
+        }
         added.extend(arguments.iter().filter_map(|a| a.name).map(str::to_string));
-        Some(Role::Args(added))
+        is_spread.then_some(Role::Args(added))
     }
 
     /// What the expression at `at` is.
@@ -214,7 +203,7 @@ impl<'p, 's> Roles<'p, 's> {
 
     /// The part `key` of what `on` is, as `on.key` or `on["key"]`.
     fn part(&self, at: At, on: At, key: &str) -> Option<Role> {
-        if key == "tool_calls" {
+        if is_list(key) {
             return Some(Role::Calls);
         }
         if let Some(role) = self.of(on) {
@@ -248,7 +237,6 @@ impl<'p, 's> Roles<'p, 's> {
             .map(|node| At { node, ..at });
         let mut added = spreads.find_map(|from| match self.of(from)? {
             Role::Args(added) => Some(added),
-            Role::Checked(_) => Some(BTreeSet::new()),
             _ => None,
         })?;
         added.extend(self.keys(at));
@@ -332,9 +320,17 @@ impl<'p, 's> Roles<'p, 's> {
         // `Model(**args)`.
         if let Value::Code(class) = self.program.value(callee) {
             if self.program.kind(class) == "class_definition" {
-                let is_filled = self.spread_into(at).is_some();
-                return (is_filled && self.program.callee(at).is_none())
-                    .then_some(Role::Checked(class));
+                let Role::Args(mut added) = self.spread_into(at)? else {
+                    return None;
+                };
+                // Which field one without a name fills is not worked out.
+                if arguments
+                    .iter()
+                    .any(|a| a.name.is_none() && a.star != Star::Two)
+                {
+                    added.insert(ANY.to_string());
+                }
+                return (self.program.callee(at).is_none()).then_some(Role::Checked(class, added));
             }
         }
         // `parse_arguments(call)`.
@@ -349,17 +345,19 @@ impl<'p, 's> Roles<'p, 's> {
                 let key = self.program.text(first?)?;
                 self.part(at, on, &key)
             }
-            "copy" | "model_dump" | "to_dict" | "dict" => match self.of(on)? {
-                Role::Checked(_) => Some(Role::args()),
-                role => Some(role),
-            },
+            // What a checked object gives back holds what its class says.
+            "copy" | "model_dump" | "to_dict" | "dict" => self
+                .of(on)
+                .filter(|role| !matches!(role, Role::Checked(..))),
             "model_validate" | "model_validate_json" | "parse_obj" | "parse_raw" => {
-                let checks = self.of(first?)?.is_whole();
+                let added = match self.of(first?)? {
+                    Role::Args(added) => added,
+                    Role::Raw => BTreeSet::new(),
+                    _ => return None,
+                };
                 match self.program.value(on) {
-                    Value::Code(class)
-                        if checks && self.program.kind(class) == "class_definition" =>
-                    {
-                        Some(Role::Checked(class))
+                    Value::Code(class) if self.program.kind(class) == "class_definition" => {
+                        Some(Role::Checked(class, added))
                     }
                     _ => None,
                 }
@@ -404,7 +402,7 @@ impl<'p, 's> Roles<'p, 's> {
         };
         let is_call = |n: NodeId| {
             tree.subtree(n).any(|n| {
-                tree.is(n, "string") && CALL_TYPES.contains(&tree.text(n).trim_matches(['"', '\'']))
+                tree.is(n, "string") && is_call_type(tree.text(n).trim_matches(['"', '\'']))
             })
         };
         tree.subtree(region.node).any(|n| match tree.kind(n) {
@@ -414,11 +412,11 @@ impl<'p, 's> Roles<'p, 's> {
                     if (is_type(*a) && is_call(*b)) || (is_call(*a) && is_type(*b)))
             }
             "match_statement" => {
-                tree.child(n, "subject").is_some_and(is_type)
-                    && tree
-                        .subtree(n)
-                        .filter(|n| tree.is(*n, "case_pattern"))
-                        .any(is_call)
+                let subject = tree.child(n, "subject");
+                let mut patterns = tree.subtree(n).filter(|n| tree.is(*n, "case_pattern"));
+                let mut classes = tree.subtree(n).filter(|n| tree.is(*n, "class_pattern"));
+                (subject.is_some_and(is_type) && patterns.any(is_call))
+                    || (is_it(subject) && classes.any(|class| is_call_pattern(tree, class)))
             }
             "call" => {
                 let arguments = self.program.arguments(here(n));
@@ -427,7 +425,7 @@ impl<'p, 's> Roles<'p, 's> {
                     && arguments.get(1).is_some_and(|a| {
                         tree.text(a.value)
                             .split(|c: char| !c.is_alphanumeric())
-                            .any(|word| CALL_TYPE_NAMES.contains(&word))
+                            .any(is_call_class)
                     })
             }
             _ => false,
@@ -584,12 +582,43 @@ impl<'p, 's> Roles<'p, 's> {
         }
         let parts: Vec<NodeId> = tree.children(pattern.node).collect();
         let says = |n: &NodeId| tree.text(*n).trim_matches(['"', '\'']);
+        let around = self.of_pattern(tree, pattern);
         let is_call = parts
             .windows(2)
-            .any(|pair| says(&pair[0]) == "type" && CALL_TYPES.contains(&says(&pair[1])));
+            .any(|pair| says(&pair[0]) == "type" && is_call_type(says(&pair[1])));
         let index = parts.iter().position(|n| *n == value)?;
         let key = says(parts.get(index.checked_sub(1)?)?);
-        is_call.then(|| part(&Role::Call, key))?
+        if is_call {
+            return part(&Role::Call, key);
+        }
+        part(&around?, key)
+    }
+
+    /// What the pattern at `at` is held against: a part of the pattern around it, or what `match`
+    /// is given.
+    fn of_pattern(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
+        let mut node = at.node;
+        loop {
+            let up = tree.parent(node);
+            match tree.kind(up) {
+                "case_pattern" | "union_pattern" => node = up,
+                "keyword_pattern" | "dict_pattern" => {
+                    return self.taken(tree, At { node: up, ..at }, node);
+                }
+                "case_clause" => {
+                    let mut around = tree.parent(up);
+                    if !tree.is(around, "match_statement") {
+                        around = tree.parent(around);
+                    }
+                    let subject = tree.child(around, "subject")?;
+                    return self.of(At {
+                        node: subject,
+                        ..at
+                    });
+                }
+                _ => return None,
+            }
+        }
     }
 
     fn param(&self, function: At, index: usize, name: &str) -> Option<Role> {
@@ -610,7 +639,7 @@ impl<'p, 's> Roles<'p, 's> {
         let has_type = annotation.is_some_and(|node| {
             let written = self.program.source(At { node, ..function });
             let last = written.trim_matches(['"', '\'']).rsplit('.').next();
-            last.is_some_and(|last| CALL_TYPE_NAMES.contains(&last))
+            last.is_some_and(is_call_class)
         });
         (has_type || self.compares_type(function, Some(name))).then_some(Role::Call)
     }
@@ -639,20 +668,22 @@ pub(super) fn is_call_pattern(tree: &Syntax<'_>, class: NodeId) -> bool {
         && tree
             .child_of_kind(class, "dotted_name")
             .and_then(|n| tree.text(n).rsplit('.').next())
-            .is_some_and(|name| CALL_TYPE_NAMES.contains(&name))
+            .is_some_and(is_call_class)
 }
 
 /// The part `key` of a tool call or of its arguments.
 fn part(role: &Role, key: &str) -> Option<Role> {
     match (role, key) {
-        (Role::Call, "name") => Some(Role::Name),
-        (Role::Call, "input" | "parsed_arguments") => Some(Role::args()),
-        (Role::Call, "arguments") => Some(Role::Raw),
-        (Role::Call, "function") => Some(Role::Call),
+        (Role::Call, key) => Some(match words::part(key)? {
+            Part::Name => Role::Name,
+            Part::Inner => Role::Call,
+            Part::Object => Role::args(),
+            Part::Text => Role::Raw,
+        }),
         (Role::Args(added), key) => {
             (!added.contains(key) && !added.contains(ANY)).then(|| Role::Field(key.to_string()))
         }
-        (Role::Checked(_), key) => Some(Role::Field(key.to_string())),
+        (Role::Checked(..), key) => Some(Role::Field(key.to_string())),
         _ => None,
     }
 }

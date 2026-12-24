@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
 use super::reads;
-use super::roles::Roles;
 use super::schema::{fields, is_schema};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{PythonProgram, Value};
-use crate::tool_ends::form::{Described, DescribedFields, NotRead, Run, RunBy, ToolEnds, ToolList};
+use crate::tool_ends::form::{Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList};
+use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists put into one another.
 const MAX_LISTS: usize = 8;
@@ -18,20 +18,29 @@ const FROM_MODEL: &[&str] = &["pydantic_function_tool", "pydantic_responses_func
 /// The decorators of `anthropic` that make a tool from a function.
 const FROM_FUNCTION: &[&str] = &["beta_tool", "beta_async_tool"];
 
+/// The code a tool holds beside its description.
+pub(super) struct Own {
+    pub(super) tool: usize,
+    /// The key it stands under.
+    pub(super) key: String,
+    pub(super) at: At,
+}
+
 struct Reader<'p, 's> {
     program: &'p PythonProgram<'s>,
-    roles: &'p Roles<'p, 's>,
     ends: ToolEnds,
+    own: Vec<Own>,
     /// The tool written at each place, so one in two lists is one tool. `None`: its name is not
     /// shown.
     known: HashMap<At, Option<usize>>,
 }
 
-pub(super) fn read<'p, 's>(program: &'p PythonProgram<'s>, roles: &'p Roles<'p, 's>) -> ToolEnds {
+/// The tools and the lists. What the code beside a description reads is filled in later.
+pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
     let mut reader = Reader {
         program,
-        roles,
         ends: ToolEnds::default(),
+        own: Vec::new(),
         known: HashMap::new(),
     };
     for (file, tree) in program.files() {
@@ -50,7 +59,7 @@ pub(super) fn read<'p, 's>(program: &'p PythonProgram<'s>, roles: &'p Roles<'p, 
             }
         }
     }
-    reader.ends
+    (reader.ends, reader.own)
 }
 
 impl Reader<'_, '_> {
@@ -121,6 +130,11 @@ impl Reader<'_, '_> {
                 }
                 None => self.tool(code, &outer, None, &["parameters"], false),
             },
+            // OpenAI's `custom` tools take a text and have no fields.
+            Some(Some("custom")) if outer.get("input_schema").is_none() => {
+                let is_tool = outer.get("description").is_some() || outer.get("format").is_some();
+                self.tool(code, &outer, None, &[], is_tool)
+            }
             None | Some(Some("custom")) => {
                 self.tool(code, &outer, None, &["input_schema", "parameters"], false)
             }
@@ -162,47 +176,18 @@ impl Reader<'_, '_> {
         let held =
             code_of(program, parts).or_else(|| outer.and_then(|outer| code_of(program, outer)));
         let by = match held {
-            Some((key, function)) => RunBy::Itself(Some(self.by_itself(&name, &key, function))),
+            Some((key, at)) => {
+                self.own.push(Own {
+                    tool: self.ends.described.len(),
+                    key,
+                    at,
+                });
+                RunBy::Itself(None)
+            }
             None if self.may_hold_code(parts, outer) => RunBy::NotShown,
             None => RunBy::Code,
         };
         Some(self.add(code, name, fields, by))
-    }
-
-    /// What the function reads that a dict holds under `key`. Which way it gets the arguments, a
-    /// call of anything under that key shows.
-    fn by_itself(&self, name: &str, key: &str, function: At) -> Run {
-        let program = self.program;
-        let call = program.all("call").find(|call| {
-            let callee = program.child(*call, "function");
-            let named = callee.and_then(|callee| match program.kind(callee) {
-                "attribute" => {
-                    let last = program.child(callee, "attribute")?;
-                    Some(program.source(last).to_string())
-                }
-                "subscript" => program.text(program.child(callee, "subscript")?),
-                _ => None,
-            });
-            let gives = |a| self.roles.of(At { node: a, ..*call });
-            named.as_deref() == Some(key)
-                && program
-                    .arguments(*call)
-                    .iter()
-                    .any(|a| gives(a.value).is_some_and(|role| role.is_whole()))
-        });
-        let reads = match call {
-            Some(call) => {
-                self.roles.hand(call, function);
-                reads::of_call(program, self.roles, call, function)
-            }
-            None => reads::Reads::not_shown(),
-        };
-        Run {
-            name: name.to_string(),
-            reads: reads.fields,
-            reads_all: reads.all,
-            place: program.place(function),
-        }
     }
 
     /// A function under a key that is not known to hold the tool's code, or a key not shown.
@@ -217,12 +202,30 @@ impl Reader<'_, '_> {
     }
 
     fn of_the_provider(&mut self, code: At, kind: &str, parts: &Members) -> Option<usize> {
-        // A dict with any type is no tool; one with a dated type and a name is.
-        let dated = kind
-            .rsplit_once('_')
-            .is_some_and(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()));
-        let name = self.program.text(parts.get("name")?)?;
-        dated.then(|| self.add(code, name, DescribedFields::none(), RunBy::Elsewhere))
+        // A dict with any type is no tool; one with a dated type is.
+        let by = of_provider(kind)?;
+        let name = parts.get("name").and_then(|name| self.program.text(name));
+        match (name, by) {
+            (Some(name), OfProvider::Here) => {
+                Some(self.add(code, name, DescribedFields::none(), RunBy::CodeForProvider))
+            }
+            (Some(name), OfProvider::There) => {
+                Some(self.add(code, name, DescribedFields::none(), RunBy::Elsewhere))
+            }
+            (name, _) => {
+                if self.known.insert(code, None).is_none() {
+                    let name = name.map_or(String::new(), |n| format!(" `{n}`"));
+                    self.ends.unread.push(NotRead {
+                        place: self.program.place(code),
+                        reason: format!(
+                            "the tool{name} of the type `{kind}`, which is not known here"
+                        ),
+                        hides_code: false,
+                    });
+                }
+                None
+            }
+        }
     }
 
     /// `pydantic_function_tool(Model, name="..")`.
@@ -265,13 +268,7 @@ impl Reader<'_, '_> {
         let (fields, by) = match self.argument(decorator, "input_schema") {
             None => (DescribedFields::not_shown(), RunBy::Itself(None)),
             Some(schema) => {
-                let reads = reads::of_parameters(program, code);
-                let run = Run {
-                    name: name.clone(),
-                    reads: reads.fields,
-                    reads_all: reads.all,
-                    place: program.place(code),
-                };
+                let run = reads::of_parameters(program, code, &name);
                 (fields(program, schema), RunBy::Itself(Some(run)))
             }
         };

@@ -1,70 +1,187 @@
-//! The code that picks what to run by the name of a tool call: branches, a `switch`, a table of
-//! functions, and code that runs whatever the name says.
+//! The code that picks what to run by the name of a tool call: conditions, a `switch`, a table of
+//! functions, and a list of tools that is searched by the name.
 
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::described::Own;
+use super::flow::Flow;
 use super::objects::{code_of, constant, function, may_be_function, members, object};
-use super::reads::{self, is_log, Reads};
-use super::roles::{Role, Roles};
+use super::reads::{calls_of_own, Runner, Start};
+use super::roles::Roles;
+use super::uses::{self, Known, Use, Uses};
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
-use crate::tool_ends::form::{Dispatch, Run};
+use crate::tool_ends::form::{Dispatch, Loose, RunBy, ToolEnds, Unsure};
+use crate::tool_ends::names::Names;
+use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
 
 /// Tables that call one another, each found once the one before it is known.
 const MAX_ROUNDS: usize = 4;
-/// Enclosing expressions looked at for the branch a comparison decides.
+/// Enclosing expressions looked at for what a value decides or where it is called.
 const MAX_UP: usize = 40;
 
-/// What the code does for one name.
-enum Branch {
-    /// These statements or this expression.
-    Code(Vec<At>),
-    /// Everything after a check that the name is this one: `if (name !== "x") return;`.
-    Rest(At),
-    /// A function, with the call that runs it.
-    Function(At, Option<At>),
-    /// It runs, but the code is not shown.
-    NotShown,
-}
-
-enum Pick {
-    Tool(String, Branch),
-    Any(String),
-}
-
-struct Found {
-    /// The function the pick stands in: all picks of one function are one dispatch.
-    home: (FileId, NodeId),
+/// One place where a tool is picked by its name.
+struct Pick {
+    name: String,
     place: At,
-    pick: Pick,
+    /// The function a table holds for it.
+    function: Option<At>,
+    /// Why the code that runs it is not known.
+    hidden: Option<(At, &'static str)>,
+    /// The call that runs what a table holds for it.
+    call: Option<At>,
+    /// Whether the place only asks whether the name is one of several.
+    is_list: bool,
 }
 
-pub(super) fn read<'s>(program: &Program<'s>, roles: &Roles<'_, 's>) -> Vec<Dispatch> {
-    let has_calls = program.files().any(|(_, module)| {
-        let text = module.tree.text(module.tree.root());
-        ["tool_use", "tool_calls", "function_call"]
-            .iter()
-            .any(|word| text.contains(word))
-    });
-    if !has_calls {
-        return Vec::new();
+/// What the files say about how tools are picked.
+#[derive(Default)]
+struct Picked {
+    picks: Vec<Pick>,
+    /// The calls of what a table holds, with the names it is known to hold something for.
+    table_calls: Vec<(At, Names)>,
+    /// What runs when a table has nothing under the name, and for which names.
+    others: Vec<(At, Names)>,
+}
+
+/// Fill in the code that runs the described tools.
+pub(super) fn read<'s>(
+    program: &Program<'s>,
+    roles: &Roles<'_, 's>,
+    own: &[Own<'s>],
+    damaged: &HashSet<FileId>,
+    ends: &mut ToolEnds,
+) {
+    let flow = Flow::new(program, roles);
+    let mut own_calls: HashMap<&str, Vec<At>> = HashMap::new();
+    for one in own {
+        let given = calls_of_own(program, roles, one.key);
+        if let Some(code) = function(program, one.at) {
+            flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
+            for (_, index, role) in &given {
+                roles.hand(code, *index, role.clone());
+            }
+        }
+        let calls = given.into_iter().map(|(call, ..)| call);
+        own_calls.entry(one.key).or_default().extend(calls);
     }
-    let mut found = Vec::new();
+    let files = uses::files(program, roles);
+    let mut picked = Picked::default();
     for _ in 0..MAX_ROUNDS {
-        found = picks(program, roles);
+        picked = find(&flow, &files);
         let mut is_new = false;
-        for one in &found {
-            if let Pick::Tool(_, Branch::Function(function, Some(call))) = &one.pick {
-                is_new |= hand(program, roles, *function, *call);
+        for one in &picked.picks {
+            let Some(function) = one.function else {
+                continue;
+            };
+            flow.hand(function, &Names::only([one.name.clone()]));
+        }
+        for (call, _) in &picked.table_calls {
+            let functions = picked.picks.iter().filter(|p| p.call == Some(*call));
+            for function in functions.filter_map(|p| p.function) {
+                is_new |= hand(program, roles, function, *call);
             }
         }
         if !is_new {
             break;
         }
     }
-    build(program, roles, found)
+    let files = uses::files(program, roles);
+    let table_calls: HashSet<At> = picked.table_calls.iter().map(|(call, _)| *call).collect();
+    let places: HashSet<(At, At)> = picked
+        .picks
+        .iter()
+        .map(|p| (p.place, flow.owner(p.place)))
+        .collect();
+    let own_keys: BTreeSet<String> = own.iter().map(|one| one.key.to_string()).collect();
+    let uses = Uses {
+        flow: &flow,
+        known: Known {
+            table_calls: &table_calls,
+            picks: &places,
+            own_keys: &own_keys,
+        },
+    };
+    let mut found: Vec<Use> = Vec::new();
+    for file in &files {
+        uses.in_file(*file, &mut found);
+    }
+    for (at, names) in &picked.others {
+        let runs_nothing = match program.value(*at) {
+            Value::Code(code) if is_function(program.kind(code)) => uses.is_quiet(code, 3),
+            Value::Code(code) => !may_be_function(program, code),
+            _ => false,
+        };
+        if !runs_nothing {
+            found.push(Use {
+                at: *at,
+                reason: EVERY_OTHER.to_string(),
+                names: names.clone(),
+                owner: flow.owner(*at),
+                hides_fields: false,
+                spares_own: false,
+            });
+        }
+    }
+    // On one line the reason that says more comes first.
+    found.sort_by_key(|one| (Place::of(program, one.at), one.reason == EVERY_OTHER));
+    ends.loose.extend(found.iter().map(|one| Loose {
+        unsure: Unsure {
+            place: Place::of(program, one.at),
+            reason: one.reason.clone(),
+        },
+        names: one.names.clone(),
+    }));
+    let runner = Runner {
+        flow: &flow,
+        uses: &found,
+        damaged,
+        nodes: RefCell::default(),
+    };
+    ends.dispatches.extend(build(&runner, picked.picks));
+    for one in own {
+        let calls = own_calls.get(one.key).map_or(&[][..], Vec::as_slice);
+        let code = function(program, one.at);
+        let hidden = match code {
+            None => Some((one.at, CODE_NOT_SHOWN)),
+            // One that takes nothing reads nothing.
+            Some(code) if calls.is_empty() && takes_something(program, code) => {
+                Some((one.at, NO_CALL))
+            }
+            Some(_) => None,
+        };
+        let tool = &mut ends.described[one.tool];
+        let start = Start {
+            name: &tool.name,
+            place: Place::of(program, one.at),
+            picked_in: calls.iter().map(|call| flow.owner(*call)).collect(),
+            runs: code.into_iter().collect(),
+            lost: hidden.map(|hidden| unsure(program, hidden)),
+            holds_its_code: true,
+        };
+        let (run, _) = runner.run(start);
+        tool.by = RunBy::Itself(Some(run));
+    }
+}
+
+fn unsure(program: &Program<'_>, (at, reason): (At, &str)) -> Unsure {
+    Unsure {
+        place: Place::of(program, at),
+        reason: reason.to_string(),
+    }
+}
+
+fn takes_something(program: &Program<'_>, function: At) -> bool {
+    program.module(function.file).is_some_and(|module| {
+        let tree = &module.tree;
+        tree.child(function.node, "parameter").is_some()
+            || tree
+                .child(function.node, "parameters")
+                .is_some_and(|list| tree.children(list).next().is_some())
+    })
 }
 
 /// The arguments of a call through a table go to the function the table holds.
@@ -75,83 +192,56 @@ fn hand<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, function: At, call: At
         .unwrap_or_default();
     let mut is_new = false;
     for (index, node) in arguments.into_iter().enumerate() {
-        let role = roles.of(At {
-            file: call.file,
-            node,
-        });
-        if let Some(role) = role {
+        if let Some(role) = roles.of(At { node, ..call }) {
             is_new |= roles.hand(function, index, role);
         }
     }
     is_new
 }
 
-fn build<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, found: Vec<Found>) -> Vec<Dispatch> {
-    let mut homes: BTreeMap<(FileId, NodeId), Vec<Found>> = BTreeMap::new();
-    for one in found {
-        homes.entry(one.home).or_default().push(one);
+/// The picks of one function are one dispatch.
+fn build(runner: &Runner<'_, '_, '_, '_>, picks: Vec<Pick>) -> Vec<Dispatch> {
+    let (flow, program) = (runner.flow, runner.flow.program);
+    let mut homes: BTreeMap<(FileId, NodeId), Vec<Pick>> = BTreeMap::new();
+    for one in picks {
+        let owner = flow.owner(one.place);
+        homes.entry((owner.file, owner.node)).or_default().push(one);
     }
     let mut dispatches = Vec::new();
-    for picks in homes.into_values() {
-        let names = picks
-            .iter()
-            .filter(|p| matches!(p.pick, Pick::Tool(..)))
-            .count();
+    for ((file, node), picks) in homes {
+        let owner = At { file, node };
+        let mut names: Vec<&str> = Vec::new();
+        for pick in &picks {
+            if !names.contains(&pick.name.as_str()) {
+                names.push(&pick.name);
+            }
+        }
         let mut dispatch = Dispatch {
             runs: Vec::new(),
-            any_name: None,
             uses_arguments: false,
             place: Place::of(program, picks[0].place),
         };
-        let shared = shared(&picks);
-        for one in picks {
-            let (name, branch) = match one.pick {
-                Pick::Any(reason) => {
-                    dispatch.any_name.get_or_insert(reason);
-                    continue;
-                }
-                // Code for several names that asks for the name once more reads other fields for
-                // each.
-                Pick::Tool(name, Branch::Code(nodes))
-                    if nodes.first().is_some_and(|n| shared.contains(n))
-                        && nodes.iter().any(|n| asks_for_name(program, roles, *n)) =>
-                {
-                    (name, Branch::NotShown)
-                }
-                Pick::Tool(name, branch) => (name, branch),
-            };
-            let (reads, uses) = match &branch {
-                Branch::Code(nodes) => {
-                    // A branch that makes a part of a page shows the call and runs nothing.
-                    if nodes.iter().any(|n| makes_a_page(program, *n)) {
-                        continue;
-                    }
-                    (
-                        reads::of_code(program, roles, nodes),
-                        nodes.iter().any(|n| uses_arguments(program, roles, *n)),
-                    )
-                }
-                // With several names in one function the rest is not one tool's alone.
-                Branch::Rest(_) if names > 1 => (Reads::not_shown(), true),
-                Branch::Rest(all) => (
-                    reads::of_code(program, roles, &[*all]),
-                    uses_arguments(program, roles, *all),
-                ),
-                Branch::Function(function, call) => (
-                    reads::of_function(program, roles, *function),
-                    call.is_some(),
-                ),
-                Branch::NotShown => (Reads::not_shown(), true),
-            };
-            dispatch.uses_arguments |= uses;
-            dispatch.runs.push(Run {
+        for name in names {
+            let own: Vec<&Pick> = picks.iter().filter(|p| p.name == name).collect();
+            // The function a table holds says more than a check that the name is in it.
+            let first = own.iter().find(|p| p.call.is_some()).unwrap_or(&own[0]);
+            let hidden = own.iter().find_map(|p| p.hidden);
+            let (run, uses) = runner.run(Start {
                 name,
-                reads: reads.fields,
-                reads_all: reads.all,
-                place: Place::of(program, one.place),
+                place: Place::of(program, first.place),
+                picked_in: vec![owner],
+                runs: own.iter().filter_map(|p| p.function).collect(),
+                lost: hidden.map(|hidden| unsure(program, hidden)),
+                holds_its_code: false,
             });
+            let is_called = own.iter().any(|p| p.call.is_some());
+            if own.iter().all(|p| p.is_list) && !uses {
+                continue;
+            }
+            dispatch.uses_arguments |= uses || is_called;
+            dispatch.runs.push(run);
         }
-        if !dispatch.runs.is_empty() || dispatch.any_name.is_some() {
+        if !dispatch.runs.is_empty() {
             dispatches.push(dispatch);
         }
     }
@@ -159,70 +249,16 @@ fn build<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, found: Vec<Found>) ->
     dispatches
 }
 
-/// The code that more than one name runs, by its first node.
-fn shared(picks: &[Found]) -> HashSet<At> {
-    let mut seen = HashSet::new();
-    let starts = picks.iter().filter_map(|p| match &p.pick {
-        Pick::Tool(_, Branch::Code(nodes)) => nodes.first().copied(),
-        _ => None,
-    });
-    starts.filter(|start| !seen.insert(*start)).collect()
-}
-
-fn asks_for_name<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, at: At) -> bool {
-    program.module(at.file).is_some_and(|module| {
-        let tree = &module.tree;
-        tree.subtree(at.node)
-            .filter(|n| matches!(tree.kind(*n), "identifier" | "member_expression"))
-            .any(|node| {
-                let file = at.file;
-                roles.of(At { file, node }) == Some(Role::Name)
-            })
-    })
-}
-
-fn makes_a_page(program: &Program<'_>, at: At) -> bool {
-    program.module(at.file).is_some_and(|m| {
-        m.tree
-            .subtree(at.node)
-            .any(|n| m.tree.kind(n).starts_with("jsx_"))
-    })
-}
-
-fn uses_arguments<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, at: At) -> bool {
-    let Some(module) = program.module(at.file) else {
-        return false;
-    };
-    module
-        .tree
-        .subtree(at.node)
-        .filter(|n| {
-            matches!(
-                module.tree.kind(*n),
-                "identifier" | "shorthand_property_identifier" | "member_expression"
-            )
-        })
-        .any(|node| {
-            matches!(
-                roles.of(At {
-                    file: at.file,
-                    node
-                }),
-                Some(
-                    Role::Args(_) | Role::Raw | Role::Field(_) | Role::Checked(_) | Role::Result(_)
-                )
-            )
-        })
-}
-
-fn picks<'s>(program: &Program<'s>, roles: &Roles<'_, 's>) -> Vec<Found> {
-    let mut found = Vec::new();
-    for (file, module) in program.files() {
+fn find(flow: &Flow<'_, '_, '_>, files: &BTreeSet<FileId>) -> Picked {
+    let mut found = Picked::default();
+    for file in files {
+        let Some(module) = flow.program.module(*file) else {
+            continue;
+        };
         let mut finder = Finder {
-            program,
-            roles,
+            flow,
             module,
-            file,
+            file: *file,
             found: &mut found,
         };
         for node in module.tree.subtree(module.tree.root()) {
@@ -230,7 +266,10 @@ fn picks<'s>(program: &Program<'s>, roles: &Roles<'_, 's>) -> Vec<Found> {
                 "switch_statement" => finder.switch(node),
                 "binary_expression" => finder.comparison(node),
                 "subscript_expression" => finder.table(node),
-                "call_expression" => finder.call(node),
+                "call_expression" => {
+                    finder.table(node);
+                    finder.list(node);
+                }
                 _ => {}
             }
         }
@@ -238,15 +277,22 @@ fn picks<'s>(program: &Program<'s>, roles: &Roles<'_, 's>) -> Vec<Found> {
     found
 }
 
-struct Finder<'a, 'p, 's> {
-    program: &'a Program<'s>,
-    roles: &'a Roles<'p, 's>,
+struct Finder<'a, 'f, 'r, 'p, 's> {
+    flow: &'a Flow<'r, 'p, 's>,
     module: &'a Module<'s>,
     file: FileId,
-    found: &'a mut Vec<Found>,
+    found: &'f mut Picked,
 }
 
-impl<'s> Finder<'_, '_, 's> {
+/// What a condition decides.
+enum Decided {
+    /// Which of these parts runs.
+    Parts(Vec<NodeId>),
+    /// The answer goes somewhere else.
+    Elsewhere,
+}
+
+impl<'s> Finder<'_, '_, '_, '_, 's> {
     fn at(&self, node: NodeId) -> At {
         At {
             file: self.file,
@@ -255,20 +301,19 @@ impl<'s> Finder<'_, '_, 's> {
     }
 
     fn is_name(&self, node: NodeId) -> bool {
-        self.roles.of(self.at(node)) == Some(Role::Name)
+        self.flow.is_name(self.at(node))
     }
 
-    fn add(&mut self, place: NodeId, pick: Pick) {
-        let root = self.module.tree.root();
-        self.found.push(Found {
-            home: (self.file, self.module.function_of(place).unwrap_or(root)),
-            place: self.at(place),
-            pick,
+    fn pick(&mut self, node: NodeId, name: String, hidden: Option<&'static str>) {
+        let place = self.at(node);
+        self.found.picks.push(Pick {
+            name,
+            place,
+            function: None,
+            hidden: hidden.map(|reason| (place, reason)),
+            call: None,
+            is_list: false,
         });
-    }
-
-    fn any(&mut self, place: NodeId, reason: &str) {
-        self.add(place, Pick::Any(reason.to_string()));
     }
 
     fn switch(&mut self, node: NodeId) {
@@ -280,25 +325,11 @@ impl<'s> Finder<'_, '_, 's> {
         if !self.is_name(value) {
             return;
         }
-        let mut waiting: Vec<(NodeId, String)> = Vec::new();
-        for case in tree.children(body).collect::<Vec<_>>() {
-            let statements: Vec<At> = tree
-                .children(case)
-                .filter(|n| tree.field(*n) == "body")
-                .map(|n| self.at(n))
-                .collect();
-            if let Some(label) = tree.child(case, "value") {
-                match constant(self.program, self.at(label)) {
-                    Some(name) => waiting.push((case, name)),
-                    None => self.any(case, "a case whose name the code does not show"),
-                }
-            }
-            if statements.is_empty() {
-                // This case runs what the next one runs.
-                continue;
-            }
-            for (case, name) in waiting.drain(..) {
-                self.add(case, Pick::Tool(name, Branch::Code(statements.clone())));
+        for case in tree.children(body) {
+            let label = tree.child(case, "value");
+            let name = label.and_then(|label| constant(self.flow.program, self.at(label)));
+            if let Some(name) = name.filter(|_| !self.makes_a_page(case)) {
+                self.pick(case, name, None);
             }
         }
     }
@@ -320,388 +351,231 @@ impl<'s> Finder<'_, '_, 's> {
         } else {
             return;
         };
-        match constant(self.program, self.at(other)) {
-            Some(name) => {
-                if let Some(branch) = self.branch(node, operator.starts_with('!')) {
-                    self.add(node, Pick::Tool(name, branch));
-                }
+        let Some(name) = constant(self.flow.program, self.at(other)) else {
+            return;
+        };
+        match self.decided(node, MAX_UP) {
+            // A branch that makes a part of a page shows the call and runs nothing.
+            Decided::Parts(parts) if parts.iter().any(|part| self.makes_a_page(*part)) => {}
+            Decided::Parts(_) => self.pick(node, name, None),
+            Decided::Elsewhere if self.is_in_a_callback(node) => {
+                self.pick(node, name, Some(PICKED));
             }
-            None if self.looks_up(node, other) => {
-                self.any(node, "a tool that is looked up by its name in a list");
-            }
-            None => {}
+            Decided::Elsewhere => self.pick(node, name, Some(TESTED)),
         }
     }
 
-    /// Whether a comparison with something not shown looks for the tool to run:
-    /// `tools.find((t) => t.name === name)`, or a loop over the tools. Tools that hold their own
-    /// code are described with it, so nothing stays open there.
-    fn looks_up(&self, node: NodeId, other: NodeId) -> bool {
+    /// `NAMES.includes(name)`: code for several tools at once.
+    fn list(&mut self, node: NodeId) {
         let tree = &self.module.tree;
-        let is_member = tree.is(self.module.bare(other), "member_expression");
-        if !is_member {
-            return false;
+        let callee = tree.child(node, "function").map(|c| self.module.bare(c));
+        let method = callee.and_then(|c| tree.child(c, "property"));
+        if !method.is_some_and(|m| matches!(tree.text(m), "includes" | "has")) {
+            return;
         }
-        let around = self
-            .roles
-            .around(self.at(node), |m, n| is_function(m.tree.kind(n)));
-        let method = around.and_then(|f| {
-            let arguments = tree.parent(f.node);
-            let callee = tree.child(tree.parent(arguments), "function")?;
-            let name = tree.child(callee, "property")?;
-            tree.is(arguments, "arguments")
-                .then(|| (tree.text(name), tree.child(callee, "object")))
-        });
-        match method {
-            Some(("some" | "every" | "findIndex", _)) => false,
-            Some((_, Some(list))) => !self.all_hold_their_code(list),
-            _ => true,
+        let decides = self.flow.decides(self.at(node));
+        for name in decides.holds.listed().into_iter().flatten() {
+            let place = self.at(node);
+            self.found.picks.push(Pick {
+                name: name.clone(),
+                place,
+                function: None,
+                hidden: None,
+                call: None,
+                is_list: true,
+            });
         }
     }
 
-    fn all_hold_their_code(&self, list: NodeId) -> bool {
-        let Value::Code(list) = self.program.value(self.at(list)) else {
-            return false;
-        };
-        let Some(module) = self.program.module(list.file) else {
-            return false;
-        };
-        if !module.tree.is(list.node, "array") {
-            return false;
-        }
-        let mut items = module.tree.children(list.node).peekable();
-        items.peek().is_some()
-            && items.all(|node| {
-                object(
-                    self.program,
-                    At {
-                        file: list.file,
-                        node,
-                    },
-                )
-                .is_some_and(|o| code_of(self.program, &members(self.program, o)).is_some())
-            })
+    fn makes_a_page(&self, node: NodeId) -> bool {
+        let tree = &self.module.tree;
+        tree.subtree(node).any(|n| tree.kind(n).starts_with("jsx_"))
     }
 
-    /// The code that runs when the comparison at `node` holds, or when it does not for one that
-    /// is turned round. `None` when it decides nothing here.
-    fn branch(&self, node: NodeId, turned: bool) -> Option<Branch> {
+    fn is_in_a_callback(&self, node: NodeId) -> bool {
+        let function = self.module.function_of(node);
+        function.is_some_and(|f| super::flow::is_inline(&self.module.tree, f))
+    }
+
+    /// What the condition at `node` decides, also through the name it is given.
+    fn decided(&self, node: NodeId, left: usize) -> Decided {
         let tree = &self.module.tree;
         let mut node = node;
-        let mut turned = turned;
-        for _ in 0..MAX_UP {
+        for left in (0..left).rev() {
             let up = tree.parent(node);
             let field = tree.field(node);
-            let code = |n: Option<NodeId>| n.map(|n| Branch::Code(vec![self.at(n)]));
+            let parts = |fields: &[&str]| {
+                let parts = fields.iter().filter_map(|f| tree.child(up, f));
+                Decided::Parts(parts.collect())
+            };
             match tree.kind(up) {
-                "parenthesized_expression" => {}
-                "unary_expression"
-                    if tree
-                        .child(up, "operator")
-                        .is_some_and(|o| tree.text(o) == "!") =>
-                {
-                    turned = !turned;
-                }
+                "parenthesized_expression" | "unary_expression" => {}
                 "if_statement" | "ternary_expression" if field == "condition" => {
-                    let then = if turned { "alternative" } else { "consequence" };
-                    let found = code(tree.child(up, then));
-                    if found.is_none() && turned {
-                        return self.rest(up);
-                    }
-                    return found;
+                    return parts(&["consequence", "alternative"]);
                 }
+                "switch_case" if field == "value" => return Decided::Parts(vec![up]),
+                "while_statement" | "do_statement" | "for_statement" => return parts(&["body"]),
                 "binary_expression" => {
                     let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
                     match operator {
-                        "||" => {}
-                        "&&" if field == "left" && !self.is_in_a_condition(up) => {
-                            return code(tree.child(up, "right"));
+                        "&&" | "||" if field == "left" => {
+                            // In a condition the whole of it decides; elsewhere what follows is run.
+                            return match self.decided(up, left / 2) {
+                                Decided::Elsewhere => parts(&["right"]),
+                                found => found,
+                            };
                         }
-                        "&&" => {}
-                        _ => return None,
+                        "&&" | "||" => {}
+                        _ => return Decided::Elsewhere,
                     }
                 }
-                _ => return None,
+                "variable_declarator" => {
+                    let name = tree.child(up, "name").filter(|n| tree.is(*n, "identifier"));
+                    let key = name.and_then(|n| self.module.key_of(tree.text(n), n));
+                    let places = key.map_or(&[][..], |key| self.module.places_of(key));
+                    let mut all = Vec::new();
+                    for place in places.iter().filter(|p| Some(**p) != name) {
+                        match self.decided(*place, left / 2) {
+                            Decided::Parts(parts) => all.extend(parts),
+                            Decided::Elsewhere => return Decided::Elsewhere,
+                        }
+                    }
+                    return Decided::Parts(all);
+                }
+                _ => return Decided::Elsewhere,
             }
             node = up;
         }
-        None
+        Decided::Elsewhere
     }
 
-    fn rest(&self, check: NodeId) -> Option<Branch> {
-        let function = self.module.function_of(check);
-        Some(Branch::Rest(
-            self.at(function.unwrap_or(self.module.tree.root())),
-        ))
-    }
-
-    fn is_in_a_condition(&self, node: NodeId) -> bool {
-        let tree = &self.module.tree;
-        let mut node = node;
-        for _ in 0..MAX_UP {
-            let up = tree.parent(node);
-            match tree.kind(up) {
-                "parenthesized_expression" | "binary_expression" | "unary_expression" => node = up,
-                "if_statement" | "ternary_expression" => return tree.field(node) == "condition",
-                _ => return false,
-            }
-        }
-        false
-    }
-
-    /// `handlers[name]`.
+    /// `handlers[name]`, `byName.get(name)` and `tools.find((t) => t.name === name)`.
     fn table(&mut self, node: NodeId) {
-        let tree = &self.module.tree;
-        let (Some(table), Some(index)) = (tree.child(node, "object"), tree.child(node, "index"))
-        else {
+        let program = self.flow.program;
+        let Some(Some(taken)) = self.flow.taken(self.at(node)) else {
             return;
         };
-        if !self.is_name(index) {
-            return;
-        }
-        let call = self.call_of(node);
-        let Some(table) = object(self.program, self.at(table)) else {
-            if call.is_some() {
-                self.any(node, "a table of tools that the code does not show");
-            }
-            return;
-        };
-        let found = members(self.program, table);
-        let entries: Vec<(String, At)> = found
-            .list
-            .iter()
-            .map(|(key, at)| ((*key).to_string(), *at))
-            .collect();
-        self.entries(node, entries, found.whole, call);
-    }
-
-    fn entries(
-        &mut self,
-        node: NodeId,
-        entries: Vec<(String, At)>,
-        whole: bool,
-        call: Option<Called<'s>>,
-    ) {
-        let mut runs = false;
-        for (name, at) in entries {
-            let direct = function(self.program, at);
-            let held = direct.or_else(|| {
-                let parts = members(self.program, object(self.program, at)?);
-                let wanted = call.as_ref().and_then(|c| c.member);
-                let code = match wanted.and_then(|key| parts.get(key)) {
-                    Some(code) => code,
-                    None => code_of(self.program, &parts)?.1,
-                };
-                function(self.program, code)
-            });
-            let branch = match held {
-                Some(function) => Branch::Function(function, call.as_ref().map(|c| c.call)),
-                None if call.is_some() && may_be_function(self.program, at) => Branch::NotShown,
-                None => continue,
+        let call = called(self.module, self.at(node));
+        let mut names = Vec::new();
+        for (name, at) in taken.list {
+            let held = match call.as_ref().and_then(|c| c.member) {
+                None => function(program, at),
+                Some(member) => match program.member_of(program.value(at), member) {
+                    Value::Code(code) if is_function(program.kind(code)) => Some(code),
+                    _ => None,
+                },
             };
-            runs = true;
-            self.add(node, Pick::Tool(name, branch));
-        }
-        if !whole && (runs || call.is_some()) {
-            self.any(
-                node,
-                "a table of tools that may hold more than the code shows",
-            );
-        }
-    }
-
-    /// The call that runs what is taken out of a table at `node`: at once, through a member, or
-    /// through the name it is given.
-    fn call_of(&self, node: NodeId) -> Option<Called<'s>> {
-        self.call_in(node, None, MAX_UP)
-    }
-
-    fn call_in(&self, node: NodeId, member: Option<&'s str>, left: usize) -> Option<Called<'s>> {
-        let tree = &self.module.tree;
-        let mut left = left;
-        let mut node = node;
-        let mut member = member;
-        loop {
-            left = left.checked_sub(1)?;
-            let up = tree.parent(node);
-            let field = tree.field(node);
-            match tree.kind(up) {
-                "parenthesized_expression"
-                | "as_expression"
-                | "satisfies_expression"
-                | "non_null_expression"
-                | "await_expression" => {}
-                "binary_expression"
-                    if tree
-                        .child(up, "operator")
-                        .is_some_and(|o| matches!(tree.text(o), "??" | "||")) => {}
-                "member_expression" if field == "object" => {
-                    member = tree.child(up, "property").map(|p| tree.text(p));
-                }
-                "call_expression" if field == "function" => {
-                    return Some(Called {
-                        call: self.at(up),
-                        member,
-                    });
-                }
-                "variable_declarator" if field == "value" => {
-                    let name = tree.child(up, "name")?;
-                    let names: Vec<(NodeId, Option<&'s str>)> = if tree.is(name, "identifier") {
-                        vec![(name, member)]
-                    } else {
-                        tree.subtree(name)
-                            .filter(|n| tree.is(*n, "shorthand_property_identifier_pattern"))
-                            .map(|n| (n, Some(tree.text(n))))
-                            .collect()
-                    };
-                    return names.into_iter().find_map(|(name, member)| {
-                        let key = self.module.key_of(tree.text(name), up)?;
-                        self.module
-                            .places_of(key)
-                            .iter()
-                            .filter(|n| **n != name)
-                            .find_map(|n| self.call_in(*n, member, left))
-                    });
-                }
-                _ => return None,
+            // With no call in sight an object that holds code still shows what is meant.
+            let is_code = held.is_some()
+                || match object(program, at) {
+                    Some(object) => code_of(program, &members(program, object)).is_some(),
+                    None => may_be_function(program, at),
+                };
+            names.push(name.clone());
+            if !is_code {
+                continue;
             }
-            node = up;
-        }
-    }
-
-    fn call(&mut self, node: NodeId) {
-        let tree = &self.module.tree;
-        let Some(callee) = tree.child(node, "function") else {
-            return;
-        };
-        let arguments = self.module.arguments(node);
-        // `import(`./tools/${name}`)`.
-        if tree.is(callee, "import") || tree.text(callee) == "require" {
-            let by_name = arguments.iter().any(|a| {
-                tree.subtree(*a).any(|n| {
-                    matches!(tree.kind(n), "identifier" | "member_expression") && self.is_name(n)
-                })
+            self.found.picks.push(Pick {
+                name,
+                place: self.at(node),
+                function: held.filter(|_| call.is_some()),
+                hidden: held.is_none().then_some((at, CODE_NOT_SHOWN)),
+                call: call.as_ref().map(|c| c.call),
+                is_list: false,
             });
-            if by_name {
-                self.any(node, "the code of a tool is loaded by its name");
-            }
-            return;
         }
-        let bare = self.module.bare(callee);
-        if tree.is(bare, "member_expression") {
-            let method = tree.child(bare, "property").map_or("", |p| tree.text(p));
-            if method == "get" && arguments.first().is_some_and(|a| self.is_name(*a)) {
-                self.map(node, bare);
-                return;
-            }
+        if let Some(call) = call {
+            let names = Names::only(names);
+            let others = call.others.into_iter().map(|at| (at, names.not()));
+            self.found.others.extend(others);
+            self.found.table_calls.push((call.call, names));
         }
-        if self.hands_on(tree.text(bare), &arguments)
-            && self.program.callee(self.at(node)).is_none()
-        {
-            self.any(node, "the tool call goes to code that is not read");
-        }
-    }
-
-    /// `byName.get(name)`.
-    fn map(&mut self, node: NodeId, callee: NodeId) {
-        let Some(call) = self.call_of(node) else {
-            return;
-        };
-        let entries = self
-            .module
-            .tree
-            .child(callee, "object")
-            .and_then(|map| self.map_entries(self.at(map)));
-        match entries {
-            Some(entries) => self.entries(node, entries, true, Some(call)),
-            None => self.any(node, "a table of tools that the code does not show"),
-        }
-    }
-
-    /// The entries of `new Map([["name", function], ...])` that nothing is added to.
-    fn map_entries(&self, map: At) -> Option<Vec<(String, At)>> {
-        let Value::Code(made) = self.program.value(map) else {
-            return None;
-        };
-        let module = self.program.module(made.file)?;
-        let tree = &module.tree;
-        let here = |node| At {
-            file: made.file,
-            node,
-        };
-        let is_map = tree.is(made.node, "new_expression")
-            && tree
-                .child(made.node, "constructor")
-                .is_some_and(|c| tree.text(c) == "Map");
-        let grows = module.members_called("set").iter().any(|m| {
-            tree.child(*m, "object").is_some_and(
-                |o| matches!(self.program.value(here(o)), Value::Code(on) if on == made),
-            )
-        });
-        if !is_map || grows {
-            return None;
-        }
-        let first = module.arguments(made.node).first().copied()?;
-        if !tree.is(first, "array") {
-            return None;
-        }
-        tree.children(first)
-            .map(|pair| {
-                let mut parts = tree.children(pair);
-                let (key, value) = (parts.next()?, parts.next()?);
-                (tree.is(pair, "array"))
-                    .then(|| constant(self.program, here(key)))?
-                    .map(|key| (key, here(value)))
-            })
-            .collect()
-    }
-
-    /// Whether a call gives a whole tool call, or its name and its arguments, to its callee to do
-    /// something with. Writing them down or adding them to a list is nothing of that kind.
-    fn hands_on(&self, callee: &str, arguments: &[NodeId]) -> bool {
-        let last = callee.rsplit('.').next().unwrap_or_default();
-        let sets_state = last
-            .strip_prefix("set")
-            .is_some_and(|rest| rest.starts_with(char::is_uppercase));
-        let keeps = matches!(
-            last,
-            "push"
-                | "unshift"
-                | "add"
-                | "append"
-                | "enqueue"
-                | "write"
-                | "stringify"
-                | "includes"
-                | "indexOf"
-                | "insert"
-                | "create"
-                | "save"
-                | "update"
-                | "track"
-                | "capture"
-        );
-        if keeps || sets_state || is_log(callee) || callee == "Error" {
-            return false;
-        }
-        let tree = &self.module.tree;
-        let mut given: Vec<Role<'s>> = Vec::new();
-        for argument in arguments {
-            given.extend(self.roles.of(self.at(*argument)));
-            if tree.is(*argument, "object") {
-                let parts = members(self.program, self.at(*argument));
-                given.extend(parts.list.iter().filter_map(|(_, at)| self.roles.of(*at)));
-            }
-        }
-        let has = |is: fn(&Role<'s>) -> bool| given.iter().any(is);
-        has(|r| *r == Role::Call)
-            || (has(|r| *r == Role::Name) && has(|r| matches!(r, Role::Args(_) | Role::Raw)))
     }
 }
 
 /// How something taken out of a table is run.
-struct Called<'s> {
+pub(super) struct Called<'s> {
     call: At,
     /// The member that is called: `run` in `tools[name].run(args)`.
     member: Option<&'s str>,
+    /// What is run instead when nothing was taken.
+    others: Vec<At>,
+}
+
+/// The call that runs what is taken out of a table at `at`: at once, through a member, or through
+/// the name it is given.
+pub(super) fn called<'s>(module: &Module<'s>, at: At) -> Option<Called<'s>> {
+    called_in(module, at, None, MAX_UP)
+}
+
+fn called_in<'s>(
+    module: &Module<'s>,
+    at: At,
+    member: Option<&'s str>,
+    left: usize,
+) -> Option<Called<'s>> {
+    let tree = &module.tree;
+    let here = |node| At { node, ..at };
+    let mut node = at.node;
+    let mut member = member;
+    let mut others = Vec::new();
+    for left in (0..left).rev() {
+        let up = tree.parent(node);
+        let field = tree.field(node);
+        match tree.kind(up) {
+            "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "await_expression" => {}
+            "binary_expression" if field == "left" => {
+                let operator = tree.child(up, "operator").map(|o| tree.text(o));
+                if !matches!(operator, Some("??" | "||")) {
+                    return None;
+                }
+                others.extend(tree.child(up, "right").map(here));
+            }
+            "member_expression" if field == "object" => {
+                member = tree.child(up, "property").map(|p| tree.text(p));
+            }
+            "call_expression" if field == "function" => {
+                return Some(Called {
+                    call: here(up),
+                    member,
+                    others,
+                });
+            }
+            "variable_declarator" if field == "value" => {
+                let name = tree.child(up, "name")?;
+                let names: Vec<(NodeId, Option<&'s str>)> = if tree.is(name, "identifier") {
+                    vec![(name, member)]
+                } else {
+                    tree.subtree(name)
+                        .filter(|n| tree.is(*n, "shorthand_property_identifier_pattern"))
+                        .map(|n| (n, Some(tree.text(n))))
+                        .collect()
+                };
+                return names.into_iter().find_map(|(name, member)| {
+                    let key = module.key_of(tree.text(name), up)?;
+                    let places = module.places_of(key);
+                    let mut found = places
+                        .iter()
+                        .filter(|n| **n != name)
+                        .find_map(|n| called_in(module, here(*n), member, left / 2))?;
+                    let given = places.iter().filter_map(|place| {
+                        let up = tree.parent(*place);
+                        let is_given =
+                            tree.is(up, "assignment_expression") && tree.field(*place) == "left";
+                        tree.child(up, "right").filter(|_| is_given)
+                    });
+                    found.others.extend(given.map(here));
+                    found.others.append(&mut others);
+                    Some(found)
+                });
+            }
+            _ => return None,
+        }
+        node = up;
+    }
+    None
 }

@@ -176,11 +176,13 @@ pub(super) fn may_be_function(program: &PythonProgram<'_>, at: At) -> bool {
     }
 }
 
-/// The function a dict holds beside a tool's description, with its key.
+/// What a dict holds beside a tool's description that runs it, or may do so, with its key.
 pub(super) fn code_of(program: &PythonProgram<'_>, members: &Members) -> Option<(String, At)> {
     CODE_KEYS.iter().find_map(|key| {
-        let code = function(program, members.get(key)?)?;
-        Some(((*key).to_string(), code))
+        let code = members.get(key)?;
+        let runs = function(program, code).is_some()
+            || (may_be_function(program, code) && dict(program, code).is_none());
+        runs.then(|| ((*key).to_string(), code))
     })
 }
 

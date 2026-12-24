@@ -7,16 +7,22 @@
 //!
 //! # The rule when in doubt
 //!
-//! A wrong problem costs more than a missed one. What the code does not show is a value of its own
-//! and never an absence: a list that is not whole, a tool that may run under any name
-//! ([`form::Dispatch::any_name`]), a name that stands somewhere the reader does not recognise
-//! ([`form::ToolEnds::mentions`]).
+//! A difference is certain only when every use of the tool's name and of its arguments was
+//! understood. A reader looks at each place where one of them stands and knows a short list of
+//! things that can be done with it. Anything else is named with its line
+//! ([`form::ToolEnds::loose`], [`form::Run::lost`]), and the answer is "can't tell". So is a part
+//! that was not read ([`form::ToolEnds::unread`]) and a name that stands somewhere no reader
+//! recognises ([`form::ToolEnds::mentions`]).
 
 pub mod compare;
 mod ecma;
 pub mod form;
 mod mentions;
+mod names;
 mod python;
+mod reasons;
+mod services;
+mod words;
 
 #[cfg(test)]
 mod tests;
