@@ -1,0 +1,102 @@
+# Settings and schedules are compared with the code (#1808)
+
+Proposal, no code yet. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
+
+## 1. One form for each
+
+A **reader** turns one kind of file into the form and says what it couldn't read. The comparison sees only the form and names no framework or host.
+
+**Settings** (`setting_ends/`)
+
+- **Read:** name, place, need (`needed`, `optional`, `not shown`), where (`app`, `script`). *Needed*: the code stops without it (`os.environ["X"]`, `!`, `throw`, a required field of a schema) or uses it as it is. *Optional*: a default, a test (`if (process.env.X)`) or a comparison, at any one place.
+- **Set:** name, place, kind (`example`, `deployment`).
+- **Not read:** place, a fixed reason, what it may hide: one name, all names read or all names set.
+
+No entry has a field for a value.
+
+**Schedules** (`schedule_ends/`)
+
+- **Call:** method, address, target (`this app` with its folder, `functions of this project`, a host, the name of a setting, not shown), place.
+- **Route:** method, address, the app's folder, place.
+- **Not read:** place, reason, what it may hide: one address, everything below it or everything.
+
+**On paper, not built first.** None of the four changes the comparison:
+
+| Reader | What it gives |
+|---|---|
+| Terraform | Each key of `environment { variables = { X = ... } }` is *set, deployment*. `merge(var.env)` is *not read* |
+| `BaseSettings` (pydantic) | Each field is *read*, in capitals, with its `env_prefix` or alias, and *needed* without a default. An unknown base class hides all names read |
+| A scheduled workflow with `curl` | Method from `-X`, the path, the target from the host or from `${{ secrets.APP_URL }}`. |
+| FastAPI | `@router.get("/x")` with the prefix of `include_router` is a *route*. A prefix that isn't shown hides everything |
+
+## 2. Can code read both sides?
+
+**Names in the code: yes.** `client_server/syntax` gives JavaScript and TypeScript as trees and follows names across files, `extract/python.rs` gives the tree of a Python file. Schemas are needed from the start: the correct twin of the proof app `acme-arch-shop` reads its names through `EnvSchema.parse(process.env)`. Not readable: `process.env[name]`, or the whole environment handed to code we can't follow.
+
+**Names in the files:** example files, TOML, JSON and Dockerfile, yes. **YAML has no parser in the workspace** (question 2). An `env_file` outside the repository is like the host's dashboard: its names are unknown, and no row claims that the live app lacks one.
+
+**Routes: `client_server/server` can be used as it is.** `server_routes` (`client_server/mod.rs:114`) is public and gives method, address, place, `basePath`, rewrites and what it couldn't read, for Next.js, Express, Fastify and Hono. What is missing goes into our folder:
+
+- **Matching** an address with a route: it exists only in `crates/server/src/app_server/fit.rs`, for saved entries. A schedule's address is plain text, so ours is short.
+- **Supabase functions:** each folder in `supabase/functions` but `_shared` is a route for every method.
+- **Rewrites, redirects and `routes` in `vercel.json`:** where one may take the address, it is not compared.
+- **Python servers:** none is read, and FastAPI isn't on the list of servers that can't be read (`client_server/server/others.rs`). Until there is a reader, a Python file that imports a web framework makes the routes not whole. #1776 has the same gap.
+
+## 3. Fault, correct, not compared
+
+**Settings, two faults:**
+
+- **Two names that were meant to be one.** The code needs `MAIL_API_KEY`, a file sets `MAIL_KEY`, nothing reads `MAIL_KEY`, and it is the only partner. The names may differ by one word or one letter. Medium in a deployment file, because that runs live. Low in an example file.
+- **Needed and named nowhere,** also not in the example. The live app may run well, only the next person to set it up loses time: **low, one row for the project**.
+
+| Correct and silent | Decided by |
+|---|---|
+| A default or a test in the code | Reader: *optional* |
+| `PORT`, `NODE_ENV`, `CI`, `VERCEL_URL`, `NEXT_RUNTIME`, `SUPABASE_URL` in an edge function | One table of names that platforms set, whatever host is used |
+| Read only in tests, scripts or tool settings | Tests aren't read, the others are `script` |
+| In the example and read by nobody | A library may read it. A count for the operator |
+| Missing in a deployment file | It may stand in the host's dashboard |
+| Named in a README or in a file no reader knows | A search for the word: found means silent |
+
+**Not compared:** no example file (a wrong name in a deployment file is still found); an example with fewer than half of the needed names, so nobody keeps it as a list; a list of files that was cut off, which the caller must tell us; something not read that may hide the name.
+
+**Schedules, two faults,** both at most medium, because the work silently isn't done and code can't tell how much it matters: no route has the address, or the route doesn't take the method.
+
+**Silent:** a route that no schedule calls, a sender outside the code. **Not compared:** a host or a setting as target; a part of the server above the address that isn't read; another server in the repository that can't be read; no route read at all; a `vercel.json` that belongs to no app or to several; a job scheduled twice or unscheduled anywhere (so the order of migrations doesn't matter); an address put together in SQL.
+
+**How a value could still get out,** each closed by a test with a planted marker:
+
+- The `toml` parser quotes the line in its message. Our reasons are fixed texts, never a parser's.
+- The last line of a key over several lines (`abc123==`) looks like a name. Such blocks are skipped whole.
+- An address may hold a secret (`?key=...`). Query, user part and headers are dropped, the path goes through the redactor.
+- The reviewer of the second look opens files (question 4).
+
+## 4. Slices
+
+The two switches are off by default and independent. Off is tested: no prompt text, cost, row or line. Up to slice 5 only the operator sees results and no model is called.
+
+| # | What | Planted fault | Correct twin |
+|---|---|---|---|
+| 1 | Schedules: form, `crons` of `vercel.json`, routes, comparison | A renamed route, a route with only `POST` | Same address, `basePath`, a parameter, a rewrite |
+| 2 | Settings: form, example files, JavaScript and TypeScript with schemas, comparison | `MAIL_KEY` for `MAIL_API_KEY`, a name left out | Each row of the table above |
+| 3 | `cron.schedule` with `net.http_post`, Supabase functions | A renamed function | A job unscheduled, `_shared` |
+| 4 | Python: `os.environ`, `getenv`, `BaseSettings` | As in slice 2 | Default, `env_prefix`, alias |
+| 5 | Deployment files: TOML, JSON, Dockerfile, then YAML | A wrong name in `fly.toml` | The secret is in the dashboard |
+| 6 | Second look and rows, when `Ends` is there | Stored answers | Agreeing answers give no row |
+
+**The smallest part that finds real faults is slices 1 and 2.** Schedules come first: the fault is worse and most of the reading exists. `acme-arch-shop` plants neither fault (all 9 names are in the example, all 4 schedules have a route), so it and its twin must stay silent. The planted cases are new small files. **Later:** workflows, FastAPI, Terraform, database webhooks, `${NAME}` in compose files.
+
+**To confirm before slice 1:** that the host's schedules send `GET`, and whether `basePath` belongs in the path. Its documentation can't be opened from here.
+
+## 5. Correct code that could still end as a problem
+
+1. **Something outside the repository answers the address:** a function deployed from the dashboard, another repository, a proxy. Guard: another route or function of the same target is in the code, and the row says what it can't see.
+2. **A setting that looks needed and isn't:** `new Client({ key: process.env.X })` where the library can do without. Guard: one low row and the second look.
+3. **Two settings that only look alike,** when a library reads the second itself: `DATABASE_URL` beside `DATABASE_POOL_URL`. Guard: a table of names that libraries read, only one partner, the second look.
+
+## 6. Questions
+
+1. **Which rule?** `ARCH-CONFIG-CHECKED-AT-START-1` covers neither settings fault. I recommend a small rule of its own. Schedules fit `ARCH-APP-SERVER-AGREE-1` with one more sentence, because a schedule in a settings file isn't a call "that the project's code makes". Slices 1 to 5 need no rule.
+2. **A YAML parser?** I recommend `saphyr-parser` (0.4.1, MIT or Apache-2.0), which gives places. Without one, YAML files count as not read; slices 1 to 4 don't need it.
+3. **Is a low row for missing lines worth showing to a client,** or does it stay with the operator? I would show it.
+4. **Can `Ends` mark a place as "name only"?** The question to the reviewer then gives the file, line and name, never the line's text, and doesn't ask to open the file. The reviewer reads only the code's side.
