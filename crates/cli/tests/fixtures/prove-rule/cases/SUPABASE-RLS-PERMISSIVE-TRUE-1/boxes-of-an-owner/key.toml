@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+
+# The rule's text: "An update policy with a real `using` and `with check (true)` is a smaller fault:
+# a user can hand a row to someone else." The comment on its floor: "Medium is for smaller cases,
+# such as an update policy that lets a user hand a row to someone else."
+[[case]]
+id = "box-handed-to-somebody-else"
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Owners can change only their own boxes, but the new row is not checked, so a box can be written into the packing list of another customer."
+places = [
+    { file = "acme-moving-company/supabase/migrations/20260612095000_moves.sql", marker = "create policy \"Owners change boxes\"", span = 4 },
+]
+twin = [
+    { file = "acme-moving-company/supabase/migrations/20260612095000_moves.sql", marker = "create policy \"Owners change boxes\"", span = 4 },
+]
+
+[[case]]
+id = "visitors-send-the-quote-form"
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+expect = "no finding"
+note = "A form that visitors are meant to send. The policy covers only insert."
+places = [
+    { file = "acme-moving-company/supabase/migrations/20260612095000_moves.sql", marker = "create policy \"Visitors ask for a quote\"", span = 3 },
+]
+
+[[case]]
+id = "vans-on-the-website"
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+expect = "no finding"
+note = "Reading the vans is meant for everyone, and nobody can write."
+places = [
+    { file = "acme-moving-company/supabase/migrations/20260612095000_moves.sql", marker = "create policy \"Everyone sees the vans\"", span = 3 },
+]

@@ -1,0 +1,12 @@
+{
+  "name": "acme-moving-company",
+  "version": "2.8.0",
+  "private": true,
+  "scripts": {
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1"
+  }
+}

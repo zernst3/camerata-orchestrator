@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-RLS-USER-METADATA-1"
+
+# The comment on the rule's floor: "A role or tenant taken from user_metadata lets any user give it
+# to themselves (CWE-269), which is critical for an admin check."
+[[case]]
+id = "admin-role-that-users-give-themselves"
+rule = "SUPABASE-RLS-USER-METADATA-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The policies of the help desk take the admin role from user_metadata, so every user can read all requests with their email addresses and answer them."
+places = [
+    { file = "acme-cook-along/supabase/migrations/20260227140000_cook_along.sql", marker = "create policy \"Admins read all requests\"", span = 11 },
+]
+twin = [
+    { file = "acme-cook-along/supabase/migrations/20260227140000_cook_along.sql", marker = "create policy \"Admins read all requests\"", span = 3 },
+]
+
+[[case]]
+id = "name-and-language-from-the-sign-up"
+rule = "SUPABASE-RLS-USER-METADATA-1"
+expect = "no finding"
+note = "The trigger copies a name and a language, which every user may choose freely."
+places = [
+    { file = "acme-cook-along/supabase/migrations/20260227140000_cook_along.sql", marker = "create function public.handle_new_user()", span = 20 },
+]
