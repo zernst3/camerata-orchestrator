@@ -4,8 +4,10 @@
 
 use std::collections::HashMap;
 
-use super::form::{Ends, Kind, NotRead, Read, Set, SettingName, Why};
+use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
 use super::schema::{self, Field};
+use super::tools;
+use super::without::{can_do_without, is_value};
 use super::writes::{self, Write};
 use crate::client_server::server::packages::Packages;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -72,12 +74,31 @@ impl<'s> Reader<'_, 's> {
                     Value::Outside(o) if o.specifier == "cloudflare:workers"))
     }
 
-    fn found(&mut self, name: &str, at: At) {
+    /// Whether the settings at `at` are those of a build.
+    fn is_build(&self, at: At) -> bool {
+        matches!(self.program.value(at), Value::Global(path)
+            if path.as_slice() == ["import", "meta", "env"])
+    }
+
+    /// Whether the code around `at` can do without what it reads.
+    fn is_spare(&self, at: At) -> bool {
+        let module = self.program.module(at.file);
+        module.is_some_and(|m| can_do_without(m, at.node))
+    }
+
+    fn found(&mut self, name: &str, at: At, is_spare: bool, in_build: bool) {
         // A name in another form is not compared: an example file writes capitals.
         let Some(name) = SettingName::read(name) else {
             return;
         };
         self.ends.reads.push(Read {
+            need: if tools::sets(name.as_str(), in_build) {
+                Need::Given
+            } else if is_spare {
+                Need::CanDoWithout
+            } else {
+                Need::Needed
+            },
             unit: self.unit(at),
             place: Place::of(self.program, at),
             name,
@@ -138,8 +159,9 @@ impl<'s> Reader<'_, 's> {
                         if self.is_env(here(object)) {
                             if writes::is_target(self.program, here(node)) {
                                 self.written(vec![Write::Name(key, here(node))]);
-                            } else {
-                                self.found(key, here(node));
+                            } else if !schema::is_listed(self.program, here(node), key) {
+                                let is_spare = self.is_spare(here(node));
+                                self.found(key, here(node), is_spare, self.is_build(here(object)));
                             }
                         } else if self.is_other_env(here(object)) {
                             self.hidden(here(node), Why::FormNotRead);
@@ -151,7 +173,7 @@ impl<'s> Reader<'_, 's> {
                     let index = tree.child(node, "index");
                     if let (Some(object), Some(index)) = (object, index) {
                         if self.is_env(here(object)) {
-                            self.looked_up(here(node), here(index));
+                            self.looked_up(here(node), here(index), self.is_build(here(object)));
                         } else if self.is_other_env(here(object)) {
                             self.hidden(here(node), Why::FormNotRead);
                         }
@@ -166,7 +188,7 @@ impl<'s> Reader<'_, 's> {
                     let value = tree.child(node, "value");
                     if let (Some(pattern), Some(value)) = (pattern, value) {
                         if self.is_env(here(value)) {
-                            self.taken_apart(here(pattern));
+                            self.taken_apart(here(pattern), self.is_build(here(value)));
                         } else if self.is_other_env(here(value)) {
                             self.hidden(here(node), Why::FormNotRead);
                         }
@@ -179,7 +201,7 @@ impl<'s> Reader<'_, 's> {
                     let sides = (tree.child(node, "left"), tree.child(node, "right"));
                     if let (true, (Some(left), Some(right))) = (is_in, sides) {
                         if self.is_env(here(right)) && tree.is(left, "string") {
-                            self.found(plain_key(tree.text(left)), here(node));
+                            self.found(plain_key(tree.text(left)), here(node), true, false);
                         }
                     }
                 }
@@ -277,7 +299,7 @@ impl<'s> Reader<'_, 's> {
 
     fn fields(&mut self, fields: Vec<Field<'s>>) {
         for field in fields {
-            self.found(field.name, field.at);
+            self.found(field.name, field.at, field.can_be_missing, false);
         }
     }
 
@@ -307,7 +329,7 @@ impl<'s> Reader<'_, 's> {
             match path.as_slice() {
                 ["Deno", "env", "get"] => {
                     if let Some(name) = module.arguments(call.node).first() {
-                        self.looked_up(call, here(*name));
+                        self.looked_up(call, here(*name), false);
                     }
                 }
                 ["Deno", "env", "set"] => {
@@ -326,7 +348,7 @@ impl<'s> Reader<'_, 's> {
     }
 
     /// `env[key]` at `at`.
-    fn looked_up(&mut self, at: At, key: At) {
+    fn looked_up(&mut self, at: At, key: At, in_build: bool) {
         let is_written = writes::is_target(self.program, at);
         match self.program.value(key) {
             Value::Code(text) if self.program.kind(text) == "string" => {
@@ -334,7 +356,7 @@ impl<'s> Reader<'_, 's> {
                 if is_written {
                     self.written(vec![Write::Name(name, at)]);
                 } else {
-                    self.found(name, at);
+                    self.found(name, at, self.is_spare(at), in_build);
                 }
             }
             _ if is_written => self.written(vec![Write::Any(at)]),
@@ -351,7 +373,7 @@ impl<'s> Reader<'_, 's> {
     }
 
     /// `const { A, B = "x", C: c, ...rest } = process.env`.
-    fn taken_apart(&mut self, pattern: At) {
+    fn taken_apart(&mut self, pattern: At, in_build: bool) {
         let Some(module) = self.program.module(pattern.file) else {
             return;
         };
@@ -371,8 +393,15 @@ impl<'s> Reader<'_, 's> {
                 "comment" => continue,
                 _ => None,
             };
+            let own = match tree.kind(member) {
+                "pair_pattern" => tree
+                    .child(member, "value")
+                    .and_then(|v| tree.child(v, "right")),
+                _ => tree.child(member, "right"),
+            };
+            let is_spare = own.is_some_and(|value| is_value(module, value));
             match name {
-                Some(name) => self.found(name, here(member)),
+                Some(name) => self.found(name, here(member), is_spare, in_build),
                 None => self.hidden(here(member), Why::NameNotShown),
             }
         }
@@ -396,7 +425,12 @@ impl<'s> Reader<'_, 's> {
                     .map(|a| program.value(At { file, node: *a }));
                 match name {
                     Some(Value::Code(text)) if program.kind(text) == "string" => {
-                        self.found(plain_key(program.text(text)), call);
+                        self.found(
+                            plain_key(program.text(text)),
+                            call,
+                            self.is_spare(call),
+                            false,
+                        );
                     }
                     _ => self.hidden(call, Why::NameNotShown),
                 }

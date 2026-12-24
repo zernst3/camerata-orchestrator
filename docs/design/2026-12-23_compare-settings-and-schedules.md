@@ -2,27 +2,33 @@
 
 Slices 1 and 2 are written. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
 
-## 0. What the two reviews changed (2026-12-24)
+## 0. What the three reviews changed (2026-12-24)
 
 Where this section and a later one differ, this one counts.
 
-**Settings.** Hosts, build tools and start scripts set settings outside the files, so "nothing sets it" is never a fault, and the row for missing lines is gone. The one difference is **another spelling**: the example of the package names `REDIS_URI`, no file we read uses that name, and the code reads `REDIS_URL`. An installed package may read the first by itself (`MLFLOW_TRACKING_URI`), so **every difference waits for a person**, and its sentence says so.
+**Settings.** Hosts, build tools and start scripts set settings outside the files, so "nothing sets it" is never a fault, and the row for missing lines is gone. The one difference is **another name for the same setting**: the example of the package names `REDIS_URI`, no file we read uses that name, and the code reads `REDIS_URL`. An installed package may read the first by itself (`MLFLOW_TRACKING_URI`), so **every difference waits for a person**, and its sentence says so.
 
 | The files show | Result |
 |---|---|
 | Another spelling: other order, `URL` and `URI`, a slip in a longer word | Difference, held for a person |
 | The same, but the code or another file may set the right name, or a part that isn't read may use or set any | Can't tell |
-| A word more or less, a plural, a prefix: `MAIL_KEY` and `MAIL_API_KEY` | Can't tell, with both places |
+| A word more or less, a plural, a word cut short: `MAIL_KEY` and `MAIL_API_KEY`, `SMTP_PASS` and `SMTP_PASSWORD` | Difference, held for a person, when it is the only possible pair; otherwise can't tell |
+| A compose file, `fly.toml` or a `Dockerfile` gives the app of the package a value | Set. `A: ${A}` hands on what somebody else sets, and another folder may hold another program: both stay can't tell |
+| Every place that reads it has another value or only switches something: `?? "x"`, `.default("x")`, `X ? a : b` | Not needed. `?? ""` and `?? fail()` don't count |
+| A tool sets it by itself: `NODE_ENV`, `CI`, `VERCEL_URL`, `import.meta.env.MODE` | Set. One short list for each tool, with its source (`tools.rs`) |
 | An example names a setting that no file we read uses | Can't tell, listed: `next start` reads `PORT` by itself |
 | Nothing sets a name the code reads, and the package has an example, a compose or a deploy file | Can't tell |
 | The same without such a file | No statement, only a count |
 | Only an example of another package names it | Can't tell, and the sentence says that |
 
 - Code that sets a setting is in the form: `process.env.A = ...`, `Object.assign(process.env, ...)`, `Deno.env.set`, `define`, and `env` for a program that Node.js starts or in the settings of Next.js and pm2. Where the code shows no name, it may set any. Any other object called `env` sets nothing.
-- There is no list of special names, no *needed* or *optional*, and no *app* or *script*. An example counts only for its own package. A name that is commented out there is named there.
+- Other languages also write a name in small letters: `redis_uri` and `redis.uri` read `REDIS_URI`.
+- Beside the names that a tool sets, there is no list of special names, and no *app* or *script*. A setting is needed as soon as one place uses it as it is. An example counts only for its own package. A name that is commented out there is named there.
 - Forms without a reader are named as not read: NestJS, SvelteKit `$env`, `c.env` of Hono, Go, Python, Vue, Svelte, Astro.
 
-**Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule doesn't agree but is open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too. What stands in front counts by where its answer is imported from, not by its name. Files in `public` and the metadata files of Next.js are routes. The same address at the same time under two entries is open. Workflows and SQL that call an address by the clock are named as not read.
+**Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule agrees when its route is there, and a note beside it names that code. SvelteKit, Nuxt, Astro and the functions of Vercel are read by the places of their files (`frameworks/`). Settings that move addresses leave the whole app open for that one reason; hooks, modules and integrations, which may add addresses, only leave a missing one open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too. What stands in front counts by where its answer is imported from, not by its name. Files in `public` and the metadata files of Next.js are routes. The same address at the same time under two entries is open. Workflows and SQL that call an address by the clock are named as not read.
+
+**Notes.** Nothing that is only "can't tell" is a row. `notes()` of both results gives one line for each cause with its number and places (`ends_notes.rs`).
 
 ## 1. One form for each
 

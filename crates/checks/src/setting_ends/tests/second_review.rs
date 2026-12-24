@@ -21,15 +21,15 @@ fn a_difference_waits_for_a_person_and_says_what_was_looked_at() {
         words.contains("an installed package may read it by itself"),
         "{words}"
     );
-    // No sentence says more than that.
+    // No sentence says more than that. One word more was only "can't tell" before the third review;
+    // now it is held too, with words of its own.
     let similar = compared(&[
         (".env.example", "MAIL_KEY=\n"),
         ("a.ts", "go(process.env.MAIL_API_KEY!);"),
     ]);
-    assert_eq!(
-        lines(&similar),
-        ["not compared: MAIL_API_KEY: an example file names a similar setting, and no file we read uses it"]
-    );
+    assert!(similar.other_names[0].is_held());
+    let words = similar.other_names[0].words();
+    assert!(words.contains("no file we read uses it"), "{words}");
 }
 
 #[test]

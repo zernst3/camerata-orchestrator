@@ -1,6 +1,7 @@
 //! Names that stand as a word in files no reader knows. A start script, a compose file or a
 //! workflow that names a setting may set it, and any code that writes a name may read it.
-//! What JavaScript and TypeScript set, their own reader finds.
+//! What JavaScript and TypeScript set, their own reader finds. Other languages also write a name
+//! in small letters: `redis_uri`, `redis.uri` and `redis-uri` all read `REDIS_URI`.
 
 use std::collections::BTreeSet;
 
@@ -41,6 +42,30 @@ fn may_set(path: &str) -> bool {
         )
 }
 
+/// Whether the file at `path` is of a language, or of its settings, that reads a setting under a
+/// name in small letters.
+fn writes_small(path: &str) -> bool {
+    let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
+    matches!(
+        ending,
+        "cs" | "ex"
+            | "exs"
+            | "go"
+            | "java"
+            | "kt"
+            | "php"
+            | "properties"
+            | "py"
+            | "rb"
+            | "rs"
+            | "scala"
+            | "swift"
+            | "toml"
+            | "yaml"
+            | "yml"
+    )
+}
+
 pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
     let described = files.iter().filter(|(path, _)| deploys(path));
     ends.described
@@ -67,6 +92,16 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             .is_some_and(|f| f.starts_with(".env"));
         let (sets, uses) = (may_set(path), !is_env && !path.ends_with(".d.ts"));
         let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        if uses && writes_small(path) {
+            let is_sign = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+            for whole in text.split(|c| !is_sign(c)) {
+                // `redis.uri`, and `config.redis_uri`.
+                for word in std::iter::once(whole).chain(whole.split('.')) {
+                    let word = word.to_ascii_uppercase().replace(['.', '-'], "_");
+                    used.extend(wanted.get(word.as_str()).copied());
+                }
+            }
+        }
         for word in words.filter(|w| wanted.contains(w)) {
             if sets {
                 elsewhere.insert(word);

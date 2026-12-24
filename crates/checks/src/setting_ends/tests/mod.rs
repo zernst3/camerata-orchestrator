@@ -7,6 +7,7 @@ mod probes;
 mod review;
 mod second_review;
 mod silent;
+mod third_review;
 mod values;
 
 use super::form::Comparison;
@@ -37,7 +38,12 @@ pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparis
     let found = in_repo(&view(&files), files_whole, true).expect("it is switched on");
     assert_eq!(
         found.names,
-        found.agree + found.other_names.len() + found.not_compared.len() + found.not_stated,
+        found.agree
+            + found.given
+            + found.not_needed
+            + found.other_names.len()
+            + found.not_compared.len()
+            + found.not_stated,
         "every name of a package is counted once: {found:#?}"
     );
     found

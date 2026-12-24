@@ -3,6 +3,10 @@
 use std::collections::BTreeSet;
 
 use crate::client_server::Place;
+use crate::ends_notes::{grouped, Note};
+
+/// Why a name that only the example has is worth a note, and no more than that.
+const UNUSED: &str = "an example file names it, and no file we read uses it";
 
 /// The longest name that is taken for one.
 const MAX_NAME: usize = 80;
@@ -29,10 +33,33 @@ impl SettingName {
     }
 }
 
+/// What the code does when a setting is missing, as far as one place shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Need {
+    /// A tool sets it by itself.
+    Given,
+    /// It takes another value, or the setting only switches something.
+    CanDoWithout,
+    /// It uses the setting as it is.
+    Needed,
+}
+
+/// How near two names are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Near {
+    /// Two spellings of one name: the same words in another order or parted another way, `URL` and
+    /// `URI`, or a slip in one longer word.
+    Spelling,
+    /// One has a word or two more, a plural, or a word cut short. It may be a setting of its own,
+    /// as `AWS_REGION` is beside `AWS_S3_REGION`.
+    Similar,
+}
+
 /// One place where the code reads a setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     pub name: SettingName,
+    pub need: Need,
     /// The folder of the package that reads it, empty for the top of the repository.
     pub unit: String,
     pub place: Place,
@@ -45,7 +72,7 @@ pub enum Kind {
     Example,
     /// A line of such a file that is commented out: it names the setting, and asks for nothing.
     ExampleComment,
-    /// A file that runs live. No reader yet.
+    /// A file that runs the app and gives it a value.
     Deployment,
     /// The code itself, for itself or for a program it starts.
     Code,
@@ -129,6 +156,7 @@ pub struct OtherName {
     pub set: SettingName,
     pub set_at: Place,
     pub kind: Kind,
+    pub near: Near,
 }
 
 impl OtherName {
@@ -139,8 +167,16 @@ impl OtherName {
     }
 
     pub fn words(&self) -> &'static str {
-        "the example file names another spelling, and no file we read uses it; an installed \
-         package may read it by itself"
+        match self.near {
+            Near::Spelling => {
+                "the example file names another spelling, and no file we read uses it; an \
+                 installed package may read it by itself"
+            }
+            Near::Similar => {
+                "the example file names a similar setting, and no file we read uses it; an \
+                 installed package may read it by itself"
+            }
+        }
     }
 }
 
@@ -159,6 +195,10 @@ pub struct Comparison {
     /// Different names each package reads.
     pub names: usize,
     pub agree: usize,
+    /// Names that a tool sets by itself.
+    pub given: usize,
+    /// Names nothing sets and the code can do without.
+    pub not_needed: usize,
     pub other_names: Vec<OtherName>,
     pub not_compared: Vec<NotCompared>,
     /// Names of a package without a file that would name its settings: nothing is said of them.
@@ -167,4 +207,21 @@ pub struct Comparison {
     /// or a package may read it, as `next start` reads `PORT`.
     pub set_and_not_used: Vec<Set>,
     pub not_read: Vec<NotRead>,
+}
+
+impl Comparison {
+    /// What could not be said, one line for each cause.
+    pub fn notes(&self) -> Vec<Note> {
+        let open = self.not_compared.iter().map(|n| (n.why, n.at.first()));
+        let open = open.filter_map(|(why, at)| Some((why.words(), at?.clone())));
+        let not_read = self
+            .not_read
+            .iter()
+            .map(|n| (n.why.words(), n.place.clone()));
+        // The other half of a pair that is held stands beside it.
+        let is_in_pair = |s: &&Set| self.other_names.iter().any(|o| o.set_at == s.place);
+        let unused = self.set_and_not_used.iter().filter(|s| !is_in_pair(s));
+        let unused = unused.map(|s| (UNUSED, s.place.clone()));
+        grouped(open.chain(not_read).chain(unused))
+    }
 }

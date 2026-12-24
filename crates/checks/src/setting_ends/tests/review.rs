@@ -213,8 +213,10 @@ fn an_example_counts_only_for_its_own_package() {
     );
 }
 
+/// It was "can't tell" before the third review. Each may be a setting of its own, so it is held, but
+/// a person sees it.
 #[test]
-fn a_word_more_a_plural_or_a_prefix_is_said_as_open_with_both_places() {
+fn a_word_more_a_plural_or_a_prefix_is_held_with_both_places() {
     for (read, set) in [
         ("MAIL_API_KEY", "MAIL_KEY"),
         ("AWS_S3_REGION", "AWS_REGION"),
@@ -227,7 +229,7 @@ fn a_word_more_a_plural_or_a_prefix_is_said_as_open_with_both_places() {
         assert_eq!(
             lines(&found),
             [format!(
-                "not compared: {read}: an example file names a similar setting, and no file we read uses it"
+                "other name: {read} @ src/app.ts:1 and {set} @ .env.example:1"
             )]
         );
     }

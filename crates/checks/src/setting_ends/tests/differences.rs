@@ -1,6 +1,6 @@
 use super::{app, compared, compared_in, lines, SEND, SILENT};
-use crate::setting_ends::form::Kind;
-use crate::setting_ends::names::{near, Near};
+use crate::setting_ends::form::{Kind, Near};
+use crate::setting_ends::names::near;
 
 const BASE: &str = "SHOP_URL=\nSHOP_KEY=\n";
 
@@ -123,11 +123,14 @@ fn a_name_that_only_an_example_has_is_listed_and_is_no_difference() {
     assert_eq!(listed, [("PORT", 1), ("ANALYTICS_ID", 2)]);
 }
 
+/// It was "can't tell" before the third review: then an ordinary mistake such as `STRIPE_SECRET` for
+/// `STRIPE_SECRET_KEY` was never a difference.
 #[test]
-fn a_similar_name_is_open_and_names_both_places() {
+fn the_only_similar_name_is_held_and_names_both_places() {
     let found = app(SEND, &[("config/.env.example", "MAIL_KEY=\n")]);
-    assert_eq!(lines(&found), open(SIMILAR));
-    let similar = found.not_compared[0].similar.as_ref().unwrap();
-    assert_eq!(similar.name.as_str(), "MAIL_KEY");
-    assert_eq!(similar.place.file, "config/.env.example");
+    assert_eq!(
+        lines(&found),
+        ["other name: MAIL_API_KEY @ src/app.ts:1 and MAIL_KEY @ config/.env.example:1"]
+    );
+    assert!(found.other_names[0].is_held());
 }

@@ -1,6 +1,7 @@
 //! The settings a zod schema names: `z.object({ URL: z.string() }).parse(process.env)`, and the
 //! lists of `createEnv` from `@t3-oss/env`.
 
+use super::without::is_value;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
@@ -10,6 +11,8 @@ use crate::client_server::syntax::{plain_key, At, Program, Value};
 pub(super) struct Field<'s> {
     pub(super) name: &'s str,
     pub(super) at: At,
+    /// The schema takes it when it is missing: `.optional()`, `.default("x")`.
+    pub(super) can_be_missing: bool,
 }
 
 /// Steps in one chain of calls: `z.string().min(1).optional()`.
@@ -19,6 +22,31 @@ const MAX_CHAIN: usize = 40;
 pub(super) fn is_create_env(program: &Program<'_>, call: At) -> bool {
     callee_value(program, call)
         .is_some_and(|v| matches!(v, Value::Outside(o) if o.specifier.starts_with("@t3-oss/env")))
+}
+
+/// Whether `at` only hands the setting `name` to a `createEnv` that lists it:
+/// `runtimeEnv: { A: process.env.A }`. The list says whether it is needed.
+pub(super) fn is_listed(program: &Program<'_>, at: At, name: &str) -> bool {
+    let Some(module) = program.module(at.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let mut node = tree.parent(at.node);
+    let is_own_key = tree.is(node, "pair")
+        && tree
+            .child(node, "key")
+            .is_some_and(|k| plain_key(tree.text(k)) == name);
+    if !is_own_key {
+        return false;
+    }
+    // The pair, its object, `runtimeEnv` with its object, and the arguments of the call.
+    for _ in 0..5 {
+        node = tree.parent(node);
+    }
+    let call = At { node, ..at };
+    tree.is(node, "call_expression")
+        && is_create_env(program, call)
+        && of_create_env(program, call).is_some_and(|all| all.iter().any(|f| f.name == name))
 }
 
 /// The settings `createEnv` lists, or `None` when a list is not shown.
@@ -118,9 +146,25 @@ fn fields_of_object<'s>(
         found.push(Field {
             name: plain_key(tree.text(key)),
             at: here(member),
+            can_be_missing: tree
+                .child(member, "value")
+                .is_some_and(|value| can_be_missing(program, here(value))),
         });
     }
     Some(())
+}
+
+fn can_be_missing(program: &Program<'_>, schema: At) -> bool {
+    let Some((base, steps)) = chain(program, schema) else {
+        return false;
+    };
+    steps.into_iter().chain([base]).any(|step| match step.name {
+        "optional" | "nullish" => true,
+        "default" | "catch" | "prefault" => first_argument(program, step.call)
+            .zip(program.module(step.call.file))
+            .is_some_and(|(value, module)| is_value(module, value.node)),
+        _ => false,
+    })
 }
 
 /// One call of a chain.

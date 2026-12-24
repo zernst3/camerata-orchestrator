@@ -6,15 +6,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::form::{Comparison, Ends, Kind, NotCompared, OtherName, Read, Set, SettingName, Why};
-use super::names::{near, Near};
+use super::form::{
+    Comparison, Ends, Kind, Near, Need, NotCompared, OtherName, Read, Set, SettingName, Why,
+};
+use super::names::near;
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
 
 /// What comes out for one name of one package.
 enum Outcome<'e> {
     Agree,
-    Other(&'e Set),
+    /// A tool sets it by itself.
+    Given,
+    /// Nothing sets it, and the code can do without it.
+    NotNeeded,
+    Other(Near, &'e Set),
     Not(Why, Option<&'e Set>),
     /// No file would name the settings of the package, so nothing follows from that.
     NotStated,
@@ -39,15 +45,18 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
     };
     for ((unit, name), reads) in &by_name {
         let at: Vec<Place> = reads.iter().map(|r| r.place.clone()).collect();
-        match look.judge(unit, name) {
+        match look.judge(unit, name, reads) {
             Outcome::Agree => found.agree += 1,
+            Outcome::Given => found.given += 1,
+            Outcome::NotNeeded => found.not_needed += 1,
             Outcome::NotStated => found.not_stated += 1,
-            Outcome::Other(set) => found.other_names.push(OtherName {
+            Outcome::Other(near, set) => found.other_names.push(OtherName {
                 read: (*name).clone(),
                 at,
                 set: set.name.clone(),
                 set_at: set.place.clone(),
                 kind: set.kind,
+                near,
             }),
             Outcome::Not(why, similar) => found.not_compared.push(NotCompared {
                 name: (*name).clone(),
@@ -60,12 +69,19 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
     found
 }
 
+/// Whether a tool sets the name everywhere the package reads it.
+fn is_given(reads: &[&Read]) -> bool {
+    reads.iter().all(|r| r.need == Need::Given)
+}
+
 struct Look<'e> {
     ends: &'e Ends,
     files_whole: bool,
     /// The names of the example files, each for its own package.
     examples: BTreeSet<(&'e str, &'e SettingName)>,
     set_by_code: BTreeSet<&'e SettingName>,
+    /// What a compose file, `fly.toml` or a `Dockerfile` gives the app of a package.
+    deployed: BTreeSet<(&'e str, &'e SettingName)>,
     /// What an example names and nothing uses.
     unused: Vec<&'e Set>,
     /// Names a package reads and its example does not have.
@@ -89,24 +105,32 @@ impl<'e> Look<'e> {
             ends,
             files_whole,
             set_by_code: of(Kind::Code).map(|s| &s.name).collect(),
+            deployed: of(Kind::Deployment)
+                .map(|s| (s.unit.as_str(), &s.name))
+                .collect(),
             unused: of(Kind::Example).filter(|s| !is_used(s)).collect(),
             unset: by_name
-                .keys()
-                .filter(|key| !examples.contains(*key))
-                .copied()
+                .iter()
+                .filter(|(key, reads)| !examples.contains(*key) && !is_given(reads))
+                .map(|(key, _)| *key)
                 .collect(),
             examples,
         }
     }
 
-    fn judge(&self, unit: &str, name: &SettingName) -> Outcome<'e> {
-        if self.examples.contains(&(unit, name)) {
+    fn judge(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
+        if self.examples.contains(&(unit, name)) || self.deployed.contains(&(unit, name)) {
             return Outcome::Agree;
         }
+        if is_given(reads) {
+            return Outcome::Given;
+        }
         let by_code = self.set_by_code.contains(name);
-        let Some((near, set)) = self.partner(unit, name) else {
+        let Some((near, set, is_only)) = self.partner(unit, name) else {
             return if by_code {
                 Outcome::Agree
+            } else if reads.iter().all(|r| r.need != Need::Needed) {
+                Outcome::NotNeeded
             } else if self.ends.elsewhere.contains(name) {
                 Outcome::Not(Why::SetElsewhere, None)
             } else if !self.ends.described.contains(unit) {
@@ -117,7 +141,7 @@ impl<'e> Look<'e> {
                 Outcome::Not(Why::NothingSetsIt, None)
             };
         };
-        let doubt = if near == Near::Similar {
+        let doubt = if !is_only {
             Some(Why::SimilarName)
         } else if !self.files_whole {
             Some(Why::ListCutOff)
@@ -130,14 +154,14 @@ impl<'e> Look<'e> {
         };
         match doubt {
             Some(why) => Outcome::Not(why, Some(set)),
-            None => Outcome::Other(set),
+            None => Outcome::Other(near, set),
         }
     }
 
-    /// The unused name in the example of the package, or of one around it, that is like `name`.
-    /// Where more than one pair fits, or the example is not the package's own, it is no more than
-    /// similar.
-    fn partner(&self, unit: &str, name: &SettingName) -> Option<(Near, &'e Set)> {
+    /// The unused name in the example of the package, or of one around it, that is like `name`, and
+    /// whether it is the only possible pair: no other name of the one side fits the other, and
+    /// the example is the package's own.
+    fn partner(&self, unit: &str, name: &SettingName) -> Option<(Near, &'e Set, bool)> {
         let is_near = |a: &SettingName, b: &SettingName| near(a.as_str(), b.as_str());
         let mut fits: BTreeMap<&SettingName, (Near, &'e Set)> = BTreeMap::new();
         for set in self
@@ -156,6 +180,6 @@ impl<'e> Look<'e> {
             .filter(|(u, n)| *u == unit && is_near(n, &set.name).is_some())
             .count();
         let is_only = fits.len() == 1 && others == 1 && set.unit == unit;
-        Some((if is_only { near } else { Near::Similar }, set))
+        Some((near, set, is_only))
     }
 }

@@ -20,6 +20,12 @@ fn a_planted_value_is_nowhere_in_the_result() {
         ("docker-compose.yml", format!("environment:\n  A_KEY: {MARKER}")),
         ("README.md", format!("A_KEY={MARKER}")),
         (
+            "compose.yml",
+            format!("services:\n  a:\n    build: .\n    environment:\n      G_KEY: {MARKER}\n      - H_KEY={low}\n"),
+        ),
+        ("fly.toml", format!("[env]\nI_KEY = '{MARKER}'\n")),
+        ("Dockerfile", format!("FROM x\nENV J_KEY={MARKER} K_KEY={low}\nENV L_KEY {low}\n")),
+        (
             "src/app.ts",
             format!("send(process.env.A_KEY ?? '{MARKER}'); send(process.env.Z_KEY || `{low}`);"),
         ),
@@ -32,7 +38,7 @@ fn a_planted_value_is_nowhere_in_the_result() {
     let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
     let files = owned(&files);
     let ends = read(&view(&files));
-    assert!(ends.sets.len() >= 4 && ends.reads.len() >= 3, "{ends:#?}");
+    assert!(ends.sets.len() >= 9 && ends.reads.len() >= 3, "{ends:#?}");
     let all = format!("{ends:?} {:?}", compare::compare(&ends, true));
     assert!(!all.contains(MARKER) && !all.contains(&low), "{all}");
 }

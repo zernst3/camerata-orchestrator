@@ -1,15 +1,6 @@
 //! When two names are nearly one. No list of names or of words: what a word means is not known.
 
-/// How near two different names are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Near {
-    /// Two spellings of one name: the same words in another order or parted another way, `URL` and
-    /// `URI`, or a slip in one longer word.
-    Spelling,
-    /// One has a word or two more, or a plural. It may be a setting of its own, as `AWS_REGION` is
-    /// beside `AWS_S3_REGION`.
-    Similar,
-}
+use super::form::Near;
 
 pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     let words = |name: &'_ str| -> Vec<String> {
@@ -60,6 +51,10 @@ fn of_words(a: &str, b: &str) -> Option<Near> {
         return Some(Near::Similar);
     }
     let shorter = a.len().min(b.len());
+    // A word cut short: `PASS` and `PASSWORD`.
+    if shorter >= 3 && (a.starts_with(b) || b.starts_with(a)) {
+        return Some(Near::Similar);
+    }
     let has_digit = a.bytes().chain(b.bytes()).any(|c| c.is_ascii_digit());
     let is_slip = neighbours_swapped(a, b) || (shorter >= 5 && one_letter_apart(a, b));
     (is_slip && !has_digit).then_some(Near::Spelling)

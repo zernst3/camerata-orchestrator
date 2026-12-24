@@ -24,8 +24,8 @@
 //! Hosts keep settings outside the files, so "nothing sets it" is never a fault, and is only said
 //! beside a file that would name it. Whatever is not read may use or set any name, and leaves every
 //! other spelling open. A package may read a setting by itself, so every difference waits for a
-//! person. Every name of a package is counted once: names = agree + other names + not compared +
-//! not stated.
+//! person. Every name of a package is counted once: names = agree + given + not needed + other
+//! names + not compared + not stated.
 //!
 //! # The switch
 //!
@@ -34,12 +34,15 @@
 
 mod code;
 pub mod compare;
+mod deployment;
 mod example_file;
 pub mod form;
 mod mentions;
 mod names;
 mod schema;
+mod tools;
 mod unread_forms;
+mod without;
 mod writes;
 
 #[cfg(test)]
@@ -70,6 +73,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     code::read(repo.files, &packages, &mut ends);
     unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
+    deployment::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
     ends
 }
