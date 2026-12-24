@@ -1,0 +1,145 @@
+Variants of the final apps, to see which rule decides. All made up.
+
+=== BAD R01-path a script of the workflow is also what the image starts, by its name in package.json
+--- package.json
+{"name":"a","scripts":{"release":"node scripts/release.js"}}
+--- .env.example
+DATABASE_URL=
+--- .github/workflows/release.yml
+jobs:
+  release:
+    steps:
+      - run: npm run release
+--- Dockerfile
+FROM node:22
+COPY . .
+CMD ["node", "scripts/release.js"]
+--- scripts/release.js
+publish(process.env.GITHUB_SHA, process.env.DATABASE_URL);
+=== BAD R02-top a name of Vercel, and the Dockerfile stands in a folder of its own
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- vercel.json
+{"headers":[]}
+--- Dockerfile
+FROM node:22
+COPY . .
+CMD ["node", "server.js"]
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const self = "https://" + process.env.VERCEL_URL;
+=== BAD R03-build a second program runs the image of the first and gets no setting
+--- package.json
+{"name":"a"}
+--- compose.yaml
+services:
+  web:
+    build: .
+    image: shop
+    command: node src/web.js
+    environment:
+      QUEUE_URL: redis://q
+  worker:
+    build: .
+    image: shop
+    command: node src/worker.js
+--- src/web.ts
+export const q = open(process.env.QUEUE_URL!);
+--- src/worker.ts
+work(process.env.QUEUE_URL!);
+=== BAD R04-fly only the compose file for the own computer has the setting, the app runs on Render
+--- package.json
+{"name":"a","scripts":{"start":"node src/a.js"}}
+--- compose.yaml
+services:
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgres://db/a
+      MAIL_KEY: test
+--- fly.toml
+app = "a"
+--- render.yaml
+services:
+  - type: web
+    name: a
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        value: postgres://render/a
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const m = process.env.MAIL_KEY!;
+=== BAD R04-vercel only the compose file for the own computer has the setting, the app runs on Render
+--- package.json
+{"name":"a","scripts":{"start":"node src/a.js"}}
+--- compose.yaml
+services:
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgres://db/a
+      MAIL_KEY: test
+--- vercel.json
+{}
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const m = process.env.MAIL_KEY!;
+=== BAD R04-nocompose only the compose file for the own computer has the setting, the app runs on Render
+--- package.json
+{"name":"a","scripts":{"start":"node src/a.js"}}
+--- render.yaml
+services:
+  - type: web
+    name: a
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        value: postgres://render/a
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const m = process.env.MAIL_KEY!;
+=== BAD R05-plain a yes or no from a setting, with another spelling in the example
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+STRIPE_LIFE_KEY=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const shop = open({ test: process.env.STRIPE_LIVE_KEY! });
+=== BAD R05-dns a yes or no from a setting, with another spelling in the example
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+STRIPE_LIEV_KEY=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const shop = open({ test: !process.env.STRIPE_LIVE_KEY });
+=== BAD R05-other a yes or no from a setting, with another spelling in the example
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const shop = open({ test: !process.env.STRIPE_LIVE_KEY });
+=== BAD T01-dot Nuxt: a helper takes the method out of the request and refuses GET
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- server/utils/job.ts
+export function onlyJob(event) { if (event.method !== "POST") throw createError({ statusCode: 405 }); }
+--- server/api/clean.ts
+export default defineEventHandler(async (event) => { onlyJob(event); await clean(); return "ok"; });
+=== BAD T03-one SvelteKit: two addresses with a variable part fit, and the nearer one takes only POST
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/jobs/clean","schedule":"0 0 * * *"}]}
+--- src/routes/jobs/[name]/+server.ts
+export const POST = async () => new Response("ok");

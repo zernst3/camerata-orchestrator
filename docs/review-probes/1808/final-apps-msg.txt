@@ -1,0 +1,86 @@
+Final run of issue 1808, messages: names of a function in Python. All made up.
+
+=== BAD Q01 the constant is never sent, only a loop with the same name is
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+room = "lobby"
+
+async def tell(rooms):
+    for room in rooms:
+        await sio.emit(room, 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("lobby", a);
+=== GOOD Q02 a constant is the value of a parameter
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+TICK = "tick"
+
+async def tell(event=TICK):
+    await sio.emit(event, 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("tick", a);
+=== GOOD Q03 a constant is imported inside of functions, from one of two modules
+--- names.py
+PAID = "paid"
+--- old_names.py
+OPEN = "open"
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+
+async def paid():
+    from names import PAID
+    await sio.emit(PAID, 1)
+
+async def opened():
+    try:
+        from new_names import OPEN
+    except ImportError:
+        from old_names import OPEN
+    await sio.emit(OPEN, 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("paid", a);
+s.on("open", a);
+=== BAD Q04 the server is made in a function that says global, and a name is misspelled
+--- main.py
+import socketio
+sio = None
+
+def start():
+    global sio
+    sio = socketio.AsyncServer()
+    return sio
+
+async def paid():
+    await sio.emit("order:paid", 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("order:payed", a);
+=== GOOD Q05 a class has a name of its own that its methods do not see
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+event = "news"
+
+class Room:
+    event = "room"
+
+    async def say(self):
+        await sio.emit(event, 1)
+
+    async def other(self):
+        await sio.emit(Room.event, 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("news", a);
+s.on("room", a);
