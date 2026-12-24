@@ -14,6 +14,9 @@ const settings = z
   .parse(process.env);
 
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => {
+  console.error("an idle database connection failed", error.name);
+});
 const loginKeys = createRemoteJWKSet(new URL("/.well-known/jwks.json", settings.LOGIN_ISSUER));
 
 const app = express();

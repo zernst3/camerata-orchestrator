@@ -115,6 +115,7 @@ revoke all on public.loans from anon, authenticated;
 grant select on public.loans to authenticated;
 grant insert (book_id, borrower_id, due_on) on public.loans to authenticated;
 grant update (due_on, returned_at) on public.loans to authenticated;
+grant select on public.loans to service_role;
 
 create policy "Lender and borrower see a loan"
   on public.loans for select to authenticated

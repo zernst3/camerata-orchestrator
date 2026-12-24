@@ -100,6 +100,7 @@ create policy "The office changes moves"
 -- Packing lists ----------------------------------------------------------------------------------
 
 -- Customers write down what goes into which box. The crew gets the list printed by the office.
+-- Who likes can show a box to other customers as an example of how to pack.
 create table public.boxes (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
@@ -107,6 +108,7 @@ create table public.boxes (
   room text not null check (char_length(room) between 1 and 60),
   contents text not null default '' check (char_length(contents) <= 1000),
   fragile boolean not null default false,
+  shown_as_example boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -116,9 +118,9 @@ alter table public.boxes enable row level security;
 revoke all on public.boxes from anon, authenticated;
 grant select, insert, update, delete on public.boxes to authenticated;
 
-create policy "Owners and the office read boxes"
+create policy "Owners and the office read boxes, everyone reads examples"
   on public.boxes for select to authenticated
-  using (owner_id = (select auth.uid()) or (select private.in_office()));
+  using (owner_id = (select auth.uid()) or shown_as_example or (select private.in_office()));
 
 create policy "Owners add boxes"
   on public.boxes for insert to authenticated

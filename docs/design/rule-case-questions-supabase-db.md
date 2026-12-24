@@ -95,6 +95,22 @@ open to visitors, the mild one is the update that hands a row to someone else.
 
 **Proposal:** add "and high when every signed-in user can".
 
+## 8. `SUPABASE-RLS-PERMISSIVE-TRUE-1`: handing a row over needs a SELECT policy that allows it
+
+**Sentence:** "An update policy with a real `using` and `with check (true)` is a smaller fault: a user
+can hand a row to someone else."
+
+**Why:** this holds only when the SELECT policy lets the caller see the new row. An `UPDATE` that
+reads the row (a `WHERE` on a column, or `RETURNING`) also checks the new row against the SELECT
+policies (PostgreSQL, `CREATE POLICY`, "Policies Applied by Command Type"). When owners can read only
+their own rows, PostgreSQL refuses the hand-over with "new row violates row-level security policy".
+Supabase's API refuses an `UPDATE` without a `WHERE`. So on the most common kind of table the
+sentence describes a fault that can't happen. In the case `boxes-of-an-owner` it can, because every
+customer may read a box that is shown as an example.
+
+**Proposal:** add "when the SELECT policies also let the caller read the new row", and count
+`with check (true)` beside an own-rows SELECT policy as no fault, or at most as low.
+
 ## Choices made without asking
 
 - A mild case also names the lowest severity where the rule has a minimum, as the example
@@ -108,4 +124,12 @@ open to visitors, the mild one is the update that hands a row to someone else.
 - Every table and function names its rights itself (`revoke`, then `grant`), because old and new
   Supabase projects have different defaults.
 - `WITHOUT_A_CASE_AT_MOST` in `prove_rule_cases.rs` is still 290. It can go down to the new length of
-  the list when the four batches are merged. No fault of the tool was found.
+  the list when the four batches are merged.
+
+## The tool
+
+`a_pair_of_cases_is_the_same_code_with_another_severity` compares two files as sets of lines. When
+the two cases of a pair plant the same line at two places of one file, it counts 0 lines of
+difference and fails, although the files differ. It fails closed, so nothing wrong gets through. In
+`SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1` one variable got another name for that reason. A comparison
+line by line would end it.

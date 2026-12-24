@@ -15,7 +15,7 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
 highest_severity = "medium"
-note = "Owners can change only their own boxes, but the new row is not checked, so a box can be written into the packing list of another customer."
+note = "Owners can change only their own boxes, but the new row is not checked. An owner can write a box that is shown as an example into the packing list of another customer, because everyone may read the new row too."
 places = [
     { file = "acme-moving-company/supabase/migrations/20260612095000_moves.sql", marker = "create policy \"Owners change boxes\"", span = 4 },
 ]

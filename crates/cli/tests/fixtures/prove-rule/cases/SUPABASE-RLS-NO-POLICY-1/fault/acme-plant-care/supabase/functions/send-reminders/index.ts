@@ -61,8 +61,17 @@ Deno.serve(async (request) => {
     }).catch(() => undefined);
     if (answer?.ok) {
       sent += 1;
-    } else {
-      console.error("push message failed", reminder.id, answer?.status);
+      continue;
+    }
+    console.error("push message failed", reminder.id, answer?.status);
+    // Without the note the next call tries this one again.
+    const undone = await supabase
+      .from("sent_messages")
+      .delete()
+      .eq("reminder_id", reminder.id)
+      .eq("sent_on", today);
+    if (undone.error) {
+      console.error("removing the note failed", reminder.id, undone.error.code);
     }
   }
   return Response.json({ sent });

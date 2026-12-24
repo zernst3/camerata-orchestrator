@@ -64,4 +64,4 @@ create table public.sent_messages (
 
 alter table public.sent_messages enable row level security;
 revoke all on public.sent_messages from anon, authenticated;
-grant select, insert on public.sent_messages to service_role;
+grant select, insert, delete on public.sent_messages to service_role;

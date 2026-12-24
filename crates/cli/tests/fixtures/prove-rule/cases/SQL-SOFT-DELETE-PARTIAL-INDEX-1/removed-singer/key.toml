@@ -13,6 +13,7 @@ rule = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The check that every page of a choir relies on takes a removed membership for a current one, so a singer who was removed still reads the phone list."
 places = [{ file = "acme-choir-board/src/server.ts", marker = "async function memberOf(", span = 11 }]
 twin = [{ file = "acme-choir-board/src/server.ts", marker = "async function memberOf(", span = 12 }]

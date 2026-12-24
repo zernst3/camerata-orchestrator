@@ -64,7 +64,7 @@ create policy "Landlords change their flats"
 -- The search on the start page. It reads published flats only and shows nothing about landlords.
 -- The filters are optional, so the condition is put together from the ones that are filled in.
 create function public.search_flats(
-  p_town text,
+  p_town text default null,
   p_district text default null,
   p_max_rent_cents integer default null,
   p_min_rooms numeric default null
@@ -86,7 +86,9 @@ as $$
 declare
   v_where text := 'f.state = ''published''';
 begin
-  v_where := v_where || format(' and f.town = %L', p_town);
+  if p_town is not null then
+    v_where := v_where || format(' and f.town = %L', p_town);
+  end if;
   if p_district is not null then
     v_where := v_where || format(' and f.district = %L', p_district);
   end if;
@@ -157,10 +159,10 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_where text := 'f.state = ''published''';
+  v_filter text := 'f.state = ''published''';
 begin
   if p_town is not null then
-    v_where := v_where || ' and f.town = ''' || p_town || '''';
+    v_filter := v_filter || ' and f.town = ''' || p_town || '''';
   end if;
 
   return query execute
@@ -168,7 +170,7 @@ begin
             extract(day from now() - f.published_at)::integer
        from public.flats f
        join public.landlords l on l.user_id = f.landlord_id
-      where ' || v_where || '
+      where ' || v_filter || '
         and f.published_at < now() - make_interval(days => $1)
       order by f.published_at
       limit 500'

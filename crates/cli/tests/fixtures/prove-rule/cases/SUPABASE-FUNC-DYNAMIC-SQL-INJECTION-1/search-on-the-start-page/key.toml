@@ -15,10 +15,10 @@ shape = "plain"
 lowest_severity = "critical"
 note = "The search is open to visitors and runs with its owner's rights. The town goes into the statement as plain text, so a visitor can add SQL of their own."
 places = [
-    { file = "acme-flat-finder/supabase/migrations/20260703111500_flat_search.sql", marker = "create function public.search_flats(", span = 42 },
+    { file = "acme-flat-finder/supabase/migrations/20260703111500_flat_search.sql", marker = "create function public.search_flats(", span = 44 },
 ]
 twin = [
-    { file = "acme-flat-finder/supabase/migrations/20260703111500_flat_search.sql", marker = "create function public.search_flats(", span = 42 },
+    { file = "acme-flat-finder/supabase/migrations/20260703111500_flat_search.sql", marker = "create function public.search_flats(", span = 44 },
 ]
 
 [[case]]
