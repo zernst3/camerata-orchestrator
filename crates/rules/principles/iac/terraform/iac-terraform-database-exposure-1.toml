@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
-version = 5
+version = 6
 title = "Managed databases defined in Terraform have no public address that is open beyond known sources"
 domain = "iac:terraform"
 layer = "platform"
@@ -118,14 +118,18 @@ it runs on a hosting platform, migrations from CI, reporting tools and people. T
 Close the hole at the firewall next: add rules for the security groups or fixed addresses that
 need access. As long as the open rule is there every connection works, so a test proves nothing
 yet: look up in the database which addresses are connected and compare them with the new rules,
-over a few days if jobs run rarely. Then remove the rule that lets in every address in a quiet
-hour and be ready to put it back. A platform without fixed outgoing addresses is cut off by this,
+over a few days if jobs run rarely. Then remove the rule that lets in every address, or all of
+Azure, in a quiet hour and be ready to put it back. A platform without fixed outgoing addresses is
+cut off by this,
 so give it a fixed address or a private connection before that step. When every caller has a
 private route (the same network, a VPN, a bastion host or a session manager service), turn the
 public address off in `<path>` with `publicly_accessible = false` or the equivalent for your
 provider, also in every variables file that sets it. On Amazon RDS this takes effect at once and
-cuts off everyone outside the network. On a Multi-AZ DB cluster it replaces the cluster, so plan a move
-to a new one from the snapshot instead. Don't change the subnet group for this. It isn't needed and can cause downtime. On Aurora, a new subnet
+cuts off everyone outside the network. On a Multi-AZ DB cluster it replaces the cluster, so move to
+a new private one instead: stop all writes, take a fresh snapshot, because the first one lacks what
+was written since, restore it, switch every caller over and keep the old cluster until the new one
+is checked. Don't change the subnet group for this. It isn't needed and can cause downtime. On
+Aurora, a new subnet
 group can make Terraform replace the cluster itself and leave you with an empty database. Read
 `terraform plan` and stop if it wants to destroy or replace a database instance or cluster. If the
 database was open to every address, change its passwords too. Verify that a connection from a
@@ -152,14 +156,18 @@ it runs on a hosting platform, migrations from CI, reporting tools and people. T
 Close the hole at the firewall next: add rules for the security groups or fixed addresses that
 need access. As long as the open rule is there every connection works, so a test proves nothing
 yet: look up in the database which addresses are connected and compare them with the new rules,
-over a few days if jobs run rarely. Then remove the rule that lets in every address in a quiet
-hour and be ready to put it back. A platform without fixed outgoing addresses is cut off by this,
+over a few days if jobs run rarely. Then remove the rule that lets in every address, or all of
+Azure, in a quiet hour and be ready to put it back. A platform without fixed outgoing addresses is
+cut off by this,
 so give it a fixed address or a private connection before that step. When every caller has a
 private route (the same network, a VPN, a bastion host or a session manager service), turn the
 public address off in `<path>` with `publicly_accessible = false` or the equivalent for your
 provider, also in every variables file that sets it. On Amazon RDS this takes effect at once and
-cuts off everyone outside the network. On a Multi-AZ DB cluster it replaces the cluster, so plan a move
-to a new one from the snapshot instead. Don't change the subnet group for this. It isn't needed and can cause downtime. On Aurora, a new subnet
+cuts off everyone outside the network. On a Multi-AZ DB cluster it replaces the cluster, so move to
+a new private one instead: stop all writes, take a fresh snapshot, because the first one lacks what
+was written since, restore it, switch every caller over and keep the old cluster until the new one
+is checked. Don't change the subnet group for this. It isn't needed and can cause downtime. On
+Aurora, a new subnet
 group can make Terraform replace the cluster itself and leave you with an empty database. Read
 `terraform plan` and stop if it wants to destroy or replace a database instance or cluster. If the
 database was open to every address, change its passwords too. Verify that a connection from a

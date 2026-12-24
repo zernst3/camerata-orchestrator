@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
-version = 7
+version = 8
 title = "An error in an Express route always ends in an answer, through one shared error handler where the app has one"
 domain = "javascript:express"
 layer = "framework"
@@ -60,7 +60,8 @@ remediation = """
 Look up the Express version first. On Express 4, give the async handler at <path> a try/catch that
 sends an error answer, or a small wrapper function that passes a rejected promise to next(err). On
 Express 5, await or return the promise. In a timer, an event callback or a catch block that only logs,
-send an error answer or call next(err). If the app has an error handler, give it four arguments,
+send an error answer if none has started yet, and otherwise call next(err). If the app has an error
+handler, give it four arguments,
 register it after all routes and let it call next(err) when `res.headersSent` is true. Keep the status
 codes and the fields that existing clients read, and keep local catch blocks that answer an expected
 failure or undo work that is half done. Don't upgrade Express only for this: version 5 changes other

@@ -1,5 +1,5 @@
 id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
-version = 8
+version = 9
 title = "A webhook event that arrives twice has its effect once"
 domain = "api-layer"
 layer = "universal"
@@ -46,7 +46,7 @@ why = "A provider sends an event again until it gets a 2xx answer, and sometimes
 [[option]]
 id = "dedupe-by-provider-event-id-before-applying-effect"
 label = "A repeated event changes nothing: its id is saved together with the effect, or the effect ends the same each time"
-directive = "An outside service can send the same webhook event more than once, also twice at the same moment, and what the handler does is still right after the second one. The fault is a handler that adds or sends something on each delivery (adds credit, makes a term longer, counts usage, pays out, refunds, ships, creates another order or record) with nothing that recognizes the repeat. It is the same fault when the handler first looks for the event's id and saves it later in a separate step with no unique constraint that stops the second one before the effect, because two deliveries can both find nothing. It is also a fault when the handler saves the id before the effect in a step of its own and nothing finishes the work after a stop in between: the next delivery then looks like a repeat and the customer never gets what they paid for. It is high when money, credit, a longer term or goods go out twice, or when a customer never gets what they paid for. Another record that is there twice or is lost for good is medium. An email or a notice that may go out twice is at low. One handler is one problem. These are correct and not a fault: the event's id saved under a unique constraint in one transaction with the effect; an effect that ends the same however often it runs, with no table of events (setting a status, an upsert by the provider's id for the object, reading the current state from the provider's API and saving it); a step that only one delivery can win (`UPDATE orders SET status = 'paid' WHERE id = ... AND status = 'pending'`), when the rest happens only if a row changed; a unique key on the payment, the invoice or the checkout session instead of the event; an idempotency key made from the event or the payment and handed to the service that does the effect; an id saved as in progress first, when a later delivery or a job looks at entries that stay open; a handler that stores the whole event under its id, answers 2xx and lets its own worker do the work until it is complete; an event that the handler ignores or only logs, also in a log that keeps one line for each delivery on purpose. The id is the one that the provider keeps the same when it sends the event again, or the id of the object. An older event that overwrites a newer status belongs to the convention on status changes. When the code doesn't show whether a unique constraint or a called function stops the repeat, the answer is \"not determined\" and no fault is asserted."
+directive = "An outside service can send the same webhook event more than once, also twice at the same moment, and what the handler does is still right after the second one. The fault is a handler that adds or sends something on each delivery (adds credit, makes a term longer, counts usage, pays out, refunds, ships, creates another order or record) with nothing that recognizes the repeat. It is the same fault when the handler first looks for the event's id and saves it later in a separate step with no unique constraint that stops the second one before the effect, because two deliveries can both find nothing. It is also a fault when the handler saves the id before the effect in a step of its own and nothing finishes the work after a stop in between: the next delivery then looks like a repeat and the customer never gets what they paid for. It is high when money, credit, a longer term or goods go out twice, or when a customer never gets what they paid for. Another record that is there twice or is lost for good is medium. An email or a notice that may go out twice is at low. One handler is one problem. These are correct and not a fault: the event's id saved under a unique constraint in one transaction with the effect; an effect that ends the same however often it runs, with no table of events (setting a status, an upsert by the provider's id for the object, reading the current state from the provider's API and saving it); a step that only one delivery can win (`UPDATE orders SET status = 'paid' WHERE id = ... AND status = 'pending'`), when the rest happens only if a row changed; a unique key on the payment, the invoice or the checkout session instead of the event; an idempotency key made from the event or the payment and handed to the service that does the effect; an id saved as in progress first, when a later delivery or a job looks at entries that stay open; a handler that stores the whole event under its id, answers 2xx and lets its own worker do the work until it is complete; an event that the handler ignores or only logs, also in a log that keeps one line for each delivery on purpose. The id is the one that the provider keeps the same when it sends the event again, or the id of the object where the effect may come only once for it, because two different events about one object both count. An older event that overwrites a newer status belongs to the convention on status changes. A repeated delivery from any outside service is reported here and not by ARCH-ATOMIC-UPDATE-1 or ARCH-JOB-SAFE-RERUN-1. When the code doesn't show whether a unique constraint or a called function stops the repeat, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Look first at what the handler at <path> does. When it only sets a state, let it set the same state
 each time: an update or an upsert by the provider's id, with the state read from the provider's API,
@@ -61,7 +61,8 @@ When the effect is outside the database (a payout, a refund, a shipment), save t
 first, hand the service an idempotency key made from the payment or the event, one for each effect,
 and mark the entry as done afterwards. A delivery that finds the entry in progress gets an answer
 outside 2xx, so that the provider sends it again, unless the app stores the whole event and its own
-worker finishes the work. Never simply run an entry again that stayed in progress: the first try may
+worker finishes the work. A sender such as GitHub doesn't send again by itself, so there you need
+that worker. Never simply run an entry again that stayed in progress: the first try may
 have paid out already. A later delivery or a job that finds an entry open for longer than the work
 can take asks the service first whether it did, by a reference saved with the payment. If it did,
 mark the entry as done. If it surely didn't, run the work with the same key. Hand what can't be
@@ -103,7 +104,8 @@ When the effect is outside the database (a payout, a refund, a shipment), save t
 first, hand the service an idempotency key made from the payment or the event, one for each effect,
 and mark the entry as done afterwards. A delivery that finds the entry in progress gets an answer
 outside 2xx, so that the provider sends it again, unless the app stores the whole event and its own
-worker finishes the work. Never simply run an entry again that stayed in progress: the first try may
+worker finishes the work. A sender such as GitHub doesn't send again by itself, so there you need
+that worker. Never simply run an entry again that stayed in progress: the first try may
 have paid out already. A later delivery or a job that finds an entry open for longer than the work
 can take asks the service first whether it did, by a reference saved with the payment. If it did,
 mark the entry as done. If it surely didn't, run the work with the same key. Hand what can't be
@@ -144,7 +146,8 @@ When the effect is outside the database (a payout, a refund, a shipment), save t
 first, hand the service an idempotency key made from the payment or the event, one for each effect,
 and mark the entry as done afterwards. A delivery that finds the entry in progress gets an answer
 outside 2xx, so that the provider sends it again, unless the app stores the whole event and its own
-worker finishes the work. Never simply run an entry again that stayed in progress: the first try may
+worker finishes the work. A sender such as GitHub doesn't send again by itself, so there you need
+that worker. Never simply run an entry again that stayed in progress: the first try may
 have paid out already. A later delivery or a job that finds an entry open for longer than the work
 can take asks the service first whether it did, by a reference saved with the payment. If it did,
 mark the entry as done. If it surely didn't, run the work with the same key. Hand what can't be

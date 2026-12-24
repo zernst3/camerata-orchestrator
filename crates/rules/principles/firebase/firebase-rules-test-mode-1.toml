@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-TEST-MODE-1"
-version = 5
+version = 6
 title = "No deployed rule opens the data to everyone until a fixed date"
 domain = "firebase"
 layer = "platform"
@@ -58,14 +58,16 @@ compare the caller to the user id in the path (`request.auth.uid == userId`) whe
 folder for each user. Otherwise check the file's metadata or a Firestore document
 (`firestore.get(...)`) in which clients can't change the owner, and don't move the stored files for
 this. A download link from `getDownloadURL()` keeps working whatever the rules say: for private files
-that were open, revoke the token of the link and save the new link wherever the app keeps the old
+that were open, revoke the token of the link once the new rules are live, and save the new link
+wherever the app keeps the old
 one. In Realtime Database use `auth != null && auth.uid === $uid`. Before you deploy, add the owner to stored
 documents that lack it, from a script on a server and after an export, and release app code whose
 list queries filter on the owner. Without the field nobody can reach the document any more, and a
 list query without the filter is refused as a whole. Under a rule that compares the
 stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
 path it is allowed and returns nothing. Then remove the rule with the date: what has no rule of its own is refused from then
-on. While the date lies ahead, everything is open, so do this the same day. Code on a server that
+on. While the date lies ahead, everything under that rule is open, so do this the same day. Code on
+a server that
 uses the Admin SDK isn't affected. Verify in the emulator that an unauthenticated user and a second
 signed in user are refused and that the app's main screens still work, then deploy.
 """
@@ -89,14 +91,16 @@ compare the caller to the user id in the path (`request.auth.uid == userId`) whe
 folder for each user. Otherwise check the file's metadata or a Firestore document
 (`firestore.get(...)`) in which clients can't change the owner, and don't move the stored files for
 this. A download link from `getDownloadURL()` keeps working whatever the rules say: for private files
-that were open, revoke the token of the link and save the new link wherever the app keeps the old
+that were open, revoke the token of the link once the new rules are live, and save the new link
+wherever the app keeps the old
 one. In Realtime Database use `auth != null && auth.uid === $uid`. Before you deploy, add the owner to stored
 documents that lack it, from a script on a server and after an export, and release app code whose
 list queries filter on the owner. Without the field nobody can reach the document any more, and a
 list query without the filter is refused as a whole. Under a rule that compares the
 stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
 path it is allowed and returns nothing. Then remove the rule with the date: what has no rule of its own is refused from then
-on. While the date lies ahead, everything is open, so do this the same day. Code on a server that
+on. While the date lies ahead, everything under that rule is open, so do this the same day. Code on
+a server that
 uses the Admin SDK isn't affected. Verify in the emulator that an unauthenticated user and a second
 signed in user are refused and that the app's main screens still work, then deploy.
 """
