@@ -199,7 +199,7 @@ fn is_mark(said: &str, mark: &str) -> bool {
 /// Whether a file of its own takes another one back: `0002_orders.down.sql`, `2.undo.orders.sql`,
 /// `down.sql`, `rollback_orders.sql`, `down/2.sql`. Supabase has none, so there every file goes
 /// forward. `U2__orders.sql` belongs to Flyway, but refinery runs it like any other.
-pub(super) fn takes_back(path: &str, has_refinery: bool) -> bool {
+pub(crate) fn takes_back(path: &str, has_refinery: bool) -> bool {
     if is_supabase(path) {
         return false;
     }
@@ -477,7 +477,7 @@ fn order_of(
 }
 
 /// Whether a `Cargo.toml` names the crate: `refinery = "0.8"`, `[dependencies.refinery]`.
-pub(super) fn uses_crate(files: &[(String, String)], name: &str) -> bool {
+pub(crate) fn uses_crate(files: &[(String, String)], name: &str) -> bool {
     let is_it = |line: &str| {
         let line = line.trim().trim_start_matches('"');
         let key = line.strip_prefix(name);

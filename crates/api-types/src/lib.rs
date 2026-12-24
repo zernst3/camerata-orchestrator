@@ -74,6 +74,7 @@
 /// (`camerata_server::xlsx_export::vocabulary::RULED_OUT` is this constant).
 pub const RULED_OUT_SHEET: &str = "Ruled out";
 
+pub mod app_database;
 pub mod app_server;
 pub mod audit;
 pub mod claude_cli;

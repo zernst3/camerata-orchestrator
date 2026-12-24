@@ -17,7 +17,7 @@ const SERIES: &[&str] = &["migrations", "migration", "drizzle"];
 
 /// Whether what `path` holds may describe the database. Only the marks that a tool gives its undo,
 /// test and seed files take one out.
-pub(super) fn describes_the_database(path: &str) -> bool {
+pub(crate) fn describes_the_database(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let mut folders: Vec<&str> = lower.split('/').collect();
     let file = folders.pop().unwrap_or_default();
@@ -29,14 +29,21 @@ pub(super) fn describes_the_database(path: &str) -> bool {
         || SERIES.iter().any(|series| pair(series, "down"));
     let tests =
         pair("supabase", "tests") || folders.contains(&"__tests__") || file.ends_with(".test.sql");
-    let seeds =
-        pair("supabase", "seeds") || (folders.last() == Some(&"supabase") && file == "seed.sql");
-    !(undoes || tests || seeds)
+    !(undoes || tests || is_seed(path))
+}
+
+/// Whether `path` is a file with which the Supabase command line fills a new local database.
+pub(crate) fn is_seed(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let mut folders: Vec<&str> = lower.split('/').collect();
+    let file = folders.pop();
+    folders.windows(2).any(|two| two == ["supabase", "seeds"])
+        || (folders.last() == Some(&"supabase") && file == Some("seed.sql"))
 }
 
 /// The series of migrations that a file belongs to, as the folder that holds it. `None` for a file
 /// that no tool is known to run.
-pub(super) fn series(path: &str) -> Option<String> {
+pub(crate) fn series(path: &str) -> Option<String> {
     if !describes_the_database(path) {
         return None;
     }
@@ -82,7 +89,7 @@ pub(super) fn by_series<'a>(files: &[&'a (String, String)]) -> Vec<Vec<&'a (Stri
 
 /// For each statement of a file whether it stays: not one that a `ROLLBACK` may undo, and not one
 /// that finds its unqualified names in another schema than `public`.
-pub(super) fn stays(statements: &[SqlStatement]) -> Vec<bool> {
+pub(crate) fn stays(statements: &[SqlStatement]) -> Vec<bool> {
     let upper = |s: &SqlStatement| -> Vec<char> { s.text.to_ascii_uppercase().chars().collect() };
     let begins = |s: &SqlStatement, word| match_kw_seq(&upper(s), 0, &[word]).is_some();
     let undoes = |s: &SqlStatement| begins(s, "ROLLBACK") || begins(s, "ABORT");
@@ -141,7 +148,7 @@ pub(super) fn undo_starts_at(path: &str, content: &str) -> Option<usize> {
 
 /// The order in which two files ran: by path, where a number counts by its value, so that
 /// `10_x.sql` comes after `2_x.sql`. The Supabase command line compares the names as text.
-pub(super) fn run_order(a: &str, b: &str) -> Ordering {
+pub(crate) fn run_order(a: &str, b: &str) -> Ordering {
     if a.contains("supabase/migrations/") && b.contains("supabase/migrations/") {
         return a.cmp(b);
     }

@@ -1,0 +1,121 @@
+//! What comparing the queries with the schema gave. It is for the operator until a reviewer has
+//! looked at every difference.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Name, Place};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comparison {
+    pub format: u32,
+    /// How many queries the readers found.
+    pub queries: usize,
+    /// How many of them were compared in every name they show.
+    pub compared: usize,
+    /// The names that the app uses and no schema has.
+    pub differences: Vec<Difference>,
+    pub not_compared: Vec<NotCompared>,
+    /// Names that stand in the types a tool wrote from the live database and in no schema file.
+    #[serde(default)]
+    pub in_types_only: Vec<InTypesOnly>,
+    pub tables: TablesUsed,
+    /// Whether the files describe the database. When they don't, no single name is a difference.
+    pub described: bool,
+    pub second_measure: SecondMeasure,
+}
+
+/// The tables and views the app uses, each counted once.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TablesUsed {
+    pub used: usize,
+    /// The ones that no file makes.
+    pub made_by_none: Vec<Name>,
+}
+
+/// What another measure for "the files describe the database" would give: it also asks how large a
+/// part of the used tables no file makes. Counted for the operator, so that the measure can be
+/// chosen with numbers. It decides nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SecondMeasure {
+    pub described: bool,
+    /// The differences it would give.
+    pub differences: Vec<Difference>,
+}
+
+/// One name that the app asks for and that no schema has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Difference {
+    pub repo: String,
+    #[serde(flatten)]
+    pub place: Place,
+    pub what: What,
+    /// The table or the function.
+    pub of: Name,
+    /// The column or the argument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub why: Why,
+    /// Where the schema makes the table or the function, or takes the name away. `None` when no
+    /// file has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<SchemaPlace>,
+    /// The same name in another spelling that the schema does have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_spelling: Option<String>,
+    /// The repository holds types that a tool wrote from the live database, and they don't have the
+    /// name either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_in_types: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+    Table,
+    Column,
+    Function,
+    /// An argument the function doesn't have.
+    Argument,
+    /// An argument the call leaves out and that has no default.
+    ArgumentLeftOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// No file makes it.
+    NeverMade,
+    Removed,
+    RenamedTo(String),
+    /// The function asks for it.
+    Needed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaPlace {
+    pub repo: String,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+/// A query, or a part of one, that was not compared.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NotCompared {
+    pub repo: String,
+    #[serde(flatten)]
+    pub place: Place,
+    /// The name it is about. `None` for the whole query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InTypesOnly {
+    pub repo: String,
+    #[serde(flatten)]
+    pub place: Place,
+    pub of: Name,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}

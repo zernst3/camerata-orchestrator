@@ -1,0 +1,293 @@
+//! The schema of a database from the SQL files of its repository: the tables with their columns, the
+//! views and the functions at the end of its history.
+//!
+//! # What counts
+//!
+//! A folder of migrations is run in its order. Each such folder may be a database of its own and
+//! gives a schema of its own. Any other SQL file, a seed among them, may have run: what it makes is
+//! there, what it takes away may still be there. The same holds for a statement in a `DO` block. A
+//! file or a half that only undoes a migration never ran.
+//!
+//! A name that needs none of this is read as it stands. A statement that can't be read says which
+//! names it may hide ([`Hides`]).
+
+mod extensions;
+mod risk;
+mod state;
+mod statement;
+mod tokens;
+
+#[cfg(test)]
+mod tests;
+
+use camerata_api_types::app_database::{Hides, Name, Place, RepoDatabase, Schema};
+
+use self::state::{State, Sure};
+use self::statement::Change;
+use super::{words, Reader};
+use crate::model_calls::skipped;
+use crate::supabase::do_block::{DoBlock, DoStatement};
+use crate::supabase::replay_files::{describes_the_database, is_seed, run_order, series, stays};
+use crate::supabase::splitter::{split_statements, split_statements_strict, SqlStatement};
+use crate::system_map::{history, tools};
+
+pub(super) struct SqlFiles;
+
+type File = (String, String);
+
+impl Reader for SqlFiles {
+    fn read(&self, files: &[File]) -> RepoDatabase {
+        let has_refinery = tools::uses_crate(files, "refinery");
+        let counts = |path: &str| {
+            path.ends_with(".sql")
+                && !skipped(path)
+                && (is_seed(path)
+                    || (describes_the_database(path) && !tools::takes_back(path, has_refinery)))
+        };
+        let sql: Vec<&File> = files.iter().filter(|(path, _)| counts(path)).collect();
+        let mut folders: Vec<String> = sql.iter().filter_map(|f| series(&f.0)).collect();
+        folders.sort();
+        folders.dedup();
+        let mut loose: Vec<&File> = sql
+            .iter()
+            .filter(|f| series(&f.0).is_none())
+            .copied()
+            .collect();
+        loose.sort_by(|a, b| run_order(&a.0, &b.0));
+        let mut schemas = Vec::new();
+        for folder in &folders {
+            let is_in = |f: &&&File| series(&f.0).as_deref() == Some(folder);
+            let own = sql.iter().filter(is_in).copied().collect();
+            schemas.push(schema(folder.clone(), own, &loose));
+        }
+        if let ([], Some(first)) = (folders.as_slice(), loose.first()) {
+            schemas.push(schema(first.0.clone(), Vec::new(), &loose));
+        }
+        RepoDatabase {
+            schemas,
+            ..RepoDatabase::default()
+        }
+    }
+}
+
+/// The database that the files of one folder make, with what `loose` files may add to it.
+fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
+    let is_end = |f: &File| f.0.contains("supabase/schemas/");
+    let as_text = |a: &&File, b: &&File| is_end(a).cmp(&is_end(b)).then_with(|| a.0.cmp(&b.0));
+    own.sort_by(as_text);
+    let by_text = own.clone();
+    own.sort_by(|a, b| {
+        is_end(a)
+            .cmp(&is_end(b))
+            .then_with(|| run_order(&a.0, &b.0))
+    });
+    // Two orders that differ leave open what ran last.
+    let sure = if own == by_text { Sure::Yes } else { Sure::No };
+    let mut state = State::default();
+    if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
+        for name in extensions::ALWAYS_THERE {
+            extension(&mut state, name, top(&first.0));
+        }
+    }
+    for file in &own {
+        replay(&mut state, file, sure);
+    }
+    for file in loose {
+        replay(&mut state, file, Sure::No);
+    }
+    state.into_schema(database)
+}
+
+fn top(path: &str) -> Place {
+    Place {
+        path: path.to_string(),
+        line: 1,
+        end_line: 1,
+    }
+}
+
+fn extension(state: &mut State, name: &str, place: Place) {
+    let why = format!("the extension {name} may make it");
+    state.not_read(place, &why, extensions::hides(name));
+}
+
+fn replay(state: &mut State, (path, text): &File, sure: Sure) {
+    let (plain, unclear_at) = history::plain(path, text);
+    let mut sure = sure;
+    let statements = split_statements_strict(&plain).unwrap_or_else(|_| {
+        let why = "the file could not be parted into its statements";
+        state.not_read(top(path), why, Hides::Names(words(&plain)));
+        sure = Sure::No;
+        split_statements(&plain)
+    });
+    let lines: Vec<&str> = plain.lines().collect();
+    let mut schema = "public".to_string();
+    for (statement, stays) in statements.iter().zip(not_undone(&statements)) {
+        if !stays {
+            continue;
+        }
+        // Below a comment that may start the half that takes back, nothing is sure.
+        let unclear = unclear_at.get(statement.line.saturating_sub(1));
+        let sure = match unclear.copied().flatten() {
+            Some(_) => Sure::No,
+            None => sure,
+        };
+        let place = Place {
+            path: path.clone(),
+            line: statement.line,
+            end_line: statement.end_line.max(statement.line),
+        };
+        let one = One {
+            text: &statement.text,
+            place,
+            lines: &lines,
+            sure,
+        };
+        one.apply(state, &mut schema);
+    }
+}
+
+/// For each statement whether no `ROLLBACK` undoes it. A statement that sets the search path
+/// changes where a name stands and nothing here.
+fn not_undone(statements: &[SqlStatement]) -> Vec<bool> {
+    let plain: Vec<SqlStatement> = statements
+        .iter()
+        .map(|s| SqlStatement {
+            text: s.text.replace("search_path", "path"),
+            ..s.clone()
+        })
+        .collect();
+    stays(&plain)
+}
+
+/// One statement, with where it stands.
+struct One<'a> {
+    text: &'a str,
+    place: Place,
+    lines: &'a [&'a str],
+    sure: Sure,
+}
+
+impl One<'_> {
+    fn apply(&self, state: &mut State, schema: &mut String) {
+        let place = &self.place;
+        let is_sure = self.sure == Sure::Yes;
+        let mut from = place.line;
+        let mut line_of = |name: &str| self.line_of(name, &mut from);
+        match statement::read(self.text, schema) {
+            Change::Nothing => {}
+            Change::MakeTable {
+                name,
+                parts,
+                not_whole,
+            } => {
+                state.make_table(&name, place, not_whole);
+                state.change(&name, parts, place, self.sure, &mut line_of);
+            }
+            Change::ChangeTable { name, parts } => {
+                state.change(&name, parts, place, self.sure, &mut line_of);
+            }
+            Change::Drop(names) if is_sure => {
+                names.iter().for_each(|name| state.drop(name, place));
+            }
+            Change::DropFunctions(all) if is_sure => {
+                for (name, types) in all {
+                    state.drop_function(&name, types.as_deref(), place);
+                }
+            }
+            Change::DropSchemas(names) if is_sure => {
+                names.iter().for_each(|name| state.drop_schema(name, place));
+            }
+            Change::Drop(_) | Change::DropFunctions(_) | Change::DropSchemas(_) => {}
+            Change::MakeView(name) => state.make_view(name, place.clone()),
+            Change::MakeFunction(new) if is_sure => {
+                state.make_function(new, place.clone(), self.text);
+            }
+            Change::MakeFunction(new) => state.may_make_function(new, place.clone(), self.text),
+            Change::Rename { from, to } => state.rename(&from, &to, place, self.sure),
+            Change::Extension(name) => extension(state, &name, place.clone()),
+            Change::SearchPath(name) => *schema = name,
+            Change::Runs(names) => self.runs(state, &names),
+            Change::OnEachChange(name) => self.runs(state, &[name]),
+            Change::Block => self.block(state, schema),
+            Change::ManyTables => {
+                let why = "it brings tables from another database";
+                state.not_read(place.clone(), why, Hides::TablesAndFunctions);
+            }
+            Change::Unread(table) => {
+                let why = "the statement could not be read";
+                if let Some(table) = table {
+                    state.not_whole(&table, place, "a change to it could not be read");
+                }
+                state.not_read(place.clone(), why, Hides::Names(words(self.text)));
+            }
+        }
+    }
+
+    /// The statement runs functions that may make something themselves.
+    fn runs(&self, state: &mut State, names: &[Name]) {
+        let found: Vec<Hides> = state.texts_of(names).map(risk::hides).collect();
+        for hides in found {
+            let why = "it runs a function that makes something in the database";
+            state.not_read(self.place.clone(), why, hides);
+        }
+    }
+
+    fn block(&self, state: &mut State, schema: &mut String) {
+        let Some(block) = DoBlock::read(self.text) else {
+            let why = "the block could not be read";
+            let hides = Hides::Names(words(self.text));
+            return state.not_read(self.place.clone(), why, hides);
+        };
+        for statement in &block.statements {
+            let runs = statement.runs(&[&["CREATE"], &["ALTER"], &["PERFORM"], &["SELECT"]]);
+            for text in &runs {
+                let one = One {
+                    text,
+                    place: self.place.clone(),
+                    lines: self.lines,
+                    sure: Sure::No,
+                };
+                one.apply(state, schema);
+            }
+            if runs.is_empty() {
+                let why = "it is put together while the block runs";
+                state.not_read(self.place.clone(), why, unread(statement, &block));
+            }
+        }
+    }
+
+    /// The line on which the statement writes the name, looked for from the last one on.
+    fn line_of(&self, name: &str, from: &mut usize) -> Place {
+        let has = |line: usize| {
+            let text = self.lines.get(line - 1).copied().unwrap_or_default();
+            let code = text.split("--").next().unwrap_or_default();
+            let mut found = code.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+            found.any(|word| word.eq_ignore_ascii_case(name))
+                || code.contains(&format!("\"{name}\""))
+        };
+        let (start, end) = (self.place.line, self.place.end_line);
+        let line = (*from..=end).chain(start..*from).find(|l| has(*l));
+        let line = line.unwrap_or(start);
+        *from = line;
+        Place {
+            path: self.place.path.clone(),
+            line,
+            end_line: line,
+        }
+    }
+}
+
+/// What a statement of a block may hide that runs a text the block puts together.
+fn unread(statement: &DoStatement, block: &DoBlock) -> Hides {
+    if !statement.text.to_lowercase().starts_with("execute") {
+        return Hides::Nothing;
+    }
+    // `execute query`: the text is somewhere else in the block.
+    let has_text = statement.text.contains(['\'', '$']);
+    risk::hides(if has_text {
+        &statement.text
+    } else {
+        &block.body
+    })
+}

@@ -23,7 +23,7 @@ fn in_name(c: impl Into<u32>) -> bool {
 }
 
 /// The index just past the quoted text or name that opens at `at`, or `None` when none does.
-pub(super) fn quoted_end<T: Copy + Into<u32>>(text: &[T], at: usize) -> Option<usize> {
+pub(crate) fn quoted_end<T: Copy + Into<u32>>(text: &[T], at: usize) -> Option<usize> {
     let open = *text.get(at)?;
     if is(open, '$') {
         return dollar_quoted_end(text, at);
