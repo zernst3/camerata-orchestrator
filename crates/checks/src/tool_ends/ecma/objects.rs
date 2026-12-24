@@ -1,0 +1,165 @@
+//! What an object literal and a constant text hold.
+
+use std::collections::HashSet;
+
+use crate::client_server::syntax::module::is_function;
+use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::text::{plain, Reader};
+
+/// Spreads followed into one another.
+const MAX_SPREADS: usize = 8;
+/// A key no code writes. A known object that is shown as a whole has no such key.
+const NO_KEY: &str = "\u{0}";
+
+/// The keys under which an object that describes a tool holds the code that runs it.
+const CODE_KEYS: &[&str] = &[
+    "handler",
+    "execute",
+    "run",
+    "function",
+    "func",
+    "fn",
+    "call",
+    "callback",
+    "invoke",
+    "implementation",
+    "handle",
+];
+
+/// The members of an object literal, each key once, and whether those are all.
+pub(super) struct Members<'s> {
+    pub(super) list: Vec<(&'s str, At)>,
+    pub(super) whole: bool,
+}
+
+impl Members<'_> {
+    pub(super) fn get(&self, key: &str) -> Option<At> {
+        self.list.iter().find(|(k, _)| *k == key).map(|(_, at)| *at)
+    }
+}
+
+/// The object literal an expression stands for.
+pub(super) fn object(program: &Program<'_>, at: At) -> Option<At> {
+    match program.value(at) {
+        Value::Code(object) if program.kind(object) == "object" => Some(object),
+        _ => None,
+    }
+}
+
+/// The members of the object literal at `object`, spreads followed. A later one wins.
+pub(super) fn members<'s>(program: &Program<'s>, object: At) -> Members<'s> {
+    let mut found = Members {
+        list: Vec::new(),
+        // Code elsewhere may write to the object, or a spread may hide keys.
+        whole: matches!(
+            program.member_of(Value::Code(object), NO_KEY),
+            Value::Absent
+        ),
+    };
+    let mut seen = HashSet::new();
+    add(program, object, MAX_SPREADS, &mut found, &mut seen);
+    found
+}
+
+fn add<'s>(
+    program: &Program<'s>,
+    object: At,
+    left: usize,
+    found: &mut Members<'s>,
+    seen: &mut HashSet<&'s str>,
+) {
+    let (Some(module), Some(left)) = (program.module(object.file), left.checked_sub(1)) else {
+        found.whole = false;
+        return;
+    };
+    let tree = &module.tree;
+    let here = |node| At {
+        file: object.file,
+        node,
+    };
+    let children: Vec<_> = tree.children(object.node).collect();
+    // The members of one object stay in the order they are written; the last of a key wins.
+    let mut own = Vec::new();
+    for member in children.into_iter().rev() {
+        let (key, value) = match tree.kind(member) {
+            "pair" => match (tree.child(member, "key"), tree.child(member, "value")) {
+                (Some(key), Some(value)) if !tree.is(key, "computed_property_name") => {
+                    (plain_key(tree.text(key)), here(value))
+                }
+                _ => {
+                    found.whole = false;
+                    continue;
+                }
+            },
+            "shorthand_property_identifier" => (tree.text(member), here(member)),
+            "method_definition" => match tree.child(member, "name") {
+                Some(name) => (plain_key(tree.text(name)), here(member)),
+                None => continue,
+            },
+            "spread_element" => {
+                let from = tree.children(member).next().map(here);
+                match from.and_then(|from| self::object(program, from)) {
+                    Some(inner) => add(program, inner, left, found, seen),
+                    None => found.whole = false,
+                }
+                continue;
+            }
+            _ => {
+                found.whole = false;
+                continue;
+            }
+        };
+        if seen.insert(key) {
+            own.push((key, value));
+        }
+    }
+    own.reverse();
+    found.list.extend(own);
+}
+
+/// The text an expression always is.
+pub(super) fn constant(program: &Program<'_>, at: At) -> Option<String> {
+    match Reader::new(program).read(at).as_slice() {
+        [only] => plain(only),
+        _ => None,
+    }
+}
+
+/// The function an expression stands for.
+pub(super) fn function(program: &Program<'_>, at: At) -> Option<At> {
+    match program.value(at) {
+        Value::Code(code) if is_function(program.kind(code)) => Some(code),
+        _ => None,
+    }
+}
+
+/// Whether an expression may stand for a function the code does not show. A text, a number or a
+/// list never does.
+pub(super) fn may_be_function(program: &Program<'_>, at: At) -> bool {
+    match program.value(at) {
+        Value::Code(code) => matches!(
+            program.kind(code),
+            "call_expression"
+                | "new_expression"
+                | "member_expression"
+                | "subscript_expression"
+                | "ternary_expression"
+                | "binary_expression"
+        ),
+        Value::Global(path) => path != ["undefined"],
+        Value::Absent => false,
+        _ => true,
+    }
+}
+
+/// The code an object holds beside a tool's description: the key, and the expression.
+pub(super) fn code_of<'s>(program: &Program<'s>, members: &Members<'s>) -> Option<(&'s str, At)> {
+    members
+        .list
+        .iter()
+        .find(|(key, at)| {
+            CODE_KEYS.contains(key)
+                && (function(program, *at).is_some() || may_be_function(program, *at))
+        })
+        .copied()
+}

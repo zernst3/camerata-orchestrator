@@ -1,0 +1,131 @@
+//! Both ends of AI tools, one way of writing at a time. Every way that is read has a twin that
+//! must not be, and every one that is not read must say so.
+
+mod described_ecma;
+mod run_ecma;
+
+use crate::arch_checker::RepoView;
+use crate::client_server::Place;
+use crate::tool_ends::form::{Need, Run, RunBy, ToolEnds};
+use crate::tool_ends::tool_ends;
+
+pub(super) fn ends(files: &[(&str, &str)]) -> ToolEnds {
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|(p, c)| ((*p).to_string(), (*c).to_string()))
+        .collect();
+    tool_ends(&RepoView {
+        spec: "acme/shop",
+        files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    })
+}
+
+fn at(place: &Place) -> String {
+    format!("{}:{}", place.file, place.line)
+}
+
+/// The fields a run reads: `id!` is needed, `id~` handed on, `id?` one it can do without.
+fn reads(run: &Run) -> String {
+    let all: Vec<String> = run
+        .reads
+        .iter()
+        .map(|(name, read)| {
+            let mark = match read.need {
+                Need::Needed => '!',
+                Need::HandedOn => '~',
+                Need::Copes => '?',
+            };
+            format!("{name}{mark}")
+        })
+        .collect();
+    all.join(", ")
+}
+
+/// Each described tool in one line: `get_order(orderId, note?) by code`. A list of fields that is
+/// not whole ends in `...`.
+pub(super) fn described(ends: &ToolEnds) -> Vec<String> {
+    ends.described
+        .iter()
+        .map(|tool| {
+            let mut fields: Vec<String> = tool
+                .fields
+                .needed
+                .iter()
+                .map(|(name, needed)| format!("{name}{}", if *needed { "" } else { "?" }))
+                .collect();
+            if !tool.fields.whole {
+                fields.push("...".to_string());
+            }
+            let by = match &tool.by {
+                RunBy::Code => "code".to_string(),
+                RunBy::Itself(None) => "itself".to_string(),
+                RunBy::Itself(Some(run)) => format!("itself({})", reads(run)),
+                RunBy::NotShown => "?".to_string(),
+                RunBy::Elsewhere => "elsewhere".to_string(),
+            };
+            format!("{}({}) by {by}", tool.name, fields.join(", "))
+        })
+        .collect()
+}
+
+/// The names in each list.
+pub(super) fn lists(ends: &ToolEnds) -> Vec<Vec<&str>> {
+    ends.lists
+        .iter()
+        .map(|l| {
+            l.tools
+                .iter()
+                .map(|i| ends.described[*i].name.as_str())
+                .collect()
+        })
+        .collect()
+}
+
+/// Each piece of code that picks by name, in one line for each tool it runs and one for the rest:
+/// `get_order(orderId!)`, `any name`, `shows only`.
+pub(super) fn runs(ends: &ToolEnds) -> Vec<String> {
+    let mut lines = Vec::new();
+    for dispatch in &ends.dispatches {
+        for run in &dispatch.runs {
+            lines.push(format!("{}({})", run.name, reads(run)));
+        }
+        if dispatch.any_name.is_some() {
+            lines.push("any name".to_string());
+        }
+        if !dispatch.uses_arguments {
+            lines.push("shows only".to_string());
+        }
+    }
+    lines
+}
+
+/// The described tools of one file `a.ts`.
+pub(super) fn described_in(source: &str) -> Vec<String> {
+    described(&ends(&[("a.ts", source)]))
+}
+
+/// What one file `a.ts` runs.
+pub(super) fn run_in(source: &str) -> Vec<String> {
+    runs(&ends(&[("a.ts", source)]))
+}
+
+#[test]
+fn a_repository_without_tools_has_no_ends() {
+    let found = ends(&[(
+        "a.ts",
+        "export const total = (a: number, b: number) => a + b;",
+    )]);
+    assert_eq!(found, ToolEnds::default());
+}
+
+#[test]
+fn a_place_names_the_file_and_the_lines_of_the_description() {
+    let found = ends(&[(
+        "src/tools.ts",
+        "\nexport const tools = [\n  {\n    name: \"get_order\",\n    input_schema: { type: \"object\", properties: {} },\n  },\n];\n",
+    )]);
+    assert_eq!(at(&found.described[0].place), "src/tools.ts:3");
+    assert_eq!(found.described[0].place.end_line, 6);
+    assert_eq!(at(&found.lists[0].place), "src/tools.ts:2");
+}

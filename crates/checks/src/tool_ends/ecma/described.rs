@@ -1,0 +1,370 @@
+//! The tools a list gives a model, as the code writes them out.
+
+use std::collections::{HashMap, HashSet};
+
+use super::objects::{code_of, constant, members, object, Members};
+use super::reads;
+use super::roles::Roles;
+use super::schema::{fields, is_schema};
+use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::Place;
+use crate::tool_ends::form::{Described, DescribedFields, NotRead, Run, RunBy, ToolEnds, ToolList};
+
+/// Lists followed into one another.
+const MAX_LISTS: usize = 8;
+
+/// What one expression in a list of tools is.
+enum Element {
+    Tool(usize),
+    /// Several tools under one name of their own.
+    Several(Vec<usize>),
+    /// A tool, but the code does not show its name.
+    NotShown,
+    /// No tool.
+    Other,
+}
+
+struct Reader<'p, 's> {
+    program: &'p Program<'s>,
+    roles: &'p Roles<'p, 's>,
+    ends: ToolEnds,
+    /// The tool written at each place, so one in two lists is one tool.
+    known: HashMap<At, usize>,
+    not_shown: HashSet<At>,
+}
+
+pub(super) fn read<'p, 's>(program: &'p Program<'s>, roles: &'p Roles<'p, 's>) -> ToolEnds {
+    let mut reader = Reader {
+        program,
+        roles,
+        ends: ToolEnds::default(),
+        known: HashMap::new(),
+        not_shown: HashSet::new(),
+    };
+    for (file, module) in program.files() {
+        for node in module.tree.subtree(module.tree.root()) {
+            let at = At { file, node };
+            match module.tree.kind(node) {
+                "array" => reader.list(at),
+                // A tool that stands in no list the code writes out.
+                "object" if !is_given_to_a_package(program, at) => {
+                    reader.element(at);
+                }
+                "call_expression" if helper(program, at).is_some() => {
+                    reader.element(at);
+                }
+                _ => {}
+            }
+        }
+    }
+    reader.ends
+}
+
+impl<'s> Reader<'_, 's> {
+    fn list(&mut self, array: At) {
+        let mut tools = Vec::new();
+        self.items(array, MAX_LISTS, &mut tools);
+        if !tools.is_empty() {
+            self.ends.lists.push(ToolList {
+                tools,
+                place: Place::of(self.program, array),
+            });
+        }
+    }
+
+    fn items(&mut self, array: At, left: usize, tools: &mut Vec<usize>) {
+        let (Some(module), Some(left)) = (self.program.module(array.file), left.checked_sub(1))
+        else {
+            return;
+        };
+        for node in module.tree.children(array.node) {
+            let item = At {
+                file: array.file,
+                node,
+            };
+            if module.tree.is(node, "spread_element") {
+                let from = module.tree.children(node).next().map(|node| At {
+                    file: array.file,
+                    node,
+                });
+                match from.map(|from| self.program.value(from)) {
+                    Some(Value::Code(inner)) if self.program.kind(inner) == "array" => {
+                        self.items(inner, left, tools);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let Value::Code(code) = self.program.value(item) else {
+                continue;
+            };
+            match self.element(code) {
+                Element::Tool(tool) => tools.push(tool),
+                Element::Several(several) => tools.extend(several),
+                Element::NotShown | Element::Other => {}
+            }
+        }
+    }
+
+    /// The tool written at `code`.
+    fn element(&mut self, code: At) -> Element {
+        if let Some(tool) = self.known.get(&code) {
+            return Element::Tool(*tool);
+        }
+        match self.program.kind(code) {
+            "object" => self.object(code),
+            "call_expression" => match helper(self.program, code) {
+                Some((options, helper)) => self.helped(code, options, helper),
+                None => Element::Other,
+            },
+            _ => Element::Other,
+        }
+    }
+
+    fn object(&mut self, code: At) -> Element {
+        // The `function: { name, parameters }` of a tool is read with the tool around it.
+        if self.is_inside_a_tool(code) {
+            return Element::Other;
+        }
+        let outer = members(self.program, code);
+        let kind = outer.get("type").map(|t| constant(self.program, t));
+        match kind.as_ref().map(Option::as_deref) {
+            Some(Some("function")) => match outer.get("function") {
+                Some(inner) => match object(self.program, inner) {
+                    Some(inner) => {
+                        let inner = members(self.program, inner);
+                        self.tool(code, &inner, Some(&outer), &["parameters"], true)
+                    }
+                    None => Element::Other,
+                },
+                None if is_function_tool(self.program, &outer) => {
+                    self.tool(code, &outer, None, &["parameters"], true)
+                }
+                None => Element::Other,
+            },
+            None | Some(Some("custom")) => {
+                self.tool(code, &outer, None, &["input_schema", "parameters"], false)
+            }
+            Some(Some("namespace")) => {
+                let mut tools = Vec::new();
+                if let Some(Value::Code(inner)) = outer.get("tools").map(|t| self.program.value(t))
+                {
+                    if self.program.kind(inner) == "array" {
+                        self.items(inner, MAX_LISTS, &mut tools);
+                    }
+                }
+                Element::Several(tools)
+            }
+            Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
+            Some(None) => Element::Other,
+        }
+    }
+
+    /// Whether the object is the value of `function` in an object of the type `function`.
+    fn is_inside_a_tool(&self, code: At) -> bool {
+        let Some(module) = self.program.module(code.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let pair = tree.parent(code.node);
+        tree.is(pair, "pair")
+            && tree
+                .child(pair, "key")
+                .is_some_and(|k| tree.text(k) == "function")
+    }
+
+    /// A tool described by `parts`, with its schema under one of `schemas`. `outer` is the object
+    /// around it, which may hold the code. `sure` says that the shape alone makes it a tool.
+    fn tool(
+        &mut self,
+        code: At,
+        parts: &Members<'s>,
+        outer: Option<&Members<'s>>,
+        schemas: &[&str],
+        sure: bool,
+    ) -> Element {
+        let schema = schemas.iter().find_map(|key| parts.get(key));
+        let is_tool = match schema {
+            Some(schema) => is_schema(self.program, schema),
+            None => sure,
+        };
+        let Some(name) = parts.get("name").filter(|_| is_tool) else {
+            return Element::Other;
+        };
+        let Some(name) = self.name(code, name) else {
+            return Element::NotShown;
+        };
+        let fields = schema.map_or_else(DescribedFields::none, |s| fields(self.program, s));
+        let held = code_of(self.program, parts)
+            .or_else(|| outer.and_then(|outer| code_of(self.program, outer)));
+        let by = match held {
+            Some((key, function)) => {
+                let reads = reads::by_itself(self.program, self.roles, key, function);
+                RunBy::Itself(Some(Run {
+                    name: name.clone(),
+                    reads,
+                    place: Place::of(self.program, function),
+                }))
+            }
+            None if self.may_hold_code(parts, outer) => RunBy::NotShown,
+            None => RunBy::Code,
+        };
+        self.add(code, name, fields, by)
+    }
+
+    /// A function under a key that is not known to hold the tool's code, or a key not shown.
+    fn may_hold_code(&self, parts: &Members<'s>, outer: Option<&Members<'s>>) -> bool {
+        [Some(parts), outer].into_iter().flatten().any(|members| {
+            !members.whole
+                || members.list.iter().any(|(key, at)| {
+                    *key != "function" && super::objects::function(self.program, *at).is_some()
+                })
+        })
+    }
+
+    fn of_the_provider(&mut self, code: At, kind: &str, parts: &Members<'s>) -> Element {
+        // An object with any type is no tool; one with a dated type or a name of its own is.
+        let dated = kind
+            .rsplit_once('_')
+            .is_some_and(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()));
+        let name = parts.get("name").and_then(|n| constant(self.program, n));
+        match name {
+            Some(name) if dated => self.add(code, name, DescribedFields::none(), RunBy::Elsewhere),
+            _ => Element::Other,
+        }
+    }
+
+    /// A tool made by a helper of one of the SDKs.
+    fn helped(&mut self, code: At, options: At, helper: &Helper) -> Element {
+        let Some(options) = object(self.program, options) else {
+            return Element::NotShown;
+        };
+        let parts = members(self.program, options);
+        let Some(name) = parts.get("name") else {
+            return Element::NotShown;
+        };
+        let Some(name) = self.name(code, name) else {
+            return Element::NotShown;
+        };
+        let fields = parts
+            .get(helper.schema)
+            .map_or_else(DescribedFields::not_shown, |s| fields(self.program, s));
+        let by = if parts.get(helper.code).is_some() {
+            RunBy::Itself(None)
+        } else if parts.whole {
+            RunBy::Code
+        } else {
+            RunBy::NotShown
+        };
+        self.add(code, name, fields, by)
+    }
+
+    fn name(&mut self, code: At, name: At) -> Option<String> {
+        let found = constant(self.program, name);
+        if found.is_none() && self.not_shown.insert(code) {
+            self.ends.unread.push(NotRead {
+                place: Place::of(self.program, code),
+                reason: "the name of a tool is made while the app runs".to_string(),
+            });
+        }
+        found
+    }
+
+    fn add(&mut self, code: At, name: String, fields: DescribedFields, by: RunBy) -> Element {
+        let tool = self.ends.described.len();
+        self.ends.described.push(Described {
+            name,
+            fields,
+            by,
+            place: Place::of(self.program, code),
+        });
+        self.known.insert(code, tool);
+        Element::Tool(tool)
+    }
+}
+
+/// `{ type: "function", name, parameters }` of the Responses API. Its name alone is no sign of a
+/// tool.
+fn is_function_tool(program: &Program<'_>, parts: &Members<'_>) -> bool {
+    parts.get("name").is_some()
+        && parts
+            .get("parameters")
+            .is_some_and(|p| is_schema(program, p))
+}
+
+/// Whether an object is written as an argument of a function of a package, which decides what it
+/// means.
+fn is_given_to_a_package(program: &Program<'_>, object: At) -> bool {
+    let Some(tree) = program.module(object.file).map(|m| &m.tree) else {
+        return false;
+    };
+    let arguments = tree.parent(object.node);
+    tree.is(arguments, "arguments")
+        && tree
+            .child(tree.parent(arguments), "function")
+            .is_some_and(|node| {
+                let callee = At {
+                    file: object.file,
+                    node,
+                };
+                matches!(program.value(callee), Value::Outside(_))
+            })
+}
+
+/// A function of an SDK that makes a tool from its options.
+struct Helper {
+    package: &'static str,
+    name: &'static str,
+    schema: &'static str,
+    code: &'static str,
+}
+
+const HELPERS: &[Helper] = &[
+    Helper {
+        package: "openai/helpers/zod",
+        name: "zodFunction",
+        schema: "parameters",
+        code: "function",
+    },
+    Helper {
+        package: "openai/helpers/zod",
+        name: "zodResponsesFunction",
+        schema: "parameters",
+        code: "function",
+    },
+    Helper {
+        package: "@anthropic-ai/sdk/helpers/beta/zod",
+        name: "betaZodTool",
+        schema: "inputSchema",
+        code: "run",
+    },
+    Helper {
+        package: "@anthropic-ai/sdk/helpers/beta/json-schema",
+        name: "betaTool",
+        schema: "inputSchema",
+        code: "run",
+    },
+];
+
+/// The helper a call uses, with its options.
+fn helper(program: &Program<'_>, call: At) -> Option<(At, &'static Helper)> {
+    let module = program.module(call.file)?;
+    let callee = module.tree.child(call.node, "function")?;
+    let Value::Outside(outside) = program.value(At {
+        file: call.file,
+        node: callee,
+    }) else {
+        return None;
+    };
+    let found = HELPERS.iter().find(|h| {
+        h.package == outside.specifier.trim_end_matches(".js") && outside.path == [h.name]
+    })?;
+    let first = module.arguments(call.node).first().copied()?;
+    Some((
+        At {
+            file: call.file,
+            node: first,
+        },
+        found,
+    ))
+}

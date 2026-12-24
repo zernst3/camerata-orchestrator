@@ -73,6 +73,11 @@ pub mod extract;
 /// `docs/design/2026-12-22_client-server-contract.md`.
 pub mod client_server;
 
+/// AI tools, both ends side by side (#1808): what a model is told about a tool, and the code that
+/// runs it. See `tool_ends/mod.rs` and
+/// `docs/design/2026-12-23_compare-ai-tools-and-stored-data.md`.
+pub mod tool_ends;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
