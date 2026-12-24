@@ -1,6 +1,6 @@
 # Messages: what is sent and what is received are compared (#1808)
 
-Proposal, no code yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. BullMQ and Socket.IO come first. Four questions are at the end.
+Approved by Engineering. Slices 1 to 3 are built, nothing calls them yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest and Socket.IO come first, then BullMQ. The answers to the four questions are at the end.
 
 ## 1. One form that knows no library
 
@@ -9,11 +9,11 @@ Proposal, no code yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule").
 - **Side:** sends or receives. **Road:** which ends can meet at all, for example "BullMQ" or "Socket.IO, server to app". Each direction is a road of its own.
 - **Channel and name**, each a list of pieces: text, one unknown word, or anything. `order.*` and `` `order.${kind}` `` are the same kind of value. A message without a name has the name "anything".
 - **Fields:** one list for each argument, sent or read, whole or not (`client_server/fields.rs`). A field that is read says whether the code copes without it.
-- **Other end:** in the code, the library itself, or outside, with the reason. **Handler:** where the message goes. **Place.**
+- **Other end:** in the code, the library itself, or outside, with the reason. **Handler:** where the message goes. **Place.** **Proven:** whether the code shows that the end belongs to the library. A socket out of a React context doesn't. Such an end can be the other end of something, and is never a fault itself.
 
 **Not read:** place, reason, and what it may hide: a side, a road and a pattern for channel and name. `emit(kind)` hides every name on its road, `` emit(`order.${kind}`) `` only those that begin with `order.`.
 
-The comparison sees only this form. Two ends meet when road, channel and name fit. Each end gets one result: met, difference, or not compared with a reason.
+The comparison sees only this form. Two ends meet when road, channel and name fit. Each end gets one result: met, silent (right without another end), difference, or not compared with a reason.
 
 **On paper, RabbitMQ from Python (`pika`):** the channel is the exchange, the name is the routing key. `queue_bind` and `basic_consume` together are one receiving end, `*` and `#` are "one word" and "anything". A queue that is consumed and bound nowhere in the code hides receivers on every exchange. `x-dead-letter-exchange` is a sending end whose other end is the library.
 
@@ -26,7 +26,7 @@ The comparison sees only this form. Two ends meet when road, channel and name fi
 | Part | There | Missing |
 |---|---|---|
 | JavaScript, TypeScript | `client_server/syntax`: names across imports, which package a value comes from, who uses it. `client_server/text.rs`: text with unknown parts, constants. Both are open to the whole crate | Every use of a queue or socket accounted for; the names a function tells apart (`switch (job.name)`, `if`, a table) |
-| Python | The syntax tree; the file a module name leads to (`extract/resolver.rs:667`) | Names across files: `model_calls/` follows them only within one file |
+| Python | The syntax tree; the file a module name leads to (`extract/resolver.rs:667`) | Names across files. The session for AI tools writes this as a new file in `extract/`; this comparison uses it and builds none of its own |
 | `.vue`, `.svelte`, `.astro` | Nothing | Opened only to see whether an end may stand there. If so, it is "not read" for that road |
 
 **Code reads both sides**, exactly and free. **An agent's list would be needed** for a home-made protocol, an outbox table with a kind in each row, senders in SQL and other languages. These stay with the agents, who look for the rule today. The proof shop's one planted case of this rule is such an outbox, so this comparison won't find it.
@@ -41,7 +41,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 | Received, and nothing sends it, or only a test does | Difference |
 | Both, and the names differ only in spelling | One difference, both places |
 | Sent and received on the same side of a socket | Difference; the row names the listener that stands on the wrong side |
-| A field is read without a fallback, every sender's list is whole and none sends it | Difference (question 1) |
+| A field is read without a fallback, every sender's list is whole and none sends it | A number for the operator (answer 1) |
 | A field is sent and never read, or only some senders send it | Silent |
 
 **Correct, and silent:**
@@ -52,7 +52,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 - A dead letter queue, also one that nobody reads.
 - An old name beside a new one with the same handler, while the new one is sent. The rule's own fix asks for this during a rename.
 
-**Not compared, with the reason:** a name built at run time that could fit; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); a file that wasn't read; a limit. With several servers on one road, a name must be missing on all of them.
+**Not compared, with the reason:** a name built at run time that could fit; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't read; a limit. With several servers on one road, a name must be missing on all of them.
 
 ## 4. Slices
 
@@ -61,32 +61,32 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 | # | What | Planted fault | Correct twin |
 |---|---|---|---|
 | 1 | The form and the comparison, with lists written by hand | Each difference in section 3 | Each silent and each "not compared" case; the results add up |
-| 2 | BullMQ | A job `send-reciept`, the worker knows `send-receipt`; a queue without a worker beside one that has one | The same through a constant, a worker for all names, `addBulk` |
-| 3 | Socket.IO, both directions | The server emits `order:paid`, the app listens to `order:payed`; the app emits a name that only the app listens to | `onAny`, namespaces, own events, a listener in a hook |
-| 4 | Fields, for these two | The worker reads `userId`, every sender sends `user_id` | A fallback, a spread, two senders |
+| 2 | Supabase broadcast and Inngest, one reader each | A renamed event each; an event that nobody receives; a function that nothing starts | `waitForEvent`, `cancelOn`, both ways to write a trigger, event `*`, a helper that sends |
+| 3 | Socket.IO, both directions | The server emits `order:paid`, the app listens to `order:payed`; the app emits a name that only the app listens to | `onAny`, namespaces, own events, a listener in a hook, a class around the socket |
+| 4 | Fields, for these three: a number for the operator, never a row | The function reads `userId`, every sender sends `user_id` | A fallback, a spread, two senders |
 | 5 | An example program that prints both lists and all results for a folder, for the operator only | A small app with four faults | The same app, correct: no difference |
-| 6 | Inngest and Supabase broadcast, one reader each | A renamed event each | `waitForEvent`, both ways to write a trigger, event `*` |
+| 6 | BullMQ | A job `send-reciept`, the worker knows `send-receipt`; a queue without a worker beside one that has one | The same through a constant, a worker for all names, `addBulk` |
 | 7 | Joining `Ends`: second look and rows | Stored answers | Switch off: every prompt and the saved report stay the same bytes |
 
 **The smallest part that finds real faults is slices 1 to 3.** After slice 7, in this order: Celery (`send_task` with a name), plain web sockets with a `type` in the message, server-sent events, Supabase queues, RabbitMQ. So the first version reads no Python.
 
-**Outside my folder** I need one line in `crates/checks/src/lib.rs` for the module. Slice 7 also needs one call in the inspection. Nothing changes in `client_server/`.
+**Outside my folder** I need one line in `crates/checks/src/lib.rs` for the module. Slice 7 also needs the switch and one call in the inspection. The switch is registered there, because nothing runs before. Nothing changes in `client_server/`.
 
 **Cost:** reading costs no tokens. From slice 7 on, one second look for each 20 differences begun.
 
 ## 5. Correct code that could still end as a problem
 
 1. **The other end lives elsewhere.** A second worker in a repository that isn't inspected, a mobile app or an admin page uses the same queue or socket. One receiver in the inspected code makes the road look complete, and code can't see the rest. The second look asks for signs of it, and the row names the repositories that were read.
-2. **A helper hides the end.** `useSocketEvent("order:paid", show)`, a loop over a table of handlers, NestJS decorators. The reader must account for every use of a client. One it can't explain makes the road "not read", so the risk is a use it explains wrongly. Slices 2 and 3 test each of these three.
-3. **The branch on the name is read wrongly.** A worker checks two names and hands the rest to another function, or a `default` does real work. The reader lists names only when every other way out visibly does nothing or throws. Otherwise the worker receives all names.
+2. **A helper hides the end.** `useSocketEvent("order:paid", show)`, a loop over a table of handlers, NestJS decorators. The reader must account for every use of a client. One it can't explain makes the road "not read", so the risk is a use it explains wrongly. Slice 3 tests each of these three: the first is read, the other two make the road "not read".
+3. **The branch on the name is read wrongly.** A worker checks two names and hands the rest to another function, or a `default` does real work. The reader lists names only when every other way out visibly does nothing or throws. Otherwise the worker receives all names. This comes with BullMQ in slice 6.
 
 ## 6. Open
 
 **What I don't know:** how many real apps end as "not compared". One `emit(name)` in a helper silences its road. Slice 5 counts this before anything reaches a client.
 
-**Questions:**
+**Answers from Engineering:**
 
-1. **Fields:** the rule speaks only of names. May its text get a sentence about a field that is read and never sent? I recommend yes. Until then slice 4 is a number for the operator and never a row.
-2. **No end at all on the other side** (a queue is filled and the code has no worker): I'd say "not compared". The rule calls a message that nobody handles yet a true finding of low severity, and the agents can still report it. Do you agree?
-3. **An old name with the same handler** as one that is sent: silent, as in section 3? The rule as written would report it, because nothing sends it.
-4. **The first two libraries:** BullMQ and Socket.IO is my judgment, because none of the proof apps uses a queue or socket library. If the apps you inspect mostly use Inngest or Supabase, I'd swap slices 2 and 6. Which do you see most?
+1. **Fields:** the rule's text gets a sentence about them once the owner approves the change. Until then slice 4 is a number for the operator.
+2. **No end at all on the other side:** "not compared".
+3. **An old name with the same handler** as one that is sent: silent.
+4. **The order:** the inspected apps are mostly built on Supabase. So Supabase broadcast and Inngest come before Socket.IO, and BullMQ is slice 6.
