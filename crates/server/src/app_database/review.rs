@@ -2,8 +2,9 @@
 //! reads the query and the schema files again and answers.
 //!
 //! Code reads both sides by itself, so there is nothing to correct in it. When the reviewer reads
-//! something else than code did, two readings stand against each other: the difference then stays
-//! open, with the place the reviewer names, and is neither a problem nor settled.
+//! something else than code did, two readings stand against each other. A name that the files
+//! themselves take away or rename then keeps its row, which is held for a person and shows both.
+//! Every other difference is not confirmed, and keeps all that the comparison found.
 
 pub mod answers;
 pub mod sheet;
@@ -11,7 +12,7 @@ pub mod sheet;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Comparison, Difference, NotCompared, RepoDatabase, Saved, Schema, SecondLook, What,
+    Comparison, Difference, NotConfirmed, RepoDatabase, Saved, Schema, SecondLook, What,
 };
 
 use answers::{Answer, Answers};
@@ -69,7 +70,7 @@ pub fn settle(
                 let read = |path: &str, line: usize| was_read(path, line, runs, &sheet.excerpts);
                 let spelling = question.spelling.as_ref();
                 let held = spelling.map(|s| s.held(answer.spelling.as_ref(), code, read));
-                settle_one(d, answer, held)
+                settle_one(d, answer, held, code)
             }
             Err(why) => Ended::Open(why.reason),
         }
@@ -82,7 +83,19 @@ fn settle_one(
     d: &Difference,
     answer: &Answer,
     held: Option<crate::two_ends::spelling::Held>,
+    code: &[RepoCode],
 ) -> Ended {
+    // What the files prove is not taken away by an answer: a person sees both.
+    if answer.answer == Verdict::Agree && d.why.is_proven() && held.is_none() {
+        return Ended::Confirmed(Box::new(Confirmed {
+            severity: severity(answer.severity.as_deref(), true),
+            covered_by: answer.covered_by,
+            read_at: None,
+            difference: d.clone(),
+            held,
+            disagrees: Some(other_reading(d, answer, code)),
+        }));
+    }
     if !shows(d, answer) {
         return Ended::Open(format!("{READS_ANOTHER_QUERY}: {}", own_words(&answer.why)));
     }
@@ -94,15 +107,26 @@ fn settle_one(
             read_at: None,
             difference: d.clone(),
             held,
+            disagrees: None,
         }));
     }
-    let at = answer.schema.as_ref().map_or(String::new(), |s| {
-        format!(" at `{}` line {}", own_words(&s.path), s.line)
+    Ended::Open(other_reading(d, answer, code))
+}
+
+/// What a reviewer says that reads the code as if nothing were missing, with the lines it names.
+fn other_reading(d: &Difference, answer: &Answer, code: &[RepoCode]) -> String {
+    let names = answer.schema.as_ref().map_or(String::new(), |s| {
+        let (repo, path) = match out_of_room(code, &s.path) {
+            Some((there, path)) if there.repo == d.repo => (String::new(), path),
+            Some((there, path)) => (format!(" in {}", there.repo), path),
+            None => (String::new(), s.path.as_str()),
+        };
+        format!(" and names `{}`, line {}{repo}", own_words(path), s.line)
     });
-    Ended::Open(format!(
-        "the reviewer reads{at} that nothing is missing, and code reads it the other way: {}",
+    format!(
+        "The reviewer reads it the other way{names}: {}",
         own_words(&answer.why)
-    ))
+    )
 }
 
 /// Whether the query, as the reviewer read it, has the difference: it uses the name, or leaves it
@@ -258,8 +282,8 @@ fn named_in(schema: &Schema) -> BTreeSet<&str> {
 }
 
 /// Put how each difference ended into the comparison. `ended` is in the order of its differences.
-/// The confirmed ones come back with their place in that order, and nothing is lost: what stays
-/// open moves to what was not compared.
+/// The confirmed ones come back with their place in that order, and nothing is lost: what nobody
+/// confirmed is kept whole, with why.
 pub fn apply(done: &mut Comparison, ended: Vec<Ended>) -> Vec<(usize, Confirmed<Difference>)> {
     let differences = std::mem::take(&mut done.differences);
     let mut look = SecondLook {
@@ -267,36 +291,22 @@ pub fn apply(done: &mut Comparison, ended: Vec<Ended>) -> Vec<(usize, Confirmed<
         ..SecondLook::default()
     };
     let mut confirmed = Vec::new();
-    let mut left = Vec::new();
-    for (at, (d, ended)) in differences.into_iter().zip(ended).enumerate() {
-        let reason = match ended {
+    for (at, (difference, ended)) in differences.into_iter().zip(ended).enumerate() {
+        match ended {
             Ended::Confirmed(one) => {
+                if let Some(why) = &one.disagrees {
+                    let why = why.clone();
+                    look.disagreed.push(NotConfirmed { difference, why });
+                }
                 done.differences.push(one.difference.clone());
                 confirmed.push((at, *one));
-                continue;
             }
-            Ended::Open(reason) | Ended::Agrees(reason) => reason,
-        };
-        let name = match &d.name {
-            Some(name) => format!("{}.{name}", d.of),
-            None => d.of.to_string(),
-        };
-        left.push(NotCompared {
-            repo: d.repo,
-            place: d.place,
-            name: Some(name),
-            reason,
-        });
+            Ended::Open(why) | Ended::Agrees(why) => {
+                look.not_confirmed.push(NotConfirmed { difference, why });
+            }
+        }
     }
-    look.left_open = left.len();
-    // A query with a name that stays open was not compared in full after all.
-    let at = |n: &NotCompared| (n.repo.clone(), n.place.clone());
-    let before: BTreeSet<_> = done.not_compared.iter().map(at).collect();
-    let now: BTreeSet<_> = left.iter().map(at).collect();
-    done.compared = done
-        .compared
-        .saturating_sub(now.difference(&before).count());
-    done.not_compared.extend(left);
+    look.left_open = look.not_confirmed.len();
     done.second_look = Some(look);
     confirmed
 }

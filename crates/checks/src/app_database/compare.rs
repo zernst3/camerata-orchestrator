@@ -99,11 +99,6 @@ struct Counted {
     rest_on_measure: usize,
 }
 
-/// Whether the files themselves show it: they had the name and took it away.
-fn is_proven(why: &Why) -> bool {
-    matches!(why, Why::Removed | Why::RenamedTo(_))
-}
-
 /// One pass over the queries.
 struct Pass<'a> {
     look: &'a Look<'a>,
@@ -130,11 +125,11 @@ impl<'a> Pass<'a> {
         let mut not_compared: Vec<NotCompared> = self.not_compared.into_iter().collect();
         let given = |described: bool| -> Vec<Difference> {
             let all = self.differences.iter();
-            let stays = all.filter(|d| described || is_proven(&d.why));
+            let stays = all.filter(|d| described || d.why.is_proven());
             stays.cloned().collect()
         };
         if !described {
-            let held_back = self.differences.iter().filter(|d| !is_proven(&d.why));
+            let held_back = self.differences.iter().filter(|d| !d.why.is_proven());
             not_compared.extend(held_back.map(|d| NotCompared {
                 repo: d.repo.clone(),
                 place: d.place.clone(),
@@ -459,7 +454,7 @@ impl<'a> Pass<'a> {
             other_spelling: gone.other_spelling,
             not_in_types: in_types == Some(false),
         };
-        self.rests_on_measure |= !is_proven(&difference.why);
+        self.rests_on_measure |= !difference.why.is_proven();
         // Only a query at the same place can give the same one, and it comes right after.
         let last = self.differences.iter().rev();
         let mut same_place =

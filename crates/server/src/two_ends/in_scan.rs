@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::rows::{self, Added};
 use super::{reasons, room_files, Confirmed, Ended, Ends, PER_SHEET};
 use crate::ai_audit::agent_finder::run::compare::{second_look, Look, Looked, OfRun};
-use crate::ai_audit::FailedPass;
+use crate::ai_audit::{FailedPass, FailureClass};
 use crate::onboard::Finding;
 use crate::review_tree::{group_semantic, SubgroupAllocator, ToolMap, TreeNode};
 use crate::scan_ledger::ScanLedger;
@@ -73,7 +73,9 @@ impl InScan<'_> {
             };
             match looked {
                 Looked::Done { room, runs, failed } => {
-                    self.failed.extend(failed);
+                    if let Some(failed) = failed {
+                        self.note(failed);
+                    }
                     for (at, end) in ends.settle(&sheet, &room, &runs) {
                         ended[at] = end;
                     }
@@ -82,10 +84,29 @@ impl InScan<'_> {
                         offered[at] = numbers.to_vec();
                     }
                 }
-                Looked::Failed(failed) => self.failed.push(failed),
+                Looked::Failed(failed) => {
+                    if !is_a_stop(&failed) {
+                        for at in these {
+                            ended[*at] = Ended::Open(reasons::FAILED.to_string());
+                        }
+                    }
+                    self.note(failed);
+                }
             }
         }
         Looks { ended, offered }
+    }
+
+    /// Note a part that failed. A stop of the whole run stops every sheet after it too, and is one
+    /// failed part.
+    fn note(&mut self, failed: FailedPass) {
+        let is_same = |known: &FailedPass| {
+            (&known.repo, &known.pass, &known.reason)
+                == (&failed.repo, &failed.pass, &failed.reason)
+        };
+        if !(is_a_stop(&failed) && self.failed.iter().any(is_same)) {
+            self.failed.push(failed);
+        }
     }
 
     /// Make the confirmed differences rows of the report. Each comes with its place in the
@@ -138,6 +159,14 @@ impl InScan<'_> {
             E::STEP.added,
         );
     }
+}
+
+/// Whether the run was stopped, by its limit or by an outage, before the call was made.
+fn is_a_stop(failed: &FailedPass) -> bool {
+    matches!(
+        failed.class,
+        FailureClass::SpendLimit | FailureClass::OutageStop
+    )
 }
 
 #[cfg(test)]

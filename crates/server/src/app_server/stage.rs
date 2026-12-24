@@ -61,7 +61,18 @@ fn without_a_row(look: &SecondLook) -> impl Iterator<Item = String> + '_ {
             a.why,
         )
     });
-    reported.chain(agree)
+    let open = look.not_confirmed.iter().map(|open| {
+        let d = &open.difference;
+        let there = d.compared_with.as_ref().map_or(String::new(), |to| {
+            format!(" ({} {} line {})", d.server, to.place.path, to.place.line)
+        });
+        format!(
+            "App and server, differs, not confirmed: {}{there}: {}",
+            named(d).trim_end_matches(','),
+            open.why,
+        )
+    });
+    reported.chain(agree).chain(open)
 }
 
 /// A difference in a line: where the call is, and what seemed to differ.
@@ -134,6 +145,12 @@ fn left_open(
                 "difference between the app and its server was not checked",
                 "differences between the app and its server were not checked",
             );
+            let not_confirmed = done.second_look.iter().flat_map(|look| &look.not_confirmed);
+            say(
+                not_confirmed.filter(|n| n.difference.repo == repo).count(),
+                "difference between the app and its server is not confirmed",
+                "differences between the app and its server are not confirmed",
+            );
         }
         None => open.push("the app was not compared with its server".to_string()),
     }
@@ -190,7 +207,7 @@ fn differences(done: &Comparison) -> String {
         None => format!("{} and not checked", found(n)),
         Some(look) => {
             format!(
-            "{}: {n} confirmed{}{}, {} where the code agrees, {} left open; listed entries that \
+            "{}: {n} confirmed{}{}, {} where the code agrees, {} not confirmed; listed entries that \
              were wrong: {}",
             found(look.asked),
             match done.differences.iter().filter(|d| !d.other_spelling.is_empty()).count() {

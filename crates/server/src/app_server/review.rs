@@ -4,12 +4,12 @@
 //! The lists are not shown to it, only the code and a question. Code then holds the answer
 //! against the run's trace ([`evidence`]) and compares what the reviewer read instead of what the
 //! lists say ([`settle`]). A difference counts only when that comparison shows it again and the
-//! reviewer says so too. Everything else ends as "not compared" with its reason.
+//! reviewer says so too. Everything else ends as "not confirmed" with its reason.
 
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_server::{
-    Base, Comparison, Difference, Entry, RepoLists, Saved, SecondLook, What,
+    Agrees, Base, Comparison, Difference, Entry, NotConfirmed, RepoLists, Saved, SecondLook,
 };
 
 pub mod answers;
@@ -30,7 +30,7 @@ use crate::ai_audit::agent_finder::AgentRun;
 use crate::two_ends::evidence::was_read;
 pub use crate::two_ends::{own_words, room_files, RepoCode};
 
-/// Why a difference stays open. The words follow "not compared:".
+/// Why nobody confirmed a difference. The words follow "not confirmed:".
 pub mod reasons {
     pub use crate::two_ends::reasons::*;
 
@@ -127,8 +127,8 @@ pub fn settle(
 }
 
 /// Put how each difference ended into the comparison. `ended` is in the order of its differences.
-/// The confirmed ones come back with their place in that order, and nothing is lost: what stays
-/// open moves to what was not compared.
+/// The confirmed ones come back with their place in that order, and nothing is lost: what nobody
+/// confirmed is kept whole, with why.
 pub fn apply(
     done: &mut Comparison,
     ended: Vec<Ended>,
@@ -143,41 +143,15 @@ pub fn apply(
                 done.differences.push(one.difference.clone());
                 confirmed.push((at, *one));
             }
-            Ended::Agrees(why) => look
-                .agree
-                .push(camerata_api_types::app_server::Agrees { difference, why }),
-            Ended::Open(reason) => {
-                look.left_open += 1;
-                leave_open(done, &difference, reason);
-            }
+            Ended::Agrees(why) => look.agree.push(Agrees { difference, why }),
+            Ended::Open(why) => look.not_confirmed.push(NotConfirmed { difference, why }),
         }
     }
+    look.left_open = look.not_confirmed.len();
     look.corrected.sort();
     look.corrected.dedup();
     done.second_look = Some(look);
     confirmed
-}
-
-fn leave_open(done: &mut Comparison, difference: &Difference, reason: String) {
-    let left = camerata_api_types::app_server::NotCompared {
-        repo: difference.repo.clone(),
-        place: difference.place.clone(),
-        reason,
-    };
-    if matches!(difference.what, What::MissingAddress | What::WrongMethod) {
-        done.compared = done.compared.saturating_sub(1);
-        done.not_compared.push(left);
-        return;
-    }
-    let mut open = done.fields_not_compared.iter_mut();
-    match open.find(|o| (&o.repo, &o.place) == (&left.repo, &left.place)) {
-        Some(there) if there.reason.contains(&left.reason) => {}
-        Some(there) => there.reason = format!("{}; {}", there.reason, left.reason),
-        None => {
-            done.fields_compared = done.fields_compared.saturating_sub(1);
-            done.fields_not_compared.push(left);
-        }
-    }
 }
 
 #[cfg(test)]

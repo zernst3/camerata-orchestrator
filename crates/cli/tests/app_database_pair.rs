@@ -102,7 +102,7 @@ async fn inspected(app: &str, compared: Compared) -> (Saved, Played) {
 
 #[test]
 #[serial_test::serial(process_env)]
-fn the_six_faults_are_six_rows_and_the_twin_is_silent() {
+fn the_six_faults_are_six_rows() {
     rehearsal::on_a_big_stack(async move {
         let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
         let flag = "CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE";
@@ -151,7 +151,17 @@ fn the_six_faults_are_six_rows_and_the_twin_is_silent() {
         }
         let look = app.done.second_look.unwrap();
         assert_eq!((look.asked, look.left_open), (6, 0));
+    });
+}
 
+/// The twin alone: nothing of the app with the faults ran before it.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_correct_twin_is_silent_on_its_own() {
+    rehearsal::on_a_big_stack(async move {
+        let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+        let flag = "CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE";
+        let _flag = camerata_test_env::EnvGuard::set(flag, "true");
         let (twin, _played) = inspected("acme-parcels-right", Compared::default()).await;
         assert!(!twin.report["findings"].to_string().contains(RULE));
         assert_eq!(twin.done.differences, []);

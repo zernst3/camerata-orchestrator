@@ -243,7 +243,11 @@ async fn a_reviewer_that_fails_leaves_the_inspection_incomplete_and_every_differ
         .contains("the app compared with its server"));
     let done = after.done();
     assert!(done.differences.is_empty());
-    assert_eq!(done.second_look.as_ref().unwrap().left_open, 4);
+    let look = done.second_look.as_ref().unwrap();
+    assert_eq!((look.left_open, look.not_confirmed.len()), (4, 4));
+    let mut open = look.not_confirmed.iter();
+    assert!(open.all(|n| n.why == "the check of this difference failed"));
+    assert_eq!(done.not_compared, []);
     assert_eq!(
         done.calls,
         done.compared + done.outside + done.not_compared.len()
@@ -489,13 +493,12 @@ async fn an_answers_file_that_is_no_json_is_asked_for_again_and_settles_nothing(
     );
     assert!(after.findings.is_empty());
     let done = after.done();
-    assert_eq!(done.second_look.as_ref().unwrap().left_open, 4);
+    let open = &done.second_look.as_ref().unwrap().not_confirmed;
+    assert_eq!(open.len(), 4);
     assert!(
-        done.not_compared
-            .iter()
-            .any(|n| n.reason.contains("gave no answer that can be used")),
-        "{:?}",
-        done.not_compared
+        open.iter()
+            .all(|n| n.why.contains("gave no answer that can be used")),
+        "{open:?}"
     );
     // Written right the second time, it counts.
     let agent = ScriptedAgent::new(broken()).with_again(careful(&right_answers()));
@@ -550,7 +553,7 @@ async fn a_repair_turn_that_fails_takes_no_settled_answer_away() {
     assert_eq!(lines, [5, 6, 3], "the first turn settled these");
     let look = after.done().second_look.as_ref().unwrap();
     assert_eq!((look.asked, look.left_open), (4, 1));
-    let left = &after.done().not_compared[0].reason;
+    let left = &look.not_confirmed[0].why;
     assert!(left.contains("did not search the server's code"), "{left}");
     assert_eq!(after.failed.len(), 1, "a resume asks again");
     assert!(after.failed[0].reason.contains("cut off"));

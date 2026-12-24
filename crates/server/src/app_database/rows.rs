@@ -148,6 +148,18 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
             ),
         ),
     };
+    let (held, unsure_why) = match &one.disagrees {
+        None => (held, unsure_why),
+        Some(said) => (
+            format!(
+                "{held} {}. The files say one thing and the reviewer another, so a person decides.",
+                said.trim_end_matches('.')
+            ),
+            "The schema files show it and the reviewer reads it the other way. The live database \
+             shows which of the two is right."
+                .to_string(),
+        ),
+    };
     let why = match left_out {
         true => {
             "The database refuses the call every time the app sends it. The client gives an error \
@@ -191,7 +203,7 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
             None => fix,
             Some(_) => format!("When the check shows that the names do differ: {fix}"),
         },
-        sure: one.held.is_none(),
+        sure: one.held.is_none() && one.disagrees.is_none(),
         effort: "low".to_string(),
         label: RULE.to_string(),
         business: String::new(),

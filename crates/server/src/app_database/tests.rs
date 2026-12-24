@@ -89,6 +89,39 @@ async fn a_migration_that_was_not_read_may_make_the_name() {
     );
 }
 
+/// A tool writes the file again, so its queries are no problem of the app, and they are not lost.
+#[tokio::test]
+async fn a_query_in_a_generated_file_is_never_a_difference() {
+    let app = APP.replace("url, key", "process.env.SUPABASE_URL, key");
+    let own = files(&[
+        ("src/a.ts", &app),
+        ("supabase/migrations/0001_a.sql", SCHEMA),
+    ]);
+    let wrong = app.replace("sent_at", "colour");
+    let generated = files(&[("src/generated/queries.ts", &wrong)]);
+    let none = Vec::new();
+    let left_out = LeftOut {
+        files: [("not read", &none); 7],
+    };
+    let mut both = AppDatabase::default();
+    let read = of_repo(&own, &generated, &left_out).await;
+    both.repos.insert("acme/shop".to_string(), read);
+    compare(&mut both);
+    let done = both.comparison.as_ref().unwrap().read().unwrap();
+    let paths: Vec<&str> = done.differences.iter().map(|d| &*d.place.path).collect();
+    assert_eq!(paths, ["src/a.ts"]);
+    assert_eq!(done.queries, 1);
+    let read = both.repos["acme/shop"].read().unwrap();
+    let [left] = &read.queries_not_read[..] else {
+        panic!("{:?}", read.queries_not_read);
+    };
+    assert_eq!(
+        (left.place.path.as_str(), left.place.line),
+        ("src/generated/queries.ts", 3)
+    );
+    assert!(left.reason.contains("a tool wrote this file"), "{left:?}");
+}
+
 #[tokio::test]
 async fn with_a_repository_missing_nothing_is_compared() {
     let mut report = report(false, true).await;

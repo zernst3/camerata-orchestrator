@@ -60,6 +60,7 @@ pub fn settle(
                 read_at: read_at(&same, answer, lists),
                 difference: *same,
                 held,
+                disagrees: None,
             }))
         }
         (Shows::Nothing, Verdict::Agree) => Ended::Agrees(own_words(&answer.why)),

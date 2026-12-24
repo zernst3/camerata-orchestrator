@@ -415,15 +415,22 @@ async fn nothing_is_lost_when_the_answers_are_put_into_the_comparison() {
     let at: Vec<usize> = confirmed.iter().map(|(at, _)| *at).collect();
     assert_eq!(at, [1, 2]);
     assert_eq!(done.differences.len(), 2);
-    assert_eq!((done.compared, done.not_compared.len()), (6, 1));
+    // Both sides were compared, so nothing moves to what could not be.
+    assert_eq!((done.compared, done.not_compared.len()), (7, 0));
     assert_eq!(
         done.calls,
         done.compared + done.outside + done.not_compared.len()
     );
     assert_eq!(
         (done.fields_compared, done.fields_not_compared.len()),
-        (4, 1)
+        (5, 0)
     );
     let look = done.second_look.unwrap();
     assert_eq!((look.asked, look.agree.len(), look.left_open), (4, 0, 2));
+    let open = look.not_confirmed.iter();
+    let open: Vec<&Difference> = open.map(|n| &n.difference).collect();
+    assert_eq!(open, [&first.differences[0], &first.differences[3]]);
+    assert!(look.not_confirmed.iter().all(|n| n
+        .why
+        .starts_with("the reviewer could not tell from the code: ")));
 }

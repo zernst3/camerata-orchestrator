@@ -34,15 +34,32 @@ pub struct Comparison {
 }
 
 /// What came of the differences when a reviewer read the code at both places again. `differences`
-/// then holds the confirmed ones, and `not_compared` the ones that stay open.
+/// then holds the confirmed ones, and `not_confirmed` the ones that stay open.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SecondLook {
     /// The differences that the comparison showed.
     pub asked: usize,
+    /// How many stay open. A report from before `not_confirmed` has only this number.
     pub left_open: usize,
+    /// The ones that stay open, with all that the comparison found out. Both sides were compared,
+    /// so they are never among what could not be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_confirmed: Vec<NotConfirmed>,
+    /// The ones that the files prove and that the reviewer reads the other way, with its words. They
+    /// stay in `differences`, and their rows are held for a person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disagreed: Vec<NotConfirmed>,
     /// The confirmed ones whose row stands on the same line for the same problem.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub already_reported: Vec<AlreadyReported>,
+}
+
+/// A difference that the comparison shows and no reviewer confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotConfirmed {
+    pub difference: Difference,
+    /// Why nobody confirmed it.
+    pub why: String,
 }
 
 /// A confirmed difference and the row of the report that stands for it.
@@ -119,6 +136,13 @@ pub enum Why {
     RenamedTo(String),
     /// The function or the new row can't do without it.
     Needed,
+}
+
+impl Why {
+    /// Whether the files themselves show it: they had the name and took it away.
+    pub fn is_proven(&self) -> bool {
+        matches!(self, Why::Removed | Why::RenamedTo(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

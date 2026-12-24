@@ -7792,16 +7792,20 @@ read, which lines could change the names and were not read, and the one check th
 answer in the browser's network view (`spelling::check`). `two_ends/spelling/signs.rs` and `review/spelling/start.rs` only
 help to find those lines; the question names up to `MOST_PLACES` of them. A line that the reviewer read and
 names as the one that converts the names stands in the row and takes nothing away, because code can't tell
-whether it does. One thing leaves such a difference "not compared": the names differ only in case on a
+whether it does. One thing leaves such a difference unconfirmed: the names differ only in case on a
 server that changes or ignores it by itself (ASP.NET Core, Go).
+
 **All such differences of one app and one server are one row** (`two_ends/rows.rs`), because one converter
 would explain them all. It lists every call with its names in both spellings and both places
 (`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest severity of them, and has one check for
 what the app reads and one for what it sends. Each stays a difference of its own in the saved comparison.
 `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
-confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
-reason (`review::reasons`). The answers are stored under `finder_app-server`, so a resume replays them,
+confirmed only when that shows it and the reviewer says so. Where the reviewer read other code than the
+list says and that code agrees, the list was wrong (`SecondLook::agree`). Everything else is "differs, not
+confirmed": it is kept whole in `SecondLook::not_confirmed`, with its kind, its place on the server and why
+(`review::reasons`: the reviewer can't tell, no usable answer, the call failed), and never counts among the
+calls that could not be compared. The answers are stored under `finder_app-server`, so a resume replays them,
 and a call that fails is a failed part of the run.
 
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
@@ -7813,11 +7817,12 @@ rows name each other, so the person at triage sees them together and merges them
 can't be read is left out and the answer still counts. Only two calls on one line share a row; the second
 is in `second_look.already_reported`.
 
-**What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
+**What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
 never as clean. That is no failed part: it does not make the run incomplete and does not hold the
 release. The operator gets a line with the counts and one for each difference that has no row of its
-own ("agrees", or reported by another row, with place and reason), as notes of the run. The message in
+own ("agrees", reported by another row, or "differs, not confirmed", with place and reason), as notes
+of the run. The message in
 the app shows only the line with the counts (`run_store.rs`, `in_short`); the record of the run and the
 error output of the command line have all of them. None of it is in a client's package.
 
@@ -7907,14 +7912,25 @@ from before the frame, so a change of the frame can't change them unseen.
   names or, for a name that is nowhere, have searched all of the SQL files for it
   (`app_database/review.rs`).
 * **An answer "they agree" settles nothing.** Code has read both sides itself, so a reviewer who
-  disagrees shows that one of the two is wrong. The difference stays open with the reviewer's reason.
+  disagrees shows that one of the two is wrong. A name that the files themselves remove or rename
+  (`Why::is_proven`) keeps its row: it is held for a person and shows what the files say, with the place, and
+  what the reviewer said (`SecondLook::disagreed`). Any other difference is not confirmed.
+* **A difference that nobody confirmed** is kept whole in `SecondLook::not_confirmed`, with its kind, its
+  place in the schema and why. The notes say "differs, not confirmed". It never counts among what could not
+  be compared.
+* **A reached limit** stops every sheet after it too and is one failed part (`two_ends/in_scan.rs`).
+* **A file that a tool wrote** (`src/generated/`, `*.gen.ts`) is read, because the types of the live database
+  may be one, but its queries are not compared (`left_out.rs::without_queries_of`). Each is listed as not read,
+  as with a file that says itself that it is generated.
 * **Every row says that the live database may differ** and names the one check that settles it.
   Differences of spelling alone are held for a person's decision, all of them in one row for an app and
   the repository of its database, as for an app and its server.
 * **What stays open** is written on the record of the rule and in the notes, never as clean.
 * **The estimate** counts the differences of each repository alone (`app_database::differences_of`) and
   adds one call for each 20 begun (`AgentFinderEstimate::with_database_calls`). When the SQL files stand
-  in another repository than the app, its differences are not in the estimate.
+  in another repository than the app, nothing is compared: a query needs the SQL files of its own repository
+  (`compare.rs`), and without them it is "not compared". So its differences are in neither the inspection nor
+  the estimate.
 
 `crates/cli/tests/app_database_pair.rs` plays the whole of it with stored answers on a small app with six
 faults and on its correct twin. `crates/server/src/app_database/in_scan/tests.rs` holds the single steps.

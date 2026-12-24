@@ -1,6 +1,8 @@
 //! Files that the inspection did not read. A migration among them may make any name, and the types
 //! of the live database may have any.
 
+use std::collections::BTreeSet;
+
 use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase, Schema};
 
 use crate::model_calls::skipped;
@@ -25,6 +27,29 @@ pub fn left_out(paths: &[String], why: &str) -> RepoDatabase {
             found.queries_not_read.push(not_read(Hides::Nothing));
         }
     }
+    found
+}
+
+/// The same without the queries in files that a tool wrote. Nobody corrects such a file by hand, so a
+/// wrong name there is no problem of the app. Each place is said, as with a file that says itself
+/// that it is generated.
+pub fn without_queries_of<'p>(
+    mut found: RepoDatabase,
+    generated: impl IntoIterator<Item = &'p str>,
+) -> RepoDatabase {
+    let generated: BTreeSet<&str> = generated.into_iter().collect();
+    let is_theirs = |place: &Place| generated.contains(place.path.as_str());
+    let queries = std::mem::take(&mut found.queries);
+    let (theirs, own): (Vec<_>, Vec<_>) = queries.into_iter().partition(|q| is_theirs(&q.place));
+    found.queries = own;
+    let places: BTreeSet<Place> = theirs.into_iter().map(|q| q.place).collect();
+    found
+        .queries_not_read
+        .extend(places.into_iter().map(|place| NotRead {
+            place,
+            reason: "a tool wrote this file, so its queries are not compared".to_string(),
+            hides: Hides::Nothing,
+        }));
     found
 }
 

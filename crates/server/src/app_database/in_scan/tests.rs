@@ -1,3 +1,5 @@
+mod not_confirmed;
+
 use serde_json::{json, Value};
 
 use super::super::note_in_scan;
@@ -33,8 +35,9 @@ fn state(report: &ScanReport) -> CellState {
 }
 
 fn reasons_of(after: &After) -> Vec<&str> {
-    let open = done(&after.both).not_compared.iter();
-    open.map(|n| n.reason.as_str()).collect()
+    let look = done(&after.both).second_look.as_ref().unwrap();
+    assert_eq!(look.left_open, look.not_confirmed.len());
+    look.not_confirmed.iter().map(|n| n.why.as_str()).collect()
 }
 
 #[tokio::test]
@@ -121,7 +124,7 @@ export const add = () => db.from('orders').insert({ customer: 'a' });
 #[tokio::test]
 async fn an_answer_that_does_not_rest_on_the_code_leaves_the_difference_open() {
     type Change = fn(&mut Value);
-    let cases: [(&str, Change, &str); 6] = [
+    let cases: [(&str, Change, &str); 5] = [
         (
             "no words",
             |a| a["why"] = json!(" "),
@@ -136,11 +139,6 @@ async fn an_answer_that_does_not_rest_on_the_code_leaves_the_difference_open() {
             "it cannot tell",
             |a| a["answer"] = json!("cannot_tell"),
             "could not tell from the code: the schema files show it",
-        ),
-        (
-            "the schema has it after all",
-            |a| a["answer"] = json!("agree"),
-            "that nothing is missing, and code reads it the other way",
         ),
         (
             "it has it on lines that do not say so",
@@ -334,7 +332,7 @@ async fn a_step_that_fails_or_does_not_run_leaves_every_difference_open() {
     };
     assert_eq!(
         reason,
-        "7 names or queries could not be compared with the schema files"
+        "7 differences between the app and its database are not confirmed"
     );
 
     // At the spending limit nobody is asked.
@@ -414,7 +412,7 @@ async fn the_notes_count_what_the_reviewer_confirmed_and_left_open() {
     assert!(
         lines[0].contains(
             "7 differences, 6 confirmed by a reviewer (0 of them only in the spelling of a name, \
-             held for a decision) and 1 left open"
+             held for a decision) and 1 not confirmed"
         ),
         "{lines:?}"
     );

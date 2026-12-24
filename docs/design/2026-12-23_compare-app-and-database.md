@@ -89,7 +89,7 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 | 4 | `Ends`, the second look, rows | Same bytes for app and server; stored answers; failed step |
 | 5 | A small pair, end to end | Six faults: renamed, dropped, missing column; missing table; wrong, missing argument. The twin with the correct forms is silent |
 
-**Estimate:** reading costs no tokens, so the comparison can run before the start. The estimate then knows the differences and adds one second look for each 20 begun. *As built:* it counts each repository alone, so an app whose migrations stand in another repository shows none there. **Spending limit:** the call asks the meter like today's (`compare.rs:122`); stopped, its differences are "not compared" and the inspection is incomplete.
+**Estimate:** reading costs no tokens, so the comparison can run before the start. The estimate then knows the differences and adds one second look for each 20 begun. *As built:* it counts each repository alone, so an app whose migrations stand in another repository shows none there. The inspection doesn't compare such an app either: each query needs the SQL files of its own repository, and without them it is "not compared". **Spending limit:** the call asks the meter like today's (`compare.rs:122`); stopped, its differences are "not compared" and the inspection is incomplete.
 
 ## 7. My view
 
@@ -105,6 +105,8 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 
 ## As built, where it differs
 
-- **"They agree" never settles a difference.** With an app and its server an agent's list may be wrong, so the reviewer can correct it. Here code has read both sides. A reviewer who says that they agree disagrees with the code, and one of the two is wrong: the difference stays open with the reviewer's reason and place.
+- **"They agree" never settles a difference.** With an app and its server an agent's list may be wrong, so the reviewer can correct it. Here code has read both sides. A reviewer who says that they agree disagrees with the code, and one of the two is wrong: the difference stays with the reviewer's reason and place. A name that the files themselves remove or rename keeps its row, held for a person, with what the files say and what the reviewer said.
+- **A difference that nobody confirmed** keeps its kind, its reason and its place in the schema, and reads "differs, not confirmed" with why. It is never counted as "could not be compared".
+- **Queries in files that a tool wrote** are not compared and are listed as not read.
 - **A difference of spelling alone** is held for a person's decision, as for app and server (fourth review), all of them in one row (fifth look).
 - **A confirmed difference keeps its own row**; `covered_by` links the two rows.

@@ -61,7 +61,21 @@ fn differences(done: &Comparison) -> Vec<String> {
             row.title,
         )
     });
-    reported.collect()
+    let disagreed = look.disagreed.iter().map(|n| {
+        let (at, what) = (at(&n.difference), named(&n.difference));
+        format!(
+            "App and database, a row held for a person: {at}: {what}. {}",
+            n.why
+        )
+    });
+    let open = look.not_confirmed.iter().map(|n| {
+        let (at, what) = (at(&n.difference), named(&n.difference));
+        format!(
+            "App and database, differs, not confirmed: {at}: {what}: {}",
+            n.why
+        )
+    });
+    reported.chain(disagreed).chain(open).collect()
 }
 
 /// What the comparison leaves open on one repository, or `None` when it settled every query.
@@ -101,6 +115,12 @@ fn left_open(
                 unchecked.count(),
                 "difference between the app and its database was not checked",
                 "differences between the app and its database were not checked",
+            );
+            let not_confirmed = done.second_look.iter().flat_map(|look| &look.not_confirmed);
+            say(
+                not_confirmed.filter(|n| n.difference.repo == repo).count(),
+                "difference between the app and its database is not confirmed",
+                "differences between the app and its database are not confirmed",
             );
         }
         None => open.push("the app was not compared with its database".to_string()),
@@ -185,19 +205,28 @@ fn counted(done: &Comparison) -> String {
     };
     let held = done.differences.iter();
     let held = held.filter(|d| d.other_spelling.is_some()).count();
+    let other = match look.disagreed.len() {
+        0 => String::new(),
+        k => format!(", {k} that the files prove and the reviewer reads the other way"),
+    };
     format!(
-        "{} differences, {n} confirmed by a reviewer ({held} of them only in the spelling of a \
-         name, held for a decision) and {} left open",
-        look.asked, look.left_open
+        "{} differences, {} confirmed by a reviewer ({held} of them only in the spelling of a \
+         name, held for a decision){other} and {} not confirmed",
+        look.asked,
+        n.saturating_sub(look.disagreed.len()),
+        look.left_open
     )
 }
 
 /// Both ways to tell that the files don't describe the database (the second decides nothing yet).
+/// Both count what the comparison found, before a reviewer looked.
 fn measures(done: &Comparison) -> String {
     let said = |described: bool, rows: usize| match described {
         true => format!("described, {rows} differences"),
         false => "not described".to_string(),
     };
+    let look = done.second_look.as_ref();
+    let found = look.map_or(done.differences.len(), |look| look.asked);
     let none: Vec<String> = done
         .tables
         .made_by_none
@@ -214,7 +243,7 @@ fn measures(done: &Comparison) -> String {
          limit the database is {}; with two and a quarter of those used it is {}.",
         done.tables.used,
         none.len(),
-        said(done.described, done.differences.len()),
+        said(done.described, found),
         said(
             done.second_measure.described,
             done.second_measure.differences.len()

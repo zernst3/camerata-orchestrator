@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use camerata_api_types::app_server::AppServer;
+use camerata_api_types::app_server::{AppServer, What};
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON, MANIFEST_JSON};
 use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
 use camerata_server::app_server::stage::RULE as APP_SERVER_RULE;
@@ -367,24 +367,30 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
     })
 }
 
-/// The calls a saved report says it could not compare, for the rule they fall under. A block this
+/// The calls a saved report says it could not compare, and the ones where nobody confirmed that the
+/// server lacks the address or the method, for the rule they fall under. A block this
 /// build cannot read says nothing, so its places stay silent.
 fn not_compared(app_server: &Value) -> Vec<Row> {
     let Ok(lists) = serde_json::from_value::<AppServer>(app_server.clone()) else {
         return Vec::new();
     };
     let comparison = lists.comparison.as_ref().and_then(|c| c.read());
-    comparison
-        .into_iter()
-        .flat_map(|c| &c.not_compared)
-        .map(|n| Row {
-            repo: n.repo.clone(),
-            path: n.place.path.clone(),
-            line: n.place.line,
+    let left = comparison.into_iter().flat_map(|c| &c.not_compared);
+    let left = left.map(|n| (&n.repo, &n.place, &n.reason));
+    let look = comparison.and_then(|c| c.second_look.as_ref());
+    let open = look.into_iter().flat_map(|look| &look.not_confirmed);
+    let open = open
+        .filter(|n| matches!(n.difference.what, What::MissingAddress | What::WrongMethod))
+        .map(|n| (&n.difference.repo, &n.difference.place, &n.why));
+    left.chain(open)
+        .map(|(repo, place, reason)| Row {
+            repo: repo.clone(),
+            path: place.path.clone(),
+            line: place.line,
             rules: vec![APP_SERVER_RULE.to_string()],
             severity: String::new(),
             kind: "not_assessed".to_string(),
-            reason: n.reason.clone(),
+            reason: reason.clone(),
             also: Vec::new(),
             cited: Vec::new(),
         })

@@ -37,7 +37,7 @@ pub(crate) struct LeftOut<'a> {
 
 /// What one repository asks its database for and what its files say that the database holds.
 /// `generated` are files that a tool wrote and that the inspection keeps apart: the types of the
-/// live database may be one.
+/// live database may be one. Its queries are no problem of the app: the tool writes them again.
 pub(crate) async fn of_repo(
     files: &Files,
     generated: &Files,
@@ -49,6 +49,7 @@ pub(crate) async fn of_repo(
         let why = crate::crash_text::of_join(&e);
         code::not_read_at_all(&format!("reading it failed: {why}"))
     });
+    found = code::without_queries_of(found, generated.iter().map(|(path, _)| path.as_str()));
     for (why, paths) in left_out.files {
         found.add(code::left_out(paths, why));
     }
@@ -66,7 +67,7 @@ pub(crate) fn compare(both: &mut AppDatabase) {
 }
 
 /// How many differences a repository gives when it is compared alone, for the estimate before the
-/// start. An app whose SQL files stand in another repository gives none here.
+/// start. An app whose SQL files stand in another repository gives none, here and in the inspection.
 pub(crate) fn differences_of(facts: &crate::preflight::RepoScanFacts) -> usize {
     let read = code::read(&facts.files, &code::readers());
     let alone = BTreeMap::from([(facts.repo.clone(), read)]);

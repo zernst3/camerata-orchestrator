@@ -21,7 +21,7 @@ mod other_sources;
 mod sql_files;
 mod supabase_js;
 
-pub use left_out::{left_out, not_read_at_all};
+pub use left_out::{left_out, not_read_at_all, without_queries_of};
 
 use camerata_api_types::app_database::RepoDatabase;
 

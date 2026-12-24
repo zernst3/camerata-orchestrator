@@ -81,7 +81,10 @@ pub fn add<E: Ends>(
                 (Some(_), Some(_)) => {
                     E::place(a).0 == E::place(b).0 && E::other_repo(a) == E::other_repo(b)
                 }
-                (None, None) => E::is_one_problem(a, b),
+                (None, None) => {
+                    p.first.disagrees.is_some() == one.disagrees.is_some()
+                        && E::is_one_problem(a, b)
+                }
                 _ => false,
             }
         };
@@ -104,6 +107,12 @@ pub fn add<E: Ends>(
         all.append(&mut close);
         if rank(&one.severity) > rank(&first.severity) {
             first.severity.clone_from(&one.severity);
+        }
+        if let (Some(all), Some(said)) = (&mut first.disagrees, &one.disagrees) {
+            if !all.contains(said) {
+                all.push(' ');
+                all.push_str(said);
+            }
         }
         if one.held.is_some() {
             held.push(one);

@@ -114,6 +114,9 @@ pub struct Confirmed<D> {
     pub read_at: Option<Place>,
     /// Set when only the spelling differs: a person decides.
     pub held: Option<Held>,
+    /// Set when the files prove the difference and the reviewer reads it the other way: what it
+    /// said, and where. A person decides.
+    pub disagrees: Option<String>,
 }
 
 /// How one difference ended.
@@ -122,13 +125,14 @@ pub enum Ended<D> {
     Confirmed(Box<Confirmed<D>>),
     /// The code agrees; the reviewer's words.
     Agrees(String),
-    /// Not compared, and why.
+    /// Nobody confirmed it, and why.
     Open(String),
 }
 
-/// Why a difference stays open, whatever is compared. The words follow "not compared:".
+/// Why nobody confirmed a difference, whatever is compared. The words follow "not confirmed:".
 pub mod reasons {
     pub const DID_NOT_RUN: &str = "the check of this difference did not run";
+    pub const FAILED: &str = "the check of this difference failed";
     pub const NO_RULE: &str = "the rule is not part of the inspection of this repository";
     pub const CONTRADICTS_ITSELF: &str =
         "the reviewer's answer does not follow from what it read in the code";

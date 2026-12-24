@@ -790,46 +790,113 @@ _camerata/context/tree.txt
 {
   "format": 1,
   "calls": 7,
-  "compared": 5,
+  "compared": 7,
   "outside": 0,
-  "not_compared": [
-    {
-      "repo": "acme/web",
-      "path": "src/api.ts",
-      "line": 4,
-      "end_line": 4,
-      "reason": "the check of this difference did not run"
-    },
-    {
-      "repo": "acme/web",
-      "path": "src/api.ts",
-      "line": 5,
-      "end_line": 5,
-      "reason": "the check of this difference did not run"
-    }
-  ],
-  "fields_compared": 3,
-  "fields_not_compared": [
-    {
-      "repo": "acme/web",
-      "path": "src/api.ts",
-      "line": 6,
-      "end_line": 6,
-      "reason": "the check of this difference did not run"
-    },
-    {
-      "repo": "acme/web",
-      "path": "src/api.ts",
-      "line": 3,
-      "end_line": 3,
-      "reason": "the check of this difference did not run"
-    }
-  ],
+  "not_compared": [],
+  "fields_compared": 5,
+  "fields_not_compared": [],
   "differences": [],
   "second_look": {
     "asked": 4,
     "agree": [],
     "left_open": 4,
+    "not_confirmed": [
+      {
+        "difference": {
+          "what": "missing_address",
+          "repo": "acme/web",
+          "path": "src/api.ts",
+          "line": 4,
+          "end_line": 4,
+          "method": "POST",
+          "address": "/invoices/{}/remind",
+          "server": "acme/api",
+          "compared_with": {
+            "path": "server.js",
+            "line": 2,
+            "end_line": 2,
+            "method": "GET",
+            "address": "/invoices/{}"
+          },
+          "names": [],
+          "worked_out_from": 4
+        },
+        "why": "the check of this difference failed"
+      },
+      {
+        "difference": {
+          "what": "wrong_method",
+          "repo": "acme/web",
+          "path": "src/api.ts",
+          "line": 5,
+          "end_line": 5,
+          "method": "PUT",
+          "address": "/invoices/{}",
+          "server": "acme/api",
+          "compared_with": {
+            "path": "server.js",
+            "line": 2,
+            "end_line": 2,
+            "method": "GET",
+            "address": "/invoices/{}"
+          },
+          "names": [
+            "GET",
+            "PATCH"
+          ],
+          "worked_out_from": 3
+        },
+        "why": "the check of this difference failed"
+      },
+      {
+        "difference": {
+          "what": "not_sent",
+          "repo": "acme/web",
+          "path": "src/api.ts",
+          "line": 6,
+          "end_line": 6,
+          "method": "POST",
+          "address": "/invoices",
+          "server": "acme/api",
+          "compared_with": {
+            "path": "server.js",
+            "line": 4,
+            "end_line": 8,
+            "method": "POST",
+            "address": "/invoices"
+          },
+          "names": [
+            "customer"
+          ],
+          "worked_out_from": 3
+        },
+        "why": "the check of this difference failed"
+      },
+      {
+        "difference": {
+          "what": "not_given",
+          "repo": "acme/web",
+          "path": "src/api.ts",
+          "line": 3,
+          "end_line": 3,
+          "method": "GET",
+          "address": "/invoices/{}",
+          "server": "acme/api",
+          "compared_with": {
+            "path": "server.js",
+            "line": 2,
+            "end_line": 2,
+            "method": "GET",
+            "address": "/invoices/{}"
+          },
+          "names": [
+            "due_on"
+          ],
+          "worked_out_from": 3
+        },
+        "why": "the check of this difference failed"
+      }
+    ],
     "corrected": []
   },
   "map_check": {

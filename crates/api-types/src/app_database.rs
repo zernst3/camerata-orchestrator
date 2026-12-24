@@ -15,8 +15,8 @@
 
 mod comparison;
 pub use comparison::{
-    AlreadyReported, Comparison, Difference, InTypesOnly, NotCompared, SchemaPlace, SecondLook,
-    SecondMeasure, TablesUsed, What, Why,
+    AlreadyReported, Comparison, Difference, InTypesOnly, NotCompared, NotConfirmed, SchemaPlace,
+    SecondLook, SecondMeasure, TablesUsed, What, Why,
 };
 
 use serde::{Deserialize, Serialize};
