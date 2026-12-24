@@ -56,7 +56,7 @@
 "ARCH-GRACEFUL-SHUTDOWN-1" = { version = 1, hash = "sha256:5cd535c5bd4348a05969934d526182d4fe6e533e7d02465f59132ea63a3588d7" }
 "ARCH-HOT-READ-CACHE-1" = { version = 7, hash = "sha256:10978ebea41ed331c1631cbaa806815e13b7cd0e888a700b5487bf1b6dd95c04", security = true }
 "ARCH-IAC-1" = { version = 7, hash = "sha256:c06fdff94cabf9426afebe54edf7ca6299646500fdd2ee83f2f00b5be5758801", security = true }
-"ARCH-IDEMPOTENCY-KEYS-1" = { version = 6, hash = "sha256:f976659886e7381eb08b49005cd132948524373b2ffaa463531ff7952b6a6616" }
+"ARCH-IDEMPOTENCY-KEYS-1" = { version = 6, hash = "sha256:267a5b4d4f7a64e59a21414da9c22388a7fb4473a3b87e41014eda983c399f3a" }
 "ARCH-INSTANCE-STATE-1" = { version = 2, hash = "sha256:cf845b6823d29f3ec69ce4b166bf8c3153e3e904c6815e772f846fa57075214a" }
 "ARCH-JOB-SAFE-RERUN-1" = { version = 2, hash = "sha256:286d9e4617ed8ff5e78efb599d39946efb47d5199101dfe385f55af522aff984" }
 "ARCH-LOAD-IN-STEPS-1" = { version = 1, hash = "sha256:3a5ec9f9ec1a6d94bbb8ca2c117f86f977c36bff61f5c479fe96a5c5dcfdabbe" }
@@ -72,10 +72,10 @@
 "ARCH-NO-IMPORT-CYCLES-1" = { version = 2, hash = "sha256:192835e1e180e78556bc832c6ca401176a5188c8d79ceb2535b812a74101f724" }
 "ARCH-NO-LEAKY-ERROR-DETAILS-1" = { version = 9, hash = "sha256:8179b33884c7d67f7f51d691626430199a48969054776774e92969320c01afc9", security = true }
 "ARCH-NO-PAN-STORAGE-1" = { version = 9, hash = "sha256:5b00adc68c032ddbd5d838d52876ccdefaaa4e160188379b145034c4df6984d4", security = true }
-"ARCH-NO-SECRETS-IN-URL-1" = { version = 8, hash = "sha256:d939900987bc8d8b8e32b1974972cf2163240d9c95837ab1f7859a1b67e95dc2", security = true }
+"ARCH-NO-SECRETS-IN-URL-1" = { version = 8, hash = "sha256:7dc2c70db49baea39d1c6bb7fadb1be291a0835f301692e2a07e284ca5a69827", security = true }
 "ARCH-NO-STORE-SENSITIVE-RESPONSES-1" = { version = 8, hash = "sha256:357a84bffce7ffdd2bf6a0c17d1932c11681bbbece2ed2091b2e371a26bffe2c", security = true }
 "ARCH-NO-SURPRISE-MUTATION-1" = { version = 1, hash = "sha256:406e784dfb7ad83756518fbdc770dbbae4cac67660f2d5a89794add40a9bf1f3" }
-"ARCH-NO-TEST-BRANCH-1" = { version = 3, hash = "sha256:f1ae4955fb8a85092395d1d2616859361948e15ddaa0a85c702a3841d1f574c8", security = true }
+"ARCH-NO-TEST-BRANCH-1" = { version = 3, hash = "sha256:4f384b499e0787582e334852bac4567cd5ce0c893951774fa0fb36cb5f9f2fc8", security = true }
 "ARCH-OBSERVABILITY-CORRELATION-ID-1" = { version = 6, hash = "sha256:d2fede1ea86eafea9583f884b842d08e3c44a7883bf965ce6d113dd6eee2b877" }
 "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1" = { version = 6, hash = "sha256:d9c874c94bef0631aa3797c02883953a5fef5f5fe201c097cfeb651d03ee2349" }
 "ARCH-OBSERVABILITY-LOG-LEVELS-1" = { version = 2, hash = "sha256:45758c3405b1b5e524354d2278ac54bec75a3512a16c2bf6ef5380314c4af60b" }
@@ -94,11 +94,11 @@
 "ARCH-REPO-PER-AGGREGATE-1" = { version = 8, hash = "sha256:ca58c0618d9b0114adcb2ef0caa9cec1c11999e166c2147634d21b0a28062ce5" }
 "ARCH-REPO-RETURNS-DOMAIN-1" = { version = 8, hash = "sha256:a019c589ff852c23f97e8d39b5646e2ef4c102d0f1ef3cbcd2fb8d1757f5d0c9" }
 "ARCH-REQUEST-DATA-ISOLATION-1" = { version = 2, hash = "sha256:9fa5bb3126d54a5120f0c9de59e15eb8cc3612c6b06ea07b14bb9f74855b0147", security = true }
-"ARCH-REQUEST-LIMITS-1" = { version = 2, hash = "sha256:72403f2394a6d7f86ab26c04f2d1eaf5e90993cf6eb44ff6b7140365c566833a" }
+"ARCH-REQUEST-LIMITS-1" = { version = 2, hash = "sha256:0cc3aca68f8fe58bc9ab0fde685bf16ee2e0d1c06363a21619a99bb6e3958798" }
 "ARCH-RESOURCE-LIFECYCLE-1" = { version = 9, hash = "sha256:342c82e09e4886b165492420c26fab58d974786548632bd47f595df948001949" }
 "ARCH-RESPONSE-FIELD-PROJECTION-1" = { version = 7, hash = "sha256:e5a59798c9c5f1a958bfdc0fbcf4b1f3ebf1d986adf045091ac00451a18dc29d", security = true }
 "ARCH-RETRY-BOUNDED-1" = { version = 3, hash = "sha256:aba461f6fe41ec20564febf036c8d6be4030dfd33763cf412949253c06ad445d" }
-"ARCH-SERVER-AUTHZ-1" = { version = 11, hash = "sha256:b24c9598ee8e30210490cfb62296b308dd824d7687a45b8ae0e81c0960854951", security = true }
+"ARCH-SERVER-AUTHZ-1" = { version = 11, hash = "sha256:81458c8a6398d095a9e68f384c93405eb69796e3f456e2d08790b233d6f08fa4", security = true }
 "ARCH-SERVER-COMPUTED-AMOUNT-1" = { version = 7, hash = "sha256:78333fcf30533791bfc5ad6c18c89853405f500f0755a6cb94ed1da4749e31ec", security = true }
 "ARCH-SERVER-ENFORCED-RULES-1" = { version = 3, hash = "sha256:b5cb9e5dc84c898a25ba4741610db88c201485088282451f0f4222c362dd84c3", security = true }
 "ARCH-SERVICE-DI-1" = { version = 8, hash = "sha256:fb7de6277ac46492f44a16374b0e09d4e1eb322c22c9a1aef4fe6979126d89a1" }
@@ -114,8 +114,8 @@
 "ARCH-TYPED-PATH-PARAMS-1" = { version = 4, hash = "sha256:68d14df3deb73c2cd206345f33f59cac4a5084d1713e410f7baa0e7334053753" }
 "ARCH-TYPES-SAY-WHAT-1" = { version = 1, hash = "sha256:004e14e9d3981e71c47dd4a63bb91865cb82c5a33cc9e54e56a6c7666bee99a4" }
 "ARCH-UTC-TIMESTAMPS-1" = { version = 6, hash = "sha256:14ab29901aae2202821b23e6c10448139aed88339115b638c6d04e0ccb8ce9b4" }
-"ARCH-WEBHOOK-EVENT-DEDUP-1" = { version = 8, hash = "sha256:799659ef580ca354a96657332ec8662cf590960048db820ac22d332ee15d8526" }
-"ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1" = { version = 9, hash = "sha256:852fc13ee65d695401968d0837cafbf20fa4944cf29abeeefc56789c5fb06f4a", security = true }
+"ARCH-WEBHOOK-EVENT-DEDUP-1" = { version = 8, hash = "sha256:5c496f0e0aabd58b2a725dcae3705acf9d044f36e27cf5addb08e338a622965d" }
+"ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1" = { version = 9, hash = "sha256:74615258793f69180a604be9ce1167b0e6521b28be0150e3914ea7b07399182f", security = true }
 "ARCH-WORKFLOW-ONE-PATH-1" = { version = 3, hash = "sha256:f3f5e7bb243ce2ad4bf1cdc0b04f2c33abf41a637c026f97a17b47afce483127" }
 "CICD-BUILD-PROVENANCE-1" = { version = 8, hash = "sha256:f2089c17d8dac23caf78a9f1279897da737e931695b5b2d5fa076510c6fd803d" }
 "CICD-CODEQL-SECURITY-SCAN-1" = { version = 7, hash = "sha256:8da8812ba610fa2016e3bb223432a50000b3a650049e10db83af89e07510cc2a" }
@@ -161,7 +161,7 @@
 "FIREBASE-ADMIN-CLAIMS-1" = { version = 5, hash = "sha256:4ea5fe104c18449c807c2e28f9e0def8134bffd04f22225b2014dae18cfcca15", security = true }
 "FIREBASE-ADMIN-SDK-CLIENT-1" = { version = 6, hash = "sha256:58e092604b9fe0c347db38f9d5b102bd48d4555316b5d552f9ef8c6fd1411468", security = true }
 "FIREBASE-APP-CHECK-1" = { version = 4, hash = "sha256:5f0b3ca8661bc48b0ecc2f7578aa45337bcc5f9c085d12b02ab4cdba55a2ddaf" }
-"FIREBASE-FUNCTIONS-AUTH-1" = { version = 9, hash = "sha256:36a5ab429a3b8dc52ac8f1bf896e7ce83b914397bdc74764b258506f4e145f5b", security = true }
+"FIREBASE-FUNCTIONS-AUTH-1" = { version = 9, hash = "sha256:43b674dae5a1ecc3be67194398f5664d975694d9ca82de60197795c52f40e17f", security = true }
 "FIREBASE-RTDB-RULES-OPEN-1" = { version = 4, hash = "sha256:2c49f6af88112752afb45bcf20383a2f98bc6f110973f4c8e73045aeeeec3d70", security = true }
 "FIREBASE-RULES-AUTH-ONLY-1" = { version = 7, hash = "sha256:ac5d8f08c31acf4b91dde1091395a92f5f112ce2d2b21ff0d5d3d075103e919c", security = true }
 "FIREBASE-RULES-FIELD-VALIDATION-1" = { version = 5, hash = "sha256:1b1545288a703617e273ec162c58c6eff5e8179dc3482a5f52d2f3f1e0439947", security = true }
@@ -251,9 +251,9 @@
 "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1" = { version = 7, hash = "sha256:8e7483369d620a3235b8d087a7f7cebab819b6430ea2c26aa3e0235d1bc0281e" }
 "JAVASCRIPT-CONST-DEFAULT-1" = { version = 3, hash = "sha256:a321175e56b15eaf706830ba41593502661c097696edd2e4496c0e9646ea431f" }
 "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1" = { version = 7, hash = "sha256:8dfa926e2dd9f1e654e703abc405440ece9dbd0d3afea7ab7ff3a7139671e9dd" }
-"JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1" = { version = 7, hash = "sha256:dc9fe6a5a5d1979b4615f5c970629debf98991724cbed3bc036a4364d7635f57", security = true }
+"JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1" = { version = 7, hash = "sha256:6a181521c305a8757807c5d7e810264f41438031a7c056f99235b8325d3a1548", security = true }
 "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1" = { version = 7, hash = "sha256:3b8241850fdb0034525f6905f16f2898fd594a2b9c19166f0ff5e1ef944186b8", security = true }
-"JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1" = { version = 7, hash = "sha256:c54f7fedfcaa048a0768f3be42297a93ae93bbe1112333e85ea4eb920609d35a", security = true }
+"JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1" = { version = 7, hash = "sha256:6fb4ed39e49abde9c1e4e87b6ad0838658e4e1d9e00bb5d091059ddcbe8c42cd", security = true }
 "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1" = { version = 7, hash = "sha256:51495df6ecd55ba9e4c190b317a1d6215fe87ebed7eb05bf979c4be2a5f73140", security = true }
 "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1" = { version = 6, hash = "sha256:2590aa1042e7598402094379bef4cf089d33462bfe88a0e2dcd6f56977dca942" }
 "JAVASCRIPT-NEXT-DUAL-API-1" = { version = 8, hash = "sha256:0ab5f6a4deb45ddffa5b591ecea30b6814cb8ce6d8bbfd1d36b29d05a958b7d2" }
@@ -271,7 +271,7 @@
 "JAVASCRIPT-STRICT-EQUALITY-1" = { version = 5, hash = "sha256:4b8e2eae19c9b79e973e28bc6620104fff957b928d63a0b2267a1e6700d8a522" }
 "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1" = { version = 7, hash = "sha256:03dcdac228154ec6e34fc4f5c0a6aed9d74d4ca97fa163608d593142eb6a3ced" }
 "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1" = { version = 7, hash = "sha256:3d13cf3ac51f9d241a3ffded335b15c77a1cdf8ac050b8985ff407537a6f84f6" }
-"JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1" = { version = 8, hash = "sha256:cb50b867f4a00f27c99c61f7363f1d79615d41eda2d9d33daa73e3953253f458" }
+"JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1" = { version = 8, hash = "sha256:6c88a31caa8a88aadb7e83326403d5af1a767852556ca15eb0b64439ec158f67" }
 "JAVASCRIPT-TESTING-UNIT-COLOCATION-1" = { version = 6, hash = "sha256:d6533b63ab96ae8a52ca991baee4dbcaee9718c14d32d5f1dd5acea3e7b2ae26" }
 "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1" = { version = 5, hash = "sha256:3bca6be4ab0adc7545ae1dff411a4cd8e6058d82191978cb53e02d4e8a908dbb" }
 "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1" = { version = 9, hash = "sha256:09248eabce923756391bb58e07ca6da386afc56f06ba7284e6761fce2ac54132" }
@@ -315,14 +315,14 @@
 "PROCESS-BRANCH-NAMING-1" = { version = 4, hash = "sha256:3491a154dbc6040e068d039f32a273a826db3b3836c45401caedba7164e7c991" }
 "PROCESS-COMMIT-DOC-1" = { version = 3, hash = "sha256:6cc4861e7094490b79fd9db24f6c5a8610363327e703fbf07b9599d93727a3a5" }
 "PROCESS-CONVENTIONAL-COMMIT-1" = { version = 4, hash = "sha256:0d12f2cfda7284290ffd00f6d36f3d8374b045ea314e1e51bd07278700a263b9" }
-"PYTHON-DJANGO-CSRF-AUTH-1" = { version = 6, hash = "sha256:ee2b7d10eec3c9c67995c5b487f52d71d3784cdd80568561017bcd5dcd631069", security = true }
+"PYTHON-DJANGO-CSRF-AUTH-1" = { version = 6, hash = "sha256:56e9e91efcecc7ea12238a1f87f7ff430c46e66c4fbc35cad04f7268403b4370", security = true }
 "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1" = { version = 7, hash = "sha256:566189ff41507126953f653701197ffb86b62f4830e6cf6260d0fbdd4f683483" }
 "PYTHON-EXPLICIT-IMPORTS-1" = { version = 4, hash = "sha256:582c263d9ee35a5c03f07799f8e32478dbd06a130bdb4b7a69cc952ebf9d7f1f" }
-"PYTHON-FASTAPI-AUTH-DEPENDENCY-1" = { version = 5, hash = "sha256:46ba421188cb5dd93b2f10727407e006bd77412c79c3cceee45ce2e22aea8751", security = true }
+"PYTHON-FASTAPI-AUTH-DEPENDENCY-1" = { version = 5, hash = "sha256:1fb31f378bb19895e66d9d9b9550910222f53f362d9a180dee94549fee9840f4", security = true }
 "PYTHON-FASTAPI-DI-SESSION-1" = { version = 5, hash = "sha256:212a45432a0a32d464bdf7f820b71f59d255e4b34ad8b9bf50e076be7fbfa4d1" }
 "PYTHON-FASTAPI-PYDANTIC-MODELS-1" = { version = 9, hash = "sha256:fb581c6a7ac7b00fb0c36b201ccc5670c130a8ec1c11165ec97024c5cbd4622d", security = true }
 "PYTHON-FLASK-APP-FACTORY-1" = { version = 5, hash = "sha256:ef60907a92addff714327525c3061b1202c84c334e9f2c07bb112f22399d2943" }
-"PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1" = { version = 7, hash = "sha256:fd026196499ef080ffc7e027eee90c72c372cc8ab3dac2a16877872ac11d80a2", security = true }
+"PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1" = { version = 7, hash = "sha256:3f3143a4e29d829cfa21a17df834b65cd15ebf95e2d43138c5cd68182307b253", security = true }
 "PYTHON-FLASK-ERROR-HANDLERS-1" = { version = 6, hash = "sha256:a6adf78a16007756f98349b50ecaccf334dba33687ed2da6e0e1479e04c703e1" }
 "PYTHON-NO-BARE-EXCEPT-1" = { version = 5, hash = "sha256:80ff3538ad0f3db1acd0fc4f515eecc1337d98b2e89d225e683cf14a98c2201a" }
 "PYTHON-NO-BLOCKING-IO-ASYNC-1" = { version = 7, hash = "sha256:1abdd10f4d3ab203ae5c622b237fc17269f7a680dbc9a6c1438282907e3fb6f3" }
@@ -448,12 +448,12 @@
 "STYLE-NEEDLESS-COMPLEXITY-1" = { version = 5, hash = "sha256:97081275c36424c716513d078ba80744730c7584295fa6a1b49af1e6154dc3bc" }
 "STYLE-SMALL-UNITS-1" = { version = 1, hash = "sha256:114783a40421ea89015c4bdf24d42b8b585581f91be129afc5670a7fbf018a86" }
 "SUPABASE-AUTH-ANON-SIGNIN-1" = { version = 8, hash = "sha256:29ff7e00f373006067a7b9161508c775521ea7112ec956ace5f6fa105cb1d2a1", security = true }
-"SUPABASE-AUTH-EDGE-JWT-1" = { version = 8, hash = "sha256:812b7d7a8316a845d1bd1798582e51d417f2a6bc0ed3cbf8c19b2d6113d782c5", security = true }
+"SUPABASE-AUTH-EDGE-JWT-1" = { version = 8, hash = "sha256:a52a28a9112b36fcde588ad7a496865bde7c6b77e1465f084a6b7329d112fa4f", security = true }
 "SUPABASE-AUTH-EMAIL-CONFIRMATION-1" = { version = 7, hash = "sha256:b847f22a524e1281b551664ad4794aa104caeef147c23c6e726d13650eb273d1", security = true }
 "SUPABASE-AUTH-GETSESSION-SERVER-1" = { version = 6, hash = "sha256:1ab3b3bdeca331facffd5a3ef2ecea7a24fb52fe8d5e9192852ee41136d89292", security = true }
 "SUPABASE-AUTH-MFA-PRIVILEGED-1" = { version = 7, hash = "sha256:f4dd7bccac7e0e10acba06c3867fb64a6e041738141fe623bc7ed5e152b371ad", security = true }
 "SUPABASE-AUTH-PASSWORD-POLICY-1" = { version = 8, hash = "sha256:6bd72dda307bcf191b642b12429c5a2f2fe2ac03d0fcf3087503256ec2b5c132", security = true }
-"SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1" = { version = 8, hash = "sha256:f36e0b1e8f75b5b7ea7a3f9912f222025e650ccae6fef39301afcb4f314d8e6f", security = true }
+"SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1" = { version = 8, hash = "sha256:781ca130d552f847162e3eab44204b4f27ac6d3dff6c684bc795599bfa6c285c", security = true }
 "SUPABASE-AUTH-SESSION-LIFETIME-1" = { version = 9, hash = "sha256:ba96bb4eeb4ecb6e9ffea6b1b2d7605349cc9ba91e62d1cab15ecd4daf9c1992", security = true }
 "SUPABASE-AUTH-USERS-EXPOSED-1" = { version = 10, hash = "sha256:16f85d36547a20a71a34ddb2092bbc1e7cd0bd4e68f461c853d363ab1e3ef15e", security = true }
 "SUPABASE-EXPOSURE-MATVIEW-1" = { version = 9, hash = "sha256:9a6475dbc63955d6243b90c9e7de7f550534781f38317925b962dac9b5f8ec61", security = true }

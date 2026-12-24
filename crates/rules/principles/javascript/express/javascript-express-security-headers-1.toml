@@ -1,7 +1,9 @@
 id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
 version = 7
-title = "Pages and files that an Express app sends to browsers carry protective headers, from the app or from the server in front of it"
+title = "Pages and files that an app sends to browsers carry protective headers, from the app or from the server in front of it"
 domain = "javascript:express"
+# Every web app that sends pages needs these headers, not only one on Express (December 2026).
+extra_domains = ["fullstack", "javascript:nest", "python:django", "python:fastapi", "python:flask"]
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
@@ -29,29 +31,49 @@ title = "Helmet: its default headers, their values and how to report on a conten
 url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security"
 title = "MDN Web Docs: Strict-Transport-Security: browsers remember it for the time given, for subdomains too when it says so"
 
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/config/next-config-js/headers"
+title = "Next.js documentation: headers in next.config.js: X-Frame-Options and X-Content-Type-Options are set there by the app"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/web-security/"
+title = "Flask documentation: Security Considerations: X-Frame-Options and X-Content-Type-Options are set on the response, and Flask-Talisman can manage them"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/stable/ref/clickjacking/"
+title = "Django documentation: Clickjacking protection: the middleware is on in the settings that startproject writes and sends X-Frame-Options: DENY"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/stable/ref/settings/"
+title = "Django documentation: Settings: SECURE_CONTENT_TYPE_NOSNIFF is True by default"
+
 [decision]
-question = "Which part of the setup sends protective HTTP headers with the pages and files of the Express application?"
+question = "Which part of the setup sends protective HTTP headers with the pages and files of the app?"
 default = "a-security-headers-middleware-is-mounted-app-wide"
-why = "Express sends no protective headers by itself. For pages in a browser three of them matter most: a content policy that limits which scripts run, a limit on who may show the page in a frame and `nosniff`, which stops the browser from guessing file types. They are a second line of defense: they reduce the harm when something else goes wrong. One middleware at the top of the app covers all routes, and the server or hosting service in front of the app can do the same job. An API that answers only with JSON has little use for a content policy or a frame limit."
+why = "Express, Flask, FastAPI, Next.js, Nuxt and SvelteKit send few or no protective headers by themselves, and Django sends them by default. For pages in a browser three of them matter most: a content policy that limits which scripts run, a limit on who may show the page in a frame and `nosniff`, which stops the browser from guessing file types. They are a second line of defense: they reduce the harm when something else goes wrong. One middleware at the top of the app covers all routes, and the server or hosting service in front of the app can do the same job. An API that answers only with JSON has little use for a content policy or a frame limit."
 
 [[option]]
 id = "a-security-headers-middleware-is-mounted-app-wide"
 label = "Protective headers are set in one place for all pages and files, in the app or in front of it"
-directive = "An Express app that sends HTML pages, or files that users uploaded, to browsers sets protective headers for them in one place. The fault is such an app where one of these two is set nowhere in the repository: `X-Content-Type-Options: nosniff` for its pages and uploaded files, or a limit on framing (`X-Frame-Options` or `frame-ancestors` in a content policy) for its interactive pages. Without the limit, another site can show the page in a frame and lead a signed-in user to click on something they don't see. Without `nosniff`, the browser may guess the type of an uploaded file and run it. It is medium when the limit is missing on pages where signed-in people change data or when `nosniff` is missing for uploaded files, otherwise low. These are correct and not a fault: helmet or a similar middleware that sets these two, also with its other headers switched off or adjusted; a small middleware of the app's own that sets the headers on every response; headers set by a reverse proxy, a CDN or the hosting service whose configuration is in the repository; an API that answers only with JSON and shows no pages; an app whose pages are served by another host; a page that is meant to be shown inside other sites; a missing content policy alone, a missing `Strict-Transport-Security` alone or an `X-Powered-By` header alone. When the repository shows a proxy, a CDN or a gateway in front of the app but not its header settings, the answer is \"not determined\"."
+directive = "An app that sends HTML pages, or files that users uploaded, from its own address to browsers sets protective headers for them in one place. The fault is such an app where one of these two is set nowhere in the repository: `X-Content-Type-Options: nosniff` for its pages and uploaded files, or a limit on framing (`X-Frame-Options` or `frame-ancestors` in a content policy) for its interactive pages. Without the limit, another site can show the page in a frame and lead a signed-in user to click on something they don't see. Without `nosniff`, the browser may guess the type of an uploaded file and run it. It is medium when the limit is missing on pages where signed-in people change data or when `nosniff` is missing for uploaded files, otherwise low. It is one problem for the app. These are correct and not a fault: helmet or a similar middleware that sets these two, also with its other headers switched off or adjusted; a small middleware of the app's own that sets the headers on every response; the same through the framework, such as `headers()` in `next.config`, a middleware or `proxy.ts` in Next.js, `routeRules` or a security module in Nuxt, a `handle` hook in SvelteKit, `after_request` or Flask-Talisman in Flask and a middleware in FastAPI; Django with its defaults, which set both, so that only settings that take a protection away with nothing in its place are a fault; headers set by a reverse proxy, a CDN or the hosting service whose configuration is in the repository, such as `vercel.json`, `netlify.toml`, `_headers` or `firebase.json`; an API that answers only with JSON and shows no pages, also when FastAPI adds its own `/docs` pages; an app whose pages are served by another host; uploaded files that are served from the storage provider's own domain; a page that is meant to be shown inside other sites; a missing content policy alone, a missing `Strict-Transport-Security` alone or an `X-Powered-By` header alone. When the repository shows a proxy, a CDN or a gateway in front of the app but not its header settings, the answer is \"not determined\"."
 remediation = """
-First look at the headers that the live pages already send, because a proxy or the hosting service may
-set some of them. Set each header in one place only. Then mount helmet or a similar middleware before
-the routes, but on a live app not with all its defaults at once: its default content policy blocks
-inline scripts and scripts from other domains, its frame and cross-origin settings can break embedded
-pages, sign-in or payment windows and images that other sites load, and its default
-`Strict-Transport-Security` lasts a year and covers all subdomains. Start with `nosniff` and the frame
-limit. Leave out pages that partners embed, and check that scripts and style files are sent with
-their right type, because `nosniff` blocks the others. Add the content policy in report-only mode, list the
-sources your pages use and enforce it when no more reports for your own pages appear. Send
-`Strict-Transport-Security` only when the site and, if you include them, all its subdomains work over
-HTTPS. Start with a few minutes, because browsers remember it and can't open the site without HTTPS
-until the time is over. Verify on a test copy: open the main pages, sign in, go through a payment in
-the provider's test mode and confirm that the headers are there and that nothing is blocked.
+First look at the headers that the live pages already send, because a proxy or the hosting service
+may set some of them. Set each header in one place only. Then set them where your framework or host
+sets headers for all pages: helmet in front of the routes in Express or NestJS, `headers()` in
+`next.config` in Next.js, `routeRules` in Nuxt, the `handle` hook in SvelteKit, `after_request` in
+Flask, a middleware in FastAPI, Django's own two middlewares or the header settings of the host. On
+a live app don't switch on all defaults of such a package at once. Helmet's default content policy,
+for example, blocks inline scripts and scripts from other domains, its frame and cross-origin
+settings can break embedded pages, sign-in or payment windows and images that other sites load, and
+its default `Strict-Transport-Security` lasts a year and covers all subdomains. Start with `nosniff`
+and the frame limit. Leave out pages that partners embed, and check that scripts and style files are
+sent with their right type, because `nosniff` blocks the others. Add the content policy in
+report-only mode, list the sources your pages use and enforce it when no more reports for your own
+pages appear. Send `Strict-Transport-Security` only when the site and, if you include them, all its
+subdomains work over HTTPS. Start with a few minutes, because browsers remember it and can't open
+the site without HTTPS until the time is over. Verify on a test copy: open the main pages, sign in,
+go through a payment in the provider's test mode and confirm that the headers are there and that
+nothing is blocked.
 """
 effort = "medium"
 why = "One place covers every page, including pages that are added later."
@@ -63,11 +85,12 @@ label = "Pages or uploaded files go to browsers without a frame limit or without
 directive = "The app sends HTML pages or uploaded files to browsers, and one of two headers is set neither by the app nor by a server configuration in the repository: `X-Content-Type-Options: nosniff`, or a limit on framing for interactive pages."
 why = "Without a limit on framing, another site can show the app's page inside its own and lead a signed-in user to click on something they don't see. Without `nosniff`, the browser may treat an uploaded file as something other than what it was sent as. Nobody notices it in normal use."
 remediation = """
-Look at the headers that the live pages already send and set each header in one place only. Mount a
-headers middleware before the routes and start with `nosniff` and the frame limit, leaving out pages
-that partners embed. Check that scripts and style files are sent with their right type first. Add a content policy in report-only mode first and enforce it when your own
-pages cause no more reports. Send `Strict-Transport-Security` only when everything it covers works
-over HTTPS, and start with a few minutes. Verify on a test copy by opening the main pages, signing in
-and confirming that the headers are there and that nothing is blocked.
+Look at the headers that the live pages already send and set each header in one place only. Set them
+where your framework or host sets headers for all pages and start with `nosniff` and the frame
+limit, leaving out pages that partners embed. Check that scripts and style files are sent with their
+right type first. Add a content policy in report-only mode first and enforce it when your own pages
+cause no more reports. Send `Strict-Transport-Security` only when everything it covers works over
+HTTPS, and start with a few minutes. Verify on a test copy by opening the main pages, signing in and
+confirming that the headers are there and that nothing is blocked.
 """
 effort = "medium"

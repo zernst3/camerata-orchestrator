@@ -2,6 +2,8 @@ id = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
 version = 8
 title = "No focused test is committed, and a disabled test says why it is disabled"
 domain = "javascript:testing"
+# Python tests are skipped with no reason just as often (December 2026).
+extra_domains = ["python:testing"]
 layer = "language"
 enforcement = "mechanical"
 # Two accepted ways (no disabled tests, or disabled tests with a reason) and one named fault. As a plain
@@ -12,7 +14,7 @@ inspectable = true
 # A test that doesn't run harms nothing by itself: it lets a later fault go through.
 max_severity = "medium"
 default = true
-qualifies = "Applies to tests in JavaScript and TypeScript with any test runner. The fault is a focused test (`.only`, `fit`, `fdescribe`), because the tests around it no longer run, or a test that is switched off for good with no reason given. Not a fault: a skip that depends on the environment, a skip with a reason, todo entries and tests that are marked as failing. A lint rule is a help and no duty: Jest, Vitest, Playwright and Biome each have their own. The Jest plugin only warns about disabled tests in its recommended settings."
+qualifies = "Applies to tests in JavaScript and TypeScript with any test runner and to Python tests with pytest or unittest. The fault is a focused test (`.only`, `fit`, `fdescribe`) in JavaScript or TypeScript, because the tests around it no longer run, or a test in any of these languages that is switched off for good with no reason given. Not a fault: a skip that depends on the environment, a skip with a reason, todo entries and tests that are marked as failing. A lint rule is a help and no duty: Jest, Vitest, Playwright and Biome each have their own. The Jest plugin only warns about disabled tests in its recommended settings."
 verification = "grounded"
 
 [[sources]]
@@ -41,6 +43,14 @@ title = "Vitest: Test (skipIf, runIf, todo and fails)"
 url = "https://biomejs.dev/linter/rules/no-skipped-tests/javascript/"
 title = "Biome: noSkippedTests"
 
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/skipping.html"
+title = "pytest documentation: How to use skip and xfail: a skip with its reason, a skip that depends on a condition, and importorskip"
+
+[[sources]]
+url = "https://docs.python.org/3/library/unittest.html"
+title = "Python documentation: unittest: skip takes a reason that should describe why the test is skipped"
+
 [decision]
 question = "Are there focused or disabled tests in the committed code, and do the disabled ones say why?"
 default = "disabled-tests-are-forbidden-in-committed-code"
@@ -49,7 +59,7 @@ why = "A committed `.only` switches off the tests around it, and with some runne
 [[option]]
 id = "disabled-tests-are-forbidden-in-committed-code"
 label = "The committed code has no focused tests and no tests that are switched off for good"
-directive = "The fault is one of two things in committed code. First, a focused test: `test.only`, `it.only`, `describe.only`, `fit` or `fdescribe`. Then the other tests don't run, in the same file with Jest and in the whole project with Playwright, and the run can still be green. That is medium. Where the runner fails on a focused test in CI (Vitest by default, Playwright with `forbidOnly`), this is low. Second, a test that is switched off for good (`test.skip`, `describe.skip`, `xit`, `xtest`, `xdescribe`, `test.fixme`) with no reason in a comment, in the title or in the text of the skip. That is low, or medium when it's the only test for sign-in, permissions or payment. These are correct and not a fault: a skip that depends on something, such as `test.skipIf(!process.env.DATABASE_URL)`, `test.runIf(...)`, `test.skip(browserName === 'webkit', '...')` in Playwright or a variable that chooses between `describe` and `describe.skip`; a skip with a reason, with or without a link to an issue; `test.todo`; a test marked as failing (`test.fails`, `test.failing`); any linter or none, since a missing lint rule is no fault. When the reason may be in a file that isn't visible, the answer is \"not determined\" and no fault is asserted."
+directive = "The fault is one of two things in committed code. First, a focused test: `test.only`, `it.only`, `describe.only`, `fit` or `fdescribe`. Then the other tests don't run, in the same file with Jest and in the whole project with Playwright, and the run can still be green. That is medium. Where the runner fails on a focused test in CI (Vitest by default, Playwright with `forbidOnly`), this is low. Second, a test that is switched off for good (`test.skip`, `describe.skip`, `xit`, `xtest`, `xdescribe`, `test.fixme`; in Python `@pytest.mark.skip`, a module's `pytestmark = pytest.mark.skip`, `@unittest.skip`, a call to `pytest.skip()` or `self.skipTest()` that every run reaches, or a condition that is always true such as `skipif(True)`) with no reason in a comment, in the title or in the text of the skip. That is low, or medium when it's the only test for sign-in, permissions or payment. These are correct and not a fault: a skip that depends on something, such as `test.skipIf(!process.env.DATABASE_URL)`, `test.runIf(...)`, `test.skip(browserName === 'webkit', '...')` in Playwright or a variable that chooses between `describe` and `describe.skip`; in Python `skipif`, `skipUnless` or a skip inside a condition that depends on the platform, a version or a setting; `pytest.importorskip`; a skip with a reason, with or without a link to an issue; `test.todo`; a test marked as failing (`test.fails`, `test.failing`, `xfail`, `expectedFailure`); any linter or none, since a missing lint rule is no fault. When the reason may be in a file that isn't visible, or it isn't clear whether a condition can ever change, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 For a focused test at <path>, remove the `.only` (or the `f` in front). The other tests run again
 from then on, so run them all before you merge: some may have been failing unnoticed. For a disabled
@@ -77,7 +87,7 @@ why = "A legitimate choice for a test that is unreliable or waits for a repair: 
 id = "focused-tests-or-disabled-tests-without-a-reason"
 violates = true
 label = "A focused test is committed, or a test is switched off for good with no reason"
-directive = "The committed code has a focused test (`.only`, `fit`, `fdescribe`), or a test that is switched off for good (`.skip`, `xit`, `xtest`, `xdescribe`, `.fixme`) with no reason in a comment, in the title or in the text of the skip."
+directive = "The committed code has a focused test (`.only`, `fit`, `fdescribe`), or a test that is switched off for good (`.skip`, `xit`, `xtest`, `xdescribe`, `.fixme`, `@pytest.mark.skip`, `@unittest.skip`) with no reason in a comment, in the title or in the text of the skip."
 why = "Tests that people count on don't run, and the run can still be green. A fault in the part that they covered goes through, and with no reason given nobody knows whether the test was broken, slow or out of date."
 remediation = """
 For a focused test at <path>, remove the `.only` (or the `f` in front). The other tests run again
