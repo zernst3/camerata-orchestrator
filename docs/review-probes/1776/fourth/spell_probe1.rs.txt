@@ -1,0 +1,180 @@
+use super::*;
+
+type Fs = Vec<(String, String)>;
+fn o(files: &[(&str, &str)]) -> Fs { files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect() }
+
+struct P { web: Fs, api: Fs, call: (String, usize, usize), route: (String, usize, usize), reads: &'static str, gives: &'static str }
+
+impl P {
+    fn new(web: Fs, api: Fs, call: &str, route: &str) -> Self {
+        // `call` and `route` are texts of the first line that holds them; the end is the last line of the same block given by "..".
+        let find = |files: &Fs, what: &str| {
+            let (a, b) = what.split_once("..").unwrap_or((what, what));
+            for (p, t) in files {
+                let ls: Vec<&str> = t.lines().collect();
+                if let Some(i) = ls.iter().position(|l| l.contains(a)) {
+                    let j = if a == b { i } else { i + ls[i..].iter().position(|l| l.contains(b)).unwrap() };
+                    return (p.clone(), i + 1, j + 1);
+                }
+            }
+            panic!("no line {what}")
+        };
+        let call = find(&web, call);
+        let route = find(&api, route);
+        P { web, api, call, route, reads: "due_date", gives: "dueDate" }
+    }
+    fn names(mut self, reads: &'static str, gives: &'static str) -> Self { self.reads = reads; self.gives = gives; self }
+    fn case(&self) -> Case {
+        let mut code = code("");
+        code[0].1.extend(self.web.clone());
+        code[1].1.extend(self.api.clone());
+        Case::of(code, |web, api| {
+            let mut call = web[1].clone();
+            call["address"] = json!("/orders/{}"); call["path"] = json!(self.call.0); call["line"] = json!(self.call.1); call["end_line"] = json!(self.call.2);
+            call["reads"] = names(&["id", self.reads]);
+            web.push(call);
+            let mut route = api[1].clone();
+            route["address"] = json!("/orders/{}"); route["path"] = json!(self.route.0); route["line"] = json!(self.route.1); route["end_line"] = json!(self.route.2);
+            route["gives"] = names(&["id", self.gives]);
+            api.push(route);
+        })
+    }
+    async fn run(&self, name: &str, hidden: &[&str]) {
+        let case = self.case();
+        let at = case.first.differences.iter().position(|d| d.names == [self.reads]).unwrap_or_else(|| panic!("{name}: {:?}", case.first));
+        let mut answers = right_answers();
+        let mut one = answers[3].clone();
+        one["n"] = json!(at + 1);
+        one["call"]["address"] = json!("/orders/{}"); one["call"]["reads"] = names(&["id", self.reads]);
+        one["server"]["path"] = json!(format!("1-api/{}", self.route.0)); one["server"]["line"] = json!(self.route.1); one["server"]["end_line"] = json!(self.route.2);
+        one["server"]["address"] = json!("/orders/{}"); one["server"]["gives"] = names(&["id", self.gives]);
+        one["spelling"] = json!({ "stays": true, "app": { "path": format!("2-web/{}", self.call.0), "line": self.call.1 }, "server": { "path": format!("1-api/{}", self.route.0), "line": self.route.1 } });
+        answers.push(one);
+        let mut steps = careful(&answers);
+        for (side, files) in [("2-web", &case.code[1].files), ("1-api", &case.code[0].files)] {
+            for (p, _) in files { if !hidden.iter().any(|h| p.ends_with(h)) { steps.insert(1, read(&format!("{side}/{p}"))); } }
+        }
+        let sheet = case.sheet();
+        let s = sheet.questions[at].spelling.as_ref().unwrap();
+        let lines: usize = s.places.iter().map(|(_, l)| l.end() + 1 - l.start()).sum();
+        let (mut ended, _, asked) = look(&case, steps).await;
+        let e = match ended.remove(at) { Ended::Confirmed(_) => "CERTAIN".to_string(), Ended::Open(w) => format!("open: {}", w.replace("the two sides only spell a name differently, and it is not certain that nothing in between changes the spelling: ", "")), x => format!("{x:?}") };
+        let files = self.web.len() + self.api.len();
+        eprintln!("@@ {name} | hidden {hidden:?} | {files} files, asked to read {} places {lines} lines | {e} | asked {:?}", s.places.len(), asked.iter().map(|a| a.chars().take(260).collect::<String>()).collect::<Vec<_>>());
+    }
+}
+
+const TIDY: &str = "export function tidy(o) {
+  const out = {};
+  for (const key in o) {
+    const [first, ...rest] = key.split(/(?=[A-Z])/);
+    out[[first, ...rest.map((w) => w.toLocaleLowerCase())].join('_')] = o[key];
+  }
+  return out;
+}
+";
+const HTTP: &str = "import axios from 'axios';\nexport const http = axios.create({ baseURL: process.env.API_URL });\n";
+const EXPRESS: &[(&str, &str)] = &[("orders.js", "const router = require('express').Router();\nrouter.get('/orders/:id', async (req, res) => {\n  const o = await find(req.params.id);\n  res.json({ id: o.id, dueDate: o.due });\n});\nmodule.exports = router;\n"), ("index.js", "const express = require('express');\nconst app = express();\napp.use(express.json());\napp.use(require('./orders'));\napp.listen(3000);\n")];
+const WEB: &[(&str, &str)] = &[("src/http.ts", HTTP), ("src/orders.ts", "import { http } from './http';\nexport const order = (id) => http.get(`/orders/${id}`).then((o) => [o.id, o.due_date]);\n")];
+const ROUTE: &str = "router.get('/orders/:id'..});";
+const CALL: &str = "http.get(`/orders/";
+
+macro_rules! probe { ($n:ident, $e:expr) => { #[tokio::test] async fn $n() { $e.await } } }
+
+// ── App: converters nobody read ──
+fn web_with(files: &[(&str, &str)], call: &str) -> P { P::new(o(files), o(EXPRESS), call, ROUTE) }
+probe!(a01_next_statement, async { web_with(&[("src/tidy.ts", TIDY), ("src/orders.ts", "import { tidy } from './tidy';\nexport async function order(id) {\n  const res = await fetch(`${process.env.API_URL}/orders/${id}`);\n  if (!res.ok) throw new Error('no order');\n  const raw = await res.json();\n  return tidy(raw);\n}\n"), ("src/page.tsx", "import { order } from './orders';\nexport const Page = async () => { const o = await order(1); return <p>{o.id} {o.due_date}</p>; };\n")], "fetch(`").run("A01 fetch, converter two statements later", &["tidy.ts"]).await });
+probe!(a02_query_select, async { web_with(&[("src/tidy.ts", TIDY), ("src/http.ts", HTTP), ("src/orders.ts", "import { http } from './http';\nexport const order = (id) => http.get(`/orders/${id}`).then((r) => r.data);\n"), ("src/use-order.ts", "import { useQuery } from '@tanstack/react-query';\nimport { order } from './orders';\nimport { tidy } from './tidy';\nexport const useOrder = (id) => useQuery({ queryKey: ['o', id], queryFn: () => order(id), select: tidy });\n"), ("src/page.tsx", "import { useOrder } from './use-order';\nexport const Page = () => { const { data: o } = useOrder(1); return <p>{o.id} {o.due_date}</p>; };\n")], CALL).run("A02 react-query select", &["tidy.ts", "use-order.ts"]).await });
+probe!(a03_patched_fetch, async { web_with(&[("src/tidy.ts", TIDY), ("src/main.tsx", "import { tidy } from './tidy';\nconst real = window.fetch;\nwindow.fetch = async (...all) => {\n  const res = await real(...all);\n  return new Response(JSON.stringify(tidy(await res.json())), res);\n};\n"), ("src/orders.ts", "export const order = (id) => fetch(`${process.env.API_URL}/orders/${id}`).then((r) => r.json()).then((o) => [o.id, o.due_date]);\n")], "fetch(`").run("A03 window.fetch replaced at the start", &["tidy.ts", "main.tsx"]).await });
+probe!(a04_barrel, async { web_with(&[("src/tidy.ts", TIDY), ("src/lib/index.ts", "export * from './api';\n"), ("src/lib/api/index.ts", "export * from './client';\n"), ("src/lib/api/client/index.ts", "export * from './http';\n"), ("src/lib/api/client/http.ts", "import axios from 'axios';\nimport { tidy } from '../../../tidy';\nexport const http = { get: (url) => axios.get(url).then((r) => tidy(r.data)) };\n"), ("src/orders.ts", "import { http } from './lib';\nexport const order = (id) => http.get(`/orders/${id}`).then((o) => [o.id, o.due_date]);\n")], CALL).run("A04 http helper behind three barrels", &["tidy.ts", "http.ts"]).await });
+probe!(a05_setup_other_name, async { web_with(&[("src/tidy.ts", TIDY), ("src/http.ts", "import axios from 'axios';\nconst instance = axios.create({ baseURL: process.env.API_URL });\nexport default instance;\n"), ("src/setup.ts", "import client from './http';\nimport { tidy } from './tidy';\nclient.interceptors.response.use((r) => {\n  r.data = tidy(r.data);\n  return r;\n});\n"), ("src/orders.ts", "import http from './http';\nexport const order = (id) => http.get(`/orders/${id}`).then((o) => [o.id, o.due_date]);\n")], CALL).run("A05 interceptor under another import name", &["tidy.ts", "setup.ts"]).await });
+probe!(a06_class_client, async { web_with(&[("src/tidy.ts", TIDY), ("src/base.ts", "import { tidy } from './tidy';\nexport abstract class Base {\n  protected async get(url: string) {\n    const r = await fetch(process.env.API_URL + url);\n    return tidy(await r.json());\n  }\n}\n"), ("src/orders.ts", "import { Base } from './base';\nexport class Orders extends Base {\n  one(id) {\n    return this.get(`/orders/${id}`).then((o) => [o.id, o.due_date]);\n  }\n}\n")], "this.get(`").run("A06 a base class", &["tidy.ts"]).await });
+
+// ── Server: converters nobody read ──
+const SHAPE: &str = "const tidy = require('./tidy');\nmodule.exports = (req, res, next) => {\n  const send = res.json.bind(res);\n  res.json = (body) => send(tidy(body));\n  next();\n};\n";
+fn api_with(files: &[(&str, &str)], route: &str) -> P { P::new(o(WEB), o(files), CALL, route) }
+probe!(b01_fastify_autoload, async { api_with(&[("server.js", "const path = require('path');\nconst app = require('fastify')();\napp.register(require('@fastify/autoload'), { dir: path.join(__dirname, 'plugins') });\napp.register(require('@fastify/autoload'), { dir: path.join(__dirname, 'routes') });\napp.listen({ port: 3000 });\n"), ("plugins/answers.js", "const fp = require('fastify-plugin');\nconst { tidy } = require('../lib/tidy');\nmodule.exports = fp(async (app) => {\n  app.addHook('preSerialization', async (req, reply, body) => tidy(body));\n});\n"), ("lib/tidy.js", TIDY), ("routes/orders.js", "module.exports = async (app) => {\n  app.get('/orders/:id', async (req) => {\n    return { id: 1, dueDate: 2 };\n  });\n};\n")], "app.get('/orders/:id'..});").run("B01 Fastify autoload", &["answers.js", "tidy.js"]).await });
+probe!(b02_hono_workspace, async { api_with(&[("packages/orders/src/index.ts", "import { Hono } from 'hono';\nexport const orders = new Hono();\norders.get('/orders/:id', (c) => {\n  return c.json({ id: 1, dueDate: 2 });\n});\n"), ("apps/api/src/index.ts", "import { Hono } from 'hono';\nimport { orders } from '@acme/orders';\nimport { answers } from './answers';\nconst app = new Hono();\napp.use('*', answers);\napp.route('/', orders);\nexport default app;\n"), ("apps/api/src/answers.ts", "import { tidy } from './tidy';\nexport const answers = async (c, next) => {\n  await next();\n  c.res = new Response(JSON.stringify(tidy(await c.res.json())), c.res);\n};\n"), ("apps/api/src/tidy.ts", TIDY)], "orders.get('/orders/:id'..});").run("B02 Hono, the address in a package of the workspace", &["apps/api/src/index.ts", "answers.ts", "tidy.ts"]).await });
+probe!(b03_express_folder, async { api_with(&[("index.js", "const fs = require('fs');\nconst app = require('express')();\nfor (const f of fs.readdirSync('./middleware')) app.use(require(`./middleware/${f}`));\nfor (const f of fs.readdirSync('./routes')) app.use(require(`./routes/${f}`));\napp.listen(3000);\n"), ("middleware/answers.js", &SHAPE.replace("./tidy", "../tidy").replace("res.json =", "res['json'] =")), ("tidy.js", TIDY), ("routes/orders.js", EXPRESS[0].1)], ROUTE).run("B03 Express, middleware read from a folder", &["answers.js", "tidy.js"]).await });
+probe!(b04_express_subapp, async { api_with(&[("server.js", "const express = require('express');\nconst app = express();\nrequire('./boot')(app, __dirname + '/modules');\napp.listen(3000);\n"), ("boot.js", "const answers = require('./answers');\nmodule.exports = (app, dir) => {\n  app.use(answers);\n  require('glob').sync(dir + '/*.js').forEach((f) => app.use(require(f)));\n};\n"), ("answers.js", &SHAPE.replace("res.json =", "res['json'] =")), ("tidy.js", TIDY), ("modules/orders.js", "const express = require('express');\nconst app = express();\napp.get('/orders/:id', (req, res) => {\n  res.json({ id: 1, dueDate: 2 });\n});\nmodule.exports = app;\n")], "app.get('/orders/:id'..});").run("B04 Express, each module an app of its own", &["server.js", "boot.js", "answers.js", "tidy.js"]).await });
+probe!(b05_nest_provider, async { api_with(&[("src/main.ts", "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nbootstrap();\n"), ("src/app.module.ts", "import { APP_INTERCEPTOR } from '@nestjs/core';\nimport { OrdersModule } from './orders/orders.module';\nimport { Answers } from './answers';\n@Module({\n  imports: [OrdersModule],\n  providers: [{ provide: APP_INTERCEPTOR, useClass: Answers }],\n})\nexport class AppModule {}\n"), ("src/answers.ts", "import { tidy } from './tidy';\n@Injectable()\nexport class Answers {\n  intercept(context, next) {\n    return next.handle().pipe(map((body) => tidy(body)));\n  }\n}\n"), ("src/tidy.ts", TIDY), ("src/orders/orders.module.ts", "import { OrdersController } from './orders.controller';\n@Module({ controllers: [OrdersController] })\nexport class OrdersModule {}\n"), ("src/orders/orders.controller.ts", "@Controller()\nexport class OrdersController {\n  @Get('/orders/:id')\n  one(id) {\n    return { id: 1, dueDate: 2 };\n  }\n}\n")], "@Get('/orders/:id')..}").run("B05 NestJS APP_INTERCEPTOR", &["answers.ts", "tidy.ts"]).await });
+probe!(b06_next_wrapper, async { api_with(&[("src/app/api/orders/[id]/route.ts", "import { handler } from '@/lib/handler';\nexport const GET = handler(async (req, { params }) => {\n  // GET /orders/:id\n  return { id: 1, dueDate: 2 };\n});\n"), ("src/lib/handler.ts", "import { tidy } from './tidy';\nexport const handler = (run) => async (...all) => Response.json(tidy(await run(...all)));\n"), ("src/lib/tidy.ts", TIDY)], "export const GET..});").run("B06 Next.js wrapper around the handler", &["handler.ts", "tidy.ts"]).await });
+probe!(b07_flask_json, async { api_with(&[("shop/__init__.py", "from flask import Flask\nfrom .answers import ApiJson\nfrom .orders import bp\n\ndef create_app():\n    app = Flask(__name__)\n    app.json = ApiJson(app)\n    app.register_blueprint(bp)\n    return app\n"), ("shop/answers.py", "from flask.json.provider import DefaultJSONProvider\nfrom .tidy import tidy\n\nclass ApiJson(DefaultJSONProvider):\n    def dumps(self, obj, **kw):\n        return super().dumps(tidy(obj), **kw)\n"), ("shop/tidy.py", "def tidy(o):\n    return {''.join('_' + c.lower() if c.isupper() else c for c in k): v for k, v in o.items()}\n"), ("shop/orders.py", "bp = Blueprint('orders', __name__)\n\n@bp.get('/orders/<id>')\ndef order(id):\n    return {'id': 1, 'dueDate': 2}\n")], "@bp.get..return").run("B07 Flask json provider", &["answers.py", "tidy.py"]).await });
+probe!(b08_base_answer_in_package, async { api_with(&[("main.py", "from fastapi import FastAPI\nimport orders\napp = FastAPI()\napp.include_router(orders.router)\n"), ("orders.py", "from fastapi import APIRouter\nfrom acme_core import ApiModel\nrouter = APIRouter()\n\nclass Order(ApiModel):\n    id: int\n    dueDate: str\n\n@router.get('/orders/{id}', response_model=Order)\ndef order(id: int):\n    return load(id)\n")], "@router.get..return").run("B08 FastAPI, the base class comes from a package", &[]).await });
+probe!(b09_nitro_or_other_start, async { api_with(&[("src/index.ts", "import { buildApp } from './app';\nbuildApp().then((a) => a.listen({ port: 1 }));\n"), ("src/app.ts", "import fastify from 'fastify';\nimport { routes } from './routes';\nimport { answers } from './answers';\nexport async function buildApp() {\n  const app = fastify({ logger: true });\n  answers(app);\n  await app.register(routes);\n  return app;\n}\n"), ("src/answers.ts", "import { tidy } from './tidy';\nexport const answers = (app) => app.addHook('preSerialization', async (a, b, body) => tidy(body));\n"), ("src/tidy.ts", TIDY), ("src/routes/index.ts", "import { orders } from './orders';\nexport async function routes(app) {\n  orders(app);\n}\n"), ("src/routes/orders.ts", "export const orders = (app) => {\n  app.get('/orders/:id', async () => {\n    return { id: 1, dueDate: 2 };\n  });\n};\n")], "app.get('/orders/:id'..});").run("B09 Fastify, usual layout", &["answers.ts", "tidy.ts"]).await });
+
+// ── Plain apps with a real difference, everything read ──
+probe!(c01, async { api_with(EXPRESS, ROUTE).run("C01 Express", &[]).await });
+probe!(c02, async { api_with(&[("src/app/api/orders/[id]/route.ts", "import { db } from '@/lib/db';\nexport async function GET(req, { params }) {\n  // /orders/:id\n  const o = await db.order.findUnique({ where: { id: params.id } });\n  return Response.json({ id: o.id, dueDate: o.dueDate });\n}\n"), ("src/lib/db.ts", "import { PrismaClient } from '@prisma/client';\nexport const db = new PrismaClient();\n")], "export async function GET..}").run("C02 Next.js route handler", &[]).await });
+probe!(c03, async { api_with(&[("main.py", "from fastapi import FastAPI\nimport orders\napp = FastAPI()\napp.include_router(orders.router)\n"), ("orders.py", "from fastapi import APIRouter\nfrom pydantic import BaseModel\nrouter = APIRouter()\n\nclass Order(BaseModel):\n    id: int\n    dueDate: str\n\n@router.get('/orders/{id}', response_model=Order)\ndef order(id: int):\n    return load(id)\n")], "@router.get..return").run("C03 FastAPI", &[]).await });
+probe!(c04, async { api_with(&[("app.py", "from flask import Flask\napp = Flask(__name__)\n\n@app.get('/orders/<id>')\ndef order(id):\n    return {'id': 1, 'dueDate': 2}\n")], "@app.get..return").run("C04 Flask", &[]).await });
+probe!(c05, async { api_with(&[("shop/settings.py", "INSTALLED_APPS = ['rest_framework', 'orders']\nMIDDLEWARE = [\n    'django.middleware.common.CommonMiddleware',\n]\n"), ("shop/urls.py", "from django.urls import path\nfrom orders.views import order\nurlpatterns = [\n    path('orders/<int:id>', order),\n]\n"), ("orders/views.py", "def order(request, id):\n    return JsonResponse({'id': 1, 'dueDate': 2})\n")], "path('orders").run("C05 Django", &[]).await });
+probe!(c06, async { api_with(&[("src/main/java/a/App.java", "@SpringBootApplication\npublic class App {\n  public static void main(String[] a) { SpringApplication.run(App.class, a); }\n}\n"), ("src/main/java/a/OrderController.java", "@RestController\npublic class OrderController {\n  @GetMapping(\"/orders/{id}\")\n  public Order one(@PathVariable long id) {\n    return service.find(id);\n  }\n}\n"), ("src/main/java/a/Order.java", "public record Order(long id, String dueDate) {}\n")], "@GetMapping..  }").run("C06 Spring", &[]).await });
+probe!(c07, async { api_with(&[("main.go", "func main() {\n  r := gin.Default()\n  r.GET(\"/orders/:id\", getOrder)\n  r.Run()\n}\n"), ("orders.go", "type Order struct {\n  ID int `json:\"id\"`\n  DueDate string `json:\"dueDate\"`\n}\nfunc getOrder(c *gin.Context) {\n  c.JSON(200, Order{ID: 1, DueDate: \"a\"})\n}\n")], "r.GET").run("C07 Go gin", &[]).await });
+probe!(c08, async { api_with(&[("config/routes.rb", "Rails.application.routes.draw do\n  get '/orders/:id', to: 'orders#show'\nend\n"), ("config/application.rb", "module Shop\n  class Application < Rails::Application\n  end\nend\n"), ("app/controllers/orders_controller.rb", "class OrdersController < ApplicationController\n  def show\n    render json: { id: 1, dueDate: 2 }\n  end\nend\n")], "get '/orders").run("C08 Rails", &[]).await });
+probe!(c09, async { api_with(&[("server.js", "const app = require('fastify')();\napp.get('/orders/:id', async () => {\n  return { id: 1, dueDate: 2 };\n});\napp.listen({ port: 1 });\n")], "app.get('/orders/:id'..});").run("C09 Fastify", &[]).await });
+probe!(c10, async { api_with(&[("src/index.ts", "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/orders/:id', (c) => {\n  return c.json({ id: 1, dueDate: 2 });\n});\nexport default app;\n")], "app.get('/orders/:id'..});").run("C10 Hono", &[]).await });
+probe!(c11, async { api_with(&[("Program.cs", "var builder = WebApplication.CreateBuilder(args);\nvar app = builder.Build();\napp.MapGet(\"/orders/{id}\", (int id) => new { id = 1, dueDate = 2 });\napp.Run();\n")], "app.MapGet").run("C11 ASP.NET Core", &[]).await });
+probe!(c12, async { api_with(&[("pages/api/orders/[id].ts", "export default function handler(req, res) {\n  // /orders/:id\n  res.status(200).json({ id: 1, dueDate: 2 });\n}\n")], "export default..}").run("C12 Next.js pages/api", &[]).await });
+
+// ── Growing plain apps, everything read ──
+const NAMES: &[&str] = &["orders", "customers2", "invoices2", "products", "users", "teams", "roles", "carts", "payments", "refunds"];
+fn res(n: usize) -> Vec<String> { (0..n).map(|i| if i < NAMES.len() { NAMES[i].to_string() } else { format!("thing{i}") }).collect() }
+fn grown_web(n: usize, page_reads: &str) -> Fs {
+    let mut w: Fs = vec![("src/lib/http.ts".into(), "import axios from 'axios';\nimport { getToken } from './auth';\nexport const http = axios.create({ baseURL: import.meta.env.VITE_API_URL });\nhttp.interceptors.request.use((config) => {\n  const token = getToken();\n  if (token) config.headers.Authorization = `Bearer ${token}`;\n  return config;\n});\n".into()), ("src/lib/auth.ts".into(), "export const getToken = () => localStorage.getItem('token');\nexport const setToken = (t: string) => localStorage.setItem('token', t);\n".into()), ("src/lib/format.ts".into(), "export const slug = (s: string) => s.toLowerCase().replace(/ /g, '-');\nexport const money = (n: number) => n.toFixed(2);\n".into())];
+    for r in res(n) {
+        w.push((format!("src/api/{r}.ts"), format!("import {{ http }} from '../lib/http';\nexport const list_{r} = () => http.get('/{r}').then((r) => r.data);\nexport const one_{r} = (id: string) => http.get(`/{r}/${{id}}`).then((r) => r.data);\nexport const save_{r} = (body: unknown) => http.post('/{r}', body);\n")));
+        w.push((format!("src/pages/{r}.tsx"), format!("import {{ useEffect, useState }} from 'react';\nimport {{ one_{r} }} from '../api/{r}';\nexport default function Page({{ id }}) {{\n  const [row, setRow] = useState(null);\n  useEffect(() => {{ one_{r}(id).then(setRow); }}, [id]);\n  return <p>{{row?.id}} {{row?.{page_reads}}}</p>;\n}}\n")));
+    }
+    w
+}
+fn express(n: usize) -> P {
+    let mut a: Fs = vec![("src/db.js".into(), "const { Pool } = require('pg');\nconst pool = new Pool();\nmodule.exports = { query: (t, v) => pool.query(t, v) };\n".into()), ("src/middleware/auth.js".into(), "const jwt = require('jsonwebtoken');\nmodule.exports = function auth(req, res, next) {\n  const token = (req.headers.authorization || '').split(' ')[1];\n  try { req.user = jwt.verify(token, process.env.JWT); next(); } catch (e) { res.status(401).end(); }\n};\n".into()), ("src/middleware/errors.js".into(), "module.exports = function errors(err, req, res, next) {\n  console.error(err);\n  res.status(500).json({ error: 'failed' });\n};\n".into())];
+    let mut index = String::from("const express = require('express');\nconst cors = require('cors');\nconst errors = require('./middleware/errors');\n");
+    for r in res(n) { index += &format!("const {r}Routes = require('./routes/{r}');\n"); }
+    index += "const app = express();\napp.use(cors());\napp.use(express.json());\n";
+    for r in res(n) {
+        index += &format!("app.use({r}Routes);\n");
+        a.push((format!("src/routes/{r}.js"), format!("const express = require('express');\nconst router = express.Router();\nconst auth = require('../middleware/auth');\nconst controller = require('../controllers/{r}');\nrouter.use(auth);\nrouter.get('/{r}', controller.list);\nrouter.get('/{r}/:id', controller.show);\nrouter.post('/{r}', controller.create);\nrouter.delete('/{r}/:id', controller.remove);\nmodule.exports = router;\n")));
+        a.push((format!("src/controllers/{r}.js"), format!("const db = require('../db');\nconst toRow = (r) => ({{ id: r.id, name: r.name, dueDate: r.due }});\nexports.list = async (req, res, next) => {{\n  try {{\n    const {{ rows }} = await db.query('select * from {r}');\n    res.json(rows.map(toRow));\n  }} catch (e) {{ next(e); }}\n}};\nexports.show = async (req, res, next) => {{\n  try {{\n    const {{ rows }} = await db.query('select * from {r} where id = $1', [req.params.id]);\n    if (!rows[0]) return res.status(404).end();\n    res.json(toRow(rows[0]));\n  }} catch (e) {{ next(e); }}\n}};\nexports.create = async (req, res, next) => {{\n  try {{\n    await db.query('insert into {r} (name) values ($1)', [req.body.name]);\n    res.status(201).end();\n  }} catch (e) {{ next(e); }}\n}};\nexports.remove = async (req, res, next) => {{\n  try {{ await db.query('delete from {r} where id = $1', [req.params.id]); res.status(204).end(); }} catch (e) {{ next(e); }}\n}};\n")));
+    }
+    index += "app.use(errors);\napp.listen(process.env.PORT);\n";
+    a.push(("src/index.js".into(), index));
+    P::new(grown_web(n, "due_date"), a, "http.get(`/orders/", "router.get('/orders/:id'")
+}
+fn fastapi(n: usize) -> P {
+    let mut a: Fs = vec![("app/database.py".into(), "from sqlalchemy import create_engine\nfrom sqlalchemy.orm import sessionmaker, declarative_base\nengine = create_engine(URL)\nSessionLocal = sessionmaker(bind=engine)\nBase = declarative_base()\n\ndef get_db():\n    db = SessionLocal()\n    try:\n        yield db\n    finally:\n        db.close()\n".into()), ("app/security.py".into(), "from fastapi import Depends\nfrom fastapi.security import OAuth2PasswordBearer\noauth2 = OAuth2PasswordBearer(tokenUrl='login')\n\ndef current_user(token: str = Depends(oauth2)):\n    return decode(token)\n".into())];
+    let all = res(n);
+    let mut main = format!("from fastapi import FastAPI\nfrom fastapi.middleware.cors import CORSMiddleware\nfrom app.routers import {}\n\napp = FastAPI(title='Shop')\napp.add_middleware(CORSMiddleware, allow_origins=['*'])\n", all.join(", "));
+    for r in &all {
+        main += &format!("app.include_router({r}.router)\n");
+        a.push((format!("app/routers/{r}.py"), format!("from fastapi import APIRouter, Depends, HTTPException\nfrom sqlalchemy.orm import Session\nfrom app.database import get_db\nfrom app.security import current_user\nfrom app import crud, schemas\n\nrouter = APIRouter()\n\n@router.get('/{r}', response_model=list[schemas.{r}.Read])\ndef list_{r}(db: Session = Depends(get_db)):\n    return crud.{r}.many(db)\n\n@router.get('/{r}/{{id}}', response_model=schemas.{r}.Read)\ndef one_{r}(id: int, db: Session = Depends(get_db), user=Depends(current_user)):\n    row = crud.{r}.one(db, id)\n    if row is None:\n        raise HTTPException(status_code=404)\n    return row\n\n@router.post('/{r}', response_model=schemas.{r}.Read)\ndef add_{r}(body: schemas.{r}.Create, db: Session = Depends(get_db)):\n    return crud.{r}.add(db, body)\n")));
+        a.push((format!("app/schemas/{r}.py"), "from datetime import date\nfrom pydantic import BaseModel, ConfigDict\n\nclass Base(BaseModel):\n    name: str\n    due_date: date | None = None\n\nclass Create(Base):\n    pass\n\nclass Read(Base):\n    model_config = ConfigDict(from_attributes=True)\n    id: int\n".into()));
+        a.push((format!("app/models/{r}.py"), format!("from sqlalchemy import Column, Integer, String, Date\nfrom app.database import Base\n\nclass {}(Base):\n    __tablename__ = '{r}'\n    id = Column(Integer, primary_key=True)\n    name = Column(String)\n    due_date = Column(Date)\n", r.to_uppercase())));
+        a.push((format!("app/crud/{r}.py"), format!("from app.models.{r} import {0}\n\ndef many(db):\n    return db.query({0}).all()\n\ndef one(db, id):\n    return db.query({0}).filter({0}.id == id).first()\n\ndef add(db, body):\n    row = {0}(**body.model_dump())\n    db.add(row)\n    db.commit()\n    return row\n", r.to_uppercase())));
+    }
+    a.push(("app/main.py".into(), main));
+    P::new(grown_web(n, "dueDate"), a, "http.get(`/orders/", "@router.get('/orders/{id}'..return row").names("dueDate", "due_date")
+}
+fn next(n: usize) -> P {
+    let mut a: Fs = vec![("src/lib/db.ts".into(), "import { PrismaClient } from '@prisma/client';\nconst g = globalThis as any;\nexport const db = g.db ?? new PrismaClient();\nif (process.env.NODE_ENV !== 'production') g.db = db;\n".into()), ("src/lib/session.ts".into(), "import { cookies } from 'next/headers';\nexport async function getSession() {\n  const all = await cookies();\n  return all.get('session')?.value;\n}\n".into())];
+    for r in res(n) { a.push((format!("src/app/api/{r}/[id]/route.ts"), format!("import {{ NextResponse }} from 'next/server';\nimport {{ db }} from '@/lib/db';\nimport {{ getSession }} from '@/lib/session';\n// /{r}/:id\nexport async function GET(req: Request, {{ params }}) {{ // /{r}/:id\n  const session = await getSession();\n  if (!session) return NextResponse.json({{ error: 'no' }}, {{ status: 401 }});\n  const row = await db.{r}.findUnique({{ where: {{ id: params.id }} }});\n  return NextResponse.json({{ id: row.id, dueDate: row.dueDate }});\n}}\n"))); }
+    P::new(grown_web(n, "due_date"), a, "http.get(`/orders/", "{ // /orders/:id..NextResponse.json({ id")
+}
+fn nest(n: usize) -> P {
+    let mut a: Fs = vec![("src/main.ts".into(), "import { NestFactory } from '@nestjs/core';\nimport { ValidationPipe } from '@nestjs/common';\nimport { AppModule } from './app.module';\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  app.useGlobalPipes(new ValidationPipe());\n  await app.listen(3000);\n}\nbootstrap();\n".into()), ("src/prisma.service.ts".into(), "@Injectable()\nexport class PrismaService extends PrismaClient {\n  async onModuleInit() {\n    await this.$connect();\n  }\n}\n".into())];
+    let up = |r: &str| format!("{}{}", r[..1].to_uppercase(), &r[1..]);
+    let mut m = String::from("import { Module } from '@nestjs/common';\n"); let mut l = String::new();
+    for r in res(n) { let u = up(&r); m += &format!("import {{ {u}Module }} from './{r}/{r}.module';\n"); l += &format!("    {u}Module,\n");
+        a.push((format!("src/{r}/{r}.module.ts"), format!("import {{ Module }} from '@nestjs/common';\nimport {{ {u}Controller }} from './{r}.controller';\nimport {{ {u}Service }} from './{r}.service';\n@Module({{ controllers: [{u}Controller], providers: [{u}Service] }})\nexport class {u}Module {{}}\n")));
+        a.push((format!("src/{r}/{r}.controller.ts"), format!("import {{ Controller, Get, Param, Post, Body }} from '@nestjs/common';\nimport {{ {u}Service }} from './{r}.service';\n@Controller('{r}')\nexport class {u}Controller {{\n  constructor(private readonly service: {u}Service) {{}}\n  @Get('/{r}')\n  findAll() {{\n    return this.service.findAll();\n  }}\n  @Get('/{r}/:id')\n  findOne(@Param('id') id: string) {{\n    return this.service.findOne(id);\n  }}\n  @Post()\n  create(@Body() body: any) {{\n    return this.service.create(body);\n  }}\n}}\n")));
+        a.push((format!("src/{r}/{r}.service.ts"), format!("import {{ Injectable }} from '@nestjs/common';\nimport {{ PrismaService }} from '../prisma.service';\n@Injectable()\nexport class {u}Service {{\n  constructor(private readonly prisma: PrismaService) {{}}\n  findAll() {{\n    return this.prisma.{r}.findMany();\n  }}\n  async findOne(id: string) {{\n    const row = await this.prisma.{r}.findUnique({{ where: {{ id }} }});\n    return {{ id: row.id, dueDate: row.dueDate }};\n  }}\n  create(body: any) {{\n    return this.prisma.{r}.create({{ data: body }});\n  }}\n}}\n")));
+    }
+    a.push(("src/app.module.ts".into(), format!("{m}@Module({{\n  imports: [\n{l}  ],\n}})\nexport class AppModule {{}}\n")));
+    P::new(grown_web(n, "due_date"), a, "http.get(`/orders/", "@Get('/orders/:id')..  }")
+}
+const SIZES: &[usize] = &[1, 3, 6, 10, 15, 25, 40, 70];
+probe!(d01, async { for n in SIZES { express(*n).run(&format!("D Express with {n} resources"), &[]).await } });
+probe!(d02, async { for n in SIZES { fastapi(*n).run(&format!("D FastAPI with {n} resources"), &[]).await } });
+probe!(d03, async { for n in SIZES { next(*n).run(&format!("D Next.js with {n} resources"), &[]).await } });
+probe!(d04, async { for n in SIZES { nest(*n).run(&format!("D NestJS with {n} resources"), &[]).await } });

@@ -1,0 +1,330 @@
+use super::*;
+
+type F = (&'static str, String);
+fn f(p: &'static str, t: &str) -> F { (p, t.to_string()) }
+
+fn show(kind: &str, name: &str, files: Vec<F>) {
+    let files: Vec<(String, String)> = files.into_iter().map(|(p, t)| (p.to_string(), t)).collect();
+    let repo = read(&files, &readers());
+    let done = compare(&BTreeMap::from([("shop".to_string(), repo.clone())]));
+    eprintln!("\n@@ {kind} | {name} | diffs {:?} | compared {}/{} all_cols {} described {}", differences(&done), done.compared, done.queries, done.all_columns, done.described);
+    for n in &done.not_compared { eprintln!("     open {}:{} {} -- {}", n.place.path, n.place.line, n.name.as_deref().unwrap_or("-"), n.reason); }
+    for n in &repo.queries_not_read { eprintln!("     unread {}:{} -- {}", n.place.path, n.place.line, n.reason); }
+    for n in &done.in_types_only { eprintln!("     types-only {}:{} {}.{:?}", n.place.path, n.place.line, n.of, n.name); }
+}
+
+const MIG1: &str = "-- Create profiles
+CREATE TYPE public.app_role AS ENUM ('admin', 'user');
+CREATE TABLE public.profiles (
+  id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE UNIQUE,
+  full_name TEXT,
+  avatar_url TEXT,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+);
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+CREATE POLICY \"Users can view own\" ON public.profiles FOR SELECT USING (auth.uid() = user_id);
+CREATE TABLE public.user_roles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+  role app_role NOT NULL,
+  UNIQUE (user_id, role)
+);
+CREATE OR REPLACE FUNCTION public.has_role(_user_id UUID, _role app_role)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = _user_id AND role = _role)
+$$;
+CREATE OR REPLACE FUNCTION public.update_updated_at_column()
+RETURNS TRIGGER AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END; $$ LANGUAGE plpgsql SET search_path = public;
+CREATE TRIGGER update_profiles_updated_at BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+CREATE OR REPLACE FUNCTION public.handle_new_user() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN INSERT INTO public.profiles (user_id, full_name) VALUES (new.id, new.raw_user_meta_data ->> 'full_name'); RETURN new; END; $$;
+CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
+INSERT INTO storage.buckets (id, name, public) VALUES ('avatars', 'avatars', true);
+";
+const MIG2: &str = "CREATE TABLE public.projects (
+  id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  owner_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','live')),
+  budget NUMERIC(10,2),
+  settings JSONB DEFAULT '{}'::jsonb,
+  due_date DATE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE public.tasks (
+  id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  project_id UUID NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,
+  assignee_id UUID REFERENCES public.profiles(id),
+  parent_id UUID REFERENCES public.tasks(id),
+  title TEXT NOT NULL,
+  done BOOLEAN NOT NULL DEFAULT false,
+  position INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE public.tags (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), label TEXT NOT NULL UNIQUE);
+CREATE TABLE public.task_tags (task_id UUID REFERENCES public.tasks(id), tag_id UUID REFERENCES public.tags(id), PRIMARY KEY (task_id, tag_id));
+CREATE INDEX idx_tasks_project ON public.tasks(project_id);
+ALTER PUBLICATION supabase_realtime ADD TABLE public.tasks;
+";
+const MIG3: &str = "ALTER TABLE public.projects RENAME COLUMN budget TO budget_total;
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS due_date DATE, ADD COLUMN notes TEXT;
+CREATE OR REPLACE VIEW public.project_stats WITH (security_invoker = on) AS SELECT p.id, p.title, count(t.id) AS task_count FROM public.projects p LEFT JOIN public.tasks t ON t.project_id = p.id GROUP BY p.id;
+CREATE OR REPLACE FUNCTION public.search_tasks(term text, max_rows integer DEFAULT 20) RETURNS TABLE (id uuid, title text) LANGUAGE sql STABLE AS $$ SELECT id, title FROM public.tasks WHERE title ILIKE term LIMIT max_rows $$;
+";
+
+fn base() -> Vec<F> {
+    vec![
+        f("supabase/config.toml", "project_id = \"abcdefgh\"\n"),
+        f("supabase/migrations/20250101100000_1f0c7a3e-1111-4c1c-9d1e-aaaaaaaaaaaa.sql", MIG1),
+        f("supabase/migrations/20250102100000_2f0c7a3e-1111-4c1c-9d1e-aaaaaaaaaaaa.sql", MIG2),
+        f("supabase/migrations/20250103100000_3f0c7a3e-1111-4c1c-9d1e-aaaaaaaaaaaa.sql", MIG3),
+    ]
+}
+fn types() -> F {
+    let t = |name: &str, cols: &str| {
+        let row: String = cols.split(' ').map(|c| format!("          {c}: string | null\n")).collect();
+        format!("      {name}: {{\n        Row: {{\n{row}        }}\n        Insert: {{\n{row}        }}\n        Update: {{\n{row}        }}\n        Relationships: []\n      }}\n")
+    };
+    f("src/integrations/supabase/types.ts", &format!("export type Json = string | number | boolean | null | {{ [key: string]: Json | undefined }} | Json[]\n\nexport type Database = {{\n  public: {{\n    Tables: {{\n{}{}{}{}{}{}    }}\n    Views: {{\n{}    }}\n    Functions: {{\n      has_role: {{\n        Args: {{ _user_id: string; _role: string }}\n        Returns: boolean\n      }}\n      search_tasks: {{\n        Args: {{ term: string; max_rows?: number }}\n        Returns: {{ id: string; title: string }}[]\n      }}\n    }}\n    Enums: {{\n      app_role: \"admin\" | \"user\"\n    }}\n    CompositeTypes: {{\n      [_ in never]: never\n    }}\n  }}\n}}\n",
+        t("profiles", "id user_id full_name avatar_url created_at updated_at"), t("user_roles", "id user_id role"),
+        t("projects", "id owner_id title status budget_total settings due_date created_at"),
+        t("tasks", "id project_id assignee_id parent_id title done position due_date notes"),
+        t("tags", "id label"), t("task_tags", "task_id tag_id"), t("project_stats", "id title task_count")))
+}
+const CLIENT_HARD: &str = "// This file is automatically generated. Do not edit it directly.
+import { createClient } from '@supabase/supabase-js';
+import type { Database } from './types';
+
+const SUPABASE_URL = \"https://abcdefgh.supabase.co\";
+const SUPABASE_PUBLISHABLE_KEY = \"eyJ\";
+
+export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  auth: { storage: localStorage, persistSession: true, autoRefreshToken: true }
+});
+";
+const CLIENT_ENV: &str = "import { createClient } from '@supabase/supabase-js';
+import type { Database } from './types';
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { storage: localStorage } });
+";
+const EDGE: &str = "import { serve } from \"https://deno.land/std@0.168.0/http/server.ts\";
+import { createClient } from \"https://esm.sh/@supabase/supabase-js@2\";
+serve(async (req) => {
+  const supabaseClient = createClient(Deno.env.get(\"SUPABASE_URL\") ?? \"\", Deno.env.get(\"SUPABASE_SERVICE_ROLE_KEY\") ?? \"\");
+  const { data } = await supabaseClient.from(\"tasks\").select(\"id, title\").eq(\"done\", false);
+  return new Response(JSON.stringify(data));
+});
+";
+const HOOKS: &str = "import { useQuery, useMutation } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
+export const useProjects = (status?: string) => useQuery({
+  queryKey: ['projects', status],
+  queryFn: async () => {
+    let query = supabase.from('projects').select('id, title, status, budget_total, owner:profiles(full_name, avatar_url), tasks(count)').order('created_at', { ascending: false });
+    if (status) query = query.eq('status', status);
+    const { data, error } = await query;
+    if (error) throw error;
+    return data;
+  },
+});
+export const useAddTask = () => useMutation({
+  mutationFn: async ({ title, projectId }: { title: string; projectId: string }) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase.from('tasks').insert({ title, project_id: projectId, done: false }).select().single();
+    if (error) throw error;
+    return data;
+  },
+});
+";
+fn lovable(client: &str, edge: bool, page: &str) -> Vec<F> {
+    let mut all = base();
+    all.push(types());
+    all.push(f("tsconfig.json", "{\n  \"files\": [],\n  \"references\": [{ \"path\": \"./tsconfig.app.json\" }, { \"path\": \"./tsconfig.node.json\" }],\n  \"compilerOptions\": {\n    \"baseUrl\": \".\",\n    \"paths\": { \"@/*\": [\"./src/*\"] },\n    \"allowJs\": true\n  }\n}\n"));
+    all.push(f("src/integrations/supabase/client.ts", client));
+    if edge { all.push(f("supabase/functions/remind/index.ts", EDGE)); }
+    all.push(f("src/hooks/useProjects.ts", page));
+    all
+}
+fn page(code: &str) -> Vec<F> {
+    let mut all = lovable(CLIENT_ENV, true, HOOKS);
+    all.push(f("src/pages/Index.tsx", &format!("import {{ supabase }} from '@/integrations/supabase/client';\n{code}\n")));
+    all
+}
+
+#[test]
+fn rev4_correct() {
+    show("OK", "01 Lovable, hard address, no edge function", lovable(CLIENT_HARD, false, HOOKS));
+    show("OK", "02 Lovable, hard address, edge function", lovable(CLIENT_HARD, true, HOOKS));
+    show("OK", "03 Lovable, env address, edge function", lovable(CLIENT_ENV, true, HOOKS));
+    // Next.js
+    let mut next = base();
+    next.push(f("tsconfig.json", "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./*\"] } }, \"include\": [\"**/*.ts\"] }"));
+    next.push(f("lib/supabase/client.ts", "import { createBrowserClient } from '@supabase/ssr'\nexport function createClient() {\n  return createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)\n}\n"));
+    next.push(f("lib/supabase/server.ts", "import { createServerClient } from '@supabase/ssr'\nimport { cookies } from 'next/headers'\nexport async function createClient() {\n  const cookieStore = await cookies()\n  return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { cookies: { getAll() { return cookieStore.getAll() }, setAll(all) { all.forEach(({ name, value, options }) => cookieStore.set(name, value, options)) } } })\n}\n"));
+    next.push(f("lib/supabase/admin.ts", "import { createClient } from '@supabase/supabase-js'\nexport const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)\n"));
+    next.push(f("app/projects/page.tsx", "import { createClient } from '@/lib/supabase/server'\nexport default async function Page() {\n  const supabase = await createClient()\n  const [{ data: projects }, { data: stats }] = await Promise.all([\n    supabase.from('projects').select('*, owner:profiles!projects_owner_id_fkey(full_name)').eq('status', 'live'),\n    supabase.from('project_stats').select('title, task_count'),\n  ])\n  return <List projects={projects} stats={stats} />\n}\n"));
+    next.push(f("app/projects/actions.ts", "'use server'\nimport { revalidatePath } from 'next/cache'\nimport { createClient } from '@/lib/supabase/server'\nimport { admin } from '@/lib/supabase/admin'\nexport async function addProject(formData: FormData) {\n  const supabase = await createClient()\n  const row = { title: formData.get('title') as string, owner_id: formData.get('owner') as string }\n  const { error } = await supabase.from('projects').insert(row)\n  await admin.from('user_roles').upsert({ user_id: row.owner_id, role: 'admin' }, { onConflict: 'user_id,role' })\n  revalidatePath('/projects')\n}\n"));
+    show("OK", "04 Next.js ssr, admin client, actions", next);
+    // Bolt
+    show("OK", "05 Bolt", vec![
+        f("supabase/migrations/20250301120000_shy_river.sql", "/*\n  # Create bookings\n\n  1. New Tables\n    - `bookings`\n      - `id` (uuid, primary key)\n  2. Security\n*/\n\nCREATE TABLE IF NOT EXISTS bookings (\n  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id uuid REFERENCES auth.users(id) NOT NULL,\n  guest_name text NOT NULL,\n  starts_at timestamptz NOT NULL,\n  guests integer DEFAULT 1,\n  created_at timestamptz DEFAULT now()\n);\n\nALTER TABLE bookings ENABLE ROW LEVEL SECURITY;\n"),
+        f("supabase/migrations/20250302120000_warm_sun.sql", "/*\n  # Add phone\n*/\nDO $$\nBEGIN\n  IF NOT EXISTS (\n    SELECT 1 FROM information_schema.columns\n    WHERE table_name = 'bookings' AND column_name = 'phone'\n  ) THEN\n    ALTER TABLE bookings ADD COLUMN phone text;\n  END IF;\nEND $$;\n"),
+        f("src/lib/supabase.ts", "import { createClient } from '@supabase/supabase-js';\nconst supabaseUrl = import.meta.env.VITE_SUPABASE_URL;\nconst supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;\nif (!supabaseUrl || !supabaseAnonKey) { throw new Error('Missing Supabase environment variables'); }\nexport const supabase = createClient(supabaseUrl, supabaseAnonKey);\nexport type Booking = { id: string; guest_name: string };\n"),
+        f("src/components/BookingForm.tsx", "import { useState } from 'react';\nimport { supabase } from '../lib/supabase';\nexport function BookingForm({ user }) {\n  const [form, setForm] = useState({ guest_name: '', phone: '', guests: 1 });\n  const save = async () => {\n    const { error } = await supabase.from('bookings').insert([{ ...form, user_id: user.id, starts_at: new Date().toISOString() }]);\n  };\n  const load = async () => { const { data } = await supabase.from('bookings').select('*').eq('user_id', user.id).gte('starts_at', now).order('starts_at', { ascending: true }); };\n}\n"),
+    ]);
+    show("OK", "06 rpc of many shapes", page("export const a = async (u) => {\n  await supabase.rpc('has_role', { _user_id: u, _role: 'admin' });\n  await supabase.rpc('search_tasks', { term: '%a%' });\n  const { data } = await supabase.rpc('search_tasks', { term, max_rows: 5 }).limit(3);\n};"));
+    show("OK", "07 joins of many shapes", page("supabase.from('tasks').select(`id, title, project:projects!inner(id, title, owner:profiles(full_name)), assignee:profiles!tasks_assignee_id_fkey(full_name), parent:parent_id(title), subtasks:tasks!parent_id(id, title), tags(label), task_tags(tag_id, tags(label))`).eq('projects.status', 'live').eq('project.title', 'a').is('parent_id', null).order('position').order('title', { referencedTable: 'subtasks' }).range(0, 9);\nsupabase.from('projects').select('id, tasks!tasks_project_id_fkey(id, done)').eq('tasks.done', true);\nsupabase.from('profiles').select('full_name, projects(title), tasks!assignee_id(title)');"));
+    show("OK", "08 upserts and bulk", page("const rows = names.map((label) => ({ label }));\nawait supabase.from('tags').upsert(rows, { onConflict: 'label', ignoreDuplicates: true }).select('id, label');\nawait supabase.from('task_tags').upsert(ids.map((tag_id) => ({ task_id: t, tag_id })));\nawait supabase.from('task_tags').delete().match({ task_id: t, tag_id: g });\nconst payload = { ...(note && { notes: note }), title };\npayload.done = true;\nawait supabase.from('tasks').update(payload).in('id', ids);"));
+    show("OK", "09 json, aggregates, casts", page("supabase.from('projects').select('id, theme:settings->theme, colour:settings->ui->>colour, budget_total.sum(), created_at::date, total:budget_total.avg()').eq('settings->>theme', 'dark').contains('settings', { a: 1 }).filter('settings->ui->>colour', 'eq', 'red').order('settings->>theme');\nsupabase.from('tasks').select('id', { count: 'exact', head: true }).not('done', 'is', true).ilike('title', '%a%').textSearch('title', 'a');\nsupabase.from('tasks').select('*, projects(*, profiles(*))').or('done.eq.true,title.ilike.%a%').or('status.eq.live', { referencedTable: 'projects' });"));
+    // monorepo
+    let mut mono = base();
+    mono.push(f("package.json", "{\"name\":\"acme\",\"workspaces\":[\"apps/*\",\"packages/*\"]}"));
+    mono.push(f("packages/db/package.json", "{\"name\":\"@acme/db\",\"main\":\"src/index.ts\"}"));
+    mono.push(f("packages/db/src/index.ts", "export * from './client';\nexport * from './tasks';\n"));
+    mono.push(f("packages/db/src/client.ts", "import { createClient as make, type SupabaseClient } from '@supabase/supabase-js';\nlet one: SupabaseClient | null = null;\nexport function getClient(): SupabaseClient { if (!one) { one = make(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!); } return one; }\n"));
+    mono.push(f("packages/db/src/tasks.ts", "import type { SupabaseClient } from '@supabase/supabase-js';\nexport class TaskStore {\n  constructor(private readonly db: SupabaseClient) {}\n  open(project: string) { return this.db.from('tasks').select('id, title, done').eq('project_id', project); }\n  async close(id: string) { const { error } = await this.db.from('tasks').update({ done: true }).eq('id', id); if (error) throw error; }\n}\n"));
+    mono.push(f("apps/web/src/a.ts", "import { getClient, TaskStore } from '@acme/db';\nconst store = new TaskStore(getClient());\nexport const a = async () => { const { data } = await store.open('1').order('position').eq('done', false); return data; };\nexport const b = () => getClient().from('tags').select('label');\n"));
+    show("OK", "10 monorepo with a store class", mono);
+    show("OK", "11 schemas folder, own schema, swap and drop", vec![
+        f("supabase/migrations/20250101000000_a.sql", "create schema if not exists app;\ncreate table app.orders (id bigint generated always as identity primary key, ref text, total int);\ngrant usage on schema app to authenticated;\ncreate table public.notes (id serial primary key, body text, old_state text);\n"),
+        f("supabase/migrations/20250102000000_b.sql", "alter table public.notes drop column if exists old_state;\nalter table public.notes add column state text not null default 'new';\nalter table app.orders rename to invoices;\ndrop table if exists app.nothing cascade;\ndrop function if exists public.total(int);\ncreate function public.total(p_order bigint, p_tax numeric default 0) returns int language sql as $$ select 1 $$;\n"),
+        f("src/db.ts", "import { createClient } from '@supabase/supabase-js';\nexport const db = createClient(process.env.SUPABASE_URL, process.env.KEY);\nexport const app = createClient(process.env.SUPABASE_URL, process.env.KEY, { db: { schema: 'app' } });\n"),
+        f("src/a.ts", "import { db, app } from './db';\nexport const a = () => app.from('invoices').select('id, ref, total');\nexport const b = () => db.schema('app').from('invoices').insert({ ref: 'a', total: 1 });\nexport const c = () => db.from('notes').select('id, body, state');\nexport const d = () => db.rpc('total', { p_order: 1 });\n"),
+    ]);
+    show("OK", "12 constants, generic helpers, dynamic sort", page("const TABLES = { tasks: 'tasks', tags: 'tags' } as const;\nconst COLUMNS = ['id', 'title', 'done'].join(', ');\nconst TASK_FIELDS = `id, title, project:projects(title)`;\nexport const a = () => supabase.from(TABLES.tasks).select(COLUMNS);\nexport const b = () => supabase.from(TABLES.tasks).select(TASK_FIELDS);\nexport const c = (by: 'title' | 'position' = 'title') => supabase.from('tasks').select('id').order(by);\nexport async function getAll<T extends 'tasks' | 'tags'>(table: T) { return supabase.from(table).select('*'); }\nexport const d = () => getAll('tags');\nconst paged = (q: any, n: number) => q.range(n * 10, n * 10 + 9);\nexport const e = () => paged(supabase.from('tasks').select('id'), 1);\nexport async function list(filters: Record<string, string>) { let q = supabase.from('tasks').select('id'); Object.entries(filters).forEach(([k, v]) => { q = q.eq(k, v); }); return q; }"));
+    show("OK", "13 computed column and pgvector", vec![
+        f("supabase/migrations/20250101000000_a.sql", "create extension if not exists vector with schema extensions;\ncreate table people (id bigint primary key, first_name text, last_name text);\ncreate function full_name(people) returns text language sql stable as $$ select $1.first_name || ' ' || $1.last_name $$;\ncreate table documents (id bigserial primary key, content text, metadata jsonb, embedding extensions.vector(1536));\ncreate or replace function match_documents (\n  query_embedding extensions.vector(1536),\n  match_count int DEFAULT null,\n  filter jsonb DEFAULT '{}'\n) returns table (id bigint, content text, similarity float) language plpgsql as $$ begin return query select 1; end; $$;\nselect cron.schedule('nightly', '0 3 * * *', $$ delete from documents where content is null $$);\n"),
+        f("src/a.ts", "import { createClient } from '@supabase/supabase-js';\nconst db = createClient(process.env.SUPABASE_URL!, process.env.K!);\nexport const a = () => db.from('people').select('id, full_name').order('full_name');\nexport const b = (e) => db.rpc('match_documents', { query_embedding: e, match_count: 5 });\nexport const c = (e) => db.from('documents').insert({ content: 'a', metadata: {}, embedding: e });\n"),
+    ]);
+    show("OK", "14 realtime, storage, any casts", page("supabase.channel('t').on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, f).subscribe();\nsupabase.storage.from('avatars').getPublicUrl('a');\n(supabase as any).from('tags').select('label');\nsupabase.from('tags' as any).select('label') as any;\nexport const save = async (values: { title: string; notes: string }) => { const { title, notes } = values; await supabase.from('tasks').update({ title, notes: notes || null, due_date: d ? format(d, 'yyyy-MM-dd') : null }).eq('id', id); };"));
+    show("OK", "15 seed, database folder and setup file", vec![
+        f("database/schema.sql", "create table users (id serial primary key, email text);\ncreate table posts (id serial primary key, user_id int references users(id), title text, body text);\n"),
+        f("database/migrations/001_add_slug.sql", "alter table posts add column slug text;\n"),
+        f("database/migrations/002_drop_body.sql", "alter table posts drop column body; alter table posts add column content text;\n"),
+        f("src/a.js", "const { createClient } = require('@supabase/supabase-js');\nconst supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);\nexports.a = () => supabase.from('posts').select('id, title, slug, content, users(email)');\n"),
+    ]);
+    show("OK", "16 react context gives the client", page("import { createContext, useContext } from 'react';\nconst Ctx = createContext(supabase);\nexport const useDb = () => useContext(Ctx);\nexport function A() { const db = useDb(); const q = db.from('tags').select('label'); return q; }"));
+    show("OK", "17 a view that got its table back, and enum words", vec![
+        f("supabase/migrations/1_a.sql", "create table if not exists public.items (id int primary key, \"userId\" uuid, name varchar(255) not null, price numeric(10, 2), tags text[] default '{}', constraint items_price_check check (price >= 0));\ncreate view public.cheap as select id, name from public.items where price < 5;\ndrop view public.cheap;\ncreate table public.cheap (id int, name text, reason text);\ncomment on table public.items is 'a; b';\nalter table public.items add constraint items_name_key unique (name);\n"),
+        f("src/a.ts", "import { createClient } from '@supabase/supabase-js';\nconst db = createClient(process.env.SUPABASE_URL!, process.env.K!);\ndb.from('items').select('id, userId, name, price, tags').eq('userId', u);\ndb.from('cheap').select('reason');\ndb.from('items').upsert({ id: 1, name: 'a', price: 2 }, { onConflict: 'name' });\n"),
+    ]);
+    show("OK", "18 test project beside the own one", { let mut a = page("supabase.from('tags').select('label');"); a.push(f("scripts/import.ts", "import { createClient } from '@supabase/supabase-js';\nconst old = createClient(process.env.OLD_SUPABASE_URL!, process.env.OLD_KEY!);\nconst next = createClient(process.env.NEW_SUPABASE_URL!, process.env.NEW_KEY!);\nold.from('legacy_tasks').select('*');\nnext.from('tasks').insert({ title: 'a', project_id: p });\n")); a });
+    show("OK", "19 Next.js where every client is hard coded and one is from the env", { let mut a = base(); a.push(f("lib/a.ts", "import { createClient } from '@supabase/supabase-js';\nexport const db = createClient('https://abcdefgh.supabase.co', 'k');\ndb.from('tags').select('label');\n")); a.push(f("app/api/x/route.ts", "import { createClient } from '@supabase/supabase-js';\nconst db = createClient(process.env.SUPABASE_URL!, process.env.K!);\nexport const GET = async () => Response.json(await db.from('tags').select('id'));\n")); a });
+    show("OK", "20 columns in two statements of one alter, partition, rls helper", vec![
+        f("supabase/migrations/1_a.sql", "create table a (id int primary key);\nalter table a add b int, add c int references a(id), alter column b set not null, drop constraint if exists a_x;\nalter table a rename c to parent;\ncreate or replace function public.is_owner(target uuid) returns boolean as $fn$ declare r int; begin select 1 into r; return true; end $fn$ language plpgsql;\n"),
+        f("src/a.ts", "import { createClient } from '@supabase/supabase-js';\nconst db = createClient(process.env.SUPABASE_URL!, process.env.K!);\ndb.from('a').select('id, b, parent, up:parent(b), down:a!parent(b), x:a!a_c_fkey(b)');\ndb.rpc('is_owner', { target: 'x' }).single();\n"),
+    ]);
+}
+
+#[test]
+fn rev4_wrong() {
+    let w = |n: &str, files| show("BAD", n, files);
+    w("01 Lovable hard address with edge function: projects.budget renamed", lovable(CLIENT_HARD, true, &HOOKS.replace("budget_total", "budget")));
+    w("02 the same with the env address", lovable(CLIENT_ENV, true, &HOOKS.replace("budget_total", "budget")));
+    w("03 insert into a column that is not there", page("await supabase.from('tasks').insert({ title, project_id: p, priority: 'high' });"));
+    { let mut a = page("supabase.from('tags').select('label');"); a.push(f("supabase/migrations/20250109000000_z.sql", "drop table public.tags cascade;")); w("04 a dropped table (its types are old)", a); }
+    { let mut a = page("supabase.from('tags').select('label');"); a.retain(|(p, _)| !p.ends_with("types.ts")); a.push(f("supabase/migrations/20250109000000_z.sql", "drop table public.tags cascade;")); w("05 a dropped table, no types", a); }
+    w("06 rpc with a wrong argument", page("await supabase.rpc('has_role', { user_id: u, _role: 'admin' });"));
+    w("07 rpc without a needed argument", page("await supabase.rpc('search_tasks', { max_rows: 5 });"));
+    w("08 a column of a joined table", page("supabase.from('tasks').select('id, project:projects(name)');"));
+    w("09 onConflict on a column that is not there", page("await supabase.from('tags').upsert(rows.map((r) => ({ label: r })), { onConflict: 'name' });"));
+    w("10 a function that is not there", page("await supabase.rpc('increment_views', { row_id: 1 });"));
+    w("11 order by a column that is not there", page("supabase.from('tags').select('id, label').order('created_at');"));
+    w("12 in an or filter", page("supabase.from('tasks').select('id').or('state.eq.open,done.eq.true');"));
+    w("13 a filter in a condition", page("let q = supabase.from('tasks').select('id'); if (x) { q = q.eq('status', x); } const { data } = await q;"));
+    w("14 a filter on a joined table", page("supabase.from('tasks').select('id, projects!inner(id)').eq('projects.name', 'a');"));
+    w("15 the wrong spelling", page("supabase.from('projects').select('id, dueDate');"));
+    w("16 a json path on a column that is not there", page("supabase.from('projects').select('id, theme:config->>theme');"));
+    w("17 a table with a typing mistake", page("supabase.from('project').select('id');"));
+    w("18 a caller of a function that gives the query back", page("const all = () => supabase.from('tasks').select('id'); export const a = async () => { const { data } = await all().eq('state', 1); };"));
+    w("19 constants", page("const FIELDS = 'id, name'; supabase.from('tags').select(FIELDS);"));
+    w("20 a column of a view", page("supabase.from('project_stats').select('title, tasks');"));
+    w("21 update through a typed parameter", page("type P = { title: string; state: string }; export const u = (id: string, p: P) => supabase.from('tasks').update(p).eq('id', id);"));
+    w("22 a spread of a state object", page("import { useState } from 'react'; export function A() { const [form] = useState({ title: '', summary: '' }); supabase.from('projects').insert({ ...form, owner_id: o }); }"));
+    w("23 match", page("supabase.from('tasks').delete().match({ task: 1 });"));
+    w("24 a renamed column in a store class", vec![
+        f("supabase/migrations/1_a.sql", "create table t (id int, due date);"), f("supabase/migrations/2_b.sql", "alter table t rename due to due_on;"),
+        f("src/s.ts", "import { createClient, SupabaseClient } from '@supabase/supabase-js';\nexport class S { private db: SupabaseClient; constructor() { this.db = createClient(process.env.SUPABASE_URL!, process.env.K!); } list() { return this.db.from('t').select('id, due'); } }\n")]);
+    w("25 a computed name of a table that only one of two apps lacks", page("for (const t of ['tasks', 'labels'] as const) { await supabase.from(t).select('id'); }"));
+    w("26 the wrong key hint", page("supabase.from('tasks').select('id, profiles!tasks_owner_id_fkey(full_name)');"));
+    w("27 not related at all", page("supabase.from('tags').select('id, profiles(full_name)');"));
+    w("28 a needed column is not given", page("supabase.from('projects').insert({ title: 'a' });"));
+    // Who is told?
+    w("S1 rest address without a slash", page("const u = new URL('rest/v1/nowhere', BASE); fetch(u);"));
+    w("S2 graphql", page("fetch(`${BASE}/graphql/v1`, { body: '{ nowhereCollection { edges } }' });"));
+    w("S3 the client goes into a package", page("import { dataProvider } from '@refinedev/supabase'; import { useTable } from '@refinedev/core'; export const p = dataProvider(supabase); useTable({ resource: 'nowhere' });"));
+    w("S4 cache helpers", page("import { useQuery } from '@supabase-cache-helpers/postgrest-react-query'; useQuery(supabase.from('tags').select('id'), {}); import { useInsertMutation } from '@supabase-cache-helpers/postgrest-react-query'; useInsertMutation(supabase.from('tags'), ['id'], 'name');"));
+    w("S5 bind and call", page("const from = supabase.from.bind(supabase); from('nowhere').select('x'); supabase.from.call(supabase, 'nowhere').select('y');"));
+    w("S6 the client in a list or map", page("const dbs = { main: supabase }; dbs['main'].from('nowhere').select('x'); const pick = new Map([['a', supabase]]); pick.get('a').from('nowhere').select('y');"));
+    w("S7 queries in a loop kept in a list", page("const jobs = []; for (const x of xs) jobs.push(supabase.from('tasks').select('id').eq('nowhere', x)); const q = supabase.from('tasks').select('id'); jobs.push(q); jobs[1].eq('nowhere2', 1);"));
+    w("S8 a query of a hook with select", page("const run = (k) => Reflect.apply(supabase.from, supabase, [k]); run('nowhere').select('x');"));
+    w("S9 sql in the server", page("import postgres from 'postgres'; const sql = postgres(process.env.DATABASE_URL); await sql`select nowhere from tasks`;"));
+    w("S10 a client without its package, own wrapper", vec![f("supabase/migrations/1_a.sql", "create table t (id int);"), f("src/a.ts", "import { db } from '@/lib/not-there';\nexport const a = () => db.from('nowhere').select('x');\nexport const b = () => db.from(name).select('x');\nexport const c = () => db.rpc('nowhere', { a: 1 });\n")]);
+}
+
+const CL: &str = "import { createClient } from '@supabase/supabase-js';\nexport const db = createClient(process.env.SUPABASE_URL!, process.env.K!);\n";
+fn small(sql: &[(&'static str, &str)], code: &str) -> Vec<F> {
+    let mut all = vec![f("src/db.ts", CL), f("src/a.ts", &format!("import {{ db }} from './db';\n{code}\n"))];
+    for (p, t) in sql { all.push(f(p, t)); }
+    all
+}
+const M1: &str = "supabase/migrations/20250101000000_a.sql";
+const M2: &str = "supabase/migrations/20250102000000_b.sql";
+const M3: &str = "supabase/migrations/20250103000000_c.sql";
+
+#[test]
+fn rev4_correct2() {
+    let c = |n: &str, v| show("OK", n, v);
+    let two = "create table tasks (id int primary key, title text, owner_id uuid references profiles(id));\ncreate table tags (id int primary key, label text);\ncreate table profiles (id uuid primary key, full_name text);";
+    // point 5: table and column both vary
+    c("p5a two conditions", small(&[(M1, two)], "const t = k === 'a' ? 'tasks' : 'tags';\nconst col = k === 'a' ? 'title' : 'label';\nexport const x = db.from(t).select(col);"));
+    c("p5b list of pairs", small(&[(M1, two)], "for (const { table, col } of [{ table: 'tasks', col: 'title' }, { table: 'tags', col: 'label' }]) await db.from(table).select(col);"));
+    c("p5c a function with two callers", small(&[(M1, two)], "const load = (table: string, col: string) => db.from(table).select(col);\nload('tasks', 'title'); load('tags', 'label');"));
+    c("p5d one if", small(&[(M1, two)], "let t = 'tasks', col = 'title';\nif (k) { t = 'tags'; col = 'label'; }\nexport const x = db.from(t).select(col);"));
+    c("p5e a map by key", small(&[(M1, two)], "const M = { a: { table: 'tasks', cols: 'id, title' }, b: { table: 'tags', cols: 'id, label' } } as const;\nexport const x = (k: 'a' | 'b') => db.from(M[k].table).select(M[k].cols);"));
+    c("p5f filter in an if on the table", small(&[(M1, two)], "export const x = (t: 'tasks' | 'tags') => { let q = db.from(t).select('id'); if (t === 'tasks') q = q.eq('title', 'a'); else q = q.eq('label', 'b'); return q; };"));
+    c("p5g switch", small(&[(M1, two)], "export function x(k: string) { let t: 'tasks' | 'tags'; let c: string; switch (k) { case 'a': t = 'tasks'; c = 'title'; break; default: t = 'tags'; c = 'label'; } return db.from(t).select(c); }"));
+    // point 6: joins by a key
+    c("p6 joins by key", small(&[(M1, two)], "db.from('tasks').select('id, owner:owner_id(full_name)');\ndb.from('tasks').select('id, profiles!owner_id(full_name)');\ndb.from('tasks').select('id, owner_id(full_name)');\ndb.from('tasks').select('id, o:profiles!tasks_owner_id_fkey(full_name)');\ndb.from('tasks').select('id, tasks_owner_id_fkey(full_name)');\ndb.from('tasks').select('id, profiles!inner(full_name)').eq('profiles.full_name', 'a');\ndb.from('tasks').select('id, owner:owner_id(full_name)').eq('owner.full_name', 'a');\ndb.from('profiles').select('id, tasks!tasks_owner_id_fkey!inner(title)');"));
+    c("p6b key made later, renamed table", small(&[(M1, "create table people (id uuid primary key, full_name text);\ncreate table jobs (id int, boss uuid);"), (M2, "alter table jobs add constraint jobs_boss_fk foreign key (boss) references people(id);"), (M3, "alter table people rename to persons;")], "db.from('jobs').select('id, boss(full_name)');\ndb.from('jobs').select('id, persons!jobs_boss_fk(full_name)');\ndb.from('jobs').select('id, x:jobs_boss_fk(full_name)');"));
+    // point 7: overloads
+    c("p7 overloads", small(&[(M1, "create function f(a text) returns int language sql as $$ select 1 $$;\ncreate function f(a int, b int) returns int language sql as $$ select 1 $$;\ncreate schema private;"), (M2, "alter function f(text) rename to f_old;\nalter function f_old(text) set schema private;")], "db.rpc('f', { a: 1, b: 2 });"));
+    c("p7b drop one of two", small(&[(M1, "create function f(a text) returns int language sql as $$ select 1 $$;\ncreate function f(a int, b int) returns int language sql as $$ select 1 $$;"), (M2, "drop function if exists public.f(text);\ncreate or replace function public.f(a int, b int, c int default 0) returns int language sql as $$ select 1 $$;")], "db.rpc('f', { a: 1, b: 2 }); db.rpc('f', { a: 1, b: 2, c: 3 });"));
+    c("p7c types by another name", small(&[(M1, "create function g(a character varying, b timestamp with time zone, c integer[]) returns int language sql as $$ select 1 $$;\ncreate function g(z int8) returns int language sql as $$ select 1 $$;"), (M2, "drop function g(bigint);")], "db.rpc('g', { a: 1, b: 2, c: [3] });"));
+    // point 8: words as columns
+    c("p8 words", small(&[(M1, "create table w (id int, exclude boolean, \"like\" text, check_in date, primary_contact text, unique_code text, foreign_id int, constraint_kind text, period text, key text, type text, \"order\" int, name text, value text, date date, exclude_from text, check (id > 0), constraint c1 unique (id), exclude using gist (period with &&));")], "db.from('w').select('exclude, like, check_in, primary_contact, unique_code, foreign_id, constraint_kind, period, key, type, order, name, value, date, exclude_from');"));
+    // odd but usual sql
+    c("q1 camel case names", small(&[(M1, "CREATE TABLE \"Order\" (\"id\" TEXT NOT NULL, \"dueDate\" TIMESTAMP(3), \"userId\" TEXT, CONSTRAINT \"Order_pkey\" PRIMARY KEY (\"id\"));\nALTER TABLE \"Order\" ADD COLUMN \"isPaid\" BOOLEAN DEFAULT false, ADD COLUMN IF NOT EXISTS \"note\" text;")], "db.from('Order').select('id, dueDate, userId, isPaid, note').order('dueDate');"));
+    c("q2 like, inherits, as, materialized", small(&[(M1, "create table a (id int, x text);\ncreate table b (like a including all, y int);\ncreate table c (z int) inherits (a);\ncreate table d as select id, x as xx from a;\ncreate materialized view e as select id from a;\ncreate foreign table g (id int, h text) server s;")], "db.from('b').select('id,x,y'); db.from('c').select('id,x,z'); db.from('d').select('id,xx'); db.from('e').select('id'); db.from('g').select('h');"));
+    c("q3 schema dropped and made again", small(&[(M1, "create table a (id int, x text);"), (M2, "drop schema public cascade;\ncreate schema public;\ncreate table a (id int, x text, y int);")], "db.from('a').select('id,x,y');"));
+    c("q4 down files", small(&[("supabase/migrations/20250101000000_a.up.sql", "create table a (id int, x text);"), ("supabase/migrations/20250101000000_a.down.sql", "drop table a;")], "db.from('a').select('id,x');"));
+    c("q4b rollback folder", small(&[(M1, "create table a (id int, x text);"), ("supabase/rollback/20250101000000_a.sql", "drop table a;"), ("supabase/scripts/reset.sql", "drop table if exists a cascade;")], "db.from('a').select('id,x');"));
+    c("q5 do block and execute", small(&[(M1, "do $$ begin if not exists (select 1 from pg_tables where tablename='a') then create table a (id int, x text); end if; end $$;\ndo $$ begin execute 'alter table a add column y int'; end $$;")], "db.from('a').select('id,x,y');"));
+    c("q6 dropped and made in one file", small(&[(M1, "create table a (id int, x text);"), (M2, "begin;\ndrop table if exists a cascade;\ncreate table a (id int, z text);\nalter table a rename column z to zz;\ncommit;")], "db.from('a').select('id,zz');"));
+    c("q7 rpc that gives rows", small(&[(M1, "create table a (id int, x text);\ncreate function s(q text, lim int default 10, out total int) returns int language sql as $$ select 1 $$;\ncreate function rowsof(q text) returns setof a language sql as $$ select * from a $$;\ncreate function tab(variadic q text[]) returns table (n int, m text) language sql as $$ select 1, 'a' $$;")], "db.rpc('s', { q: 'a' }); db.rpc('rowsof', { q: 'a' }).select('id, x').eq('x', 1).order('id'); db.rpc('tab', { q: ['a'] }).select('n, m').eq('m', 'a'); db.rpc('s', { q: 'a' }, { get: true });"));
+    c("q8 pg_dump with one unnamed argument", small(&[(M1, "SET search_path = '';\nCREATE FUNCTION public.j(json) RETURNS json LANGUAGE sql AS $_$ select $1 $_$;\nALTER FUNCTION public.j(json) OWNER TO postgres;\nCREATE TABLE public.a (\n    id integer NOT NULL,\n    x character varying(255) DEFAULT 'a, b'::character varying,\n    y integer GENERATED ALWAYS AS (id * 2) STORED\n);\nALTER TABLE ONLY public.a ADD CONSTRAINT a_pkey PRIMARY KEY (id);\n\\restrict abc\nCOPY public.a (id, x) FROM stdin;\n1\tdrop table a;\n\\.\n")], "db.from('a').select('id,x,y'); db.rpc('j', { anything: 1 });"));
+    c("q9 folders by orm", small(&[("prisma/migrations/20250101_init/migration.sql", "CREATE TABLE \"User\" (\"id\" TEXT, \"email\" TEXT);"), ("prisma/migrations/20250102_more/migration.sql", "ALTER TABLE \"User\" RENAME COLUMN \"email\" TO \"mail\";")], "db.from('User').select('id, mail');"));
+    c("q10 same number twice", small(&[("supabase/migrations/001_a.sql", "create table a (id int, x text);"), ("supabase/migrations/002_drop.sql", "alter table a drop column x;"), ("supabase/migrations/002_add.sql", "alter table a add column x int;")], "db.from('a').select('id, x');"));
+    c("q11 numbers without zeros", small(&[("supabase/migrations/1_a.sql", "create table a (id int, x text);"), ("supabase/migrations/2_b.sql", "alter table a drop column x;"), ("supabase/migrations/10_c.sql", "alter table a add column x int;")], "db.from('a').select('id, x');"));
+    c("q12 schema.sql and full_setup beside migrations", small(&[(M1, "create table a (id int, x text);"), (M2, "alter table a rename column x to y;"), ("schema.sql", "create table a (id int, y text);"), ("docs/old-schema.sql", "create table a (id int, x text);")], "db.from('a').select('id, y');"));
+    c("q13 auth and storage schemas", small(&[(M1, "create table a (id int);")], "db.schema('auth').from('users').select('id, email'); db.schema('storage').from('objects').select('name'); db.schema('graphql_public').rpc('graphql', { query: 'a' }); db.from('a').select('id');"));
+    c("q14 the same project under another setting", vec![f(M1, "create table a (id int);"), f("src/db.ts", CL), f("src/admin.ts", "import { createClient } from '@supabase/supabase-js';\nexport const admin = createClient(process.env.SB_PROJECT_URL!, process.env.SERVICE!);\nadmin.from('a').select('id');"), f("src/a.ts", "import { db } from './db';\ndb.from('a').select('id');")]);
+}
+
+#[test]
+fn rev4_wrong2() {
+    let w = |n: &str, v| show("BAD", n, v);
+    let two = "create table tasks (id int primary key, title text, owner_id uuid references profiles(id));\ncreate table tags (id int primary key, label text);\ncreate table profiles (id uuid primary key, full_name text);";
+    w("x1 both vary, one column nowhere", small(&[(M1, two)], "const t = k === 'a' ? 'tasks' : 'tags';\nexport const x = db.from(t).select('nowhere');"));
+    w("x2 join by a key that is not there", small(&[(M1, two)], "db.from('tasks').select('id, owner:boss_id(full_name)');"));
+    w("x3 a function renamed", small(&[(M1, "create function f(a text) returns int language sql as $$ select 1 $$;"), (M2, "alter function f(text) rename to f_new;")], "db.rpc('f', { a: 1 });"));
+    w("x4 a column dropped with others", small(&[(M1, two), (M2, "alter table tasks drop column title, add column name text;")], "db.from('tasks').select('id, title');"));
+    w("x5 table in another schema", small(&[(M1, "create schema app; create table app.a (id int);")], "db.from('a').select('id');"));
+    w("x6 camel case in sql without quotes", small(&[(M1, "create table a (id int, dueDate date);")], "db.from('a').select('id, dueDate');"));
+    w("x7 a table renamed", small(&[(M1, two), (M2, "alter table tags rename to labels;")], "db.from('tags').select('id');"));
+    w("x8 hard address, config.toml names the project", vec![f("supabase/config.toml", "project_id = \"abcdefgh\"\n"), f(M1, two), f("src/integrations/supabase/client.ts", "import { createClient } from '@supabase/supabase-js';\nconst SUPABASE_URL = \"https://abcdefgh.supabase.co\";\nexport const supabase = createClient(SUPABASE_URL, 'k');\nsupabase.from('tags').select('nowhere');"), f("supabase/functions/x/index.ts", "import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';\nconst a = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');\na.from('tags').select('label');")]);
+    w("x9 a column of the rows of a function", small(&[(M1, "create function tab(q text) returns table (n int, m text) language sql as $$ select 1, 'a' $$;")], "db.rpc('tab', { q: 'a' }).select('n, nowhere');"));
+    w("x10 a vue file", { let mut a = small(&[(M1, two)], ""); a.push(f("src/A.vue", "<script setup>\nimport { db } from './db';\nconst { data } = await db\n  .from('tags')\n  .select('nowhere');\n</script>")); a });
+}

@@ -1,0 +1,52 @@
+use super::*;
+
+fn say(n: usize, row_words: &str, after: &After) {
+    let taken = absorbed(after).len();
+    let row = &after.findings[0];
+    eprintln!("@@ {n} | taken {taken} | rows {} | open names {} | severity {} | compared_with {} | row says: {} || was: {row_words}", after.findings.len(), after.done().fields_not_compared.len() + after.done().not_compared.len(), row.severity, row.compared_with.is_some(), row.detail.replace('\n', " "));
+}
+
+/// The reviewer repeats the kind and the names of the QUESTION for a row about something else.
+#[tokio::test]
+async fn rev4_wrong_fields_take_a_difference() {
+    for (n, row) in [
+        (1, web(4, "The page says nothing when POST /invoices/{id}/remind fails.")),
+        (1, web(4, "POST /invoices/{id}/remind is called twice on a double click.")),
+        (1, web(4, "The token is kept in localStorage.")),
+        (2, web(5, "PUT and PATCH /invoices/{id} may be called by anybody.")),
+        (2, web(5, "A total below zero is sent as it is.")),
+        (3, api(5, "`customer` is not checked for its length.")),
+        (3, api(5, "The server does not check who is asking.")),
+        (3, api(4, "There is no limit on how often this may be called.")),
+        (4, view("The page shows `due_on` of GET /invoices/{id} in the wrong time zone.")),
+        (4, view("The file has no test.")),
+        (4, web(3, "The error is swallowed.")),
+    ] {
+        let said = row.detail.clone();
+        say(n, &said, &said_of(n, problem_1_is(n), row).await);
+    }
+}
+
+/// Answers whose field is written a little wrong.
+#[tokio::test]
+async fn rev4_field_forms() {
+    for said in [json!(null), json!("1"), json!([1]), json!({"problem": "1", "kind": "not_sent", "names": ["customer"]}), json!({"problem": 1, "kind": null, "names": ["customer"]}),
+        json!({"problem": 1, "kind": "not_sent", "names": "customer"}), json!({"problem": 1, "kind": "not_sent", "names": ["`customer`"]}), json!({"problem": 1, "kind": "Not_Sent", "names": ["customer"]}),
+        json!({"problem": 1, "kind": "not_sent", "names": ["customer", "total"]}), json!({"problem": 9, "kind": "not_sent", "names": ["customer"]})] {
+        eprintln!("-- {said}");
+        let after = said_of(3, said, web(6, "`customer` is missing from the request body.")).await;
+        say(3, "", &after);
+    }
+    for name in ["POST /invoices/{id}/remind", "POST /api/invoices/:id/remind", "post /invoices/{}/remind", "POST https://api.x.com/invoices/{}/remind", "/invoices/{}/remind", "`POST /invoices/{}/remind`", "POST /invoices/${id}/remind"] {
+        eprintln!("-- {name}");
+        let after = said_of(1, json!({"problem": 1, "kind": "missing_address", "names": [name]}), web(4, "It is not there.")).await;
+        say(1, "", &after);
+    }
+}
+
+/// What the notes say when a row takes it.
+#[tokio::test]
+async fn rev4_notes_of_a_taken_one() {
+    let after = said_of(4, problem_1_is(4), view("The file has no test.")).await;
+    eprintln!("@@ findings: {:#?}", after.findings.iter().map(|f| (&f.path, f.line, &f.detail, &f.compared_with)).collect::<Vec<_>>());
+}
