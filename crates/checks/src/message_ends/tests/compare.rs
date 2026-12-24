@@ -3,9 +3,8 @@
 
 use super::super::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use super::super::pattern::Pattern;
-use super::super::{compare, Comparison, Difference, Kind, Outcome, Reason, Silence};
+use super::super::{compare, Alike, Comparison, Difference, Kind, Like, Outcome, Reason, Silence};
 use super::pattern::pattern;
-use crate::client_server::fields::Fields;
 use crate::client_server::Place;
 
 const JOBS: Road = Road {
@@ -36,7 +35,6 @@ fn end(side: Side, road: Road, name: &str) -> End {
         road,
         channel: pattern(channel),
         name: pattern(name),
-        fields: Vec::new(),
         other_end: OtherEnd::InTheCode,
         handler: None,
         proven: true,
@@ -77,10 +75,7 @@ fn with(ends: Vec<End>, gaps: Vec<Gap>) -> Comparison {
     assert_eq!(found.outcomes.len(), lists.ends.len());
     for (at, outcome) in found.outcomes.iter().enumerate() {
         let holding: Vec<usize> = (0..found.differences.len())
-            .filter(|d| {
-                let d = &found.differences[*d];
-                d.ends.contains(&at) || d.others.contains(&at)
-            })
+            .filter(|d| found.differences[*d].ends.contains(&at))
             .collect();
         match outcome {
             Outcome::Differs(d) => assert_eq!(holding, [*d], "end {at}"),
@@ -90,12 +85,36 @@ fn with(ends: Vec<End>, gaps: Vec<Gap>) -> Comparison {
     found
 }
 
-fn difference(kind: Kind, ends: &[usize], others: &[usize]) -> Difference {
+fn difference(kind: Kind, ends: &[usize]) -> Difference {
     Difference {
         kind,
         ends: ends.to_vec(),
-        others: others.to_vec(),
+        alike: None,
     }
+}
+
+/// A sender and a receiver that look like each other's other end: two differences, linked.
+fn linked(
+    why: Like,
+    (sender, sent): (usize, usize),
+    (receiver, got): (usize, usize),
+) -> [Difference; 2] {
+    let one = |kind, end, other, difference| Difference {
+        alike: Some(Alike {
+            why,
+            ends: vec![other],
+            difference: Some(difference),
+        }),
+        ..difference_of(kind, end)
+    };
+    [
+        one(Kind::NobodyReceives, sender, receiver, got),
+        one(Kind::NobodySends, receiver, sender, sent),
+    ]
+}
+
+fn difference_of(kind: Kind, end: usize) -> Difference {
+    difference(kind, &[end])
 }
 
 fn not_compared(outcome: &Outcome) -> &Reason {
@@ -110,10 +129,7 @@ fn not_compared(outcome: &Outcome) -> &Reason {
 #[test]
 fn a_name_that_is_sent_and_never_received_is_a_difference() {
     let found = of(vec![sends("mail"), sends("invoice"), receives("mail")]);
-    assert_eq!(
-        found.differences,
-        [difference(Kind::NobodyReceives, &[1], &[])]
-    );
+    assert_eq!(found.differences, [difference(Kind::NobodyReceives, &[1])]);
     assert_eq!(
         found.outcomes,
         [Outcome::Met, Outcome::Differs(0), Outcome::Met]
@@ -123,10 +139,7 @@ fn a_name_that_is_sent_and_never_received_is_a_difference() {
 #[test]
 fn a_name_that_is_received_and_never_sent_is_a_difference() {
     let found = of(vec![sends("mail"), receives("invoice"), receives("mail")]);
-    assert_eq!(
-        found.differences,
-        [difference(Kind::NobodySends, &[1], &[])]
-    );
+    assert_eq!(found.differences, [difference(Kind::NobodySends, &[1])]);
 }
 
 #[test]
@@ -139,12 +152,12 @@ fn one_name_that_is_sent_at_two_places_is_one_difference() {
     ]);
     assert_eq!(
         found.differences,
-        [difference(Kind::NobodyReceives, &[0, 2], &[])]
+        [difference(Kind::NobodyReceives, &[0, 2])]
     );
 }
 
 #[test]
-fn two_spellings_of_one_name_are_one_difference_with_both_places() {
+fn two_spellings_of_one_name_keep_a_row_each_and_wait_for_a_person() {
     for (sent, received) in [
         ("order:paid", "order:payed"),
         ("send-reciept", "send-receipt"),
@@ -160,9 +173,10 @@ fn two_spellings_of_one_name_are_one_difference_with_both_places() {
         ]);
         assert_eq!(
             found.differences,
-            [difference(Kind::Spelling, &[0], &[1])],
+            linked(Like::Spelling, (0, 0), (1, 1)),
             "{sent} and {received}"
         );
+        assert!(found.differences.iter().all(Difference::is_held));
     }
 }
 
@@ -191,10 +205,7 @@ fn a_name_that_has_its_other_end_is_no_misspelling_of_another_one() {
         receives("order:paid"),
         receives("order:payed"),
     ]);
-    assert_eq!(
-        found.differences,
-        [difference(Kind::NobodySends, &[2], &[])]
-    );
+    assert_eq!(found.differences, [difference(Kind::NobodySends, &[2])]);
 }
 
 #[test]
@@ -204,13 +215,12 @@ fn the_closest_spelling_is_taken() {
         receives("order:paxx"),
         receives("order:paid"),
     ]);
+    let [sent, received] = linked(Like::Spelling, (0, 0), (2, 2));
     assert_eq!(
         found.differences,
-        [
-            difference(Kind::Spelling, &[0], &[2]),
-            difference(Kind::NobodySends, &[1], &[]),
-        ]
+        [sent, difference(Kind::NobodySends, &[1]), received]
     );
+    assert!(!found.differences[1].is_held());
 }
 
 #[test]
@@ -226,13 +236,22 @@ fn a_message_in_another_queue_is_not_received() {
 }
 
 #[test]
-fn a_misspelled_queue_is_one_difference() {
+fn a_misspelled_queue_links_both_differences() {
     let found = of(vec![sends("emails#*"), receives("email#*")]);
-    assert_eq!(found.differences, [difference(Kind::Spelling, &[0], &[1])]);
+    assert_eq!(found.differences, linked(Like::Spelling, (0, 0), (1, 1)));
+}
+
+/// Two faults that only look like one: what is sent has no receiver, what is received no sender.
+#[test]
+fn two_names_with_opposite_meanings_are_two_differences() {
+    let found = of(vec![sends("cell.unlock"), receives("cell.lock")]);
+    let kinds: Vec<Kind> = found.differences.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [Kind::NobodyReceives, Kind::NobodySends]);
+    assert_eq!(found.outcomes, [Outcome::Differs(0), Outcome::Differs(1)]);
 }
 
 #[test]
-fn both_ends_on_the_same_side_of_a_connection_are_one_difference() {
+fn both_ends_on_the_same_side_of_a_connection_are_linked() {
     // The app sends `typing` to the server, and only the app listens to it.
     let ends = vec![
         end(Side::Sends, UP, "typing"),
@@ -243,7 +262,8 @@ fn both_ends_on_the_same_side_of_a_connection_are_one_difference() {
         end(Side::Receives, DOWN, "joined"),
     ];
     let found = of(ends);
-    assert_eq!(found.differences, [difference(Kind::SameSide, &[0], &[1])]);
+    assert_eq!(found.differences, linked(Like::SameSide, (0, 0), (1, 1)));
+    assert!(!found.differences[0].is_held());
     // With a server that hands it on, everything is right.
     let found = of(vec![
         end(Side::Sends, UP, "typing"),
@@ -351,10 +371,7 @@ fn a_name_that_is_built_at_run_time_is_not_compared_and_hides_only_what_it_may_b
             place: place(1)
         }
     );
-    assert_eq!(
-        found.differences,
-        [difference(Kind::NobodySends, &[2], &[])]
-    );
+    assert_eq!(found.differences, [difference(Kind::NobodySends, &[2])]);
 }
 
 #[test]
@@ -441,7 +458,9 @@ fn an_end_that_is_not_proven_clears_another_one_and_is_never_a_fault_itself() {
     assert_eq!(not_compared(&found.outcomes[2]), &Reason::NotProven);
     // It may still be what a misspelled name was meant for.
     let found = of(vec![sends("order:payed"), perhaps(receives("order:paid"))]);
-    assert_eq!(found.differences, [difference(Kind::Spelling, &[0], &[1])]);
+    let alike = found.differences[0].alike.clone().expect("a likeness");
+    assert_eq!((alike.ends, alike.difference), (vec![1], None));
+    assert_eq!(found.differences.len(), 1);
 }
 
 #[test]
@@ -457,75 +476,6 @@ fn with_several_servers_a_name_must_be_missing_on_all_of_them() {
         in_repo("acme/app", sends("stock")),
     ]);
     assert_eq!(found.outcomes, vec![Outcome::Met; 4]);
-}
-
-// ── fields ───────────────────────────────────────────────────────────────────
-
-fn fields(names: &[&str]) -> Fields {
-    names.iter().map(|n| (*n).to_string()).collect()
-}
-
-fn carrying(mut end: End, arguments: &[Fields]) -> End {
-    end.fields = arguments.to_vec();
-    end
-}
-
-#[test]
-fn a_field_that_no_sender_sends_is_counted_and_is_no_difference() {
-    let found = of(vec![
-        carrying(sends("mail"), &[fields(&["user_id", "to"])]),
-        carrying(receives("mail"), &[fields(&["userId", "to"])]),
-    ]);
-    let missing: Vec<(usize, usize, &str)> = found
-        .fields
-        .iter()
-        .map(|f| (f.receiver, f.argument, f.field.as_str()))
-        .collect();
-    assert_eq!(missing, [(1, 0, "userId")]);
-    assert_eq!(found.differences, []);
-}
-
-#[test]
-fn a_field_that_may_be_sent_is_not_counted() {
-    let reads = || carrying(receives("mail"), &[fields(&["userId"])]);
-    let none = |ends: Vec<End>, gaps: Vec<Gap>, what: &str| {
-        assert_eq!(with(ends, gaps).fields, [], "{what}");
-    };
-    let sent = |names: &[&str]| carrying(sends("mail"), &[fields(names)]);
-    none(vec![sent(&["userId"]), reads()], vec![], "it is sent");
-    none(
-        vec![sent(&["to"]), sent(&["userId"]), reads()],
-        vec![],
-        "one of two sends it",
-    );
-    none(
-        vec![carrying(sends("mail"), &[Fields::not_shown()]), reads()],
-        vec![],
-        "the sender's list is not whole",
-    );
-    none(
-        vec![sends("mail"), reads()],
-        vec![],
-        "the argument is not shown",
-    );
-    none(
-        vec![sent(&["to"]), sends("{}"), reads()],
-        vec![],
-        "a sender with a built name",
-    );
-    none(
-        vec![sent(&["to"]), reads()],
-        vec![gap(Some(Side::Sends), None, "*")],
-        "a sender that was not read",
-    );
-    none(
-        vec![
-            sent(&["to", "more"]),
-            carrying(receives("mail"), &[fields(&["to"])]),
-        ],
-        vec![],
-        "a field that is sent and never read",
-    );
 }
 
 #[test]

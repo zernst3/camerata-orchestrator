@@ -20,12 +20,13 @@ pub mod compare;
 pub mod form;
 mod near;
 pub mod pattern;
+mod reach;
 pub mod readers;
 
 #[cfg(test)]
 mod tests;
 
-pub use compare::{compare, Comparison, Difference, Kind, Outcome, Reason, Silence};
+pub use compare::{compare, Alike, Comparison, Difference, Kind, Like, Outcome, Reason, Silence};
 pub use form::{End, Gap, Lists, OtherEnd, Road, Side};
 pub use pattern::{Fit, Pattern, Piece};
 pub use readers::{read, Source};

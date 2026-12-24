@@ -1,6 +1,6 @@
 //! Inngest: events that start background functions.
 
-use super::{repo, repos};
+use super::{linked, repo, repos};
 
 const CLIENT: (&str, &str) = (
     "inngest/client.ts",
@@ -49,10 +49,11 @@ fn a_renamed_event_is_found_in_both_versions_and_the_twins_are_silent() {
         let seen = repo(&[CLIENT, SENDER, ("inngest/ship.ts", &wrong)]);
         assert_eq!(
             seen.differences(),
-            [format!(
-                "Spelling: app/checkout.ts:3 Sends shop/order.paid / \
-                 inngest/ship.ts:{line} Receives shop/order.payed"
-            )]
+            linked(
+                "Spelling",
+                "app/checkout.ts:3 Sends shop/order.paid",
+                &format!("inngest/ship.ts:{line} Receives shop/order.payed")
+            )
         );
         let right = write("shop/order.paid");
         repo(&[CLIENT, SENDER, ("inngest/ship.ts", &right)]).is_right();
@@ -271,4 +272,25 @@ fn a_client_from_our_own_package_in_another_repository_still_counts() {
     assert!(seen
         .ends("Inngest")
         .contains(&"app/a.ts:2 Sends shop/late?".to_string()));
+}
+
+/// `send({ name: NAMES[kind] })` may well send it: the sentence must not say that nothing does.
+#[test]
+fn an_event_that_a_name_built_at_run_time_may_be_says_so_and_names_no_webhook() {
+    let paid = v3("shop/order.paid");
+    let mail = v3("mail/welcome");
+    let app = "import { inngest } from \"../inngest/client\";\nexport const tell = (kind) => inngest.send({ name: NAMES[kind], data: {} });\n";
+    let files = [
+        CLIENT,
+        SENDER,
+        ("inngest/ship.ts", paid.as_str()),
+        ("inngest/mail.ts", mail.as_str()),
+    ];
+    repo(&files).is_not_compared("inngest/mail.ts:4 Receives", "webhook");
+    let mut with = files.to_vec();
+    with.push(("app/tell.ts", app));
+    repo(&with).is_not_compared("inngest/mail.ts:4 Receives", "at run time could fit");
+    let mut with = files.to_vec();
+    with.push(("app/tell.py", "import inngest\n"));
+    repo(&with).is_not_compared("inngest/mail.ts:4 Receives", "not read (app/tell.py:1)");
 }

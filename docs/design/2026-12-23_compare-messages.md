@@ -8,7 +8,6 @@ Approved by Engineering. Slices 1 to 3 are built, nothing calls them yet. It rep
 
 - **Side:** sends or receives. **Road:** which ends can meet at all, for example "BullMQ" or "Socket.IO, server to app". Each direction is a road of its own.
 - **Channel and name**, each a list of pieces: text, one unknown word, or anything. `order.*` and `` `order.${kind}` `` are the same kind of value. A message without a name has the name "anything".
-- **Fields:** one list for each argument, sent or read, whole or not (`client_server/fields.rs`). A field that is read says whether the code copes without it.
 - **Other end:** in the code, the library itself, or outside, with the reason. **Handler:** where the message goes. **Place.** **Proven:** whether the code shows that the end belongs to the library. A socket out of a React context doesn't. Such an end can be the other end of something, and is never a fault itself.
 
 **Not read:** place, reason, and what it may hide: a side, a road and a pattern for channel and name. `emit(kind)` hides every name on its road, `` emit(`order.${kind}`) `` only those that begin with `order.`.
@@ -39,8 +38,8 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 |---|---|
 | Sent, and nothing receives the name | Difference |
 | Received, and nothing sends it, or only a test does | Difference |
-| Both, and the names differ only in spelling | One difference, both places |
-| Sent and received on the same side of a socket | Difference; the row names the listener that stands on the wrong side |
+| Both, and the names differ in a letter or two | Two differences, linked. They may be one mistake or two (`cell.lock`, `cell.unlock`), so a person decides |
+| Sent and received on the same side of a socket | Two differences, linked: the row names the listener that stands on the wrong side |
 | A field is read without a fallback, every sender's list is whole and none sends it | A number for the operator (answer 1) |
 | A field is sent and never read, or only some senders send it | Silent |
 
@@ -52,7 +51,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 - A dead letter queue, also one that nobody reads.
 - An old name beside a new one with the same handler, while the new one is sent. The rule's own fix asks for this during a rename.
 
-**Not compared, with the reason:** a name built at run time that could fit; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't read; a limit. With several servers on one road, a name must be missing on all of them.
+**Not compared, with the reason:** a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't read; a limit. With several servers on one road, a name must be missing on all of them.
 
 ## 4. Slices
 

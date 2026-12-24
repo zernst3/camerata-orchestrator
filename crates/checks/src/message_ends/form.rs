@@ -1,7 +1,6 @@
 //! The one form every reader fills. It knows no library.
 
 use super::pattern::Pattern;
-use crate::client_server::fields::Fields;
 use crate::client_server::Place;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -46,9 +45,6 @@ pub struct End {
     /// The queue, room or address. A road without channels has [`Pattern::any`].
     pub channel: Pattern,
     pub name: Pattern,
-    /// The fields of each argument, `Fields::not_shown` where the code does not show them. A
-    /// sender lists what it sends. A receiver lists only what it reads and can't do without.
-    pub fields: Vec<Fields>,
     pub other_end: OtherEnd,
     /// Where a received message goes. Two receivers with the same handler are one piece of work.
     pub handler: Option<String>,

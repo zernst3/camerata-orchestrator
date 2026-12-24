@@ -3,11 +3,12 @@
 mod compare;
 mod inngest;
 mod pattern;
+mod reach;
 mod socket_io;
 mod supabase;
 
 use super::compare::Outcome;
-use super::{read, Comparison, Lists, Source};
+use super::{read, Comparison, Difference, Lists, Source};
 
 /// What one or more repositories hold, and what the comparison makes of it.
 pub(super) struct Seen {
@@ -35,6 +36,14 @@ pub(super) fn repos(repos: &[(&str, &[(&str, &str)])]) -> Seen {
     let lists = read(&sources);
     let found = super::compare(&lists);
     Seen { lists, found }
+}
+
+/// The two differences of a sender and a receiver that look like each other's other end.
+pub(super) fn linked(why: &str, sent: &str, received: &str) -> Vec<String> {
+    vec![
+        format!("NobodyReceives: {sent} / {why}: {received}"),
+        format!("NobodySends: {received} / {why}: {sent}"),
+    ]
 }
 
 pub(super) fn repo(files: &[(&str, &str)]) -> Seen {
@@ -69,24 +78,25 @@ impl Seen {
         lines
     }
 
-    /// Every difference: `Spelling: a.ts:3 Sends orders#payed / b.ts:4 Receives orders#paid`.
+    /// Every difference: `NobodyReceives: a.ts:3 Sends orders#payed`, and what it is linked to.
     pub(super) fn differences(&self) -> Vec<String> {
         let places = |ends: &[usize]| {
             let all: Vec<String> = ends.iter().map(|e| self.at(*e)).collect();
             all.join(", ")
         };
-        self.found
-            .differences
-            .iter()
-            .map(|d| {
-                let others = if d.others.is_empty() {
-                    String::new()
-                } else {
-                    format!(" / {}", places(&d.others))
-                };
-                format!("{:?}: {}{others}", d.kind, places(&d.ends))
-            })
-            .collect()
+        let line = |d: &Difference| {
+            let alike = d.alike.as_ref();
+            let alike = alike.map(|a| format!(" / {:?}: {}", a.why, places(&a.ends)));
+            format!(
+                "{:?}: {}{}",
+                d.kind,
+                places(&d.ends),
+                alike.unwrap_or_default()
+            )
+        };
+        let mut lines: Vec<String> = self.found.differences.iter().map(line).collect();
+        lines.sort();
+        lines
     }
 
     /// Every end that was not compared, with the reason.

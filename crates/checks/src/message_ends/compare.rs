@@ -76,30 +76,42 @@ pub enum Kind {
     NobodyReceives,
     /// Received, and nothing sends it.
     NobodySends,
-    /// Sent and received under two spellings of one name.
-    Spelling,
-    /// Sent and received on the same side of a connection.
-    SameSide,
 }
 
-/// One fault, however many places show it.
+/// Why two ends look like each other's other end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Like {
+    /// Both stand on the same side of a connection.
+    SameSide,
+    /// The names differ in a letter or two. It may be one name with a mistake in it, or two
+    /// names (`cell.lock`, `cell.unlock`).
+    Spelling,
+}
+
+/// What a difference looks like the other half of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alike {
+    pub why: Like,
+    pub ends: Vec<usize>,
+    /// The difference of those ends. `None` when the code does not show that they belong to the
+    /// library.
+    pub difference: Option<usize>,
+}
+
+/// One name without its other end, however many places show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Difference {
     pub kind: Kind,
-    /// The ends that have no other end, by their position in the lists. All have one name. For
-    /// [`Kind::Spelling`] and [`Kind::SameSide`] these are the senders.
+    /// The ends, by their position in the lists. All have one name.
     pub ends: Vec<usize>,
-    /// For [`Kind::Spelling`] and [`Kind::SameSide`], the receivers.
-    pub others: Vec<usize>,
+    pub alike: Option<Alike>,
 }
 
-/// A receiver reads a field that no sender sends. A number for the operator and no difference:
-/// the rule speaks only of names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldNotSent {
-    pub receiver: usize,
-    pub argument: usize,
-    pub field: String,
+impl Difference {
+    /// Whether a person decides: only the spelling says that this and another name are one.
+    pub fn is_held(&self) -> bool {
+        self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -107,11 +119,9 @@ pub struct Comparison {
     /// One for each end, in the order of the lists.
     pub outcomes: Vec<Outcome>,
     pub differences: Vec<Difference>,
-    pub fields: Vec<FieldNotSent>,
 }
 
-/// More pairs of names than this are not searched for a spelling mistake. Each name is then a
-/// difference of its own.
+/// More pairs of names than this are not searched for a likeness.
 const MAX_PAIRS: usize = 250_000;
 
 pub fn compare(lists: &Lists) -> Comparison {
@@ -137,11 +147,10 @@ pub fn compare(lists: &Lists) -> Comparison {
     });
     found.differences = differences(lists, &left, &found.outcomes);
     for (at, difference) in found.differences.iter().enumerate() {
-        for end in difference.ends.iter().chain(&difference.others) {
+        for end in &difference.ends {
             found.outcomes[*end] = Outcome::Differs(at);
         }
     }
-    found.fields = fields_not_sent(lists, &index, &found.outcomes);
     found
 }
 
@@ -259,7 +268,7 @@ fn same_handler_is_met(lists: &Lists, outcomes: &[Outcome], at: usize) -> bool {
 struct Group<'l> {
     end: &'l End,
     ends: Vec<usize>,
-    taken: bool,
+    alike: Option<(Like, usize)>,
 }
 
 /// `left` are the ends without another end. An end that is not proven may be what one of them was
@@ -283,7 +292,7 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
             groups.push(Group {
                 end,
                 ends: Vec::new(),
-                taken: false,
+                alike: None,
             });
             groups.len() - 1
         });
@@ -293,34 +302,41 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
     let mut pairs = pairs(&groups);
     // The same side first, then the closest spelling, then the order of the code.
     pairs.sort();
-    let mut found = Vec::new();
     for (distance, sender, receiver) in pairs {
-        if groups[sender].taken || groups[receiver].taken {
+        if groups[sender].alike.is_some() || groups[receiver].alike.is_some() {
             continue;
         }
-        groups[sender].taken = true;
-        groups[receiver].taken = true;
-        found.push(Difference {
-            kind: match distance {
-                None => Kind::SameSide,
-                Some(_) => Kind::Spelling,
-            },
-            ends: groups[sender].ends.clone(),
-            others: groups[receiver].ends.clone(),
-        });
+        let why = match distance {
+            None => Like::SameSide,
+            Some(_) => Like::Spelling,
+        };
+        groups[sender].alike = Some((why, receiver));
+        groups[receiver].alike = Some((why, sender));
     }
-    for group in groups.iter().filter(|g| !g.taken && g.end.proven) {
-        found.push(Difference {
+    // The groups stand in the order of the ends, and each one that is proven is a difference.
+    let mut count = 0;
+    let difference_of: Vec<Option<usize>> = groups
+        .iter()
+        .map(|group| {
+            count += usize::from(group.end.proven);
+            group.end.proven.then(|| count - 1)
+        })
+        .collect();
+    let proven = groups.iter().filter(|g| g.end.proven);
+    proven
+        .map(|group| Difference {
             kind: match group.end.side {
                 Side::Sends => Kind::NobodyReceives,
                 Side::Receives => Kind::NobodySends,
             },
             ends: group.ends.clone(),
-            others: Vec::new(),
-        });
-    }
-    found.sort_by_key(|d| d.ends.iter().chain(&d.others).min().copied());
-    found
+            alike: group.alike.map(|(why, other)| Alike {
+                why,
+                ends: groups[other].ends.clone(),
+                difference: difference_of[other],
+            }),
+        })
+        .collect()
 }
 
 /// A sender and a receiver that were meant for each other: with no distance when they stand on
@@ -364,41 +380,4 @@ fn distance(one: &Pattern, other: &Pattern) -> Option<usize> {
         return Some(0);
     }
     near::distance(&one.to_string(), &other.to_string())
-}
-
-/// The fields a receiver can't do without and that none of its senders sends.
-fn fields_not_sent(lists: &Lists, index: &Index<'_>, outcomes: &[Outcome]) -> Vec<FieldNotSent> {
-    let mut found = Vec::new();
-    for (at, end) in lists.ends.iter().enumerate() {
-        let reads_any = end.fields.iter().any(|f| !f.names.is_empty());
-        if end.side != Side::Receives || outcomes[at] != Outcome::Met || !reads_any {
-            continue;
-        }
-        let senders = index.other_ends(end);
-        if senders.iter().any(|(_, fit)| *fit != Fit::Yes)
-            || lists.gaps.iter().any(|gap| gap.may_hide_other_end_of(end))
-        {
-            continue;
-        }
-        for (argument, reads) in end.fields.iter().enumerate() {
-            let sent: Option<Vec<_>> = senders
-                .iter()
-                .map(|(sender, _)| lists.ends[*sender].fields.get(argument))
-                .map(|fields| fields.filter(|f| f.complete))
-                .collect();
-            let Some(sent) = sent else {
-                continue;
-            };
-            for field in &reads.names {
-                if !sent.iter().any(|fields| fields.names.contains(field)) {
-                    found.push(FieldNotSent {
-                        receiver: at,
-                        argument,
-                        field: field.clone(),
-                    });
-                }
-            }
-        }
-    }
-    found
 }

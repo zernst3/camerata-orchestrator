@@ -1,6 +1,6 @@
 //! Socket.IO, in both directions.
 
-use super::{repo, repos};
+use super::{linked, repo, repos};
 
 const SERVER: &str = "import { Server } from \"socket.io\";\n\
      export const io = new Server(httpServer, { cors: {} });\n\
@@ -38,11 +38,19 @@ fn a_renamed_event_is_found_in_both_directions_and_the_twin_is_silent() {
     let of = |page: &str| repo(&[("server/io.ts", SERVER), SOCKET, ("web/Order.tsx", page)]);
     assert_eq!(
         of(&page("order:join", "order:payed")).differences(),
-        ["Spelling: server/io.ts:8 Sends /#order:paid / web/Order.tsx:6 Receives /#order:payed"]
+        linked(
+            "Spelling",
+            "server/io.ts:8 Sends /#order:paid",
+            "web/Order.tsx:6 Receives /#order:payed"
+        )
     );
     assert_eq!(
         of(&page("order:jion", "order:paid")).differences(),
-        ["Spelling: web/Order.tsx:5 Sends /#order:jion / server/io.ts:4 Receives /#order:join"]
+        linked(
+            "Spelling",
+            "web/Order.tsx:5 Sends /#order:jion",
+            "server/io.ts:4 Receives /#order:join"
+        )
     );
     of(&page("order:join", "order:paid")).is_right();
 }
@@ -83,7 +91,11 @@ fn an_event_that_only_the_sending_side_listens_to_is_found() {
     };
     assert_eq!(
         files(SERVER).differences(),
-        ["SameSide: web/typing.ts:2 Sends /#typing / web/typing.ts:3 Receives /#typing"]
+        linked(
+            "SameSide",
+            "web/typing.ts:2 Sends /#typing",
+            "web/typing.ts:3 Receives /#typing"
+        )
     );
     // The twin: the server hands it on to the others.
     let server = SERVER.replace(
@@ -194,7 +206,11 @@ fn a_listener_in_a_hook_shows_the_fault_where_the_name_is_written() {
     };
     assert_eq!(
         of(&page("order:payed")).differences(),
-        ["Spelling: server/io.ts:8 Sends /#order:paid / web/Order.tsx:4 Receives /#order:payed"]
+        linked(
+            "Spelling",
+            "server/io.ts:8 Sends /#order:paid",
+            "web/Order.tsx:4 Receives /#order:payed"
+        )
     );
     of(&page("order:paid")).is_right();
 }
@@ -265,7 +281,7 @@ fn a_socket_from_a_context_still_shows_what_the_other_side_misses() {
     };
     assert_eq!(
         of(&page("order:payed")).differences(),
-        ["Spelling: server/io.ts:8 Sends /#order:paid / web/Order.tsx:4 Receives /#order:payed?"]
+        ["NobodyReceives: server/io.ts:8 Sends /#order:paid / Spelling: web/Order.tsx:4 Receives /#order:payed?"]
     );
     // `player.on("ended")` may be a socket for all the code shows. It is no fault.
     assert_eq!(of(&page("order:paid")).differences(), Vec::<String>::new());
@@ -350,7 +366,11 @@ fn an_unknown_namespace_counts_only_when_the_server_has_several() {
     let seen = repo(&[("server/io.ts", SERVER), ("web/a.ts", app)]);
     assert_eq!(
         seen.differences(),
-        ["Spelling: web/a.ts:3 Sends /#order:jion / server/io.ts:4 Receives /#order:join"]
+        linked(
+            "Spelling",
+            "web/a.ts:3 Sends /#order:jion",
+            "server/io.ts:4 Receives /#order:join"
+        )
     );
     let several =
         format!("{SERVER}io.of(\"/admin\").on(\"connection\", (s) => s.on(\"disconnect\", go));\n");
@@ -381,7 +401,11 @@ fn a_class_around_the_socket_takes_its_names_only_from_its_own_callers() {
     assert_eq!(with("order:paid"), Vec::<String>::new());
     assert_eq!(
         with("order:payed"),
-        ["Spelling: server/io.ts:5 Sends /#order:paid / web/a.ts:4 Receives /#order:payed"]
+        linked(
+            "Spelling",
+            "server/io.ts:5 Sends /#order:paid",
+            "web/a.ts:4 Receives /#order:payed"
+        )
     );
 }
 
@@ -411,7 +435,11 @@ fn another_process_may_send_through_the_store_of_the_server() {
     with("order:late").is_right();
     assert_eq!(
         with("order:lat").differences(),
-        ["Spelling: jobs/a.ts:3 Sends /#order:late / web/a.ts:5 Receives /#order:lat"]
+        linked(
+            "Spelling",
+            "jobs/a.ts:3 Sends /#order:late",
+            "web/a.ts:5 Receives /#order:lat"
+        )
     );
 }
 

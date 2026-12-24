@@ -11,7 +11,7 @@ use super::{Library, Trace};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::At;
 use crate::message_ends::code::{both, Code, Item, Maker, Written};
-use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
+use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Pattern, Piece};
 
 const BROADCAST: Road = Road {
@@ -135,6 +135,9 @@ fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Vec<Pattern>
             if !seen.insert(channel) {
                 continue;
             }
+            if let Some(gap) = code.gap_elsewhere(None, BROADCAST, channel) {
+                lists.gaps.extend(on_channels(&names, &gap));
+            }
             for (path, act) in code.uses(Start::Made(channel)) {
                 match (path.as_slice(), act) {
                     ([method], Act::Called(call)) => {
@@ -150,11 +153,7 @@ fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Vec<Pattern>
                     ([], Act::Leaves(Some(call))) if is_foreign(code, call) => {
                         let why = "a channel is handed to a package that is not read";
                         let gap = code.gap(None, BROADCAST, call, why);
-                        lists.gaps.extend(names.iter().map(|name| {
-                            let mut gap = gap.clone();
-                            gap.channel = name.clone();
-                            gap
-                        }));
+                        lists.gaps.extend(on_channels(&names, &gap));
                     }
                     _ => {}
                 }
@@ -162,6 +161,13 @@ fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Vec<Pattern>
         }
     }
     known
+}
+
+fn on_channels<'a>(names: &'a [Pattern], gap: &'a Gap) -> impl Iterator<Item = Gap> + 'a {
+    names.iter().map(|name| Gap {
+        channel: name.clone(),
+        ..gap.clone()
+    })
 }
 
 /// Whether a call runs code of a package that has nothing to do with Supabase or React.

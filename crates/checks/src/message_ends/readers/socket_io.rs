@@ -161,6 +161,16 @@ impl<'s> Walk<'_, '_, 's> {
     }
 
     fn follow(&mut self, call: At, part: Part, namespace: &Pattern) {
+        if self.started.contains(&(call, part, namespace.clone())) {
+            return;
+        }
+        let sends = self
+            .code
+            .gap_elsewhere(Some(Side::Sends), part.sends_on(), call);
+        let receives = self
+            .code
+            .gap_elsewhere(Some(Side::Receives), part.receives_on(), call);
+        self.lists.gaps.extend(sends.into_iter().chain(receives));
         self.start(call, Start::Made(call), part, namespace);
     }
 

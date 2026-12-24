@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::form::{End, Gap, OtherEnd, Road, Side};
 use super::pattern::{Pattern, Piece};
+use super::reach::Elsewhere;
 use crate::client_server::app::flow::{self, Act, Reach, Start};
 use crate::client_server::app::request::member_call;
 use crate::client_server::limits::MAX_FOLLOW;
@@ -104,17 +105,24 @@ pub(super) struct Code<'p, 's> {
     pub(super) repo: &'p str,
     /// The names of the packages that the inspected repositories make themselves.
     own: &'p HashSet<String>,
+    elsewhere: Elsewhere<'p>,
     callers: RefCell<HashMap<At, Rc<Callers>>>,
     /// Every call by the function of the repository it runs. Built on first use.
     calls_of: OnceCell<HashMap<At, Vec<At>>>,
 }
 
 impl<'p, 's> Code<'p, 's> {
-    pub(super) fn new(program: &'p Program<'s>, repo: &'p str, own: &'p HashSet<String>) -> Self {
+    pub(super) fn new(
+        program: &'p Program<'s>,
+        repo: &'p str,
+        own: &'p HashSet<String>,
+        elsewhere: Elsewhere<'p>,
+    ) -> Self {
         Code {
             program,
             repo,
             own,
+            elsewhere,
             callers: RefCell::default(),
             calls_of: OnceCell::new(),
         }
@@ -147,7 +155,6 @@ impl<'p, 's> Code<'p, 's> {
             road,
             channel: channel.clone(),
             name: name.pattern.clone(),
-            fields: Vec::new(),
             other_end: OtherEnd::InTheCode,
             handler: None,
             proven: name.by.is_none_or(|by| by.sure),
@@ -167,6 +174,17 @@ impl<'p, 's> Code<'p, 's> {
             channel: Pattern::any(),
             name: Pattern::any(),
         }
+    }
+
+    /// What code that isn't read may do with a connection, a client or a channel it can name.
+    pub(super) fn gap_elsewhere(&self, side: Option<Side>, road: Road, value: At) -> Option<Gap> {
+        let mention = self.elsewhere.reaches(self.program, value)?;
+        let why = "code that is not read may use this connection";
+        Some(Gap {
+            repo: mention.repo,
+            place: mention.place,
+            ..self.gap(side, road, value, why)
+        })
     }
 
     // ── calls ────────────────────────────────────────────────────────────────
@@ -491,7 +509,9 @@ impl<'p, 's> Code<'p, 's> {
         calls.dedup();
         let found = Rc::new(Callers {
             // Nobody calls it: the framework does, or code that isn't here.
-            complete: complete && !calls.is_empty(),
+            complete: complete
+                && !calls.is_empty()
+                && self.elsewhere.reaches(self.program, function).is_none(),
             calls: calls
                 .into_iter()
                 .map(|(call, sure)| By { call, sure })

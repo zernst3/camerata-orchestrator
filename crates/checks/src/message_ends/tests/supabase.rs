@@ -1,6 +1,6 @@
 //! Supabase Realtime: broadcast on a channel.
 
-use super::repo;
+use super::{linked, repo};
 
 const CLIENT: (&str, &str) = (
     "lib/supabase.ts",
@@ -42,8 +42,11 @@ fn a_renamed_event_is_found_and_the_twin_is_silent() {
     ]);
     assert_eq!(
         seen.differences(),
-        ["Spelling: app/ready.ts:4 Sends kitchen#meal_ready / \
-          app/Kitchen.tsx:7 Receives kitchen#meal_redy"]
+        linked(
+            "Spelling",
+            "app/ready.ts:4 Sends kitchen#meal_ready",
+            "app/Kitchen.tsx:7 Receives kitchen#meal_redy"
+        )
     );
     let right = files("meal_ready");
     repo(&[
@@ -82,8 +85,11 @@ fn a_channel_with_another_name_is_found() {
     ]);
     assert_eq!(
         seen.differences(),
-        ["Spelling: app/ready.ts:4 Sends kitchen#meal_ready / \
-          app/Kitchen.tsx:7 Receives kitchens#meal_ready"]
+        linked(
+            "Spelling",
+            "app/ready.ts:4 Sends kitchen#meal_ready",
+            "app/Kitchen.tsx:7 Receives kitchens#meal_ready"
+        )
     );
 }
 
@@ -299,6 +305,6 @@ fn a_function_at_the_edge_loads_the_library_from_an_address() {
             repo(&[("app/b.ts", app), ("supabase/functions/x/index.ts", &edge)])
         };
         with("meal_ready").is_right();
-        assert_eq!(with("meal_raedy").differences().len(), 1, "{from}");
+        assert_eq!(with("meal_raedy").differences().len(), 2, "{from}");
     }
 }

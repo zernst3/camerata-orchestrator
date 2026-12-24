@@ -56,6 +56,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             if is_inngest(&package) && path == ["Inngest"])
             && code.program.kind(made) == "new_expression";
         if is_client {
+            lists.gaps.extend(code.gap_elsewhere(None, EVENTS, made));
             client(code, made, &mut found, lists);
         }
     }
@@ -375,11 +376,20 @@ fn settle(lists: &mut Lists) {
     if sent.is_empty() {
         return;
     }
+    // Something else in the code may send it, so the sentence would not be true.
+    let senders = lists.ends.iter().filter(of_road(Side::Sends));
+    let built: Vec<Pattern> = senders
+        .filter(|end| end.name.plain().is_none())
+        .map(|end| end.name.clone())
+        .collect();
+    let gaps = &lists.gaps;
     for end in &mut lists.ends {
         let is_receiver = end.road == EVENTS && end.side == Side::Receives;
         if is_receiver && end.other_end == OtherEnd::InTheCode {
             if let Some(word) = first_word(&end.name) {
-                if !sent.contains(&Some(word.to_string())) {
+                let may_be_sent = built.iter().any(|name| name.overlaps(&end.name))
+                    || gaps.iter().any(|gap| gap.may_hide_other_end_of(end));
+                if !may_be_sent && !sent.contains(&Some(word.to_string())) {
                     end.other_end = OtherEnd::Outside(WEBHOOK);
                 }
             }
