@@ -720,8 +720,8 @@ pub fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
 ///     that is exempt from it, by owner mandate (see that function's doc comment),
 ///   - `info`-severity (e.g. the unexposed-schema RLS note from I3),
 ///   - `testing-style` category in a repo below the test-corpus threshold (§2d),
-///   - absence-type (`located == false`) `structured` stance-layer rule at ≤ medium (§2a), unless
-///     the rule's kind is `defect`.
+///   - absence-type (`located == false`) `structured` stance-layer rule at ≤ medium (§2a), only
+///     where the rule's kind is `decision`.
 pub(crate) fn is_informational(
     finding: &Finding,
     disposition: Disposition,
@@ -769,9 +769,11 @@ pub(crate) fn is_informational(
     // §2a — an absence-type structured stance-rule note (the generic-arch/style over-firing).
     if !finding.located {
         if let Some(rule) = corpus.and_then(|c| c.get_by_id(&finding.rule_id)) {
-            // A rule of the kind `defect` describes a fault and no stance, so it stays an action.
+            // Only a rule of the kind `decision` is a free choice, where "not adopted" is no fault.
+            // Every other kind names a fault (a `defect`, a floor, a default that is right unless
+            // an exception holds), and what is missing in the whole app has no line to point at.
             if rule.enforcement == camerata_rules::EnforcementKind::Structured
-                && rule.kind != Some(camerata_rules::RuleKind::Defect)
+                && rule.kind == Some(camerata_rules::RuleKind::Decision)
                 && STANCE_LAYER_DOMAINS.contains(&rule.domain.as_str())
             {
                 return true;

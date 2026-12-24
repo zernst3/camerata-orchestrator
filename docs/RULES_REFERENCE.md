@@ -281,10 +281,11 @@ fastest way to predict what changing it does.
   - **Semantic prompt.** NOT consulted. Since W4, CI-tier enforcement does NOT keep a rule
     out of the AI prompt (`onboard.rs:975-1048`); the model is a deliberate second pair of
     eyes over deterministic rules too.
-  - **Informational stance demotion.** `Structured` + a domain in `STANCE_LAYER_DOMAINS`
-    (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`, `integration`) + an
+  - **Informational stance demotion.** `Structured` + the kind `decision` + a domain in
+    `STANCE_LAYER_DOMAINS` (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`) + an
     absence-type finding (`located == false`) at medium-or-below routes the finding to the
-    informational appendix (`report_export.rs:2871-2872, 2959-2968`).
+    informational appendix (`is_informational` in `report_export/classification.rs`). Every other
+    kind names a fault, so what is missing in the whole app stays an action item.
   - **Build gates.** `mechanical_rules_missing_detector` only inspects `Mechanical` rules
     (`mechanical_gate.rs:144-157`); the effort-band gate only inspects CI-tier rules
     (`lib.rs:4270-4300`).
@@ -1626,7 +1627,7 @@ the PDF matrix, the curated findings, and the xlsx partition. Order of gates:
    `ARCH-OBSERVABILITY-*` rule identity FIRST (before the hard invariant; gotcha 7); then the
    hard "critical/high is never informational" invariant; then `info` severity; then
    testing-style with fewer than 3 test files; then absence-type `structured` stance-layer
-   rules at medium or below.
+   rules of the kind `decision` at medium or below.
 4. `matrix_bucket` (`report_export.rs:2526-2545`): dispositions map directly
    (accepted / do_now / plan); open rows: critical -> `do_now`; high + low effort ->
    `do_now`; high otherwise -> `do_next`; everything else -> `plan`.

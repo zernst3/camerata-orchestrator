@@ -1600,8 +1600,8 @@ fn dispositioned_findings_are_never_re_bucketed() {
 
 /// §2a — an ABSENCE-type (`located == false`) `structured` stance rule in the universal /
 /// framework layer is a "the project hasn't adopted X" convention, not a concrete defect.
-/// Uses the REAL corpus (the predicate reads the rule's enforcement + domain), and the real
-/// stance rule `ARCH-SERVICE-DI-1` (domain `api-layer`, enforcement `structured`).
+/// Uses the REAL corpus (the predicate reads the rule's enforcement, kind and domain), and the real
+/// stance rule `ARCH-CURSOR-PAGINATION-1` (domain `api-layer`, enforcement `structured`).
 #[tokio::test]
 async fn absence_type_structured_stance_rule_is_informational() {
     let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
@@ -1609,15 +1609,16 @@ async fn absence_type_structured_stance_rule_is_informational() {
         .expect("bundled corpus must load");
     // Sanity: the rule exists and is the shape §2a keys on.
     let rule = corpus
-        .get_by_id("ARCH-SERVICE-DI-1")
-        .expect("ARCH-SERVICE-DI-1 must exist in the bundled corpus");
+        .get_by_id("ARCH-CURSOR-PAGINATION-1")
+        .expect("ARCH-CURSOR-PAGINATION-1 must exist in the bundled corpus");
     assert_eq!(
         rule.enforcement,
         camerata_rules::EnforcementKind::Structured
     );
     assert_eq!(rule.domain, "api-layer");
+    assert_eq!(rule.kind, Some(camerata_rules::RuleKind::Decision));
 
-    let mut f = finding("ARCH-SERVICE-DI-1", "src/svc.rs", 1, "medium");
+    let mut f = finding("ARCH-CURSOR-PAGINATION-1", "src/svc.rs", 1, "medium");
     // Absence-type: the "snippet" is a description, not code located in the file.
     f.located = false;
     assert!(
@@ -1640,31 +1641,43 @@ async fn absence_type_structured_stance_rule_is_informational() {
     );
 }
 
-/// A rule of the kind `defect` describes a fault and no stance, so a finding of it without a line
-/// in the code (a missing check has none) stays an action item in every group of rules.
+/// Every rule that names a fault keeps a finding without a line in the code (what is missing in
+/// the whole app has none) as an action item, whatever its kind and its group of rules. Only a rule
+/// of the kind `decision` is a free choice. The whole library is read, so a new rule is covered
+/// from the day it is added.
 #[tokio::test]
-async fn an_absence_type_finding_of_a_defect_rule_stays_an_action_item() {
+async fn what_is_missing_everywhere_stays_an_action_item_unless_the_rule_is_a_free_choice() {
     let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
         .await
         .expect("bundled corpus must load");
-    for id in [
-        "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
-        "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
-        "ARCH-APP-SERVER-AGREE-1",
-    ] {
-        let rule = corpus.get_by_id(id).expect("the rule is in the corpus");
-        assert_eq!(
-            rule.enforcement,
-            camerata_rules::EnforcementKind::Structured
-        );
-        assert!(STANCE_LAYER_DOMAINS.contains(&rule.domain.as_str()), "{id}");
-        let mut f = finding(id, "src/app.ts", 1, "medium");
-        f.located = false;
-        assert!(
-            !is_informational(&f, Disposition::Unresolved, "medium", Some(&corpus), 100),
-            "{id}"
-        );
+    let mut kinds: std::collections::HashMap<camerata_rules::RuleKind, usize> =
+        std::collections::HashMap::new();
+    let mut wrong = Vec::new();
+    for rule in corpus.iter().filter(|r| {
+        r.enforcement == camerata_rules::EnforcementKind::Structured
+            && STANCE_LAYER_DOMAINS.contains(&r.domain.as_str())
+            && !crate::is_observability_convention_class(&r.id.0)
+    }) {
+        let kind = rule
+            .kind
+            .expect("every rule of the library states its kind");
+        *kinds.entry(kind).or_default() += 1;
+        let free_choice = kind == camerata_rules::RuleKind::Decision;
+        for severity in ["medium", "low"] {
+            let mut f = finding(&rule.id.0, "src/app.ts", 1, severity);
+            f.located = false;
+            let info = is_informational(&f, Disposition::Unresolved, severity, Some(&corpus), 100);
+            if info != free_choice {
+                wrong.push(format!(
+                    "{} ({kind}) at {severity}: information = {info}",
+                    rule.id.0
+                ));
+            }
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Each kind occurs, so none of them is passed over in silence.
+    assert_eq!(kinds.len(), 4, "{kinds:?}");
 }
 
 // ── D6 ceiling interaction (2026-09-30 cycle-2 queue-hardening) ────────────────
