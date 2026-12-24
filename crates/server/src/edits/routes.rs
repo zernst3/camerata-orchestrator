@@ -181,6 +181,8 @@ pub(crate) fn overlay_of(
             .engine_check
             .evidence_for(id, inspection, state.edits.active(id)),
     )
+    // The holds the export re-check recorded, so the screen shows what the export refuses.
+    .with_recheck_holds(&state.recheck_holds().get(id))
 }
 
 /// The row with `key` in the latest inspection as the engine sealed it (the fingerprint an edit

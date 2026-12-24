@@ -13,7 +13,7 @@ const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 const FILE: &str = "src/orders/export.rs";
 const LINE: u64 = 31;
 
-const NOT_STORED: &str = "Your last decisions are not stored yet";
+pub const NOT_STORED: &str = "Your last decisions are not stored yet";
 
 /// The base project with its latest inspection saved as the draft the results screen opens.
 const SAVED: Seed = Seed::Base.then(save_the_inspection);
@@ -94,7 +94,11 @@ fn save_with_the_row_merged(project: &SeededProject) {
 
 /// Open the saved inspection's results on the Queue.
 fn open_queue(seed: Seed) -> Stack {
-    let stack = Stack::open_app(seed);
+    go_to_the_queue(Stack::open_app(seed))
+}
+
+/// From the Projects home to the saved results' Queue.
+pub fn go_to_the_queue(stack: Stack) -> Stack {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
@@ -155,7 +159,7 @@ fn go_to_the_row(stack: &Stack) {
     stack.click_in(row, "export.rs", "td:nth-child(3)");
 }
 
-fn screen_says(text: &str) -> String {
+pub fn screen_says(text: &str) -> String {
     format!("document.body.innerText.includes({})", js_str(text))
 }
 

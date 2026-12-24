@@ -5996,12 +5996,12 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 4 | row parity | the PDF's rows and `json/inspection.json`'s rows are the same set (needs the in memory rows, so `release-gate <zip>` cannot run it) |
 | 5 | severity and kind counts | the PDF's rows and cover summary, the workbook's rows and Index summaries and the CSV agree with `json/all-findings.json` by severity and kind, and every printed number holds to an independent recount of the files in the package (single counts), the Key terms diagram's counts on the PDF page and the Glossary sheet among them |
 | 6 | finding content | no model invented row is junk: a placeholder title or rule id, no evidence, an explanation that says to discard it (D1); also the claim about missing preview tools agrees with the ledger |
-| 7 | reviewer decision on unverified evidence | every row whose quoted evidence was not found carries a reviewer decision (M5) |
+| 7 | reviewer decision on unverified evidence | every row whose quoted evidence was not found carries a reviewer decision (M5); a row the client export's re-check held carries a decision made after the hold was first recorded (section 6d, "The export re-check") |
 | 8 | decision records behind merged rows | every merged row has a merge decision with a reason, and every group decision has one per site record for each site it covers |
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on major and unsure findings | every finding shown at critical or high severity (a major problem, #1133) and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical or high at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the major and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A major or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on major and unsure findings | every finding shown at critical or high severity (a major problem, #1133) and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical or high at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the major and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A major or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). The tree counts only the kept rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count and the apply agrees. A row decided alone only by a severity edit has no decision record to replace: it is left out of a group decision, the plan says it is left as it is and no apply is offered for it. Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route and apply-to-kept read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the remediation work set reads them strictly too (`load_review_corpus_strict_for_remediation`), with a 503 whose own words say no remediation work was planned and, when the rules cannot be read, to restore them and plan again; the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -6309,6 +6309,70 @@ deterministic rows only). A file that was not among the scanned files (over the 
 unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
 checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
 (section 6l). The counts go to the ledger (`record_evidence_check`).
+
+### The export re-check (`export_recheck.rs`, #559)
+
+The evidence check above runs at scan time and on a reviewer's edit; the release gate reads the
+`evidence_unverified` mark the scan stored. A report written by an older build, or one whose scan
+did not hold a file a model cited, would otherwise reach a client with whatever that scan decided.
+So every client export runs the check again, over the rows as the reviewer's overlay leaves them,
+from the stored rows, the stored ledger and the clone of each inspected repository.
+
+The re-check reads git objects at the inspected commit (`git ls-tree`, `git cat-file`), never the
+working tree, so a clone that is dirty now does not change the answer, and it never uses the scan
+mirror, which can be gone (#1227). It makes no model call, so an inspection with no API key gets it too. The clone is
+a precondition, never a skip: a repository with no recorded commit, whose inspected tree had
+uncommitted changes at scan time, with no local clone or whose clone is at another commit refuses
+the export with a named reason. An internal export (the operator's own review) is not re-checked.
+
+An untracked file the inspection did not read does not count as an uncommitted change: once the
+inspection has read its files, `settle_dirty` (`onboard.rs`) records the tree as clean when no tracked
+file has changes and no untracked file is among the files read. The report, the workbook and "Rescan
+changes" read that flag, so none of them says "(dirty)" for such a file. When git cannot answer, the
+tree stays marked as having changes. A finding that cites such a file is held by the re-check, because
+the commit does not hold the file.
+
+A row whose cited file (or an absorbed place's file) is not a regular file at the commit is held:
+it gets the same `evidence_unverified` mark the scan gives, so the gate refuses the export until a
+reviewer decides the row. A finding that is itself about a missing file is held too, with a reason
+that says so. A row whose quoted code (or an absorbed place's) is not near its line in the file at
+the commit is held the same way, by the scan's own rule for the quote (the window and the exemptions
+above), so the export and the scan never disagree about one row. A cited file over 8 MiB is not read
+for its quote: the row is held with a reason that says so. A place in another repository is checked
+against that repository's own clone and its own finder coverage. A row or a place the scan already
+marked keeps that one mark. A model-written row on a file the agent finder left not reviewed, or of a repository
+whose report holds no finder coverage at all, is held with an approximation reason: the admitted
+file list is not stored, only the not-reviewed list. A row is never dropped and its line, quote and
+text are never changed; the only thing added is the hold mark.
+
+What the export builds from is exactly what was checked: the rows are read once, checked and marked
+with the holds this check found. A row the reviewer adds and a hold another export drops while the
+check runs change the next export, never this one.
+
+A hold outlives the export that found it. It is recorded in the `recheck-holds` store beside the
+decisions, with the time it was first found, so the review screens, the export panel and the batch
+exclusion see it without a clone. A hold is released only by a reviewer decision made on that row
+by name after that time: an older decision was made without knowing the evidence is not in the code,
+and a request's own dispositions, a migrated decision with no kept time and a place-wide answer
+never release it. An export attempt that records a new hold refuses, so the reviewer sees it,
+decides the row and exports again. A refused export has the release gate read again, so the panel, the
+table and Review show the new hold at once. The Tree lane holds the rows it read before the export, so
+it reads them again whenever something outside the lane raises the shared counter (`TreeHost`,
+`ShellRefresh`). That read never lands over a decision saved after it was asked for, and it does not
+touch a decision that waits in the project's queue (`DecisionQueue`). A decision that waited while the
+hold was found is stored with the moment it was made, so it does not release the hold. Confirming a held row again in Review records a new
+decision. The Queue table stores only what changed on the screen, so the answer a held row already has
+would store nothing: the table refuses it and says to move the row to Unresolved, then decide it again
+(`held_same_answer_message`). The command line's `camerata inspect` client export runs the
+same re-check, and the export a `--recheck-saved` recheck produces runs it like any other client
+export; the re-check of a saved inspection itself stays zero-call and uses every saved model
+result as is.
+
+In the package a held row that nobody decided waits for a decision: the PDF's data lists it as held,
+the workbook puts it on "Needs a decision" and `json/inspection.json` gives it `needs_review`, with
+the same counts in all three, and the gate refuses the package. Decided after the hold it reads as
+any row the reviewer confirmed and no client file speaks of the hold
+(`release_gate/recheck_hold_tests.rs`).
 
 ### Batch mode and stage checkpoints
 
@@ -8455,6 +8519,7 @@ Every read asks whether the kept review still stands on what the stores hold now
 | the stamp of the decision store | a decision, its undo, a group decision and its apply, a merge, a restore, a ruling on a standard, the client's acknowledgement |
 | the stamp of the edit store | an edit, its discard, a split, a node summary, an added finding |
 | the stamp of the Engine Check store and the bytes of its file | a verdict, the rows drawn for a second look, a file damaged on disk |
+| the stamp of the store of holds the export re-check recorded (#559) | an export that finds the quoted code gone, a hold a later export no longer finds |
 | the project's review settings and models, by value | the escalation line, the sample size, a stage's model |
 | the digest of the rules the inspection ran with and what is wrong with them | a rule snapshot damaged on disk and its repair |
 
@@ -8486,7 +8551,7 @@ for each row, because a false positive can turn what the row carried into rows o
 The export, the recheck and the chat do not read the kept review: they build the reviewed report
 from the stores (`review_of`, `reviewed_for_export`). Tests: `crates/server/src/kept_review/tests.rs`
 makes every write through its route while the review is kept, then compares every read with the same
-data folder opened by a new app.
+data folder opened by a new app. The holds of the export re-check are written to their store there.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 

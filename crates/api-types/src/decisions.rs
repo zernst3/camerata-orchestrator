@@ -259,8 +259,9 @@ pub fn live_by_key(decisions: &[Decision]) -> HashMap<&str, Vec<&Decision>> {
 /// The members of the group decision `node` that an apply-to-kept would still change: each is in
 /// [`Decision::kept_own`], still carries the reviewer's own decision as its latest live record, that
 /// record is older than the group decision (the reviewer has not decided the row again since), and
-/// it is not a merge or a restore (those stand on their own). The tree counts these, the offer
-/// names them, and the server applies to no others, so the three always agree.
+/// it is not a merge or a restore (those stand on their own). This function applies no hold
+/// check; the tree applies the current holds to its result, the offer names them at the decision,
+/// and the server applies to no others, so the three agree.
 ///
 /// A closing ruling on a place applies to none of them (#333): it is about the rules it names, so
 /// "apply to kept" would close another rule under its ruling.
@@ -449,6 +450,10 @@ pub struct DraftDisposition {
     pub reason: String,
     #[serde(default)]
     pub bucket: String,
+    /// When the reviewer decided (RFC3339), when the draft kept it. Blank when it did not: the
+    /// migration then cannot say when the decision was made (#559).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// `POST /api/projects/:id/decisions` with the dispositions the UI draft held, once, on the first
@@ -844,6 +849,7 @@ mod tests {
                 state: "Ignored".into(),
                 reason: "r".into(),
                 bucket: "Later".into(),
+                decided_at: String::new(),
             },
         );
         assert_eq!(

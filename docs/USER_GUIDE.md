@@ -1936,7 +1936,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
-- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
@@ -2118,6 +2118,20 @@ Review** opens the group), and a rule split between options with no ruling (**Op
 review tree has that rule). Press **Held work by Fix** again to fold it. If the tree cannot be read, the
 panel says so instead of showing an old one. When the inspection did not run to completion, the panel
 says a client package cannot be built and lists each reason in its own words.
+
+**A client export checks the evidence again.** Before it writes a client file, the export checks every
+row against each repository's code at the inspected commit. A row whose cited file is not there, or
+whose quoted code is not near its line, is held and nothing is written: "the evidence re-check held N
+finding(s) for review: ... Decide each one, then export again". Only a decision made on that row by
+name after the hold was found releases it; an earlier one does not. A row you had already decided needs
+the decision again: in Review, press the same button on the row. In the Queue table, use **Move to
+Unresolved** first, then decide it; pressing the same answer there says so and records nothing. The export is also refused, with
+the reason, when the code cannot be read at that commit: the inspection recorded no commit, it read
+uncommitted changes, the repository has no folder on this machine or its folder is at another commit.
+A new file that git does not track and the inspection did not read is not an uncommitted change here.
+In an inspection saved by an older build that does not record which files the finder reviewed, every
+finding a model wrote is held and needs its own decision, so a new inspection can be quicker.
+Check out the inspected commit or inspect again, then export. An internal export is not checked again.
 
 **Rows the engine threw out.** The engine drops some rows (for example a duplicate it folded away).
 They are in no package. They appear in the tree under a node labelled "Thrown out by the engine", and the detail says why.
@@ -6105,7 +6119,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
 - **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out.
-- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record.
+- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
@@ -6261,6 +6275,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
 | "Export blocked: N held rows need a decision." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Open **Held work by Fix** under the line and work it Fix by Fix: **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
+| "the evidence re-check held N finding(s) for review: ..." | The cited file or the quoted code of these rows is not in the code at the inspected commit. | Decide each row by name, then export again (§3a). |
+| "This finding was already ... when it was held, so the same answer records nothing and the hold stands..." | You gave a held row in the Queue table the answer it already had. | Press **Move to Unresolved**, then decide it again. |
+| "the export was refused because the evidence in the findings could not be re-checked against the inspected code: ..." | A repository's code could not be read at the inspected commit; the message names each one and why. | Check out that commit in the repository's folder, or inspect again, then export. |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |

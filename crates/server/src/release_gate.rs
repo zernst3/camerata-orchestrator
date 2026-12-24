@@ -1377,6 +1377,8 @@ mod how_checked_tests;
 #[cfg(test)]
 mod one_report_tests;
 #[cfg(test)]
+mod recheck_hold_tests;
+#[cfg(test)]
 mod repo_option_tests;
 #[cfg(test)]
 mod rule_claim_tests;
