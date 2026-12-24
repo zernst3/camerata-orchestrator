@@ -209,8 +209,8 @@ mod workspace;
 pub(crate) use jsonc::strip_jsonc;
 pub(crate) use workspace::NameResolver;
 pub use workspace::{
-    workspace_name_edges, UnreadManifest, WorkspaceEdges, COMMENTS_NOT_READ, DOES_NOT_PARSE,
-    PACKAGES_LIST_NOT_READ, TOO_DEEP_TO_READ,
+    parse_json_with_comments, workspace_name_edges, UnreadManifest, WorkspaceEdges,
+    COMMENTS_NOT_READ, DOES_NOT_PARSE, PACKAGES_LIST_NOT_READ, TOO_DEEP_TO_READ,
 };
 
 // ─── shared path helpers ────────────────────────────────────────────────────────────────

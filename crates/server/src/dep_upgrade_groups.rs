@@ -48,7 +48,7 @@ use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 use crate::review_tree::TextSource;
 
-mod npm_range;
+pub(crate) mod npm_range;
 mod override_upgrade;
 mod parent_upgrade;
 mod upgrade_versions;

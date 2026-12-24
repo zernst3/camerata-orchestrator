@@ -650,6 +650,124 @@ async fn cached_eslint_workspace_with_react_hooks_plugin() -> Option<std::path::
     Some(workspace)
 }
 
+/// #1639, live and gated on tool presence like the test below: the pinned hooks plugin knows
+/// `useEffectEvent` (React 19.2). The documented code is silent, an Effect Event in the array and a
+/// missing ordinary dependency are reported, and none of the plugin's newer rules runs: setting
+/// state in an effect, which one of them reports, gives nothing.
+#[tokio::test]
+async fn live_eslint_knows_effect_events_and_runs_only_the_two_hooks_rules() {
+    if cached_eslint_workspace_with_react_hooks_plugin()
+        .await
+        .is_none()
+    {
+        eprintln!(
+            "skipping live_eslint_knows_effect_events_and_runs_only_the_two_hooks_rules: no \
+                 cached Camerata eslint workspace with eslint-plugin-react-hooks on this machine \
+                 (this test never provisions)"
+        );
+        return;
+    }
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    for (name, src) in [
+        (
+            "Room.jsx",
+            r#"
+import { useEffect, useEffectEvent, useState } from "react";
+
+export function Room({ roomId, theme }) {
+  const [open, setOpen] = useState(false);
+  const onConnected = useEffectEvent(() => show("Connected", theme));
+  useEffect(() => {
+    const connection = connect(roomId);
+    connection.on("connected", () => onConnected());
+    return () => connection.disconnect();
+  }, [roomId]);
+  useEffect(() => {
+    setOpen(true);
+  }, []);
+  return open;
+}
+"#,
+        ),
+        (
+            "Listed.jsx",
+            r#"
+import { useEffect, useEffectEvent } from "react";
+
+export function Listed({ roomId, theme }) {
+  const onConnected = useEffectEvent(() => show("Connected", theme));
+  useEffect(() => {
+    onConnected();
+  }, [roomId, onConnected]);
+  return null;
+}
+"#,
+        ),
+        (
+            "Missing.jsx",
+            r#"
+import { useEffect } from "react";
+
+export function Missing({ roomId, theme }) {
+  useEffect(() => {
+    show(roomId, theme);
+  }, [roomId]);
+  return null;
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.path().join(name), src).expect("write fixture");
+    }
+    let rules = vec![
+        rule_with(
+            "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1",
+            camerata_rules::EnforcementKind::Mechanical,
+            false,
+            &["react-hooks: exhaustive-deps"],
+        ),
+        rule_with(
+            "JAVASCRIPT-REACT-RULES-OF-HOOKS-1",
+            camerata_rules::EnforcementKind::Mechanical,
+            false,
+            &["react-hooks: rules-of-hooks"],
+        ),
+    ];
+    let lookup = lookup_over(&rules);
+    let selection = vec![
+        selected("JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1"),
+        selected("JAVASCRIPT-REACT-RULES-OF-HOOKS-1"),
+    ];
+    let tools = crate::pinned_tools::ToolEnv::product().expect("checked above");
+    let tools = LiveTools { env: tools };
+    let (findings, notes, _) = run_scan_tools(
+        "me/web",
+        dir.path(),
+        &selection,
+        &lookup,
+        None,
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        false,
+        &tools.env,
+    )
+    .await
+    .expect("no provisioning stop");
+    let mut found: Vec<(&str, &str)> = findings
+        .iter()
+        .map(|f| (f.path.as_str(), f.rule_id.as_str()))
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            ("Listed.jsx", "react-hooks/exhaustive-deps"),
+            ("Missing.jsx", "react-hooks/exhaustive-deps"),
+        ],
+        "notes={notes:?}"
+    );
+}
+
 /// Live end-to-end proof (gated on tool presence, like `live_semgrep_detects_shape_
 /// variant_sqli_and_spares_safe_twins` above): over a REAL `useEffect` that omits a
 /// reactive dependency, the full `run_scan_tools` path — provisioning probe, bundled

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TESTING-UNIT-COLOCATION-1"
-version = 4
+version = 5
 title = "Unit test files live next to the source file they test, named <module>.test.ts"
 domain = "javascript:testing"
 layer = "language"
@@ -7,7 +7,7 @@ enforcement = "mechanical"
 kind = "decision"
 inspectable = true
 default = true
-qualifies = "Enforced by Jest's default testMatch glob (**/__tests__/**/*.?([mc])[jt]s?(x) and **/?(*.)+(spec|test).?([mc])[jt]s?(x)) and Vitest's default include pattern (**/*.{test,spec}.?(c|m)[jt]s?(x)). Both frameworks discover co-located *.test.ts files without any configuration change. Conformance holds when test files follow the <source>.test.ts (or .spec.ts) naming pattern in the same directory as the source; it fails when tests live only in a remote top-level tests/ or __tests__/ tree that is disconnected from the source files."
+qualifies = "Supported, not enforced, by Jest's default testMatch glob (**/__tests__/**/*.?([mc])[jt]s?(x) and **/?(*.)+(spec|test).?([mc])[jt]s?(x)) and Vitest's default include pattern (**/*.{test,spec}.?(c|m)[jt]s?(x)). Both frameworks discover co-located *.test.ts files without any configuration change. They find a test in a separate tests/ or __tests__/ tree just as well, so no setting reports a test in another place and conformance is a matter of review: test files follow the <source>.test.ts (or .spec.ts) naming pattern in the same directory as the source."
 verification = "grounded"
 
 [[sources]]
