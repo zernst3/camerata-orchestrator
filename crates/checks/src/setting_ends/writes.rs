@@ -4,6 +4,7 @@
 
 use super::code::env_of;
 use crate::client_server::limits::MAX_FOLLOW;
+use crate::client_server::server::next::is_named;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
@@ -55,8 +56,8 @@ pub(super) fn merged<'s>(program: &Program<'s>, call: At, at: NodeId) -> Option<
     )
 }
 
-/// What one member of an object sets by its key: `env: {...}`, `define: {...}` and
-/// `"process.env.A": ...`.
+/// What one member of an object sets by its key: `env: {...}` where a known place takes it,
+/// `define: {...}` and `"process.env.A": ...`. An object is not one of settings by its name alone.
 pub(super) fn of_member<'s>(program: &Program<'s>, member: At) -> Vec<Write<'s>> {
     let Some(module) = program.module(member.file) else {
         return Vec::new();
@@ -80,7 +81,10 @@ pub(super) fn of_member<'s>(program: &Program<'s>, member: At) -> Vec<Write<'s>>
     let is_object =
         || matches!(program.value(value), Value::Code(v) if program.kind(v) == "object");
     match key {
-        "env" | "environment" if is_object() || starts_a_program(program, member) => {
+        "env"
+            if starts_a_program(program, member)
+                || (hands_on_env(program.path(member.file)) && is_object()) =>
+        {
             keys(program, value, MAX_FOLLOW)
         }
         // Its own members are looked at where they stand.
@@ -93,6 +97,12 @@ pub(super) fn of_member<'s>(program: &Program<'s>, member: At) -> Vec<Write<'s>>
             .into_iter()
             .collect(),
     }
+}
+
+/// Whether the file at `path` belongs to a tool that gives the app what stands under `env`: Next.js
+/// and pm2.
+fn hands_on_env(path: &str) -> bool {
+    is_named(path, "next.config") || is_named(path, "ecosystem.config")
 }
 
 /// Whether `member` stands in the options of a call of Node.js that starts a program.

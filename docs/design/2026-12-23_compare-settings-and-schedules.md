@@ -2,25 +2,27 @@
 
 Slices 1 and 2 are written. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
 
-## 0. What the review changed (2026-12-24)
+## 0. What the two reviews changed (2026-12-24)
 
 Where this section and a later one differ, this one counts.
 
-**Settings.** Hosts, build tools and start scripts set settings outside the files, so "nothing sets it" is never a fault, and the row for missing lines is gone. The one difference is **another spelling**: the example of the package names `REDIS_URI`, nothing in the repository uses that name, and the code reads `REDIS_URL`.
+**Settings.** Hosts, build tools and start scripts set settings outside the files, so "nothing sets it" is never a fault, and the row for missing lines is gone. The one difference is **another spelling**: the example of the package names `REDIS_URI`, no file we read uses that name, and the code reads `REDIS_URL`. An installed package may read the first by itself (`MLFLOW_TRACKING_URI`), so **every difference waits for a person**, and its sentence says so.
 
 | The files show | Result |
 |---|---|
-| Another spelling: other order, `URL` and `URI`, a slip in a longer word | Difference |
+| Another spelling: other order, `URL` and `URI`, a slip in a longer word | Difference, held for a person |
 | The same, but the code or another file may set the right name, or a part that isn't read may use or set any | Can't tell |
 | A word more or less, a plural, a prefix: `MAIL_KEY` and `MAIL_API_KEY` | Can't tell, with both places |
-| An example names a setting that nothing uses | Can't tell, listed: `next start` reads `PORT` by itself |
-| Nothing sets a name the code reads | Can't tell |
+| An example names a setting that no file we read uses | Can't tell, listed: `next start` reads `PORT` by itself |
+| Nothing sets a name the code reads, and the package has an example, a compose or a deploy file | Can't tell |
+| The same without such a file | No statement, only a count |
+| Only an example of another package names it | Can't tell, and the sentence says that |
 
-- Code that sets a setting is in the form: `process.env.A = ...`, `Object.assign(process.env, ...)`, `env` for a started program, `define`. Where it shows no name, it may set any.
-- There is no list of special names, no *needed* or *optional*, and no *app* or *script*. An example counts only for its own package.
+- Code that sets a setting is in the form: `process.env.A = ...`, `Object.assign(process.env, ...)`, `Deno.env.set`, `define`, and `env` for a program that Node.js starts or in the settings of Next.js and pm2. Where the code shows no name, it may set any. Any other object called `env` sets nothing.
+- There is no list of special names, no *needed* or *optional*, and no *app* or *script*. An example counts only for its own package. A name that is commented out there is named there.
 - Forms without a reader are named as not read: NestJS, SvelteKit `$env`, `c.env` of Hono, Go, Python, Vue, Svelte, Astro.
 
-**Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule doesn't agree but is open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too.
+**Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule doesn't agree but is open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too. What stands in front counts by where its answer is imported from, not by its name. Files in `public` and the metadata files of Next.js are routes. The same address at the same time under two entries is open. Workflows and SQL that call an address by the clock are named as not read.
 
 ## 1. One form for each
 

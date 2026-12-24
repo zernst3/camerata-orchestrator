@@ -3,7 +3,9 @@
 mod code_shapes;
 mod differences;
 mod example_files;
+mod probes;
 mod review;
+mod second_review;
 mod silent;
 mod values;
 
@@ -35,7 +37,7 @@ pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparis
     let found = in_repo(&view(&files), files_whole, true).expect("it is switched on");
     assert_eq!(
         found.names,
-        found.agree + found.other_names.len() + found.not_compared.len(),
+        found.agree + found.other_names.len() + found.not_compared.len() + found.not_stated,
         "every name of a package is counted once: {found:#?}"
     );
     found

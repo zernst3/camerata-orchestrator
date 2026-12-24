@@ -41,7 +41,10 @@ fn an_example_file_is_known_by_its_name() {
 #[test]
 fn the_names_of_every_form_are_read() {
     let text = "# A comment\nA_KEY=\nexport B_KEY=x\n  C_KEY = 'y' # why\n\nD_KEY=\"z\"\r\nE_KEY\n# F_KEY=\nlower=x\n";
-    assert_eq!(names(text), ["A_KEY:2", "B_KEY:3", "C_KEY:4", "D_KEY:6"]);
+    assert_eq!(
+        names(text),
+        ["A_KEY:2", "B_KEY:3", "C_KEY:4", "D_KEY:6", "F_KEY:8"]
+    );
 }
 
 #[test]

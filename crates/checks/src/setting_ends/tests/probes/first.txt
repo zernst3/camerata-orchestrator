@@ -1,0 +1,333 @@
+
+=== GOOD 01 lambda, AWS_REGION given
+--- .env.example
+TABLE=
+QUEUE_URL=
+--- src/a.ts
+import { DynamoDB } from "@aws-sdk/client-dynamodb";
+export const db = new DynamoDB({ region: process.env.AWS_REGION! });
+go(process.env.TABLE!, process.env.QUEUE_URL!, `arn:${process.env.AWS_REGION}`);
+=== GOOD 02 secrets loaded at start into process.env
+--- .env.example
+SECRET_ID=
+APP_URL=
+--- src/start.ts
+import { SecretsManager } from "@aws-sdk/client-secrets-manager";
+const sm = new SecretsManager({});
+const { SecretString } = await sm.getSecretValue({ SecretId: process.env.SECRET_ID! });
+Object.assign(process.env, JSON.parse(SecretString!));
+await import("./app");
+--- src/app.ts
+connect(process.env.DB_PASSWORD!, process.env.APP_URL!);
+=== GOOD 03 loop writes env
+--- .env.example
+SECRET_ID=
+APP_URL=
+--- src/start.ts
+const all = await load(process.env.SECRET_ID!);
+for (const [key, value] of Object.entries(all)) process.env[key] = value as string;
+--- src/app.ts
+connect(process.env.DB_PASSWORD!, process.env.APP_URL!);
+=== GOOD 04 webpack DefinePlugin in webpack.prod.js
+--- .env.example
+API_URL=
+API_KEY=
+--- webpack.prod.js
+const webpack = require("webpack");
+module.exports = { plugins: [new webpack.DefinePlugin({ "process.env.BUILD_SHA": JSON.stringify(sha()) })] };
+--- src/a.js
+show(process.env.BUILD_SHA); go(process.env.API_URL, process.env.API_KEY);
+=== GOOD 05 esbuild script defines
+--- .env.example
+API_URL=
+API_KEY=
+--- scripts/build.mjs
+import { build } from "esbuild";
+await build({ entryPoints: ["src/a.ts"], define: { "process.env.BUILD_SHA": JSON.stringify(sha()) } });
+--- src/a.ts
+show(process.env.BUILD_SHA!); go(process.env.API_URL!, process.env.API_KEY!);
+=== GOOD 06 child process gets it from the parent
+--- .env.example
+API_URL=
+API_KEY=
+--- src/main.ts
+import { fork } from "node:child_process";
+fork("worker.js", [], { env: { ...process.env, WORKER_ROLE: "mail" } });
+go(process.env.API_URL!, process.env.API_KEY!);
+--- src/worker.ts
+start(process.env.WORKER_ROLE!);
+=== GOOD 07 script sets then starts
+--- .env.example
+API_URL=
+API_KEY=
+--- scripts/start.js
+process.env.RUN_ID = crypto.randomUUID();
+require("../src/a");
+--- src/a.js
+log.info(process.env.API_URL); go(process.env.RUN_ID, process.env.API_URL, process.env.API_KEY);
+=== GOOD 08 next app with zod env, default
+--- package.json
+{"dependencies":{"next":"16"}}
+--- .env.example
+DATABASE_URL=
+STRIPE_SECRET_KEY=
+NEXT_PUBLIC_APP_URL=
+--- src/env.ts
+import { z } from "zod";
+export const env = z.object({ DATABASE_URL: z.string().url(), STRIPE_SECRET_KEY: z.string(), NEXT_PUBLIC_APP_URL: z.string(), LOG_LEVEL: z.string().default("info") }).parse(process.env);
+--- vercel.json
+{"crons":[{"path":"/api/cron","schedule":"0 3 * * *"}]}
+--- src/app/api/cron/route.ts
+export async function GET(req) { return Response.json({}); }
+=== GOOD 09 python django environ
+--- .env.example
+SECRET_KEY=
+DATABASE_URL=
+--- shop/settings.py
+import environ
+env = environ.Env()
+SECRET_KEY = env("SECRET_KEY")
+MAIL_KEY = env("MAIL_KEY", default="")
+=== GOOD 10 python decouple with js frontend
+--- .env.example
+SECRET_KEY=
+VITE_API_URL=
+VITE_MAP_TOKEN=
+MAIL_KEY=
+--- api/settings.py
+from decouple import config
+SECRET_KEY = config("SECRET_KEY")
+MAIL = config("mail_key")
+--- web/src/a.ts
+go(import.meta.env.VITE_API_URL, import.meta.env.VITE_MAP_TOKEN);
+=== GOOD 11 kubernetes downward api, chart in yaml
+--- .env.example
+API_URL=
+API_KEY=
+--- deploy/values.yaml
+env:
+  - name: POD_NAME
+--- src/a.ts
+lock(process.env.POD_NAME!); go(process.env.API_URL!, process.env.API_KEY!);
+=== GOOD 12 library option can do without (redis password, sentry auth)
+--- .env.example
+REDIS_HOST=
+API_URL=
+--- src/a.ts
+import Redis from "ioredis";
+export const r = new Redis({ host: process.env.REDIS_HOST, password: process.env.REDIS_PASSWORD, username: process.env.REDIS_USERNAME });
+go(process.env.API_URL!);
+=== GOOD 13 example split, second set differently: env.d.ts, .env.defaults
+--- .env.example
+API_URL=
+API_KEY=
+--- config/defaults.env
+PAGE_SIZE=20
+--- src/a.ts
+page(Number(process.env.PAGE_SIZE)); go(process.env.API_URL!, process.env.API_KEY!);
+=== GOOD 14 express, monorepo two apps
+--- apps/api/package.json
+{"name":"api","dependencies":{"express":"5"}}
+--- apps/api/.env.example
+DATABASE_URL=
+JWT_SECRET=
+--- apps/api/src/a.ts
+import express from "express"; const app = express(); app.get("/health", (q, r) => r.end()); go(process.env.DATABASE_URL!, process.env.JWT_SECRET!);
+--- apps/web/package.json
+{"name":"web","dependencies":{"next":"16"}}
+--- apps/web/.env.example
+NEXT_PUBLIC_API_URL=
+--- apps/web/app/page.tsx
+export default () => fetch(process.env.NEXT_PUBLIC_API_URL!);
+--- apps/web/vercel.json
+{"crons":[{"path":"/api/warm/","schedule":"0 3 * * *"}]}
+--- apps/web/next.config.mjs
+export default { trailingSlash: true };
+--- apps/web/app/api/warm/route.ts
+export { GET } from "../../../lib/warm";
+--- apps/web/lib/warm.ts
+export async function GET() { return new Response("ok"); }
+=== GOOD 15 cron with skipTrailingSlashRedirect
+--- package.json
+{"dependencies":{"next":"16"}}
+--- next.config.ts
+import type { NextConfig } from "next";
+const c: NextConfig = { skipTrailingSlashRedirect: true, trailingSlash: true };
+export default c;
+--- vercel.json
+{"crons":[{"path":"/api/a","schedule":"0 3 * * *"},{"path":"/api/a/","schedule":"0 4 * * *"}]}
+--- app/api/a/route.ts
+export async function GET() { return new Response("ok"); }
+=== GOOD 16 cron: middleware redirects none, i18n, handler wrapped, upstash
+--- package.json
+{"dependencies":{"next":"16","inngest":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/a?full=1","schedule":"0 3 * * *"},{"path":"/api/legacy","schedule":"0 4 * * *"}]}
+--- proxy.ts
+import { NextResponse } from "next/server";
+export function proxy(req) { if (!req.cookies.get("s")) return NextResponse.redirect(new URL("/login", req.url)); return NextResponse.next(); }
+export const config = { matcher: ["/dashboard/:path*"] };
+--- app/api/a/route.ts
+import { withCron } from "@/lib/cron";
+export const GET = withCron(async () => new Response("ok"));
+--- lib/cron.ts
+export const withCron = (f) => async (req) => f(req);
+--- pages/api/legacy.js
+module.exports = async (req, res) => { if (req.method !== "GET") return res.status(405).end(); res.end(); };
+=== GOOD 17 cron path case and trailing in dynamic, nuxt server
+--- package.json
+{"dependencies":{"nuxt":"4"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- server/api/clean.get.ts
+export default defineEventHandler(() => "ok");
+=== GOOD 18 sveltekit on vercel in repo with hono api
+--- package.json
+{"dependencies":{"@sveltejs/kit":"2","hono":"4"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- src/routes/api/clean/+server.ts
+export async function GET() { return new Response("ok"); }
+--- src/lib/api.ts
+import { Hono } from "hono";
+export const api = new Hono().get("/v1/x", (c) => c.text("x"));
+=== GOOD 19 redirects in vercel.json for host only, next pages extension
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"redirects":[{"source":"/(.*)","has":[{"type":"host","value":"old.example"}],"destination":"https://new.example/$1"}],"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== GOOD 20 same name by-design pair: worker reads own; terraform sets
+--- .env.example
+S3_BUCKET=
+S3_BUCKET_REGION=
+--- src/a.ts
+put(process.env.S3_BUCKET!, process.env.S3_BUCKET_REGION!);
+=== BAD 01 github oauth missing from the example
+--- .env.example
+AUTH_URL=
+APP_URL=
+--- src/a.ts
+oauth({ clientId: process.env.GITHUB_CLIENT_ID!, clientSecret: process.env.GITHUB_CLIENT_SECRET! }); go(process.env.APP_URL!, process.env.AUTH_URL!);
+=== BAD 02 netlify/render/vercel tokens missing
+--- .env.example
+APP_URL=
+APP_KEY=
+--- src/a.ts
+deploy(process.env.VERCEL_API_TOKEN!, process.env.RENDER_API_KEY!); go(process.env.APP_URL!, process.env.APP_KEY!);
+=== BAD 03 nest ConfigService wrong name
+--- .env.example
+APP_URL=
+MAIL_KEY=
+--- src/mail.service.ts
+import { ConfigService } from "@nestjs/config";
+export class Mail { constructor(private config: ConfigService) {} send() { return go(this.config.getOrThrow<string>("MAIL_API_KEY"), process.env.APP_URL!); } }
+=== BAD 04 sveltekit $env in ts
+--- .env.example
+APP_URL=
+MAIL_KEY=
+--- src/routes/+page.server.ts
+import { MAIL_API_KEY, APP_URL } from "$env/static/private";
+export const load = () => send(MAIL_API_KEY, APP_URL);
+=== BAD 05 cloudflare worker env / hono c.env
+--- .dev.vars.example
+MAIL_KEY=
+--- src/index.ts
+import { Hono } from "hono";
+const app = new Hono<{ Bindings: { MAIL_API_KEY: string } }>();
+app.get("/", (c) => send(c.env.MAIL_API_KEY));
+export default app;
+=== BAD 06 envalid
+--- .env.example
+APP_URL=
+MAIL_KEY=
+--- src/env.ts
+import { cleanEnv, str } from "envalid";
+export const env = cleanEnv(process.env, { MAIL_API_KEY: str(), APP_URL: str() });
+=== BAD 07 zod wrong name
+--- .env.example
+APP_URL=
+MAIL_KEY=
+--- src/env.ts
+import { z } from "zod";
+export const env = z.object({ MAIL_API_KEY: z.string(), APP_URL: z.string() }).parse(process.env);
+=== BAD 08 monorepo: web needs what only api example sets
+--- apps/api/package.json
+{"name":"api"}
+--- apps/api/.env.example
+STRIPE_KEY=
+DB_URL=
+--- apps/api/src/a.ts
+go(process.env.STRIPE_KEY!, process.env.DB_URL!);
+--- apps/web/package.json
+{"name":"web"}
+--- apps/web/.env.example
+WEB_URL=
+--- apps/web/src/a.ts
+go(process.env.STRIPE_KEY!, process.env.WEB_URL!);
+=== BAD 09 exported const (most common shape)
+--- .env.example
+APP_URL=
+APP_KEY=
+--- src/config.ts
+export const config = { appUrl: process.env.APP_URL!, key: process.env.APP_KEY!, mail: process.env.MAIL_API_KEY };
+=== BAD 10 vercel schedules: route renamed (new form)
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"schedules":{"clean":{"schedule":"0 3 * * *","path":"/api/clean","requestMethod":"GET"}}}
+--- app/api/cleanup/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD 11 crons renamed route
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"},{"path":"/api/post","schedule":"0 3 * * *"},{"path":"/api/cleanup/","schedule":"0 3 * * *"}]}
+--- app/api/cleanup/route.ts
+export async function GET() { return new Response("ok"); }
+--- app/api/post/route.ts
+export async function POST() { return new Response("ok"); }
+=== BAD 12 crons renamed with middleware
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- middleware.ts
+import { NextResponse } from "next/server";
+export function middleware(req) { return NextResponse.next(); }
+--- app/api/cleanup/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD 13 cron blocked: auth proxy redirects /api to login
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- proxy.ts
+import { NextResponse } from "next/server";
+export function proxy(req) { if (!req.cookies.get("s")) return NextResponse.redirect(new URL("/login", req.url)); return NextResponse.next(); }
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD 14 monorepo: vercel.json at the top, app in apps/web
+--- package.json
+{"workspaces":["apps/*"]}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- apps/web/package.json
+{"dependencies":{"next":"16"}}
+--- apps/web/app/api/cleanup/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD 15 go service
+--- .env.example
+MAIL_KEY=
+--- main.go
+package main
+import "os"
+func main() { send(os.Getenv("MAIL_API_KEY")) }
+=== BAD 16 pages handler only POST
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- pages/api/clean.ts
+export default function handler(req, res) { if (req.method !== "POST") return res.status(405).end(); res.json({}); }

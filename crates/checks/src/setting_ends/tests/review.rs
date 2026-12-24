@@ -82,8 +82,7 @@ fn code_that_sets_a_setting_leaves_the_other_spelling_open() {
         "const more = { REDIS_URL: make() }; Object.assign(process.env, more);",
         "process.env = { ...process.env, REDIS_URL: make() };",
         "import { fork } from 'node:child_process'; fork('a.js', { env: { REDIS_URL: make() } });",
-        "const env = { REDIS_URL: make() }; start('a.js', { env });",
-        "export default { env: { REDIS_URL: make() } };",
+        "import { fork } from 'child_process'; const env = { REDIS_URL: 1 }; fork('a.js', { env });",
         "export default { define: { 'process.env.REDIS_URL': make() } };",
         "export default { define: { 'import.meta.env.REDIS_URL': make() } };",
     ] {
@@ -228,7 +227,7 @@ fn a_word_more_a_plural_or_a_prefix_is_said_as_open_with_both_places() {
         assert_eq!(
             lines(&found),
             [format!(
-                "not compared: {read}: an example file names a similar setting that nothing uses"
+                "not compared: {read}: an example file names a similar setting, and no file we read uses it"
             )]
         );
     }

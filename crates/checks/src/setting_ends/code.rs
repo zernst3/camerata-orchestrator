@@ -310,6 +310,15 @@ impl<'s> Reader<'_, 's> {
                         self.looked_up(call, here(*name));
                     }
                 }
+                ["Deno", "env", "set"] => {
+                    let name = module.arguments(call.node).first().map(|n| here(*n));
+                    self.written(vec![match name.map(|n| self.program.value(n)) {
+                        Some(Value::Code(text)) if self.program.kind(text) == "string" => {
+                            Write::Name(plain_key(self.program.text(text)), call)
+                        }
+                        _ => Write::Any(call),
+                    }]);
+                }
                 ["Deno", "env", "toObject"] => self.hidden(call, Why::HandedOnWhole),
                 _ => {}
             }

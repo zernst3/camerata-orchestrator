@@ -12,10 +12,6 @@ fn a_name_that_nothing_sets_or_that_another_file_names_is_open() {
     for other in [
         ("README.md", "Set `MAIL_API_KEY` in the dashboard."),
         ("start.sh", "export OLD_MAIL_API_KEY_2=x"),
-        (
-            ".env.example",
-            "# MAIL_API_KEY=  only when mails are sent\n",
-        ),
     ] {
         assert_eq!(lines(&app(SEND, &[other])), NOTHING, "{other:?}");
     }

@@ -1,0 +1,73 @@
+
+=== GOOD 21 nuxt-like express JS plain
+--- package.json
+{"dependencies":{"express":"5"}}
+--- .env.example
+MONGO_URI=
+JWT_SECRET=
+PORT=3000
+--- src/index.js
+require("dotenv").config();
+const jwt = require("jsonwebtoken");
+mongoose.connect(process.env.MONGO_URI);
+app.listen(process.env.PORT || 3000);
+exports.sign = (u) => jwt.sign(u, process.env.JWT_SECRET);
+=== GOOD 22 envs shown in committed .env.production
+--- .env.example
+A_KEY=
+B_KEY=
+--- .env.production
+VITE_SITE=https://x
+--- src/a.ts
+go(import.meta.env.VITE_SITE, process.env.A_KEY!, process.env.B_KEY!);
+=== GOOD 23 vitest / electron-builder / sst Resource / azure WEBSITE
+--- .env.example
+A_KEY=
+B_KEY=
+--- src/a.ts
+host(process.env.WEBSITE_HOSTNAME!, process.env.GOOGLE_CLOUD_PROJECT!); go(process.env.A_KEY!, process.env.B_KEY!);
+=== GOOD 24 fastify app with cron
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/blog/","schedule":"0 3 * * *"}]}
+--- app/blog/page.tsx
+export default () => null;
+--- next.config.js
+module.exports = { trailingSlash: true };
+=== GOOD 25 api function plus next
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/py","schedule":"0 3 * * *"},{"path":"/feed.xml","schedule":"0 3 * * *"}]}
+--- api/py.py
+from http.server import BaseHTTPRequestHandler
+--- app/api/x/route.ts
+export async function GET() { return new Response("x"); }
+=== GOOD 26 other name: example holds one a docker image reads through env_file
+--- .env.example
+APP_URL=
+MINIO_ROOT_PASSWORD=
+--- docker-compose.yml
+services:
+  minio: { image: minio/minio, env_file: .env }
+--- src/a.ts
+go(process.env.APP_URL!, process.env.MINIO_PASSWORD!);
+=== GOOD 27 edge function region and secret written in dashboards
+--- .env.example
+A_KEY=
+B_KEY=
+--- supabase/functions/x/index.ts
+log2(Deno.env.get("SB_REGION")!); go(Deno.env.get("A_KEY")!, Deno.env.get("B_KEY")!);
+=== BAD 17 crons legacy and schedules together
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/a","schedule":"0 3 * * *"}],"schedules":{"b":{"schedule":"0 3 * * *","path":"/api/gone"}}}
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+=== BAD 18 supabase pg_cron renamed function
+--- supabase/migrations/1.sql
+select cron.schedule('x','0 3 * * *', $$ select net.http_post('https://p.supabase.co/functions/v1/clean') $$);
+--- supabase/functions/cleanup/index.ts
+Deno.serve(() => new Response("ok"));

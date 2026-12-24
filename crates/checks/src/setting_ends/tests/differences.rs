@@ -18,7 +18,7 @@ fn open(why: &str) -> [String; 1] {
     [format!("not compared: MAIL_API_KEY: {why}")]
 }
 
-const SIMILAR: &str = "an example file names a similar setting that nothing uses";
+const SIMILAR: &str = "an example file names a similar setting, and no file we read uses it";
 
 #[test]
 fn another_spelling_is_found_and_the_same_one_is_not() {

@@ -61,16 +61,17 @@ fn of_words(a: &str, b: &str) -> Option<Near> {
     }
     let shorter = a.len().min(b.len());
     let has_digit = a.bytes().chain(b.bytes()).any(|c| c.is_ascii_digit());
-    let is_slip =
-        (shorter >= 4 && neighbours_swapped(a, b)) || (shorter >= 5 && one_letter_apart(a, b));
+    let is_slip = neighbours_swapped(a, b) || (shorter >= 5 && one_letter_apart(a, b));
     (is_slip && !has_digit).then_some(Near::Spelling)
 }
 
-/// The same letters, but two that stand side by side changed places.
+/// The same letters, but two behind the first that stand side by side changed places: `KEY` and
+/// `KYE`.
 fn neighbours_swapped(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    matches!((&a[start..], &b[start..]), ([p, q, x @ ..], [r, s, y @ ..]) if p == s && q == r && x == y)
+    start > 0
+        && matches!((&a[start..], &b[start..]), ([p, q, x @ ..], [r, s, y @ ..]) if p == s && q == r && x == y)
 }
 
 /// One letter added, left out or replaced behind the first, which is seldom the wrong one: `RIGHT`

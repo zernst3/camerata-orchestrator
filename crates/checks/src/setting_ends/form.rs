@@ -43,6 +43,8 @@ pub struct Read {
 pub enum Kind {
     /// A file that shows a person what to set.
     Example,
+    /// A line of such a file that is commented out: it names the setting, and asks for nothing.
+    ExampleComment,
     /// A file that runs live. No reader yet.
     Deployment,
     /// The code itself, for itself or for a program it starts.
@@ -71,6 +73,8 @@ pub struct Ends {
     pub reads: Vec<Read>,
     pub sets: Vec<Set>,
     pub not_read: Vec<NotRead>,
+    /// Packages with a file that would name their settings: an example, a compose or a deploy file.
+    pub described: BTreeSet<String>,
     /// Names that stand as a word in a file that may set them and that no reader knows.
     pub elsewhere: BTreeSet<SettingName>,
     /// Names that stand as a word in any code or any other file that may use them.
@@ -87,6 +91,7 @@ pub enum Why {
     FormNotRead,
     ValueNotClosed,
     NothingSetsIt,
+    OnlyElsewhere,
     SetElsewhere,
     SimilarName,
     NamesHidden,
@@ -104,15 +109,19 @@ impl Why {
             Why::FormNotRead => "settings are read in a form that is not read yet",
             Why::ValueNotClosed => "a value in the example file has no end",
             Why::NothingSetsIt => "nothing in the files sets it, and a host may",
+            Why::OnlyElsewhere => "only an example file of another part of the repository names it",
             Why::SetElsewhere => "the code or another file may set it",
-            Why::SimilarName => "an example file names a similar setting that nothing uses",
+            Why::SimilarName => {
+                "an example file names a similar setting, and no file we read uses it"
+            }
             Why::NamesHidden => "a part that is not read may use or set the name",
             Why::ListCutOff => "not every file of the repository was looked at",
         }
     }
 }
 
-/// The example file names another spelling of what the code reads, and nothing uses that one.
+/// The example file names another spelling of what the code reads, and no file
+/// that is read uses that one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OtherName {
     pub read: SettingName,
@@ -120,6 +129,19 @@ pub struct OtherName {
     pub set: SettingName,
     pub set_at: Place,
     pub kind: Kind,
+}
+
+impl OtherName {
+    /// Every difference waits for a person: what an installed package reads by itself, the files
+    /// do not show.
+    pub fn is_held(&self) -> bool {
+        true
+    }
+
+    pub fn words(&self) -> &'static str {
+        "the example file names another spelling, and no file we read uses it; an installed \
+         package may read it by itself"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +161,9 @@ pub struct Comparison {
     pub agree: usize,
     pub other_names: Vec<OtherName>,
     pub not_compared: Vec<NotCompared>,
-    /// What an example file names and nothing in the files uses. No fault by itself: a framework
+    /// Names of a package without a file that would name its settings: nothing is said of them.
+    pub not_stated: usize,
+    /// What an example file names and no file that is read uses. No fault by itself: a framework
     /// or a package may read it, as `next start` reads `PORT`.
     pub set_and_not_used: Vec<Set>,
     pub not_read: Vec<NotRead>,

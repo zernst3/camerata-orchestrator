@@ -1,13 +1,14 @@
 //! The comparison. It sees the form and nothing else.
 //!
 //! That nothing sets a name is no fault, because a host keeps settings outside the files. What the
-//! files prove by themselves is another spelling: the example names one that nothing uses, and
-//! the code reads the other.
+//! files show by themselves is another spelling: the example names one that no file uses, and the
+//! code reads the other. A package may read the first by itself, so a person decides.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::form::{Comparison, Ends, Kind, NotCompared, OtherName, Read, Set, SettingName, Why};
 use super::names::{near, Near};
+use crate::client_server::server::packages::within;
 use crate::client_server::Place;
 
 /// What comes out for one name of one package.
@@ -15,6 +16,8 @@ enum Outcome<'e> {
     Agree,
     Other(&'e Set),
     Not(Why, Option<&'e Set>),
+    /// No file would name the settings of the package, so nothing follows from that.
+    NotStated,
 }
 
 /// Hold the names the code reads against the names the files set. `files_whole` is false when the
@@ -38,6 +41,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         let at: Vec<Place> = reads.iter().map(|r| r.place.clone()).collect();
         match look.judge(unit, name) {
             Outcome::Agree => found.agree += 1,
+            Outcome::NotStated => found.not_stated += 1,
             Outcome::Other(set) => found.other_names.push(OtherName {
                 read: (*name).clone(),
                 at,
@@ -76,6 +80,7 @@ impl<'e> Look<'e> {
     ) -> Self {
         let of = |kind| ends.sets.iter().filter(move |s| s.kind == kind);
         let examples: BTreeSet<(&str, &SettingName)> = of(Kind::Example)
+            .chain(of(Kind::ExampleComment))
             .map(|s| (s.unit.as_str(), &s.name))
             .collect();
         let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
@@ -104,6 +109,10 @@ impl<'e> Look<'e> {
                 Outcome::Agree
             } else if self.ends.elsewhere.contains(name) {
                 Outcome::Not(Why::SetElsewhere, None)
+            } else if !self.ends.described.contains(unit) {
+                Outcome::NotStated
+            } else if self.examples.iter().any(|(_, n)| *n == name) {
+                Outcome::Not(Why::OnlyElsewhere, None)
             } else {
                 Outcome::Not(Why::NothingSetsIt, None)
             };
@@ -125,12 +134,17 @@ impl<'e> Look<'e> {
         }
     }
 
-    /// The one unused name in the example of the package that is like `name`. Where more than one
-    /// pair fits, none is more than similar.
+    /// The unused name in the example of the package, or of one around it, that is like `name`.
+    /// Where more than one pair fits, or the example is not the package's own, it is no more than
+    /// similar.
     fn partner(&self, unit: &str, name: &SettingName) -> Option<(Near, &'e Set)> {
         let is_near = |a: &SettingName, b: &SettingName| near(a.as_str(), b.as_str());
         let mut fits: BTreeMap<&SettingName, (Near, &'e Set)> = BTreeMap::new();
-        for set in self.unused.iter().filter(|s| s.unit == unit) {
+        for set in self
+            .unused
+            .iter()
+            .filter(|s| within(unit, &s.unit) || s.unit == unit)
+        {
             if let Some(near) = is_near(name, &set.name) {
                 fits.entry(&set.name).or_insert((near, set));
             }
@@ -141,7 +155,7 @@ impl<'e> Look<'e> {
             .iter()
             .filter(|(u, n)| *u == unit && is_near(n, &set.name).is_some())
             .count();
-        let is_only = fits.len() == 1 && others == 1;
+        let is_only = fits.len() == 1 && others == 1 && set.unit == unit;
         Some((if is_only { near } else { Near::Similar }, set))
     }
 }
