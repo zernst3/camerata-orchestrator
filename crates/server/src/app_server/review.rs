@@ -18,8 +18,9 @@ mod settle;
 pub mod sheet;
 pub mod spelling;
 
-use answers::{Answers, CoveredBy};
+use answers::Answers;
 use sheet::Sheet;
+use spelling::Held;
 
 use super::fit::Parts;
 use super::rewrites::{self, lead, Leads};
@@ -46,9 +47,9 @@ pub mod reasons {
     pub const HOST_NOT_CLEAR: &str =
         "the code does not show whether the host the call names is the inspected server";
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
+    /// The place the reviewer names follows.
     pub const SPELLING: &str =
-        "the two sides only spell a name differently, and the reviewer says that they agree without \
-         showing what changes the spelling";
+        "the two sides only spell a name differently, and the reviewer read the line that changes it";
 }
 
 /// Words of a model for the operator: on one line, without signs a terminal acts on, and with a
@@ -70,8 +71,6 @@ pub struct RepoCode {
     pub files: Vec<(String, String)>,
     /// The folder it stands in while the reviewer reads.
     pub folder: String,
-    /// Where its code defines what, read when a question needs it.
-    pub index: std::sync::OnceLock<spelling::Index>,
 }
 
 impl RepoCode {
@@ -96,15 +95,9 @@ impl RepoCode {
                     folder: format!("{}-{}", at + 1, name.to_ascii_lowercase()),
                     repo,
                     files,
-                    index: std::sync::OnceLock::new(),
                 }
             })
             .collect()
-    }
-
-    /// Where its code defines what.
-    fn index(&self) -> &spelling::Index {
-        self.index.get_or_init(|| spelling::Index::of(&self.files))
     }
 
     /// The path of one of its files in the reviewer's room.
@@ -162,11 +155,13 @@ pub struct Confirmed {
     pub difference: Difference,
     /// `critical`, `high`, `medium` or `low`.
     pub severity: String,
-    /// The reported problem that the reviewer says is this one.
-    pub covered_by: Option<CoveredBy>,
+    /// The number of the reported problem that the reviewer says is this one. It only links the two.
+    pub covered_by: Option<u32>,
     /// Where the app reads the name the server does not send, when that is known: the call often
     /// stands in another file, and the reader has to look here.
     pub read_at: Option<Place>,
+    /// Set when only the spelling differs: a person decides.
+    pub held: Option<Held>,
 }
 
 /// How one difference ended.
@@ -208,7 +203,12 @@ pub fn settle(
     let one = |question: &sheet::Question| {
         let difference = &first.differences[question.difference];
         match evidence::check(question, &answers, lists, room, runs, sheet) {
-            Ok(answer) => settle::settle(difference, answer, lists, first, &mut look.corrected),
+            Ok(answer) => {
+                let read = |path: &str, line: usize| evidence::was_read(path, line, runs, sheet);
+                let spelling = question.spelling.as_ref();
+                let held = spelling.map(|s| s.held(answer, lists.code, read));
+                settle::settle(difference, answer, held, lists, first, &mut look.corrected)
+            }
             Err(why) => Ended::Open(why.reason),
         }
     };

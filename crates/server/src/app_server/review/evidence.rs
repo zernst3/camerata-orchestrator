@@ -52,7 +52,12 @@ pub fn check<'a>(
     if answer.why.trim().is_empty() {
         return Err(lacks("`why` is empty.", NO_ANSWER));
     }
-    if answer.answer == Verdict::CannotTell {
+    let spelling = question.spelling.as_ref();
+    if let Some(why) = spelling.and_then(|s| s.by_itself) {
+        return Err(lacks("", why));
+    }
+    // Names that only their spelling sets apart are left to a person, whatever it can tell.
+    if answer.answer == Verdict::CannotTell && spelling.is_none() {
         return Err(Lacks {
             // The reviewer has settled it as far as it can: this never asks again.
             to_reviewer: String::new(),
@@ -115,16 +120,6 @@ pub fn check<'a>(
             NOT_SAID,
         ));
     }
-    if let (Some(spelling), Verdict::Differ) = (&question.spelling, answer.answer) {
-        let read =
-            |path: &str, line: usize| first_not_read(path, &(line..=line), runs, sheet).is_none();
-        spelling
-            .is_ruled_out(answer.spelling.as_ref(), lists.code, read)
-            .map_err(|open| Lacks {
-                to_reviewer: open.to_reviewer,
-                reason: open.reason,
-            })?;
-    }
     if question.what == What::MissingAddress && answer.answer == Verdict::Differ {
         searched(answer, lists, room, runs)?;
     }
@@ -142,6 +137,11 @@ fn missing_key(what: What, answer: &Answer) -> Option<&'static str> {
         What::NotGiven if !server(|s| s.gives.is_some()) => Some("`gives` of the server"),
         What::NotSent | What::NotGiven => None,
     }
+}
+
+/// Whether a step of the run showed the reviewer this line.
+pub fn was_read(path: &str, line: usize, runs: &[AgentRun], sheet: &Sheet) -> bool {
+    first_not_read(path, &(line..=line), runs, sheet).is_none()
 }
 
 /// The first of the `lines` that no step of the run showed the reviewer, in the file itself or on

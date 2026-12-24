@@ -188,10 +188,15 @@ fn differences(done: &Comparison) -> String {
     match &done.second_look {
         None if n == 0 => "no differences found".to_string(),
         None => format!("{} and not checked", found(n)),
-        Some(look) => format!(
-            "{}: {n} confirmed{}, {} where the code agrees, {} left open; listed entries that were \
-             wrong: {}",
+        Some(look) => {
+            format!(
+            "{}: {n} confirmed{}{}, {} where the code agrees, {} left open; listed entries that \
+             were wrong: {}",
             found(look.asked),
+            match done.differences.iter().filter(|d| !d.other_spelling.is_empty()).count() {
+                0 => String::new(),
+                held => format!(" ({held} only in the spelling of a name, held for a decision)"),
+            },
             match look.already_reported.len() {
                 0 => String::new(),
                 other => format!(
@@ -202,7 +207,8 @@ fn differences(done: &Comparison) -> String {
             look.agree.len(),
             look.left_open,
             look.corrected.len(),
-        ),
+        )
+        }
     }
 }
 

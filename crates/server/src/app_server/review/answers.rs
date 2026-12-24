@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_server::{Fields, Shown};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use crate::ai_audit::agent_finder::AgentRun;
 
@@ -19,68 +20,38 @@ pub struct Answer {
     pub why: String,
     #[serde(default)]
     pub severity: Option<String>,
-    #[serde(default)]
-    pub covered_by: Option<CoveredBy>,
-    /// Whether something in between changes how the names are written, when the question asks.
-    #[serde(default)]
+    /// The number of the reported problem that may be the same.
+    #[serde(default, deserialize_with = "problem_number")]
+    pub covered_by: Option<u32>,
+    /// What changes how the names are written, when the question asks.
+    #[serde(default, deserialize_with = "spelling_read")]
     pub spelling: Option<SpellingRead>,
 }
 
-/// The reported problem that the reviewer says is this difference, in fields that code can check.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(from = "Covered")]
-pub struct CoveredBy {
-    pub problem: u32,
-    /// The kind of fault the problem reports, as a difference is called.
-    pub kind: String,
-    /// The names it is about, or the call for an address or a method.
-    pub names: Vec<String>,
-}
-
-/// As it is written. A bare number says too little for one row to stand for both: the two rows
-/// only name each other.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Covered {
-    Number(u32),
-    Fields {
-        problem: u32,
-        #[serde(default)]
-        kind: String,
-        #[serde(default)]
-        names: Vec<String>,
-    },
-}
-
-impl From<Covered> for CoveredBy {
-    fn from(written: Covered) -> Self {
-        let (problem, kind, names) = match written {
-            Covered::Number(problem) => (problem, String::new(), Vec::new()),
-            Covered::Fields {
-                problem,
-                kind,
-                names,
-            } => (problem, kind, names),
-        };
-        CoveredBy {
-            problem,
-            kind,
-            names,
-        }
-    }
+/// The number of a problem, in any form that shows one. What it says is a help and no part of the
+/// answer, so a form that shows none is left out and the answer stays.
+fn problem_number<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    let written = Value::deserialize(from)?;
+    let written = written.get("problem").unwrap_or(&written);
+    let number = match written.as_str() {
+        Some(text) => text.trim().parse().ok(),
+        None => written.as_u64().and_then(|n| u32::try_from(n).ok()),
+    };
+    Ok(number)
 }
 
 /// What the reviewer found out about names that differ only in their spelling.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SpellingRead {
-    /// Whether the names go from one side to the other as they are written.
-    pub stays: bool,
-    /// Where the app would change them.
+    /// The line that changes one spelling into the other, when it read one.
     #[serde(default)]
-    pub app: Option<ReadAt>,
-    /// Where the server would.
-    #[serde(default)]
-    pub server: Option<ReadAt>,
+    pub changed_at: Option<ReadAt>,
+}
+
+/// A help like the number above: written in another form it is left out.
+fn spelling_read<'de, D: Deserializer<'de>>(from: D) -> Result<Option<SpellingRead>, D::Error> {
+    let written = Value::deserialize(from)?;
+    Ok(SpellingRead::deserialize(written).ok())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -173,7 +144,7 @@ impl Answers {
     }
 
     fn read(&mut self, name: &str, text: &str) {
-        let value: serde_json::Value = match serde_json::from_str(text) {
+        let value: Value = match serde_json::from_str(text) {
             Ok(value) => value,
             Err(e) => {
                 self.unusable.push(format!("{name} is not valid JSON: {e}"));

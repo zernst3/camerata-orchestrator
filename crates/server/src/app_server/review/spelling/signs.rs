@@ -1,5 +1,5 @@
-//! The lines that may change how a name is written. They help to find such a place. That a line has
-//! no sign says nothing: what has to be read does not rest on them ([`super::Spelling`]).
+//! The lines that may change how a name is written. They only help to find such a place: that a line
+//! has no sign says nothing.
 
 use std::sync::LazyLock;
 
@@ -48,8 +48,7 @@ static SIGN: LazyLock<Regex> = LazyLock::new(|| {
     ])
 });
 
-/// What code does with names in general. Alone it says little, so it counts only in the files that a
-/// request goes through.
+/// What code does with names in general. Alone it says little, so it counts only in an interceptor.
 static HANDLES_NAMES: LazyLock<Regex> = LazyLock::new(|| {
     pattern(&[
         r"fromEntries",
@@ -73,10 +72,7 @@ static HANDS_ON: LazyLock<Regex> =
 const INTERCEPTOR_LINES: usize = 12;
 
 /// The lines of a file that change names.
-pub(super) fn certain(path: &str, text: &str) -> Vec<usize> {
-    if holds_no_running_code(path) {
-        return Vec::new();
-    }
+pub(super) fn certain(_: &str, text: &str) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().collect();
     let is_one = |at: usize| {
         let line = lines[at];
@@ -92,15 +88,6 @@ pub(super) fn certain(path: &str, text: &str) -> Vec<usize> {
     };
     let found = (0..lines.len()).filter(|at| is_one(*at));
     found.map(|at| at + 1).collect()
-}
-
-/// The lines of a file that work with names in any manner.
-pub(super) fn with_names(text: &str) -> Vec<usize> {
-    let lines = (1usize..).zip(text.lines());
-    lines
-        .filter(|(_, line)| !is_comment(line) && HANDLES_NAMES.is_match(line))
-        .map(|(n, _)| n)
-        .collect()
 }
 
 /// Tests, texts for people and lists of installed packages.
@@ -194,7 +181,7 @@ mod tests {
             "tests/a.py",
             "package-lock.json",
         ] {
-            assert!(certain(path, "toCamel(x)").is_empty(), "{path}");
+            assert!(holds_no_running_code(path), "{path}");
         }
     }
 }

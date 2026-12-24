@@ -1,9 +1,6 @@
-//! Whether a row of the report and a difference are one problem (#1776).
-//!
-//! No sentence decides that: words are read wrong in both ways. The reviewer says it in fields of
-//! its own (the row, the kind of difference, the names), and code checks that all of them and the
-//! place fit. In every other case both rows stay and name each other. A problem that stands there
-//! twice is better than one that is lost.
+//! Which rows of the report may be about the same as a difference (#1776). It only links them: both
+//! rows stay and name each other, and a person decides. A problem that stands there twice is better
+//! than one that is lost.
 
 use std::collections::BTreeMap;
 
@@ -12,9 +9,7 @@ use camerata_api_types::app_server::{Difference, Entry, Place, RepoLists, Saved,
 use crate::app_server::address;
 use crate::app_server::entries::spells_name;
 use crate::app_server::fit::{says_nothing, Parts};
-use crate::app_server::review::answers::CoveredBy;
 use crate::app_server::review::sheet::Reported;
-use crate::app_server::review::{Confirmed, Lists};
 
 type Repos = BTreeMap<String, Saved<RepoLists>>;
 
@@ -31,7 +26,7 @@ pub fn may_be(row: &Reported, d: &Difference, repos: &Repos) -> bool {
         of_address || (!d.names.is_empty() && d.names.iter().all(|n| spells_name(&row.text, n)))
     };
     match stands(row, d, repos) {
-        Stands::AtIt | Stands::Shared => true,
+        Stands::AtIt => true,
         Stands::AtAnother => false,
         Stands::Elsewhere => names_it(),
     }
@@ -39,85 +34,14 @@ pub fn may_be(row: &Reported, d: &Difference, repos: &Repos) -> bool {
 
 /// Whether `row` stands on the lines of the call or of the address the server answers with.
 pub fn is_at_its_place(row: &Reported, d: &Difference, repos: &Repos) -> bool {
-    matches!(stands(row, d, repos), Stands::AtIt | Stands::Shared)
-}
-
-/// Whether what the reviewer says of `row` in fields of its own fits the difference.
-pub fn is_the_same(said: &CoveredBy, row: &Reported, one: &Confirmed, lists: &Lists<'_>) -> bool {
-    let d = &one.difference;
-    said.kind == kind(d.what) && names_fit(&said.names, d) && place_fits(row, one, lists)
-}
-
-/// How the reviewer writes the kind of a difference.
-pub fn kind(what: What) -> &'static str {
-    match what {
-        What::MissingAddress => "missing_address",
-        What::WrongMethod => "wrong_method",
-        What::NotSent => "not_sent",
-        What::NotGiven => "not_given",
-    }
-}
-
-/// For a value that is not sent or not given its names, all of them, else the call as
-/// `PUT /invoices/{}`.
-fn names_fit(said: &[String], d: &Difference) -> bool {
-    match d.what {
-        What::MissingAddress | What::WrongMethod => said.iter().any(|name| {
-            let Some((method, written)) = name.trim().split_once(char::is_whitespace) else {
-                return false;
-            };
-            let read = address::normal(written.trim());
-            d.method.as_deref() == Some(method)
-                && read.is_ok_and(|read| same_address(&read, &d.address))
-        }),
-        What::NotSent | What::NotGiven => {
-            !d.names.is_empty() && d.names.iter().all(|name| said.contains(name))
-        }
-    }
-}
-
-/// Whether the row stands where the difference shows: at the call, at the address of the server,
-/// where the reviewer saw the name being read, or at another line that holds the names.
-fn place_fits(row: &Reported, one: &Confirmed, lists: &Lists<'_>) -> bool {
-    let d = &one.difference;
-    // A row that names other addresses only is about one of them.
-    let named = addresses_in(&row.text);
-    let to = d.compared_with.as_ref().map(|to| to.address.as_str());
-    let is_it = |a: &String| {
-        let at_server = to.filter(|_| d.what != What::MissingAddress);
-        same_address(a, &d.address) || at_server.is_some_and(|to| same_address(a, to))
-    };
-    if !named.is_empty() && !named.iter().any(is_it) {
-        return false;
-    }
-    let is_of_names = matches!(d.what, What::NotSent | What::NotGiven);
-    match stands(row, d, lists.repos) {
-        Stands::AtIt => true,
-        // The fields name the call, and a name could be the one of the other call.
-        Stands::Shared => !is_of_names,
-        Stands::AtAnother => false,
-        Stands::Elsewhere => {
-            let read_there = one
-                .read_at
-                .as_ref()
-                .is_some_and(|at| row.repo == d.repo && at.path == row.path && at.line == row.line);
-            let code = lists.code_of(&row.repo);
-            let file = code.and_then(|c| c.files.iter().find(|(path, _)| *path == row.path));
-            let line = file.and_then(|(_, text)| text.lines().nth(row.line.checked_sub(1)?));
-            let holds_them =
-                line.is_some_and(|line| d.names.iter().all(|name| spells_name(line, name)));
-            is_of_names && [&d.repo, &d.server].contains(&&row.repo) && (read_there || holds_them)
-        }
-    }
+    matches!(stands(row, d, repos), Stands::AtIt)
 }
 
 /// Where a row stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stands {
-    /// On the lines of the call or of the address of the server, and of no other one.
+    /// On the lines of the call or of the address of the server.
     AtIt,
-    /// On them, and on the ones of another call or address too.
-    Shared,
     /// On the lines of another call or address.
     AtAnother,
     /// Where the lists have none.
@@ -134,30 +58,16 @@ fn stands(row: &Reported, d: &Difference, repos: &Repos) -> Stands {
         .filter(|_| d.what != What::MissingAddress);
     let at_call = row.repo == d.repo && on(&d.place);
     let at_server = row.repo == d.server && to.is_some_and(|to| on(&to.place));
-    let entries = repos.get(&row.repo).and_then(Saved::read);
-    let mut there = entries
-        .iter()
-        .flat_map(|lists| &lists.entries)
-        .filter(|e| on(e.place()));
-    let another = there.any(|entry| match entry {
-        Entry::Call(call) => {
-            row.repo != d.repo
-                || call.place != d.place
-                || call.address.get() != Some(&d.address)
-                || call.method.get() != d.method.as_ref()
-        }
-        Entry::Route(route) => !to.is_some_and(|to| {
-            row.repo == d.server
-                && route.place == to.place
-                && route.method.get() == to.method.as_ref()
-        }),
-        _ => false,
-    });
-    match (at_call || at_server, another) {
-        (true, false) => Stands::AtIt,
-        (true, true) => Stands::Shared,
-        (false, true) => Stands::AtAnother,
-        (false, false) => Stands::Elsewhere,
+    if at_call || at_server {
+        return Stands::AtIt;
+    }
+    let lists = repos.get(&row.repo).and_then(Saved::read);
+    let mut entries = lists.iter().flat_map(|lists| &lists.entries);
+    let is_one = |e: &Entry| matches!(e, Entry::Call(_) | Entry::Route(_)) && on(e.place());
+    if entries.any(is_one) {
+        Stands::AtAnother
+    } else {
+        Stands::Elsewhere
     }
 }
 

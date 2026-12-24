@@ -12,6 +12,7 @@ use camerata_api_types::app_server::{
 };
 
 use super::answers::{Answer, ServerRead, Verdict};
+use super::spelling::Held;
 use super::{own_words, reasons, Confirmed, Ended, Lists};
 use crate::app_server::entries::{self, Code};
 use crate::app_server::servers::servers;
@@ -22,6 +23,7 @@ type Repos = BTreeMap<String, Saved<RepoLists>>;
 pub fn settle(
     difference: &Difference,
     answer: &Answer,
+    held: Option<Held>,
     lists: &Lists<'_>,
     first: &Comparison,
     corrected: &mut Vec<Corrected>,
@@ -47,19 +49,24 @@ pub fn settle(
     } else {
         first
     };
+    let changed_at = held.as_ref().and_then(|held| held.changed_at.as_ref());
     match (shows(now, first, difference, &call), answer.answer) {
-        (Shows::Same(same), Verdict::Differ) => Ended::Confirmed(Box::new(Confirmed {
-            severity: severity(answer, &same),
-            covered_by: answer.covered_by.clone(),
-            read_at: read_at(&same, answer, lists),
-            difference: *same,
-        })),
-        (Shows::Nothing, Verdict::Agree) => Ended::Agrees(own_words(&answer.why)),
-        // It names no place that changes the spelling, or one that does: no problem either way,
-        // and nothing that shows that the names arrive.
-        (Shows::Same(same), Verdict::Agree) if !same.other_spelling.is_empty() => {
-            Ended::Open(reasons::SPELLING.to_string())
+        // A line that changes the names is no problem, and nothing that code can check either.
+        (Shows::Same(_), Verdict::Agree) if changed_at.is_some() => {
+            let at = changed_at.map_or("", String::as_str);
+            Ended::Open(format!("{}: {at}", reasons::SPELLING))
         }
+        // Only the spelling differs: whatever the reviewer says, a person decides.
+        (Shows::Same(same), verdict) if verdict == Verdict::Differ || held.is_some() => {
+            Ended::Confirmed(Box::new(Confirmed {
+                severity: severity(answer, &same),
+                covered_by: answer.covered_by,
+                read_at: read_at(&same, answer, lists),
+                difference: *same,
+                held,
+            }))
+        }
+        (Shows::Nothing, Verdict::Agree) => Ended::Agrees(own_words(&answer.why)),
         (Shows::Left(why), _) => Ended::Open(why),
         (Shows::Another, _) => Ended::Open(reasons::ANOTHER_DIFFERENCE.to_string()),
         _ => Ended::Open(reasons::CONTRADICTS_ITSELF.to_string()),

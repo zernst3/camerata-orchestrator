@@ -224,35 +224,6 @@ async fn one_missing_address_called_from_two_places_is_one_problem() {
 }
 
 #[tokio::test]
-async fn a_row_that_already_reports_it_gets_the_other_place_and_no_second_row() {
-    let row = |detail: &str| Finding {
-        repo: API.to_string(),
-        path: "server.js".to_string(),
-        line: 5,
-        rule_id: RULE.to_string(),
-        severity: "high".to_string(),
-        detail: detail.to_string(),
-        ..Finding::default()
-    };
-    let mut answers = right_answers();
-    answers[2]["covered_by"] = problem_1_is(3);
-    let known = row("The server asks for `customer` and the app never sends it.");
-    let after = run(reviewer(&answers), vec![known], |_, _| {}).await;
-    assert_eq!(after.findings.len(), 4);
-    let to = after.findings[0].compared_with.as_ref().unwrap();
-    assert_eq!((to.repo.as_str(), to.line), (WEB, 6));
-    assert!(!after.findings[1..].iter().any(|f| f.line == 6));
-
-    // A number it was not offered takes nothing away.
-    answers[2].as_object_mut().unwrap().remove("covered_by");
-    answers[0]["covered_by"] = problem_1_is(1);
-    let known = row("The server cannot remind a customer.");
-    let after = run(reviewer(&answers), vec![known], |_, _| {}).await;
-    assert_eq!(after.findings.len(), 5);
-    assert_eq!(after.findings[0].compared_with, None);
-}
-
-#[tokio::test]
 async fn a_name_read_in_another_file_is_shown_there_and_never_where_it_does_not_stand() {
     for (path, line, at) in [
         ("2-web/src/view.ts", 2, ("src/view.ts", 2)),
@@ -270,26 +241,6 @@ async fn a_name_read_in_another_file_is_shown_there_and_never_where_it_does_not_
         let called = row.detail.contains("The call is in `src/api.ts`, line 3.");
         assert_eq!(called, at.0 == "src/view.ts", "{}", row.detail);
     }
-}
-
-#[tokio::test]
-async fn a_row_at_the_line_that_reads_the_name_is_offered_too() {
-    let known = Finding {
-        repo: WEB.to_string(),
-        path: "src/view.ts".to_string(),
-        line: 2,
-        rule_id: RULE.to_string(),
-        severity: "low".to_string(),
-        detail: "The page reads `due_on` of GET /invoices/{id}, and the server sends another name."
-            .to_string(),
-        ..Finding::default()
-    };
-    let mut answers = right_answers();
-    answers[3]["covered_by"] = problem_1_is(4);
-    let after = run(reviewer(&answers), vec![known], |_, _| {}).await;
-    assert_eq!(after.findings.len(), 4, "it is not reported twice");
-    let to = after.findings[0].compared_with.as_ref().unwrap();
-    assert_eq!((to.repo.as_str(), to.path.as_str()), (API, "server.js"));
 }
 
 #[tokio::test]
@@ -363,33 +314,6 @@ fn known(repo: &str, path: &str, line: usize, severity: &str, detail: &str) -> F
     }
 }
 
-/// The differences the saved comparison says another row took, as `(what, path, line)` of the row.
-fn absorbed(after: &After) -> Vec<(String, String, u64)> {
-    let look = serde_json::to_value(after.done().second_look.as_ref().unwrap()).unwrap();
-    let all = look["already_reported"].as_array().cloned();
-    all.unwrap_or_default()
-        .iter()
-        .map(|a| {
-            (
-                a["difference"]["what"].as_str().unwrap().to_string(),
-                a["row"]["path"].as_str().unwrap().to_string(),
-                a["row"]["line"].as_u64().unwrap(),
-            )
-        })
-        .collect()
-}
-
-/// What the reviewer writes when problem 1 is the difference of its answer number `n`.
-fn problem_1_is(n: usize) -> Value {
-    let (kind, name) = [
-        ("missing_address", "POST /invoices/{}/remind"),
-        ("wrong_method", "PUT /invoices/{}"),
-        ("not_sent", "customer"),
-        ("not_given", "due_on"),
-    ][n - 1];
-    json!({ "problem": 1, "kind": kind, "names": [name] })
-}
-
 /// The report after the reviewer said this of `row` in its answer number `n`.
 async fn said_of(n: usize, said: Value, row: Finding) -> After {
     let mut answers = right_answers();
@@ -398,48 +322,40 @@ async fn said_of(n: usize, said: Value, row: Finding) -> After {
 }
 
 #[tokio::test]
-async fn one_row_takes_one_difference() {
-    // A second call of the same address that leaves the same name out, on a line of its own.
-    let two = |web: &mut Vec<Value>, _: &mut Vec<Value>| {
-        let mut again = web[4].clone();
-        again["path"] = json!("src/again.ts");
-        again["line"] = json!(1);
-        again["end_line"] = json!(1);
-        web.push(again);
-    };
+async fn a_difference_of_spelling_alone_is_held_for_a_person_with_the_check_that_settles_it() {
     let mut code = code("");
-    more_files(
-        &mut code,
-        &[(
-            "src/again.ts",
-            "export const again = (total) => http.post('/invoices', { total });\n",
-        )],
-        &[],
-    );
-    let mut answers = right_answers();
-    answers[2]["covered_by"] = problem_1_is(3);
-    answers.insert(3, answers[2].clone());
-    for (n, answer) in (1u32..).zip(&mut answers) {
-        answer["n"] = json!(n);
+    let http = "import humps from 'humps';\nexport const http = client(process.env.API_URL);\n";
+    more_files(&mut code, &[("src/http.ts", http)], &[]);
+    let spelled = |web: &mut Vec<Value>, api: &mut Vec<Value>| {
+        web[1]["reads"] = names(&["id", "due_on"]);
+        api[1]["gives"] = names(&["id", "dueOn"]);
+    };
+    for files in code.iter_mut().filter(|(repo, _)| repo == API) {
+        for (_, text) in &mut files.1 {
+            *text = text.replace("due_date", "dueOn");
+        }
     }
-    let row = known(
-        API,
-        "server.js",
-        5,
-        "medium",
-        "The server asks for `customer` and the app never sends it.",
-    );
+    let mut answers = right_answers();
+    answers[3]["server"]["gives"] = names(&["id", "dueOn"]);
+    answers[3]["severity"] = json!("critical");
     let agent = Arc::new(reviewer(&answers));
     let controls = crate::cost_cap::RunControls::default();
-    let after = run_over(code, agent, vec![row], two, &[WEB, API], controls, 0.0).await;
-    let there: Vec<(&str, usize)> = after
-        .findings
-        .iter()
-        .filter(|f| f.detail.contains("customer"))
-        .map(|f| (f.path.as_str(), f.line))
-        .collect();
-    assert_eq!(there.len(), 2, "each call has a row: {there:?}");
-    assert_eq!(absorbed(&after).len(), 1);
+    let after = run_over(code, agent, vec![], spelled, &[WEB, API], controls, 0.0).await;
+    assert_eq!(after.findings.len(), 4);
+    let held: Vec<bool> = after.findings.iter().map(|f| f.needs_review).collect();
+    assert_eq!(held, [false, false, false, true]);
+    let row = &after.findings[3];
+    assert_eq!(row.severity, "medium");
+    for words in [
+        "The server writes it `dueOn`.",
+        "The call and the address of the server were read.",
+        "These could change it and were not read: `src/http.ts` line 1 in acme/web.",
+        "Look at one real answer of `GET /invoices/{}` in the browser's network view",
+    ] {
+        assert!(row.detail.contains(words), "{words}: {}", row.detail);
+    }
+    let fix = row.fix_specific.as_deref().unwrap();
+    assert!(fix.starts_with("When the check shows"), "{fix}");
 }
 
 #[tokio::test]

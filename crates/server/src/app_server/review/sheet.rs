@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use camerata_api_types::app_server::{Comparison, Difference, Entry, Place, Saved, What};
 
-use super::spelling::{in_words, Spelling};
+use super::spelling::{on_sheet, Spelling};
 use super::{Lists, RepoCode};
 use crate::app_server::rows::about::may_be;
 use crate::app_server::servers::servers;
@@ -163,7 +163,7 @@ impl Sheet {
             }
         }
         let spelling = (!difference.other_spelling.is_empty()).then(|| {
-            let spelling = Spelling::of(difference, app, server, &call, there.as_ref());
+            let spelling = Spelling::of(difference, app, server);
             self.spelling(difference, &spelling);
             spelling
         });
@@ -179,8 +179,7 @@ impl Sheet {
         });
     }
 
-    /// Say that only the spelling differs, and ask for the places that show whether something in
-    /// between changes it.
+    /// Say that only the spelling differs, and name the lines that could change it.
     fn spelling(&mut self, d: &Difference, spelling: &Spelling) {
         let pairs: Vec<String> = (d.names.iter().zip(&d.other_spelling))
             .map(|(one, other)| format!("`{one}` and `{other}`"))
@@ -188,20 +187,20 @@ impl Sheet {
         self.line("");
         self.line(&format!(
             "These names differ only in their spelling: {}. A setting, an alias, a mapper, a \
-             serializer or a helper around the requests may change one into the other. Find out \
-             whether one does, and write `spelling` for this question.",
+             serializer or a helper around the requests may change one into the other. Look for \
+             it, and write `spelling` for this question when you find it.",
             pairs.join(", ")
         ));
-        // When it stays open whatever is read, nothing has to be read for it.
-        if spelling.never.is_some() {
+        if spelling.places.is_empty() {
             return;
         }
-        self.line(
-            "Read all of these lines first: the lines with the other spelling, the file that \
-             starts the server with what it mounts, and the code the request goes through.",
-        );
-        for place in &spelling.places {
-            self.line(&format!("- {}", in_words(place)));
+        let more = match spelling.more {
+            0 => String::new(),
+            n => format!(" There are {n} more that are not named."),
+        };
+        self.line(&format!("Read these lines, which could do it.{more}"));
+        for place in on_sheet(&spelling.places) {
+            self.line(&format!("- {place}"));
         }
     }
 

@@ -7,7 +7,6 @@ use camerata_api_types::app_server::{
     AlreadyReported, ComparedWith, Difference, Place, ReportRow, What,
 };
 
-use super::review::answers::CoveredBy;
 use super::review::sheet::Reported;
 use super::review::{Confirmed, Lists};
 use super::stage::RULE;
@@ -31,7 +30,7 @@ struct OneProblem {
 pub struct Added {
     /// The new ones by the repository of their call.
     pub rows: BTreeMap<String, Vec<Finding>>,
-    /// The differences that got none, because another row stands for them.
+    /// The ones that stand on the same line as a row for the same problem, and need no second one.
     pub already_reported: Vec<AlreadyReported>,
 }
 
@@ -59,39 +58,24 @@ fn as_reported(n: u32, row: &Finding) -> Reported {
     }
 }
 
-/// Turn the confirmed differences into rows. One that a row of `findings` already reports, by the
-/// fields the reviewer gives, is written on that row instead; `offered` are the numbers the reviewer was shown for it.
+/// Turn the confirmed differences into rows. Nothing takes one away: a row of `findings` that may be
+/// about the same is linked, and both stay. `offered` are the numbers the reviewer was shown for it.
 pub fn add(
     confirmed: Vec<(Confirmed, Vec<u32>)>,
     findings: &mut [Finding],
     lists: &Lists<'_>,
 ) -> Added {
     let mut added = Added::default();
-    // The rows that already stand for a difference. Another one on top would be shown nowhere.
-    let mut taken: BTreeSet<u32> = BTreeSet::new();
     // One address that is missing for three calls is one problem with three places.
     let mut problems: Vec<OneProblem> = Vec::new();
     for (one, offered) in confirmed {
-        let said = one.covered_by.as_ref();
-        let said = said.filter(|said| offered.contains(&said.problem));
-        if let Some(said) = said.filter(|said| !taken.contains(&said.problem)) {
-            if let Some(row) = already_reported(said, &one, findings, lists) {
-                taken.insert(said.problem);
-                added.already_reported.push(AlreadyReported {
-                    difference: one.difference,
-                    row,
-                });
-                continue;
-            }
-        }
-        // What nobody says for certain is said to the reader: the two rows name each other.
         let at_its_place = |n: &&u32| {
             row_of(**n, findings).is_some_and(|row| {
                 about::is_at_its_place(&as_reported(**n, row), &one.difference, lists.repos)
             })
         };
         let mut close: BTreeSet<u32> = offered.iter().filter(at_its_place).copied().collect();
-        close.extend(said.map(|said| said.problem));
+        close.extend(one.covered_by.filter(|n| offered.contains(n)));
         let known = problems.iter_mut().find(|p| is_one_problem(&p.first, &one));
         match known {
             Some(OneProblem {
@@ -101,7 +85,7 @@ pub fn add(
             }) => {
                 all.append(&mut close);
                 if rank(&one.severity) > rank(&first.severity) {
-                    first.severity = one.severity;
+                    first.severity.clone_from(&one.severity);
                 }
                 let place = one.read_at.as_ref().unwrap_or(&one.difference.place);
                 let known = first.read_at.as_ref().unwrap_or(&first.difference.place);
@@ -114,7 +98,7 @@ pub fn add(
                     repo: one.difference.repo.clone(),
                     path: place.path.clone(),
                     line: place.line,
-                    title: title(one.difference.what).to_string(),
+                    title: title(&one).to_string(),
                 };
                 added.already_reported.push(AlreadyReported {
                     difference: one.difference,
@@ -191,46 +175,6 @@ fn name_each_other(new: &mut Finding, n: u32, findings: &mut [Finding]) {
     there.detail.push_str(&to_new);
 }
 
-/// Write the difference on the row that the reviewer says is the same problem. That holds only
-/// when every field it gives fits, so a wrong answer never takes a problem away. The more serious
-/// of the two severities counts.
-fn already_reported(
-    said: &CoveredBy,
-    one: &Confirmed,
-    findings: &mut [Finding],
-    lists: &Lists<'_>,
-) -> Option<ReportRow> {
-    let n = said.problem;
-    let row = findings.get_mut((n as usize).checked_sub(1)?)?;
-    let d = &one.difference;
-    let as_it_was = as_reported(n, row);
-    if !about::is_the_same(said, &as_it_was, one, lists) {
-        return None;
-    }
-    if rank(&one.severity) > rank(&row.severity) {
-        row.severity.clone_from(&one.severity);
-    }
-    if row.compared_with.is_none() {
-        let at_server = row.repo == d.server
-            && (d.compared_with.as_ref()).is_some_and(|to| row.path == to.place.path);
-        row.compared_with = if !at_server && row.repo == d.repo {
-            other_place(d)
-        } else {
-            Some(ComparedWith {
-                repo: d.repo.clone(),
-                path: d.place.path.clone(),
-                line: d.place.line,
-            })
-        };
-    }
-    Some(ReportRow {
-        repo: as_it_was.repo,
-        path: as_it_was.path,
-        line: as_it_was.line,
-        title: super::review::own_words(&as_it_was.title),
-    })
-}
-
 fn other_place(d: &Difference) -> Option<ComparedWith> {
     d.compared_with.as_ref().map(|to| ComparedWith {
         repo: d.server.clone(),
@@ -267,8 +211,11 @@ fn first_line(lines: &[&str], place: &Place) -> (usize, String) {
 }
 
 /// What the report calls such a problem.
-fn title(what: What) -> &'static str {
-    match what {
+fn title(one: &Confirmed) -> &'static str {
+    if one.held.is_some() {
+        return "The app and the server may write a name differently";
+    }
+    match one.difference.what {
         What::MissingAddress => "The app calls an address the server does not have",
         What::WrongMethod => "The app calls the server with a method it does not answer",
         What::NotSent => "The app leaves out what the server asks for",
@@ -347,10 +294,20 @@ fn as_problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String
     let spelled: Vec<String> = d.other_spelling.iter().map(|n| format!("`{n}`")).collect();
     let spelled = match spelled.is_empty() {
         true => String::new(),
-        false => format!(
-            " The server writes it {}. No conversion was found on the way. One that stands \
-             somewhere else, in a setting or a gateway, would settle this.",
-            spelled.join(", ")
+        false => format!(" The server writes it {}.", spelled.join(", ")),
+    };
+    let check = super::review::spelling::check(d);
+    let (held, unsure_why) = match &one.held {
+        None => (String::new(), String::new()),
+        Some(held) => (
+            format!(
+                " Only the spelling differs, and something on the way may change it. {} {check}",
+                held.in_words()
+            ),
+            format!(
+                "Only the spelling of the names differs, and the code cannot show that nothing on \
+                 the way changes it. {check}"
+            ),
         ),
     };
     let file = &stands.path;
@@ -378,16 +335,19 @@ fn as_problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String
         line,
         end_line: Some(stands.end_line.max(line)),
         severity: one.severity.clone(),
-        title: title(d.what).to_string(),
+        title: title(one).to_string(),
         code,
-        what: format!("{what}{spelled}{doubt}"),
+        what: format!("{what}{spelled}{doubt}{held}"),
         why: why.to_string(),
-        fix,
-        sure: true,
+        fix: match one.held {
+            None => fix,
+            Some(_) => format!("When the check shows that the names do differ: {fix}"),
+        },
+        sure: one.held.is_none(),
         effort: "low".to_string(),
         label: RULE.to_string(),
         business: String::new(),
-        unsure_why: String::new(),
+        unsure_why,
         only_another_way: false,
         places: Vec::new(),
     }

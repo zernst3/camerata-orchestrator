@@ -47,7 +47,8 @@ pub struct SecondLook {
     pub left_open: usize,
     /// The entries of the lists that say something else than the reviewer read.
     pub corrected: Vec<Corrected>,
-    /// The confirmed differences that got no row of their own, because another row says the same.
+    /// The confirmed differences whose row stands on the same line for the same problem: two calls
+    /// written on one line. Nothing else takes the row of a difference away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub already_reported: Vec<AlreadyReported>,
 }

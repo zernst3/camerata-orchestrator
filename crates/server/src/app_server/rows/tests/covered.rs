@@ -1,37 +1,74 @@
-//! When a row of the review stands for a difference: only by the fields the reviewer gives, never by
-//! the words of the row (#1776, third review).
+//! A row of the review never stands for a difference, whatever the reviewer writes: both rows stay
+//! and name each other (#1776, fourth review).
 
 use super::*;
 
 fn web(line: usize, text: &str) -> Finding {
-    known(WEB, "src/api.ts", line, "high", text)
+    known(WEB, "src/api.ts", line, "low", text)
 }
 
 fn api(line: usize, text: &str) -> Finding {
-    known(API, "server.js", line, "high", text)
+    known(API, "server.js", line, "low", text)
 }
 
 fn view(text: &str) -> Finding {
-    known(WEB, "src/view.ts", 2, "high", text)
+    known(WEB, "src/view.ts", 2, "low", text)
 }
 
-/// Both rows stand in the report, and each names the other.
-fn both_stay(after: &After, said: &str) {
-    assert_eq!(after.findings.len(), 5, "{said}");
-    assert_eq!(after.findings[0].compared_with, None, "{said}");
-    assert_eq!(absorbed(after), [], "{said}");
-    let first = &after.findings[0];
+fn place(row: &Finding) -> String {
+    format!("in {} (`{}`, line {})", row.repo, row.path, row.line)
+}
+
+/// The four differences have a row each beside the first one, which stays as it was. Whether the
+/// first one and the row of difference `n` name each other.
+fn linked(after: &After, n: usize, said: &str) -> bool {
+    let rows: Vec<(&str, usize)> = after.findings[1..]
+        .iter()
+        .map(|row| (row.title_words(), row.line))
+        .collect();
+    let all = [
+        ("has no such address", 4),
+        ("answers only", 5),
+        ("without `customer`", 6),
+        ("reads `due_on`", 3),
+    ];
+    assert_eq!(rows, all, "{said}");
+    let look = after.done().second_look.as_ref().unwrap();
+    assert!(look.already_reported.is_empty(), "{said}");
+    let (first, own) = (&after.findings[0], &after.findings[n]);
     assert!(first.detail.starts_with(said), "{}", first.detail);
-    let place = |row: &Finding| format!("in {} (`{}`, line {})", row.repo, row.path, row.line);
-    let mut new = after.findings[1..].iter();
-    let other = new.find(|row| row.detail.contains(&place(first)));
-    let other = other.unwrap_or_else(|| panic!("no new row names it: {said}"));
-    assert!(first.detail.contains(&place(other)), "{}", first.detail);
+    assert_eq!(
+        (first.severity.as_str(), &first.compared_with),
+        ("low", &None)
+    );
+    let both = (
+        first.detail.contains(&place(own)),
+        own.detail.contains(&place(first)),
+    );
+    assert_eq!(both.0, both.1, "{said}");
+    both.0
 }
 
-/// The reviewer names the row and gives no fields: whatever the row says, it takes nothing.
+trait TitleWords {
+    fn title_words(&self) -> &'static str;
+}
+
+impl TitleWords for Finding {
+    /// The words of our text that say which difference it is.
+    fn title_words(&self) -> &'static str {
+        let kinds = [
+            "has no such address",
+            "answers only",
+            "without `customer`",
+            "reads `due_on`",
+        ];
+        let mut kinds = kinds.into_iter();
+        kinds.find(|k| self.detail.contains(k)).unwrap_or("none")
+    }
+}
+
 #[tokio::test]
-async fn no_sentence_takes_a_difference() {
+async fn nothing_takes_the_row_of_a_difference_away() {
     let cases = vec![
         // A missing address.
         (1, web(4, "The page has no handler for a failed answer of POST /invoices/{id}/remind, so the reader sees an endless spinner.")),
@@ -59,17 +96,7 @@ async fn no_sentence_takes_a_difference() {
         (3, api(5, "`customer` is not checked for its length.")),
         (3, api(5, "POST /invoices needs a check that `customer` belongs to the caller.")),
         (4, view("The page shows `due_on` of GET /invoices/{id} in the wrong time zone.")),
-    ];
-    for (n, row) in cases {
-        let said = row.detail.clone();
-        both_stay(&said_of(n, json!(1), row).await, &said);
-    }
-}
-
-/// The very fault in the words a reviewer may use: the fields say it, whatever the words are.
-#[tokio::test]
-async fn a_row_that_says_the_fault_in_any_words_takes_the_difference() {
-    let cases = vec![
+        // The very fault.
         (1, web(4, "The app calls POST /invoices/{id}/remind, which the server never defines.")),
         (1, web(4, "POST /invoices/{id}/remind isn't defined on the server.")),
         (1, web(4, "No route matches POST /invoices/{id}/remind.")),
@@ -95,154 +122,69 @@ async fn a_row_that_says_the_fault_in_any_words_takes_the_difference() {
     ];
     for (n, row) in cases {
         let said = row.detail.clone();
-        let after = said_of(n, problem_1_is(n), row).await;
-        assert_eq!(after.findings.len(), 4, "{said}");
-        assert_eq!(after.findings[0].detail, said, "nothing is left to name");
-        assert_eq!(absorbed(&after).len(), 1, "{said}");
+        // The number, and the fields that once took it away.
+        for form in [json!(1), problem_1_is(n)] {
+            let after = said_of(n, form, row.clone()).await;
+            assert!(linked(&after, n, &said), "{said}");
+        }
     }
 }
 
+/// The field is a help. A wrong form of it leaves the answer as good as it was.
 #[tokio::test]
-async fn fields_that_do_not_fit_take_nothing() {
-    let not_sent = || web(6, "`customer` is missing from the request body.");
-    let fields = |kind: &str, names: &[&str]| json!({ "problem": 1, "kind": kind, "names": names });
-    for (n, said, row) in [
-        // Another kind, none, and one that nobody knows.
-        (3, fields("not_given", &["customer"]), not_sent()),
-        (3, fields("", &["customer"]), not_sent()),
-        (3, fields("other", &["customer"]), not_sent()),
-        // Another name and none.
-        (3, fields("not_sent", &["total"]), not_sent()),
-        (3, fields("not_sent", &[]), not_sent()),
-        // Another method and another address.
+async fn a_field_in_any_form_keeps_the_answer() {
+    let said = "The page shows `due_on` in the wrong time zone.";
+    for (form, links) in [
+        (json!(1), true),
+        (json!("1"), true),
+        (json!({ "problem": 1 }), true),
         (
-            2,
-            fields("wrong_method", &["PATCH /invoices/{}"]),
-            web(5, "It is refused."),
+            json!({ "problem": "1", "kind": 7, "names": "customer" }),
+            true,
         ),
-        (
-            1,
-            fields("missing_address", &["POST /customers/{}/remind"]),
-            web(4, "It fails."),
-        ),
-        (
-            1,
-            fields("missing_address", &["remind"]),
-            web(4, "It fails."),
-        ),
-        // The row is at the place and names another address only.
-        (
-            4,
-            problem_1_is(4),
-            api(2, "GET /customers/{id} does not send `due_on`."),
-        ),
-        (
-            1,
-            problem_1_is(1),
-            web(4, "POST /customers/{id}/remind is not there."),
-        ),
+        (json!(null), false),
+        (json!([1]), false),
+        (json!({}), false),
+        (json!("the first"), false),
+        (json!(-1), false),
+        (json!(1.5), false),
+        // A number it was not offered.
+        (json!(0), false),
+        (json!(9), false),
     ] {
-        let words = row.detail.clone();
-        both_stay(&said_of(n, said, row).await, &words);
+        let after = said_of(4, form.clone(), view(said)).await;
+        assert_eq!(linked(&after, 4, said), links, "{form}");
     }
 }
 
 #[tokio::test]
-async fn a_row_at_the_place_of_another_address_takes_nothing() {
+async fn a_row_at_the_place_of_another_address_is_not_linked() {
+    let customers = known(API, "customers.js", 2, "low", "It does not send `due_on`.");
     for (n, row) in [
         (3, api(1, "GET /invoices needs `customer`.")),
-        (
-            4,
-            known(API, "customers.js", 2, "high", "It does not send `due_on`."),
-        ),
+        (4, customers),
     ] {
-        let words = row.detail.clone();
-        let after = said_of(n, problem_1_is(n), row).await;
-        assert_eq!(after.findings.len(), 5, "{words}");
-        assert_eq!(absorbed(&after), [], "{words}");
+        let said = row.detail.clone();
+        let after = said_of(n, json!(1), row).await;
+        assert!(!linked(&after, n, &said), "{said}");
     }
 }
 
 /// The reviewer says nothing of a row that stands on the same lines.
 #[tokio::test]
-async fn a_row_at_the_same_place_is_named_without_a_word_of_the_reviewer() {
-    let row = api(5, "The server does not check who is asking.");
-    let after = run(reviewer(&right_answers()), vec![row], |_, _| {}).await;
-    both_stay(&after, "The server does not check who is asking.");
+async fn a_row_at_the_same_place_is_linked_without_a_word_of_the_reviewer() {
+    let said = "The server does not check who is asking.";
+    let after = run(reviewer(&right_answers()), vec![api(5, said)], |_, _| {}).await;
+    assert!(linked(&after, 3, said));
 }
 
-#[tokio::test]
-async fn a_row_about_the_same_difference_takes_it_and_the_comparison_says_so() {
-    for (n, what, row) in [
-        (
-            1,
-            "missing_address",
-            known(
-                WEB,
-                "src/api.ts",
-                4,
-                "low",
-                "The app calls POST /invoices/:id/remind and the server has no such address.",
-            ),
-        ),
-        (
-            2,
-            "wrong_method",
-            known(
-                WEB,
-                "src/api.ts",
-                5,
-                "low",
-                "The app sends PUT and the server answers only GET and PATCH there.",
-            ),
-        ),
-        (
-            3,
-            "not_sent",
-            known(
-                API,
-                "server.js",
-                5,
-                "low",
-                "The server asks for `customer` and the app never sends it.",
-            ),
-        ),
-        (
-            4,
-            "not_given",
-            known(
-                WEB,
-                "src/view.ts",
-                2,
-                "critical",
-                "The page reads `due_on` of GET /api/invoices/${id}, and the server sends another \
-                 name.",
-            ),
-        ),
-    ] {
-        let place = (row.path.clone(), row.line as u64);
-        let before = row.severity.clone();
-        let after = said_of(n, problem_1_is(n), row).await;
-        assert_eq!(after.findings.len(), 4, "{what}: it is not reported twice");
-        assert!(after.findings[0].compared_with.is_some(), "{what}");
-        // The more serious of the two counts.
-        let severity = if before == "low" {
-            "medium"
-        } else {
-            "critical"
-        };
-        assert_eq!(after.findings[0].severity, severity, "{what}");
-        assert_eq!(
-            absorbed(&after),
-            [(what.to_string(), place.0, place.1)],
-            "the operator can see where it went"
-        );
-        // Confirmed is what has a row of its own and what another row reports.
-        let done = after.done();
-        let of_their_own = after.findings.len() - 1;
-        assert_eq!(
-            done.differences.len(),
-            of_their_own + absorbed(&after).len()
-        );
-    }
+/// Difference `n` in the fields that once let a row take it.
+fn problem_1_is(n: usize) -> Value {
+    let (kind, name) = [
+        ("missing_address", "POST /invoices/{}/remind"),
+        ("wrong_method", "PUT /invoices/{}"),
+        ("not_sent", "customer"),
+        ("not_given", "due_on"),
+    ][n - 1];
+    json!({ "problem": 1, "kind": kind, "names": [name] })
 }

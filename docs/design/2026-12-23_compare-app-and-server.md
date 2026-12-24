@@ -76,7 +76,7 @@ Before a difference is a problem, a reviewer reads the code at both places again
 - **An address the list doesn't hold** counts only when the lines show how it ends. One word of an address stands on many lines, so a reviewer could otherwise read a missing address into any of them.
 - **A wrong entry is counted** (`second_look.corrected`: the repository, the place and the keys that were wrong). The list itself stays as it was.
 - **At most medium** for every difference when the server was worked out from the other calls, whatever the reviewer says.
-- **Names that differ only in their spelling** (`dueDate` and `due_date`) are a question of their own, because a setting, an alias, a serializer or a helper around the requests may change them (`review/spelling.rs`). The question says so and lists every line that looks like a conversion. It is a problem only when the reviewer names one line on each side where a conversion would stand, has read both and every line on the list, and found none. Otherwise it is "not compared" with that reason, also when the reviewer answers `agree`.
+- **Names that differ only in their spelling** (`dueDate` and `due_date`) are never certain, because a setting, an alias, a serializer or a helper around the requests may change them and code can't prove that none does (`review/spelling.rs`). The question lists the lines that could do it, as help. The difference becomes a row that is held for a person's decision: what was read, which places could convert the names, and the one check that settles it (one real answer in the browser's network view). It stays "not compared" only when the reviewer read a line that converts them and names it, or when the framework of the server does it by itself.
 - **A step that fails** (an error, a stop, the spending limit) leaves its differences "not compared" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing. When only the turn that asks again fails, the answers that were settled before it count, the rest stays open, and the run is incomplete all the same.
 - One call of the reviewer takes 20 questions.
 
@@ -90,13 +90,7 @@ With `compared_with`, decisions, triage and the Fix work as they do now, and `pl
 
 ## 5. Not reported twice
 
-Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. The reviewer is shown such a row, and any other row of the two repositories that is about the same thing, and says when it reports exactly this difference. The row the reviewer names stays and gets `compared_with` and the higher of the two severities, but only when code finds that it is about this difference (`rows/about.rs`):
-
-- the same address: every address the row's text names is this one, or, when it names none, it stands on the lines of this call or route and of no other;
-- the same method, and for a wrong method both sides' methods;
-- the same kind of difference: every name, spelled the same, and nothing that speaks of the other direction.
-
-In doubt the difference gets a row of its own: twice is better than lost. One row takes one difference. Every difference that went to another row is saved with that row (`second_look.already_reported`) and named in the operator's lines, so confirmed = rows of their own + reported by another row. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
+**A difference always keeps its own row** (decided after the fourth review). The reviewer is shown the rows of the inspection that may be about the same thing and may name one (`covered_by`). That only links the two: each says "see also" with the place of the other, and so does a row that stands at the same place. The person at triage sees them together and merges them. Twice is better than lost, and no list of conditions decides that two texts mean the same. Two calls on one line share a row, and the second is saved in `second_look.already_reported`. The agents keep looking for the rule, so nothing is lost when a list is poor.
 
 ## 6. How it plugs in
 
