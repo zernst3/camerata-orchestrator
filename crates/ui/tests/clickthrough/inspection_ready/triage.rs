@@ -143,14 +143,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
 
     // The tree shows each site's place and its decision column.
     for row in [keep, ignore, debt, fp, source, target] {
-        assert!(
-            stack.js_bool(&format!(
-                "T.has('.site-row .col-loc', {})",
-                js_str(&row.place)
-            )),
-            "the tree lists {}",
-            row.place
-        );
+        stack.wait_text(".site-row .col-loc", &row.place);
     }
 
     // Keep: one click on Confirmed, no reason asked.
@@ -197,15 +190,17 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
             );
             stack.enter(".queue-reason-input", reason);
             stack.click(".queue-prompt-commit", "");
-        } else {
-            assert_eq!(
-                stack.js("T.count('.queue-reason-input')"),
-                0,
-                "{label} asks no reason"
-            );
         }
         shifted(&mut expected, row, state);
         stack.assert_shell_counts(&expected);
+        // The decision is counted by now, so a question it had asked would be on the page.
+        if reason.is_none() {
+            stack.wait_reads(
+                &format!("{label} to ask no reason"),
+                "T.count('.queue-reason-input')",
+                0,
+            );
+        }
         let rec = last_decision(&stack);
         assert_eq!(rec["state"], state, "{} {rec}", row.place);
         assert_eq!(rec["reason"], reason.unwrap_or(""), "{} {rec}", row.place);
@@ -214,7 +209,16 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
 
     // Merge a duplicate: the source is merged into the target, said why, and stays in the tree.
     open_site_row(&stack, &source.place);
-    let rows_before = stack.js("T.count('.site-row')").as_u64().unwrap();
+    let listed = get_json(&format!(
+        "{}/review/sites?node={subgroup}&limit=500",
+        stack.api
+    ));
+    let rows_before = listed["rows"].as_array().expect("rows").len() as u64;
+    stack.wait_reads(
+        "the tree to show every row of the sub-group",
+        "T.count('.site-row')",
+        rows_before,
+    );
     stack.click(".site-detail-merge", "");
     stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
     stack.enter(".site-detail-merge-form .site-detail-input", &target.place);

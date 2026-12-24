@@ -44,10 +44,8 @@ fn the_decision_buttons_stay_where_they_were_when_the_focus_leaves_the_tree() {
     open_tree(&stack, &subgroup, rows.len());
 
     stack.open_site_detail_holding_the_tree_focus(&row.place);
-    assert!(
-        stack.js_bool("T.has('.tree-keys', 'Keys:')"),
-        "the tree holds the focus, so its key hint reads the keys"
-    );
+    // The tree holds the focus, so its key hint reads the keys.
+    stack.wait_text(".tree-keys", "Keys:");
     let armed = stack.js(HINT_HEIGHT).as_f64().expect("a height");
 
     // What a press on a pane button does first: the button gets the focus (the page does not

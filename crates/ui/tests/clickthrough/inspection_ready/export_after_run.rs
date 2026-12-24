@@ -43,6 +43,19 @@ pub(super) fn open_to(stack: &Stack, nodes: &[Value], node: &str) {
     }
 }
 
+/// Whether the server lists other rules under the row at `place` in `node`: what its detail shows as
+/// "Also matches at this place".
+fn carries_other_rules(stack: &Stack, node: &str, place: &str) -> bool {
+    let page = get_json(&format!("{}/review/sites?node={node}&limit=500", stack.api));
+    let row = page["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|r| format!("{}:{}", r["path"].as_str().unwrap(), r["line"]) == place)
+        .unwrap_or_else(|| panic!("{node} lists {place}"));
+    row["carries"].as_array().is_some_and(|c| !c.is_empty())
+}
+
 /// What the Export panel says it holds: the number in "N held rows need a decision", 0 once the
 /// panel is not blocked.
 const BANNER_HELD: &str =
@@ -81,11 +94,16 @@ pub fn clear_the_gate_in_the_tree(stack: &Stack) {
         let node = row["node_id"]
             .as_str()
             .expect("the held row names its node");
-        open_to(stack, &nodes, node);
         let place = format!("{}:{}", row["path"].as_str().unwrap(), row["line"]);
+        let shares_its_place = carries_other_rules(stack, node, &place);
+        open_to(stack, &nodes, node);
         stack.wait_for("the sub-group's sites", "T.count('.site-row') > 0");
         stack.open_site_detail(&place);
-        let shares_its_place = stack.js_bool("T.has('.site-detail', 'Also matches at this place')");
+        stack.wait_reads(
+            &format!("the detail of {place} to say whether it shares its place"),
+            "T.has('.site-detail', 'Also matches at this place')",
+            shares_its_place,
+        );
         stack.click("#site-detail-decide-confirmed", "Confirmed");
         if shares_its_place {
             stack.wait_for(
