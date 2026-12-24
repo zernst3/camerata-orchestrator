@@ -14,7 +14,7 @@ const RULE: Spec = Spec {
         ("shorter-default", "a library whose own documented default is shorter"),
         ("shared-client", "a limit set once on a shared client or in a function that the call goes through"),
         ("signal-handed-on", "an abort signal or a deadline handed to the call"),
-        ("limit-around-it", "a limit set around the call (`asyncio.timeout`, `Promise.race` with a timer, a job's own `soft_time_limit`)"),
+        ("limit-around-it", "a limit set around the call (`asyncio.timeout`, a job's own `soft_time_limit`; also `Promise.race` with a timer around a call that only reads"),
         ("limit-at-the-service", "a client whose service sets the limit on its side, such as Supabase for its database"),
         ("nightly-job", "a background job or a build on a library with a default of minutes"),
         ("open-stream", "a stream that is meant to stay open"),

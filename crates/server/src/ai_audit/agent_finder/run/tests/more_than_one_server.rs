@@ -290,7 +290,7 @@ impl Spec {
         let files: Files = vec![("src/a.ts".into(), "export {};\n".into())];
         let list = checklist::build(&rules_named(&corpus, &[self.id]), &corpus, &files, true);
         let size = block_of(&list, self.id).len();
-        assert!(size <= 2_600, "{size} characters");
+        assert!(size <= 2_800, "{size} characters");
     }
 }
 

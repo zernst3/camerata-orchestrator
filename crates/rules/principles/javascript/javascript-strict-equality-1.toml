@@ -30,8 +30,11 @@ label = "Values that can have different types are compared with === or !==; == a
 directive = "Comparisons use `===` and `!==`. The fault is `==` or `!=` between two values that can have different types, such as a number and a text from a form, an address or a header, or anything compared with `0`, `''`, `true` or `false`, because JavaScript converts them first: `'' == 0` and `'0' == false` are true. It is medium when a wrong branch would grant something, charge something or lose data and low otherwise. These are correct and not a fault: `value == null` and `value != null` as a test for null or undefined, unless the project's own lint settings forbid it; a comparison whose two sides certainly have the same type, such as `typeof x == 'string'` or `items.length == 0`; generated, bundled and vendored code. Make one finding for each file, with its places. When the code doesn't show the types and the comparison isn't with one of the values named above, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 At <path> look at the type of both sides first, because `==` may be the reason why the code works
-today. When a number is compared with a text from a form, an address or a header, convert the text
-explicitly (`Number(value) === 3`) and then use `===`. When a comparison with null also has to catch
+today. When a number is compared with a text from a form, an address or a header, convert first
+and compare with `===` afterwards. A bare change to `===` makes the branch never run, because a text
+never equals a number. Check before that that the value is one text and not a list and that it has the
+form of an id or a number, because `Number('')` is 0. Then bring both sides to the same type
+(`Number(value) === 3`, `String(user.id) === req.params.id`). When a comparison with null also has to catch
 undefined, keep `== null` or write `x === null || x === undefined`, and never `x === null` alone.
 Then replace `==` with `===` and `!=` with `!==`, a few places at a time and not in the whole project
 at once. ESLint's `eqeqeq` rule finds the places. Set to `["warn", "always", { "null": "ignore" }]`, it
@@ -49,8 +52,11 @@ directive = "The code compares values that can have different types with `==` or
 why = "The values are converted by rules that are hard to foresee: an empty text equals 0, and the text \"0\" equals false. When a value arrives in another type than expected, the code takes the wrong branch without any error."
 remediation = """
 At <path> look at the type of both sides first, because `==` may be the reason why the code works
-today. When a number is compared with a text from a form, an address or a header, convert the text
-explicitly (`Number(value) === 3`) and then use `===`. When a comparison with null also has to catch
+today. When a number is compared with a text from a form, an address or a header, convert first
+and compare with `===` afterwards. A bare change to `===` makes the branch never run, because a text
+never equals a number. Check before that that the value is one text and not a list and that it has the
+form of an id or a number, because `Number('')` is 0. Then bring both sides to the same type
+(`Number(value) === 3`, `String(user.id) === req.params.id`). When a comparison with null also has to catch
 undefined, keep `== null` or write `x === null || x === undefined`, and never `x === null` alone.
 Then replace `==` with `===` and `!=` with `!==`, a few places at a time and not in the whole project
 at once. ESLint's `eqeqeq` rule finds the places. Set to `["warn", "always", { "null": "ignore" }]`, it

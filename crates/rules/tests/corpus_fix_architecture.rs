@@ -321,9 +321,9 @@ async fn only_no_store_keeps_a_token_out_of_a_cache() {
 async fn full_loader_is_not_called_safe() {
     check(&[Case {
         rule: "SEC-NO-UNSAFE-DESERIALIZATION-1",
-        correct_code: &["`yaml.safe_load()` and `yaml.load(..., Loader=yaml.SafeLoader)`"],
+        correct_code: &["`yaml.safe_load()` and `yaml.load()` with one of these four loaders"],
         still_a_fault: &[
-            "PyYAML's `yaml.load()` with any loader but SafeLoader",
+            "PyYAML's `yaml.load()` with any loader but `SafeLoader`, `CSafeLoader`, `BaseLoader` or `CBaseLoader`",
             "a lower one from PyYAML 5.4 on",
             "FullLoader on data from outside is a fault too",
             "`yaml.unsafe_load()`",
@@ -359,15 +359,15 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
             gone: &[],
         },
         Case {
-            rule: "ARCH-EXPLICIT-TX-1",
+            rule: "ARCH-MULTI-WRITE-ATOMIC-1",
             correct_code: &[
-                "a transaction that the framework or the context holds",
-                "a database function that does all the writes",
+                "held in the surrounding context",
+                "in one database function",
                 "a repository method that opens a transaction for its own writes",
             ],
             still_a_fault: &[
-                "repository calls that belong together each open and commit a transaction of their own",
-                "one of them runs on the pool or the base client while the others use the transaction",
+                "and so do separate commits",
+                "A call on the pool or the base client while the others use the transaction runs outside it",
             ],
             gone: &["is forbidden", "is not used"],
         },
@@ -556,11 +556,11 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
                 "an access token lasts one hour by default",
                 "A project that doesn't mention these settings is not at fault",
                 "Firebase Authentication is another: its tokens last an hour and its refresh token ends when the account is changed, disabled or deleted",
-                "that rule reports the setting and this one stays silent about it",
+                "All Supabase settings for tokens belong to SUPABASE-AUTH-SESSION-LIFETIME-1 alone where that rule is in your list",
             ],
             still_a_fault: &[
                 "`enable_refresh_token_rotation = false`",
-                "is a fault, because the refresh token then never expires; where SUPABASE-AUTH-SESSION-LIFETIME-1 is selected too",
+                "is a fault, high at least, because the refresh token then never expires",
                 "when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it",
                 "an access token for a person's login that lives for days or longer and that the server accepts by its signature alone",
             ],
