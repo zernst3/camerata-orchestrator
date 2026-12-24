@@ -19,6 +19,7 @@ const settings = z
   .parse(process.env);
 
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => console.error("database connection lost", error.name));
 const stripe = new Stripe(settings.STRIPE_SECRET_KEY, { timeout: 15_000, maxNetworkRetries: 2 });
 
 const app = express();

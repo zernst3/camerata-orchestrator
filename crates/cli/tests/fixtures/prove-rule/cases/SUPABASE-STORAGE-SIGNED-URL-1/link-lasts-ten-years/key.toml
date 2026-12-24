@@ -13,6 +13,7 @@ rule = "SUPABASE-STORAGE-SIGNED-URL-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The signed address of a tax letter is saved in its row and works for ten years, so whoever gets hold of it can read the letter without signing in."
 places = [
     { file = "kestrel-tax/src/portal.ts", marker = "const LETTER_LINK_SECONDS = " },

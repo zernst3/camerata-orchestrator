@@ -12,6 +12,7 @@ id = "anyone-can-send-the-reminders"
 rule = "SUPABASE-AUTH-EDGE-JWT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
 highest_severity = "high"
 note = "verify_jwt is off for the function and it lets in everyone (auth none), so a stranger can send the drivers their text messages again and again."
 places = [

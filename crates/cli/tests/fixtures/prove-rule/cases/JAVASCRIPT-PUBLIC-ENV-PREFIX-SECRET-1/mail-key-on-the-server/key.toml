@@ -13,6 +13,7 @@ id = "mail-key-with-the-public-prefix"
 rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The key of the mail service is in a variable that starts with VITE_, and only a server file reads it."
 places = [{ file = "saltmarsh-cottages/server/mail.ts", marker = "process.env.VITE_RESEND_API_KEY" }]

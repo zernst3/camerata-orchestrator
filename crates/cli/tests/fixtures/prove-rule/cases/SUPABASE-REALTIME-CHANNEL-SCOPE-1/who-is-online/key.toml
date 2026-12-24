@@ -13,6 +13,7 @@ id = "any-account-joins-any-seat-topic"
 rule = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
 highest_severity = "medium"
 note = "The policies for the seat topics, which carry who is there and who is typing, ask only for the prefix, so every account can join and send on each of them."
 places = [{ file = "brightwell-vets/supabase/migrations/20261011141500_live_consultations.sql", marker = "create policy \"receive who has the page open\"", span = 11 }]

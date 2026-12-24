@@ -12,6 +12,7 @@ id = "crew-bucket-without-limits"
 rule = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The bucket for the crews' pictures has neither a size limit nor a list of types, and the crews send their files straight to it."
 places = [{ file = "marrowgate-streets/supabase/migrations/20260914080000_streets.sql", marker = "values ('crew-photos'" }]

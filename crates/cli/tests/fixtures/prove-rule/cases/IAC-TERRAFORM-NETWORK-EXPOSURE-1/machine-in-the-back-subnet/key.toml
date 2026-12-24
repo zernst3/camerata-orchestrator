@@ -12,6 +12,7 @@ id = "database-port-open-behind-the-nat-gateway"
 rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
 highest_severity = "medium"
 note = "The rule lets the whole internet in on the port of PostgreSQL, on a machine for which front = false gives no public address."
 places = [{ file = "sandgate-hives/infra/hosts.tf", marker = "\"aws_vpc_security_group_ingress_rule\" \"records_postgres\"", span = 8 }]

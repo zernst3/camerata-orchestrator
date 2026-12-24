@@ -12,6 +12,7 @@ id = "saved-link-stops-after-a-day"
 rule = "SUPABASE-STORAGE-SIGNED-URL-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "low"
 highest_severity = "low"
 note = "The signed address of a letter is saved in its row and shown for good. It ends after a day and nothing makes a new one, so the client can't open the letter any more."
 places = [

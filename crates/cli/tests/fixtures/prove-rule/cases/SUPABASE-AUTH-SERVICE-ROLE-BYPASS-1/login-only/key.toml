@@ -12,6 +12,7 @@ id = "health-form-for-every-account"
 rule = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
 highest_severity = "high"
 note = "The handler reads the health form of the member in the address with the secret key and asks only whether somebody is signed in, so every member can read each other's."
 places = [{ file = "copperline-gym/src/server.ts", marker = "\"/members/:id/health-form\"", span = 12 }]

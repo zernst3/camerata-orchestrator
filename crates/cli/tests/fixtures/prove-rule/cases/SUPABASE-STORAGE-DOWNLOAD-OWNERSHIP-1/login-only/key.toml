@@ -12,6 +12,7 @@ id = "document-link-for-every-tenant"
 rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
 highest_severity = "high"
 note = "The handler looks up the document by the id from the address with the secret key and signs its path. It asks only for a login, so every tenant can open the papers of the others."
 places = [{ file = "oakridge-lettings/lettings/main.py", marker = "@app.get(\"/documents/{document_id}/link\")", span = 17 }]

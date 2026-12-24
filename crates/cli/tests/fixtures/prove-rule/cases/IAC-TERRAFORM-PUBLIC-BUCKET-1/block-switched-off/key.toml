@@ -13,6 +13,7 @@ id = "payslips-without-the-guard"
 rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
 highest_severity = "medium"
 note = "Two of the four arguments of the public access block on the payslips are false. Nothing is public, because the bucket's policy names only the app's role."
 places = [

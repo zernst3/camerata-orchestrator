@@ -13,6 +13,7 @@ rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The chat of a lesson, with the text of each message, is sent over a channel without private: true. The desk's channel is private."
 places = [
     { file = "larkfield-lessons/src/LessonRoom.tsx", marker = ".channel(`lesson:${lessonId}:chat`", span = 7 },

@@ -12,6 +12,7 @@ id = "desk-presence-on-a-public-channel"
 rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
 highest_severity = "medium"
 note = "The desk channel of a lesson, with who is there and who is typing, is created without private: true. The chat's channel is private."
 places = [

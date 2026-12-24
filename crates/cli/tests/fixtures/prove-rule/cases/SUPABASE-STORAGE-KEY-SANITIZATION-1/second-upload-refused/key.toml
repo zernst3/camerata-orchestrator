@@ -12,6 +12,7 @@ id = "same-filename-is-refused"
 rule = "SUPABASE-STORAGE-KEY-SANITIZATION-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "medium"
 highest_severity = "medium"
 note = "The artwork of all customers is stored under the filename alone, so the second customer's poster.pdf is refused."
 places = [{ file = "tidewater-print/src/server.ts", marker = "const path = ", span = 4 }]

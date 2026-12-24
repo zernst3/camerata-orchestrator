@@ -13,6 +13,7 @@ id = "public-name-read-on-the-server"
 rule = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
 expect = "finding"
 shape = "plain"
+lowest_severity = "high"
 highest_severity = "high"
 note = "The service_role key is in a variable with a public prefix, and only a file that can't be built into the browser's code reads it."
 places = [{ file = "hollowmere-rowing/lib/admin.ts", marker = "process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY" }]

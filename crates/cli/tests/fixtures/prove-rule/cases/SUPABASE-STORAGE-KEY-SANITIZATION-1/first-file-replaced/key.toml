@@ -13,6 +13,7 @@ rule = "SUPABASE-STORAGE-KEY-SANITIZATION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The artwork of all customers is stored under the filename alone and with upsert, so the second customer's poster.pdf replaces the first one's."
 places = [{ file = "tidewater-print/src/server.ts", marker = "const path = ", span = 4 }]
 twin = [{ file = "tidewater-print/src/server.ts", marker = "const path = `${customer}/${randomUUID()}." }]

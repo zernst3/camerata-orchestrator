@@ -15,7 +15,7 @@ model was run: these points come from reading the texts while the cases were wri
   comment. Rating the key in the browser as high would follow what it was given, although the library
   means critical. High is still a level that is read closely, so this is no silent miss.
 - **In the case.** `read-by-a-page` expects at least critical, from the comment. `read-by-server-files`
-  accepts at most high. If the first one comes back as "rated too low, high", the text is the likely
+  expects exactly high. If the first one comes back as "rated too low, high", the text is the likely
   cause and not the model.
 - **Proposal.** Put it into the directive: "It is critical when a browser file or an app reads the key,
   and high when only server files read the variable."
@@ -38,8 +38,8 @@ model was run: these points come from reading the texts while the cases were wri
   "money can be moved with no login, and high otherwise".
 - **Why.** Sending a text message costs money. The text most likely means a payment or a refund by "can
   be moved", but it doesn't say so, and the two situations differ by one level.
-- **In the case.** `texts-to-drivers` reads it that way: text messages that cost the owner money are at
-  most high.
+- **In the case.** `texts-to-drivers` reads it that way: text messages that cost the owner money are
+  exactly high.
 - **Proposal.** Add: "Messages or calls to a paid service that only cost the owner money are high."
 
 ### 4. `SUPABASE-STORAGE-KEY-SANITIZATION-1`: `upsert` with the user's own session
@@ -54,15 +54,30 @@ model was run: these points come from reading the texts while the cases were wri
 - **Proposal.** Add: "When the policies can't be seen, it is medium and the finding says that a policy
   may allow the replacement."
 
+### 5. `SUPABASE-STORAGE-KEY-SANITIZATION-1`: which of the two faults is a filename from the request
+
+- **Sentences.** The first fault is a server with a secret key that uploads "to a path that comes from the
+  request and doesn't check that the place belongs to the caller", and "This one is high." The second is
+  files "stored under the client's filename alone (`upload(file.name, file)`, `uploads/${file.name}`)",
+  and there "A refused upload is medium".
+- **Why.** On a server with a secret key, `orders/${file.originalname}` fits both. The folder is set by
+  the server, but the filename comes from the request. When the rule runs alone, no other rule takes the
+  first fault away from it, so the same line can be read as high or as medium.
+- **In the case.** `second-upload-refused` expects exactly medium, because Multer strips the folders from
+  the name. A rating of high there could rightly follow from the first sentence, so it is no proof of a
+  mistake of the model.
+- **Proposal.** Add: "When the server sets the folder and only the filename comes from the request, with
+  its folders stripped, it is the second fault."
+
 ## The tool
 
-### 5. Terraform files are not counted as code
+### 6. Terraform files are not counted as code
 
 `a_case_has_the_size_of_ordinary_code` counts `py ts tsx js jsx sql`. A case with only `.tf` files has
 no code file for it and fails. Both Terraform cases therefore have a small app beside the
 configuration, and the size of the `.tf` files is not checked. Proposal: add `tf` to `CODE`.
 
-### 6. Changed lines are counted as sets
+### 7. Changed lines are counted as sets
 
 `a_pair_of_cases_is_the_same_code_with_another_severity` and `every_key_fits_its_files` ask whether a
 line is anywhere in the other file. A changed line that also stands elsewhere in the file counts as no
