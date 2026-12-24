@@ -156,6 +156,7 @@ fn report(
         patterns_across_services: Default::default(),
         system_map: None,
         architecture_review: None,
+        app_server: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/webhooks".to_string()],
         stacks: Vec::new(),
@@ -208,6 +209,7 @@ async fn export_text(regeneration_down: bool) -> (String, Vec<camerata_server::o
         clone_judge_model: None,
         consensus: false,
         batch_highlight_budget: Default::default(),
+        compare_app_and_server: false,
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &stub,

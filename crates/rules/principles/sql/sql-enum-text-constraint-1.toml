@@ -1,87 +1,73 @@
 id = "SQL-ENUM-TEXT-CONSTRAINT-1"
-version = 5
-title = "A column representing a closed set of values is constrained by a native enum, a CHECK list or a lookup-table FK, never a bare unconstrained text column"
+version = 9
+title = "A column with a closed list of values that the app defines is limited to them in the database"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
+max_severity = "medium"
 inspectable = true
 # Token-efficiency rank 8: the deterministic locator that finds this rule's candidate sites, so
 # the scan sends it those statements with context instead of whole files. Every SQL statement that
 # can be its subject is a site (the column, its CHECK, its enum type or domain, and its lookup-table FK are all table, type or domain statements); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_tables" }
-# Severity floor, transcribed from this rule's own prose: "Flag as medium severity: 'Your
-# <table>.<column> column ...'".
-min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over column declarations for a `text`/`varchar` column whose name suggests a closed set of values (status, state, role, type, kind, tier, category and close variants) with no corresponding CHECK constraint, native ENUM type, or FK to a lookup table constraining it. Conformance holds when the column's valid values are constrained by one of the three mechanisms below; it fails when the column accepts any string and the 'closed set' exists only as a convention documented in application code (a TypeScript union, a constant list) with nothing enforcing it at the database. A column whose name is ambiguous (could be genuinely free-form text) is `needs_review`."
+qualifies = "Applies to a text column whose closed list of values the application itself defines, as a union type, a constant or a switch. The fault is that nothing in the database refuses another value. Not a fault: an enum type, a check, a domain or a foreign key to a lookup table, also when the data library's schema declares it; a list that somebody else owns, such as a payment provider's status, an event type or a MIME type; names that users make up. A column name alone proves nothing: when the code shows no closed list, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
-title = "PostgreSQL: CHECK constraints: 'the value in a certain column must satisfy a Boolean expression', the mechanism for constraining a column to a fixed set of valid values"
+title = "PostgreSQL: Check Constraints: the value in a certain column must satisfy a Boolean expression, which NULL also does"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/datatype-enum.html"
-title = "PostgreSQL: Enumerated Types: a native enum type restricts a column to a static, ordered set of values"
+title = "PostgreSQL: Enumerated Types: a type made once with CREATE TYPE holds a static, ordered set of values and is used in tables like any other type"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL: ALTER TABLE: NOT VALID skips the scan of existing rows, and a change of type normally rewrites the table"
+
+[[sources]]
+url = "https://docs.stripe.com/changelog.md"
+title = "Stripe: Changelog: new event types are listed as non-breaking changes"
 
 [decision]
-question = "What position does the project take on constraining a closed-set-valued column (native enum, CHECK list or lookup-table FK) versus leaving it an unconstrained text column?"
+question = "When the code allows only certain values in a column, does the database refuse the others?"
 default = "pick-one-enum-strategy-by-volatility-and-cross-table-reuse"
-why = """
-A column like `status`, `role`, or `type` very often represents a closed, application-meaningful set of values (such as 'pending/active/closed' or 'admin/member/viewer') that the application code treats as closed (a TypeScript union, a
-switch statement with no default case, a constant array used for validation). Declared as a bare `text`/`varchar`
-column with no database-level constraint, that closedness is a convention enforced ONLY by the application layer
-that happens to validate it, which means a migration, a bulk import, a different service, or a typo in a literal
-string ('pedning' instead of 'pending') is silently accepted by the database and produces a row the application's
-own switch/match logic was never written to handle: exactly the kind of state that looks fine until the one code
-path that reads it unexpectedly falls through to a default case or, worse, has none.
-
-There are three legitimate constraint mechanisms, and the right one depends on how the set changes and whether it's
-shared:
-
-- A native PostgreSQL `ENUM` type is the tightest fit when the set is small, rarely changes, and doesn't need to be queried as data in its own right, but adding a new value requires a schema migration (`ALTER TYPE ... ADD
-  VALUE`), and in older PostgreSQL versions that could not run inside a transaction with other DDL.
-- A `CHECK (column IN (...))` constraint is more flexible to change (an ordinary `ALTER TABLE ... DROP CONSTRAINT`
-  / `ADD CONSTRAINT`) and keeps the set local to the one table, at the cost of duplicating the literal list anywhere
-  else the same set is checked.
-- A foreign key to a dedicated lookup table is the most flexible: the set can be queried, joined, annotated (a
-  `description` column on each status), and extended without a schema migration (just an INSERT into the lookup
-  table), at the cost of an extra table and a join to resolve the human-readable value.
-
-This rule does not mandate one mechanism over the others (unlike a strategy rule with a single adopted default,
-this is closer in shape to SQL-AUDIT-COLUMNS-1's 'pick by semantics' framing): it requires that SOME database-level
-mechanism constrain the column, rather than the set existing purely as an application-code convention with the
-schema itself silently accepting anything.
-"""
+why = "A column such as `status` often has a few values that the code knows: a union type, a constant or a switch. If the column is plain text, only the code holds that list. An import, a script, a second service or a typo (\"pedning\") writes another value, the database takes it, and the code that reads it has no case for it. A check, an enum type or a lookup table refuses such a value at the moment it is written. That fits only a list the app itself defines: the values of a payment provider change without asking."
 
 [[option]]
 id = "pick-one-enum-strategy-by-volatility-and-cross-table-reuse"
-label = "Constrain closed-set columns via native enum, CHECK list or lookup-table FK, chosen by how often the set changes and whether it's reused"
-directive = """
-A column that represents a closed set of values (a status, state, role, type, kind, tier or category) is
-constrained at the database by one of three mechanisms rather than left as a bare, unconstrained text/varchar
-column whose valid set lives only in application code: a native PostgreSQL enum type, a `CHECK (<column> IN (...))`
-list or a foreign key to a lookup table. The mechanism is chosen by how the set behaves: a small, stable,
-single-table set fits a native enum or CHECK list; a set that changes often, needs descriptive metadata or is
-shared across multiple tables fits a lookup-table FK. Whichever is chosen, an out-of-set value (a typo, a bad
-migration, a write from another service) is rejected by the database itself, not merely by whichever application
-validator happens to run.
-"""
+label = "A closed list of values that the app defines is enforced by an enum, a check or a lookup table"
+directive = "A text column with a closed list of values that the application itself defines is limited to that list in the database. The fault is a text column whose closed list stands only in the code (a union type, a constant, a switch, a validator), so a typo, an import or another service can write a value that the code doesn't handle. A list that the data library keeps only as a type, such as `text('status', { enum: [...] })` in Drizzle or Prisma's `enum` on SQLite, puts no limit into the database and is the fault too. Name the column and the place where the list stands. It is medium, and low only when the code shows that every path that writes the column checks the value against the list or writes only values from it. These are correct and not a fault: a native enum, a check on the list, a domain or a foreign key to a lookup table, also when the data library's schema or another migration declares it so that it exists in the database (Prisma's `enum` except on SQLite, Drizzle's `pgEnum` or `check()`), and also when several tables share one enum type; a list that somebody else owns, such as a payment provider's status, an event type of a webhook or a MIME type; names that users make up, such as their own categories or roles; free text; a database that has none of these means. A column name alone (status, type, role, kind) proves nothing: when the code shows no closed list, or the repository doesn't hold the schema, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a `CHECK (<column> IN (...))` constraint listing the valid values, convert `<column>` to a native PostgreSQL
-enum type or introduce a lookup table and a foreign key to it: whichever mechanism matches how often this
-particular set changes and whether other tables need to reference the same set of values. Verify by attempting to
-insert a row with a value outside the valid set through a path that bypasses your application's own validation (a
-raw SQL statement or migration script) and confirming the database itself rejects it.
+First list the values that `<table>.<column>` holds now, and correct the ones outside the list after
+a backup. Make sure that every running version of the code writes only values from the list. Then
+add `CHECK (<column> IN (...)) NOT VALID` and run VALIDATE CONSTRAINT in a separate step, so that a
+large PostgreSQL table stays usable, or add a foreign key to a lookup table the same way. Changing
+the column to a native enum rewrites the table and blocks it meanwhile, so choose that for new or
+small tables. A check lets an empty value (NULL) through: add NOT NULL if that is wrong too. When a
+new value is added later, extend the constraint before the code writes it. Verify in a test database
+that a direct SQL insert with a value outside the list is refused.
 """
 effort = "medium"
-why = "The application-code convention that a column is 'really' a closed set provides zero protection against any write path that doesn't go through the specific validator enforcing it; a database-level constraint (whichever of the three fits the set's volatility) makes an out-of-set value impossible to write at all, regardless of which code wrote it."
+why = "The database refuses a value outside the list, whichever code writes it."
 
 [[option]]
 id = "leave-closed-set-columns-as-unconstrained-text"
 violates = true
-label = "Represent closed-set values as a plain text/varchar column with no database-level constraint, relying on application code to validate the set"
-directive = "Store status/role/type-shaped values in an unconstrained text or varchar column, with the valid set of values enforced only by application-layer validation (a TypeScript union, a constant list, a request validator)."
-why = "Rejected: this is application-only enforcement for a value the application itself treats as closed: exactly the gap SQL-INVARIANTS-CONSTRAINTS-1 names generically, specialized here to the enum shape specifically because it is common enough, and the resulting bug (a stray string value the application's own switch/match logic has no case for) distinctive enough, to warrant calling it out by name rather than leaving it to the generic invariants rule alone."
+label = "The closed list of values stands only in the code, and the column takes any text"
+directive = "The application defines a closed list of values for a text column in a union type, a constant or a validator, and nothing in the database refuses another value."
+remediation = """
+First list the values that `<table>.<column>` holds now, and correct the ones outside the list after
+a backup. Make sure that every running version of the code writes only values from the list. Then
+add `CHECK (<column> IN (...)) NOT VALID` and run VALIDATE CONSTRAINT in a separate step, so that a
+large PostgreSQL table stays usable, or add a foreign key to a lookup table the same way. Changing
+the column to a native enum rewrites the table and blocks it meanwhile, so choose that for new or
+small tables. A check lets an empty value (NULL) through: add NOT NULL if that is wrong too. When a
+new value is added later, extend the constraint before the code writes it. Verify in a test database
+that a direct SQL insert with a value outside the list is refused.
+"""
+effort = "medium"
+why = "A script, an import or a second service can write a value that the code has no case for. The record then disappears from lists or stops a page, and nothing points to the write that caused it."

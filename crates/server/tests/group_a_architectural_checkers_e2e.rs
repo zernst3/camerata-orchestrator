@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! END-TO-END: Pass 4a "Group A" architectural checkers (python test-file naming,
-//! UI-UTC-DATES-1) plus the PRODUCTION `ARCH-HANDLER-NO-DB-1` AST checker (Pass 4c,
+//! UI-UTC-DATES-1) plus the PRODUCTION `ARCH-STRICT-LAYERING-1` AST checker (Pass 4c,
 //! `camerata_checks::handler_no_db_checker::HandlerNoDbChecker`), driven through the REAL
 //! deterministic scan entry point (`onboard::audit_repos`) exactly like
 //! `architectural_executor_e2e.rs` proves the Pass-1 Supabase checkers. See
@@ -15,10 +15,12 @@
 //!   - `src/date_label.ts` (a direct `toLocaleString()` call — the planted `UI-UTC-DATES-1`
 //!     hole; must land `needs-review`)
 //!   - `src/handler.rs` (a handler function touching a `db` handle directly — the planted
-//!     `ARCH-HANDLER-NO-DB-1` hole; this fixture carries NO `.camerata/architecture.toml`, so
+//!     `ARCH-STRICT-LAYERING-1` hole; this fixture carries NO `.camerata/architecture.toml`, so
 //!     the PRODUCTION checker falls back to its name-heuristic tier — same `needs-review`
 //!     grade the deleted interim lexical checker emitted, proving the supersession is
 //!     behavior-preserving for an unconfigured repo)
+//!   - `src/repositories/orgs.rs` (the layer the handler above goes around: two of the three
+//!     database calls go through it, which is what makes the third one a finding)
 
 use std::path::Path;
 
@@ -27,7 +29,7 @@ use camerata_server::onboard::{self, SelectedRule};
 
 const RULE_PYTHON_NAMING: &str = "PYTHON-TESTING-FILE-NAMING-1";
 const RULE_UTC_DATES: &str = "UI-UTC-DATES-1";
-const RULE_HANDLER_NO_DB: &str = "ARCH-HANDLER-NO-DB-1";
+const RULE_HANDLER_NO_DB: &str = "ARCH-STRICT-LAYERING-1";
 
 /// Copy the checked-in fixture tree into `dest`, then turn `dest` into a real one-commit git
 /// repo so `onboard::capture_audited_ref`'s shell-outs succeed — mirrors
@@ -170,7 +172,7 @@ async fn deterministic_scan_fires_all_three_group_a_checkers_on_their_planted_ho
         utc.detail
     );
 
-    // ═══ ARCH-HANDLER-NO-DB-1: exactly one finding, needs-review (no config -> attrs/name ═══
+    // ═══ ARCH-STRICT-LAYERING-1: exactly one finding, needs-review (no config -> attrs/name ═══
     // ═══ fallback tier — the production checker's degradation path, per D3)            ═══
     let handler_findings: Vec<&onboard::Finding> = report
         .findings
@@ -209,7 +211,7 @@ async fn arch_handler_no_db_rule_id_stays_eligible_for_the_llm_prompt_per_d3_whe
     // established in Pass 4b-2. For THIS fixture's repo (no `.camerata/architecture.toml` at
     // all), the rule id must still stay LLM-advisory-eligible — checked here via the per-repo
     // `checker_rule_ids_for_repo`, not the static `all_checker_rule_ids` (which now DOES
-    // contain ARCH-HANDLER-NO-DB-1, since the production checker only opts out per-repo, not
+    // contain ARCH-STRICT-LAYERING-1, since the production checker only opts out per-repo, not
     // unconditionally — see `handler_no_db_checker`'s own registry tests for that distinction).
     let fixture_root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/group_a_arch_repo");
@@ -223,7 +225,7 @@ async fn arch_handler_no_db_rule_id_stays_eligible_for_the_llm_prompt_per_d3_whe
     let per_repo = camerata_checks::arch_checker::checker_rule_ids_for_repo(&repo);
     assert!(
         !per_repo.contains(RULE_HANDLER_NO_DB),
-        "ARCH-HANDLER-NO-DB-1 must stay LLM-advisory-eligible for this unconfigured repo: {per_repo:?}"
+        "ARCH-STRICT-LAYERING-1 must stay LLM-advisory-eligible for this unconfigured repo: {per_repo:?}"
     );
     // The other two Group-A rules in this fixture ARE fully deterministic and correctly
     // subtracted from the LLM prompt, with or without config.

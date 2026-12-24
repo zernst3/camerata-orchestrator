@@ -11,6 +11,7 @@ pub(super) const OTHER: &str = "ARCH-EXAMPLE-2";
 
 fn lines(file: &str, first: usize, last: usize) -> Lines {
     Lines {
+        app: "acme-x".into(),
         file: file.into(),
         first,
         last,
@@ -84,6 +85,7 @@ pub(super) fn key() -> ResolvedKey {
                 area: Some(Area::Payments),
             },
         ],
+        with: None,
         sealed: false,
     }
 }
@@ -96,6 +98,7 @@ pub(super) fn row(repo: &str, path: &str, line: usize, rule: &str, severity: &st
         rules: vec![rule.into()],
         severity: severity.into(),
         kind: "defect".into(),
+        reason: String::new(),
         also: vec![],
         cited: vec![],
     }
@@ -507,12 +510,108 @@ fn the_corpus_range_wins_over_the_story_range_when_the_build_has_the_rule() {
 }
 
 #[test]
-fn a_rule_no_run_inspected_has_not_enough_runs() {
+fn a_rule_no_run_inspected_is_not_inspected_and_no_pass() {
     let runs: Vec<_> = (1..=3).map(|n| run_of_y(&format!("run-{n}"))).collect();
+    let v = verdict_of(&runs, 3);
+    assert_eq!(v.verdict, Verdict::NotInspected);
+    assert_eq!(v.not_inspected, ["acme-x"]);
+    assert!(v.cases.is_empty(), "no case is counted: {:?}", v.cases);
+}
+
+/// The key of a second app, `acme-y`, with one high case of [`RULE`].
+pub(super) fn key_y() -> ResolvedKey {
+    let mut key = key();
+    key.app = "acme-y".into();
+    key.twin = "acme-y-right".into();
+    key.rules.truncate(1);
+    key.cases.truncate(1);
+    key.cases[0].id = "stock-split".into();
+    for place in &mut key.cases[0].places {
+        place.app = key.app.clone();
+    }
+    key
+}
+
+/// A run of `acme-y` and its twin against both keys, that finds its case or misses it.
+fn run_y(name: &str, finds: bool) -> RunResult {
+    let mut rows = Vec::new();
+    if finds {
+        rows.push(row("acme/acme-y", "app/checkout.ts", 20, RULE, "high"));
+    }
+    let input = RunInput {
+        rows,
+        repos: vec!["acme/acme-y".into(), "acme/acme-y-right".into()],
+        ..Default::default()
+    };
+    judge_run(name, &input, &[key(), key_y()], 3)
+}
+
+/// `n` runs of `acme-x` against both keys, each perfect.
+fn runs_x(n: usize) -> Vec<RunResult> {
+    (1..=n)
+        .map(|n| {
+            judge_run(
+                &format!("x-{n}"),
+                &both(perfect_rows()),
+                &[key(), key_y()],
+                3,
+            )
+        })
+        .collect()
+}
+
+fn verdict_of_two(runs: &[RunResult]) -> RuleVerdict {
+    verdict_for(runs, &[key(), key_y()], RULE, Bar::from(3))
+}
+
+#[test]
+fn a_run_counts_only_for_the_cases_of_the_app_it_inspected() {
+    let mut runs = runs_x(3);
+    runs.extend((1..=3).map(|n| run_y(&format!("y-{n}"), true)));
+    let v = verdict_of_two(&runs);
+    assert_eq!(v.verdict, Verdict::Passes);
+    let tally: Vec<_> = v
+        .cases
+        .iter()
+        .map(|c| (c.case.as_str(), c.found, c.runs))
+        .collect();
     assert_eq!(
-        verdict_of(&runs, 3).verdict,
-        Verdict::NotEnoughRuns { judged: 0, bar: 3 }
+        tally,
+        [
+            ("order-split", 3, 3),
+            ("page-and-route", 3, 3),
+            ("stock-split", 3, 3)
+        ]
     );
+    assert_eq!(v.runs_judged, 6);
+    assert!(v.not_inspected.is_empty());
+}
+
+#[test]
+fn a_key_without_a_run_is_named_and_its_cases_are_not_counted() {
+    let v = verdict_of_two(&runs_x(3));
+    assert_eq!(v.verdict, Verdict::Passes);
+    assert_eq!(v.not_inspected, ["acme-y"]);
+    assert!(v.cases.iter().all(|c| c.case != "stock-split"));
+}
+
+#[test]
+fn a_case_missed_in_its_own_app_is_a_miss_beside_the_runs_of_another() {
+    let mut runs = runs_x(3);
+    runs.extend([run_y("y-1", true), run_y("y-2", false), run_y("y-3", true)]);
+    let v = verdict_of_two(&runs);
+    assert_eq!(
+        v.verdict,
+        Verdict::Below(vec!["stock-split found in 2 of 3 runs".into()])
+    );
+}
+
+#[test]
+fn the_runs_of_one_app_do_not_fill_the_bar_of_another() {
+    let mut runs = runs_x(3);
+    runs.push(run_y("y-1", true));
+    let v = verdict_of_two(&runs);
+    assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 1, bar: 3 });
 }
 
 #[test]
@@ -527,7 +626,7 @@ fn every_rule_of_every_key_gets_a_verdict_in_rule_order() {
 
 #[test]
 fn a_bar_of_zero_is_read_as_one() {
-    let v = verdict_of(&[], 0);
+    let v = verdict_of(&[run("run-1", &[not_assessed_in("acme-x")])], 0);
     assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 0, bar: 1 });
 }
 
@@ -569,7 +668,8 @@ fn a_bar_of_a_number_of_runs_has_the_shares_of_the_table() {
         Bar {
             runs: 3,
             sealed_share: 90,
-            minor_share: 80
+            minor_share: 80,
+            every_app: false,
         }
     );
 }
@@ -590,10 +690,122 @@ fn medium_and_low_cases_pass_when_found_in_eighty_of_a_hundred_tries() {
         panic!("{:?}", v.verdict)
     };
     assert!(
-        reasons
-            .iter()
-            .any(|r| r.contains("medium and low cases found in 3 of 5 tries") && r.contains("80")),
+        reasons.iter().any(
+            |r| r.contains("medium and low cases of acme-x found in 3 of 5 tries")
+                && r.contains("80")
+        ),
         "{reasons:?}"
+    );
+}
+
+/// `n` medium cases of [`RULE`] in `app`, one file each, named `{app}-1` and so on.
+fn key_of_medium_cases(app: &str, n: usize, sealed: bool) -> ResolvedKey {
+    let mut out = key();
+    let case = out.cases[0].clone();
+    out.app = app.into();
+    out.twin = format!("{app}-right");
+    out.rules.truncate(1);
+    out.sealed = sealed;
+    out.cases = (1..=n)
+        .map(|at| ResolvedCase {
+            id: format!("{app}-{at}"),
+            places: vec![Lines {
+                app: app.into(),
+                ..lines(&format!("app/{at}.ts"), 5, 5)
+            }],
+            severity: (!sealed).then_some(Severity::Medium),
+            ..case.clone()
+        })
+        .collect();
+    out
+}
+
+/// Three runs over both apps that find every case of `keys` but the one named `missed`.
+fn three_runs_without(keys: &[ResolvedKey], missed: &str) -> Vec<RunResult> {
+    let mut input = RunInput::default();
+    for key in keys {
+        input.repos.push(format!("acme/{}", key.app));
+        input.repos.push(format!("acme/{}", key.twin));
+        for case in key.cases.iter().filter(|c| c.id != missed) {
+            let repo = format!("acme/{}", key.app);
+            input
+                .rows
+                .push(row(&repo, &case.places[0].file, 5, RULE, "medium"));
+        }
+    }
+    (1..=3)
+        .map(|n| judge_run(&format!("run-{n}"), &input, keys, 3))
+        .collect()
+}
+
+/// The cases of a second app must not cover for the first: 15 of 18 tries over both apps are 83
+/// of 100, while the small app has 3 of 6.
+#[test]
+fn the_share_of_medium_and_low_cases_holds_for_each_app() {
+    let keys = [
+        key_of_medium_cases("acme-big", 4, false),
+        key_of_medium_cases("acme-small", 2, false),
+    ];
+    let v = verdict_for(
+        &three_runs_without(&keys, "acme-small-2"),
+        &keys,
+        RULE,
+        Bar::from(3),
+    );
+    assert_eq!(
+        v.verdict,
+        Verdict::Below(vec![
+            "medium and low cases of acme-small found in 3 of 6 tries, the bar is 80 of 100".into()
+        ])
+    );
+    let never: Vec<&str> = v
+        .cases
+        .iter()
+        .filter(|c| c.found == 0)
+        .map(|c| c.case.as_str())
+        .collect();
+    assert_eq!(never, ["acme-small-2"], "the case no run found is listed");
+
+    let v = verdict_for(&three_runs_without(&keys, ""), &keys, RULE, Bar::from(3));
+    assert_eq!(v.verdict, Verdict::Passes);
+}
+
+/// The sealed share is held the same way: 30 of 33 tries are 90 of 100, the small app has none.
+#[test]
+fn the_share_of_sealed_cases_holds_for_each_app() {
+    let keys = [
+        key_of_medium_cases("acme-big", 10, true),
+        key_of_medium_cases("acme-small", 1, true),
+    ];
+    let v = verdict_for(
+        &three_runs_without(&keys, "acme-small-1"),
+        &keys,
+        RULE,
+        Bar::from(3),
+    );
+    assert_eq!(
+        v.verdict,
+        Verdict::Below(vec![
+            "sealed high and critical cases of acme-small found in 0 of 3 tries, the bar is 90 of 100"
+                .into()
+        ])
+    );
+}
+
+/// With one app the share is what it always was: one case of five may be missed in every run. It
+/// passes, and the case is still listed with its misses.
+#[test]
+fn a_case_of_five_in_one_app_that_no_run_found_passes_and_is_listed() {
+    let keys = [key_of_medium_cases("acme-big", 5, false)];
+    let runs = three_runs_without(&keys, "acme-big-3");
+    let v = verdict_for(&runs, &keys, RULE, Bar::from(3));
+    assert_eq!(v.verdict, Verdict::Passes);
+    let out = super::report::text(&runs, &[v], 3);
+    assert!(out.contains("  acme-big-3 found in 0 of 3 runs"), "{out}");
+    assert_eq!(
+        out.matches("missed: acme-big-3 in run-").count(),
+        3,
+        "{out}"
     );
 }
 
@@ -631,7 +843,7 @@ fn sealed_high_cases_pass_when_found_in_ninety_of_a_hundred_tries() {
     assert!(
         reasons
             .iter()
-            .any(|r| r.contains("sealed high and critical cases found in 8 of 10")),
+            .any(|r| r.contains("sealed high and critical cases of acme-x found in 8 of 10")),
         "{reasons:?}"
     );
 }
@@ -644,6 +856,7 @@ fn the_shares_are_settings() {
         runs: 5,
         sealed_share: 90,
         minor_share: 100,
+        every_app: false,
     };
     assert!(matches!(
         verdict_for(&runs, std::slice::from_ref(&key), OTHER, strict).verdict,

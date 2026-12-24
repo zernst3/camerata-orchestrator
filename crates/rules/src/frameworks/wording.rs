@@ -206,11 +206,18 @@ pub struct AllowedName {
 /// The published names allowed to hold a contract word. A hit inside an occurrence of one of
 /// these exact texts is not a hit. Short on purpose: an entry is a publisher's own name, never a
 /// sentence of ours.
-pub const FRAMEWORK_CLAIM_ALLOWLIST: &[AllowedName] = &[AllowedName {
-    text: "Casing conforms to RFC 430",
-    reason: "the published title of the Rust API Guidelines item C-CASE, cited as a source of \
-             RUST-TESTING-3",
-}];
+pub const FRAMEWORK_CLAIM_ALLOWLIST: &[AllowedName] = &[
+    AllowedName {
+        text: "Casing conforms to RFC 430",
+        reason: "the published title of the Rust API Guidelines item C-CASE, cited as a source of \
+                 RUST-TESTING-3",
+    },
+    AllowedName {
+        text: "DORA: Capabilities: Streamlining change approval",
+        reason: "the published title of a DORA capability, cited as a source of ORCH-PREREVIEW-1 \
+                 beside an OWASP item",
+    },
+];
 
 /// The disclaimer used wherever framework references appear (#487, PO ruling 2026-12-11). Held in
 /// this one place; every surface that shows references prints it as it is.
@@ -637,6 +644,10 @@ pub fn printed_rule_text(rule: &Rule) -> Vec<(String, &str)> {
 /// print ([`printed_rule_text`]), as `"<rule id>: <field> holds <hit>"`, sorted. A hit inside a
 /// whole occurrence of a rule id of `set` is not a claim ([`rule_id_ranges`]). A bad rule
 /// sentence fails the build here, not a client export at the release gate.
+///
+/// The titles of a rule's sources are read together too, joined with `"; "` as the package prints
+/// them in one citation: a word that is harmless in one title is refused when the title beside it
+/// names a framework.
 pub fn rule_text_with_framework_claim_words(
     set: &RuleSet,
     registry: &FrameworkRegistry,
@@ -647,6 +658,14 @@ pub fn rule_text_with_framework_claim_words(
         for (field, text) in printed_rule_text(rule) {
             for hit in framework_claim_hits_outside_rule_ids(text, registry, &ids) {
                 found.push(format!("{}: {field} holds {}", rule.id.0, hit.describe()));
+            }
+        }
+        let titles: Vec<&str> = rule.sources.iter().map(|s| s.title.as_str()).collect();
+        if titles.len() > 1 {
+            let citation = titles.join("; ");
+            for hit in framework_claim_hits_outside_rule_ids(&citation, registry, &ids) {
+                let what = format!("{}: the citation holds {}", rule.id.0, hit.describe());
+                found.push(what);
             }
         }
     }

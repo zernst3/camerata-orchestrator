@@ -27,6 +27,7 @@ use axum::extract::{Path as AxPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use camerata_api_types::rescan::RescanRules;
+use camerata_rules::rule_names::carries_made_up_mark;
 
 use super::git::{self, commit_exists, head_sha};
 use super::resolution::source_deleted_refusal;
@@ -157,8 +158,9 @@ fn ai_covered(report: &ScanReport) -> bool {
 /// a hardcoded secret the floor's patterns missed; the ledger holds that id as a deterministic rule
 /// (the tier is whichever ran first), so judging by the ledger dropped the model's finding from the
 /// delta and the file's problem vanished from the next report. A finding saved before the producer
-/// was recorded falls back to the tier its rule ran under, and an ad hoc `AI-` rule the model
-/// invented is semantic by nature.
+/// was recorded falls back to the tier its rule ran under, and an `AI-` id the ledger does not name
+/// (a name the model invented, or a library rule that only the reviewer judges) is semantic: it is
+/// carried, never lost. The checker's own `AI-` rule is in the ledger of every run it ran in.
 fn is_ai_advisory(finding: &Finding, report: &ScanReport) -> bool {
     if finding.preview {
         return false;
@@ -168,7 +170,7 @@ fn is_ai_advisory(finding: &Finding, report: &ScanReport) -> bool {
     }
     match report.ledger.rule(&finding.rule_id) {
         Some(entry) => entry.tier == RuleTier::Semantic,
-        None => finding.rule_id.starts_with("AI-"),
+        None => carries_made_up_mark(&finding.rule_id),
     }
 }
 

@@ -10,18 +10,19 @@ const BUTTON: &str = "\
 interface ButtonProps {
   label: string;
   size?: 'sm' | 'md';
-  onClick?: () => void;
+  onPick?: () => void;
 }
 
-export function Button({ label, size, onClick }: ButtonProps) {
-  return <button className={size ?? 'md'} onClick={onClick}>{label}</button>;
+export function Button({ label, size, onPick }: ButtonProps) {
+  if (size === undefined) return <p>No size given</p>;
+  return onPick ? <button className={size} onClick={onPick}>{label}</button> : <b>{label}</b>;
 }
 ";
 
 const HOME: &str = "\
 import { Button } from '../components/Button';
 export function Home() {
-  return <Button label=\"Go\" size=\"sm\" onClick={() => go()} />;
+  return <Button label=\"Go\" size=\"sm\" onPick={() => go()} />;
 }
 ";
 
@@ -31,7 +32,7 @@ const handle = () => {};
 export function About() {
   return (
     <div>
-      <Button label=\"Back\" size=\"md\" onClick={handle}>
+      <Button label=\"Back\" size=\"md\" onPick={handle}>
       </Button>
     </div>
   );
@@ -66,7 +67,7 @@ fn optional_props_every_caller_passes_are_flagged_once_per_component() {
     assert_eq!(v.object.as_deref(), Some("Button"));
     assert!(
         v.message
-            .starts_with("`size` and `onClick` are declared optional in the props of `Button`"),
+            .starts_with("`size` and `onPick` are declared optional in the props of `Button`"),
         "{}",
         v.message
     );
@@ -91,7 +92,7 @@ fn callers_through_a_barrel_an_alias_and_the_home_file_are_all_counted() {
         )
         .replace("<Button ", "<Btn ");
     let button = format!(
-        "{BUTTON}export function Toolbar() {{\n  return <Button label=\"x\" size=\"sm\" onClick={{() => 1}} />;\n}}\n"
+        "{BUTTON}export function Toolbar() {{\n  return <Button label=\"x\" size=\"sm\" onPick={{() => 1}} />;\n}}\n"
     );
     let vs = repo(&button, &home, ABOUT, &[barrel]);
     assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -102,7 +103,7 @@ fn callers_through_a_barrel_an_alias_and_the_home_file_are_all_counted() {
 fn a_default_export_and_an_inline_props_type_are_read() {
     let button = "\
 export default function Badge(props: { tone?: string; count: number }) {
-  return <span className={props.tone}>{props.count}</span>;
+  return props.tone ? <span className={props.tone}>{props.count}</span> : <b>{props.count}</b>;
 }
 ";
     let a =
@@ -126,10 +127,10 @@ export default function Badge(props: { tone?: string; count: number }) {
 fn a_type_alias_props_type_and_an_arrow_component_are_read() {
     let button = BUTTON
         .replace("interface ButtonProps {", "type ButtonProps = {")
-        .replace("  onClick?: () => void;\n}", "  onClick?: () => void;\n};")
+        .replace("  onPick?: () => void;\n}", "  onPick?: () => void;\n};")
         .replace(
-            "export function Button({ label, size, onClick }: ButtonProps) {",
-            "export const Button = ({ label, size, onClick }: ButtonProps) => {",
+            "export function Button({ label, size, onPick }: ButtonProps) {",
+            "export const Button = ({ label, size, onPick }: ButtonProps) => {",
         )
         .replace("</button>;\n}", "</button>;\n};");
     assert_eq!(repo(&button, HOME, ABOUT, &[]).len(), 1);
@@ -137,20 +138,26 @@ fn a_type_alias_props_type_and_an_arrow_component_are_read() {
 
 #[test]
 fn a_bare_boolean_attribute_and_a_test_caller_that_passes_it_count() {
-    let button = BUTTON.replace(
-        "  size?: 'sm' | 'md';\n",
-        "  size?: 'sm' | 'md';\n  wide?: boolean;\n",
-    );
+    let button = BUTTON
+        .replace(
+            "  size?: 'sm' | 'md';\n",
+            "  size?: 'sm' | 'md';\n  wide?: boolean;\n",
+        )
+        .replace("{ label, size, onPick }", "{ label, size, wide, onPick }")
+        .replace(
+            "  return onPick",
+            "  if (wide === undefined) return null;\n  return onPick",
+        );
     let home = HOME.replace("size=\"sm\"", "size=\"sm\" wide");
     let about = ABOUT.replace("size=\"md\"", "size=\"md\" wide={false}");
     let test = (
         "src/pages/Button.test.tsx",
-        "import { Button } from '../components/Button';\ntest('x', () => { render(<Button label=\"t\" size=\"sm\" wide onClick={() => 1} />); });\n",
+        "import { Button } from '../components/Button';\ntest('x', () => { render(<Button label=\"t\" size=\"sm\" wide onPick={() => 1} />); });\n",
     );
     let vs = repo(&button, &home, &about, &[test]);
     assert_eq!(vs.len(), 1, "{vs:#?}");
     assert!(
-        vs[0].message.contains("`size`, `wide` and `onClick`"),
+        vs[0].message.contains("`size`, `wide` and `onPick`"),
         "{}",
         vs[0].message
     );
@@ -164,11 +171,11 @@ fn safe_twin_an_optional_prop_one_caller_omits_is_needed() {
     let vs = repo(BUTTON, HOME, &about, &[]);
     assert_eq!(vs.len(), 1, "{vs:#?}");
     assert!(
-        vs[0].message.starts_with("`onClick` is declared optional"),
+        vs[0].message.starts_with("`onPick` is declared optional"),
         "{}",
         vs[0].message
     );
-    let both = about.replace(" onClick={handle}", "");
+    let both = about.replace(" onPick={handle}", "");
     assert!(repo(BUTTON, HOME, &both, &[]).is_empty());
 }
 
@@ -206,7 +213,7 @@ fn a_library_package_or_a_missing_manifest_is_never_read() {
 
 #[test]
 fn a_spread_at_any_call_site_makes_the_component_unreadable() {
-    let about = ABOUT.replace("onClick={handle}", "onClick={handle} {...rest}");
+    let about = ABOUT.replace("onPick={handle}", "onPick={handle} {...rest}");
     assert!(repo(BUTTON, HOME, &about, &[]).is_empty());
 }
 
@@ -224,7 +231,7 @@ fn a_value_that_may_be_undefined_does_not_count_as_passing() {
         let vs = repo(BUTTON, HOME, &about, &[]);
         assert_eq!(vs.len(), 1, "{value}: {vs:#?}");
         assert!(
-            vs[0].message.starts_with("`onClick` is declared optional"),
+            vs[0].message.starts_with("`onPick` is declared optional"),
             "{value}: {}",
             vs[0].message
         );
@@ -290,7 +297,7 @@ fn an_import_the_resolver_cannot_follow_could_be_a_caller() {
         assert!(base(&[("src/x.tsx", src)]).is_empty(), "{src}");
     }
     // A default import from an unresolved alias could be any default-exported component.
-    let badge = "export default function Badge(props: { tone?: string }) {\n  return <i>{props.tone}</i>;\n}\n";
+    let badge = "export default function Badge(props: { tone?: string }) {\n  return props.tone ? <i>{props.tone}</i> : null;\n}\n";
     let vs = run(&[
         MANIFEST,
         ("src/Badge.tsx", badge),
@@ -378,8 +385,8 @@ fn a_shared_exported_or_generic_props_type_is_not_read() {
 #[test]
 fn a_destructuring_default_is_a_documented_choice() {
     let button = BUTTON.replace(
-        "{ label, size, onClick }",
-        "{ label, size = 'md', onClick = noop }",
+        "{ label, size, onPick }",
+        "{ label, size = 'md', onPick = noop }",
     );
     assert!(repo(&button, HOME, ABOUT, &[]).is_empty());
 }
@@ -387,14 +394,14 @@ fn a_destructuring_default_is_a_documented_choice() {
 #[test]
 fn children_is_never_reported() {
     let button = BUTTON.replace(
-        "  onClick?: () => void;\n",
-        "  onClick?: () => void;\n  children?: React.ReactNode;\n",
+        "  onPick?: () => void;\n",
+        "  onPick?: () => void;\n  children?: React.ReactNode;\n",
     );
     let home = HOME.replace(
-        " onClick={() => go()} />",
-        " onClick={() => go()} children={<i />} />",
+        " onPick={() => go()} />",
+        " onPick={() => go()} children={<i />} />",
     );
-    let about = ABOUT.replace(" onClick={handle}", " onClick={handle} children=\"x\"");
+    let about = ABOUT.replace(" onPick={handle}", " onPick={handle} children=\"x\"");
     let vs = repo(&button, &home, &about, &[]);
     assert_eq!(vs.len(), 1);
     assert!(!vs[0].message.contains("`children`"), "{}", vs[0].message);
@@ -425,7 +432,7 @@ fn javascript_components_have_no_optional_props_to_read() {
 fn a_component_a_framework_router_renders_has_a_caller_no_import_shows() {
     let page = "\
 export default function Page(props: { title?: string }) {
-  return <h1>{props.title}</h1>;
+  return props.title ? <h1>{props.title}</h1> : <p>No title</p>;
 }
 ";
     let a =
@@ -436,8 +443,8 @@ export default function Page(props: { title?: string }) {
         run(&[
             ("package.json", manifest),
             ("app/orders/page.tsx", page),
-            ("tests/A.tsx", a),
-            ("tests/B.tsx", b),
+            ("lib/A.tsx", a),
+            ("lib/B.tsx", b),
         ])
     };
     assert!(files(

@@ -88,6 +88,7 @@ pub const NO_DATA_FOLDER: &str = "none";
 /// The code of the server's refusal of a request that is for another data folder.
 pub const OTHER_DATA_FOLDER: &str = "other_data_folder";
 
+pub mod app_server;
 pub mod audit;
 pub mod claude_cli;
 pub mod cost_checkpoint;

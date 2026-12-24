@@ -225,15 +225,15 @@ fn shows_firebase_use(set: &FileSet, files: &[(String, String)]) -> bool {
 }
 
 /// The assessed files that read cleanly, and one NOT ASSESSED row for every one that did not.
-struct Loaded {
-    rules: Vec<LoadedRules>,
-    rtdb: Vec<LoadedRtdb>,
-    rows: Vec<ArchViolation>,
+pub(super) struct Loaded {
+    pub rules: Vec<LoadedRules>,
+    pub rtdb: Vec<LoadedRtdb>,
+    pub rows: Vec<ArchViolation>,
 }
 
 /// Read every assessed file. Files the reader fully understood are returned; every other one
 /// becomes a NOT ASSESSED row.
-fn load(files: &[(String, String)], set: &FileSet) -> Loaded {
+pub(super) fn load(files: &[(String, String)], set: &FileSet) -> Loaded {
     let mut loaded = Loaded {
         rules: Vec::new(),
         rtdb: Vec::new(),

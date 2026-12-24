@@ -29,11 +29,56 @@ const HEADING: &str = "The database function confirm_booking has no authorizatio
 const AUDIT_FIX: &str = "Insert a row into audit_log in the same transaction.";
 const AUTHZ_FIX: &str = "Compare auth.uid() with the owner of the booking before the update.";
 
+/// The title and the standard fix these tests are written for. The words of a heading, a title and
+/// a fix decide here which text answers which problem, and the library's own words are rewritten
+/// from time to time, so the tests bring their own.
+const TEXTS: [(&str, &str, &str); 3] = [
+    (
+        AUDIT,
+        AUDIT_TITLE,
+        "In the same transaction as the privileged action, insert a row into an append-only \
+         audit-log table with the acting user, the action and the values before and after it.",
+    ),
+    (
+        AUTHZ,
+        "A SECURITY DEFINER function that writes data and can be called by \
+         anon/public/authenticated must check caller identity/role/ownership before writing",
+        "Add a server-side authorization check as the FIRST statement in the function body, \
+         before any write, and raise an exception when the caller does not own the row.",
+    ),
+    (
+        SERVER,
+        "Authorization on the server; UI renders permission hints",
+        "Add the check to the server endpoint or function that performs the action: take the \
+         caller's identity from the session, look up the role or permission there and refuse the \
+         request when it is missing. Verify by calling the endpoint directly as a user without the \
+         permission and confirming that it is refused.",
+    ),
+];
+
+/// The library, with the texts of [`TEXTS`] on three of its rules.
 pub(super) async fn library() -> camerata_rules::RuleSet {
     let (corpus, errors) =
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "{errors:?}");
-    corpus
+    let mut set = camerata_rules::RuleSet::default();
+    let mut found = 0;
+    for rule in corpus.iter() {
+        let mut rule = rule.clone();
+        if let Some((_, title, fix)) = TEXTS.iter().find(|(id, ..)| *id == rule.id.0) {
+            rule.title = title.to_string();
+            let default = rule.default_option.clone();
+            let option = rule
+                .options
+                .iter_mut()
+                .find(|o| Some(&o.id) == default.as_ref());
+            option.expect("the default option").remediation = Some(fix.to_string());
+            found += 1;
+        }
+        set.push(rule);
+    }
+    assert_eq!(found, TEXTS.len(), "a rule of these tests left the library");
+    set
 }
 
 /// An escalated problem of `rule` with its own `heading` and, when given, its own fix text.

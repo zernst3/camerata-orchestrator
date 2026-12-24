@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
-version = 5
-title = "Observable subscriptions are cleaned up using takeUntilDestroyed or the async pipe"
+version = 9
+title = "A subscription to a stream that outlives the component ends when the component is destroyed"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
@@ -8,33 +8,71 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to .subscribe() calls in Angular components, directives, pipes and services that are created and destroyed while the app runs. The fault is a subscription to a stream that goes on after the component is gone (a timer, a socket, a store, a shared service, window events) with nothing that ends it. Not a fault: takeUntilDestroyed, takeUntil with a subject that emits on destroy, unsubscribe on destroy, the async pipe, toSignal, streams that end by themselves, streams that the component owns and services that live as long as the app. A missing cleanup of a single HttpClient request is at most low."
 
 [[sources]]
 url = "https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed"
-title = "Angular: Unsubscribing with takeUntilDestroyed"
+title = "Angular: Unsubscribing with takeUntilDestroyed (a DestroyRef is needed outside an injection context)"
+
+[[sources]]
+url = "https://angular.dev/ecosystem/rxjs-interop"
+title = "Angular: RxJS interop with signals (toSignal unsubscribes automatically and needs an injection context)"
+
+[[sources]]
+url = "https://angular.dev/guide/http/making-requests"
+title = "Angular: Making HTTP requests (unsubscribing aborts the request, HttpClient usually completes by itself)"
+
+[[sources]]
+url = "https://github.com/ReactiveX/rxjs/blob/7.x/src/internal/operators/takeUntil.ts"
+title = "RxJS: takeUntil (a notifier that only completes doesn't end the stream)"
 
 [[sources]]
 url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/README.md"
-title = "angular-eslint: no-implicit-take-until-destroyed (requires an explicit DestroyRef when takeUntilDestroyed() is called outside an injection context; it does not itself enforce that a subscription is cleaned up at all)"
+title = "angular-eslint: no-implicit-take-until-destroyed (requires an explicit DestroyRef when takeUntilDestroyed() is called outside an injection context; it doesn't check whether a subscription is ended at all)"
 linter = "@angular-eslint/no-implicit-take-until-destroyed"
 
 [decision]
 question = "How do components end their Observable subscriptions when they are destroyed?"
 default = "subscriptions-are-cleaned-up-with-takeuntildestroy"
-why = "An Observable subscription that is not cleaned up continues to emit and consume resources even after a component is destroyed, creating memory leaks, duplicate event listeners and unpredictable behavior. The manual pattern of calling .subscribe() and storing the Subscription in a field, then unsubscribing in ngOnDestroy, is error-prone: the cleanup hook is easy to forget, and the subscription is active for longer than needed. Modern Angular provides two reliable patterns: the takeUntilDestroyed operator (Angular 16+), which automatically terminates the subscription when the component is destroyed; and the async pipe in the template, which subscribes and unsubscribes automatically. Both are implicit, automatic and guaranteed. The rule is: Observable chains should use takeUntilDestroyed to terminate them automatically, or the subscription should live in a template via the async pipe. Manual .subscribe() calls without cleanup in ngOnDestroy are forbidden."
+why = "A stream that goes on after the component is gone keeps calling the component's code. Each time the user opens the page again one more subscription is added, so the work, the memory and the number of repeated effects grow. Angular ends a subscription by itself with takeUntilDestroyed (Angular 16 and later), the async pipe and toSignal. A takeUntil with a subject that emits in ngOnDestroy and a plain unsubscribe there do the same by hand."
 
 [[option]]
 id = "subscriptions-are-cleaned-up-with-takeuntildestroy"
-label = "Observable subscriptions are cleaned up using takeUntilDestroyed or the async pipe"
-directive = "Observable subscriptions are terminated automatically using one of two patterns: (1) the takeUntilDestroyed() operator, which pipes into an Observable chain and terminates the subscription when the component is destroyed or (2) the async pipe in the template, which subscribes and unsubscribes automatically. Manual .subscribe() without cleanup in ngOnDestroy is forbidden. If a subscription must be handled manually (rare cases), ngOnDestroy must unsubscribe from every subscription created in the component."
+label = "Subscriptions to streams that outlive the component end when the component is destroyed"
+directive = "The fault is a .subscribe() in a component, a directive or a service with a shorter life than the app, on a stream that goes on after it is destroyed (an interval, a socket, a store, a subject of a shared service, window or document events), with nothing that ends it. The callback keeps running for a page that is gone, and each new visit adds one more. The same fault is `takeUntil(this.destroy$)` when the subject only completes and never emits, because that ends nothing. So is take(1) or first() alone on a stream that goes on and may stay silent, such as a subject, a socket, a DOM event or a filtered stream, because the subscription waits until a value comes. These are correct and not a fault: takeUntilDestroyed(); `takeUntil(this.destroy$)` with `this.destroy$.next()` in ngOnDestroy; unsubscribe() in ngOnDestroy or in DestroyRef.onDestroy, also for a Subscription that collects several; the async pipe; toSignal() and rxResource(); a base class or a helper that does one of these; a stream that ends by itself, such as a promise turned into a stream, the afterClosed() of a dialog, or take(1) or first() on a stream that emits at once (a BehaviorSubject, the current state of a store) or completes by itself; a stream that belongs to the component and goes with it, such as valueChanges of its own form, its own ActivatedRoute or its own subject; a service with `providedIn: 'root'` or the root component, which live as long as the app. An HttpClient request usually ends by itself. A missing cleanup there is low at most, and none at all for a request that saves data, because ending it aborts the save. When the code doesn't show where the stream comes from or how long the class lives, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add the takeUntilDestroyed() operator to the Observable chain, or replace the manual .subscribe() call with the async pipe in the template, instead of leaving the subscription to run past the component's lifetime. Remove any now-redundant manual .unsubscribe() call in ngOnDestroy(). Verify by destroying the component and confirming the subscription's callback no longer fires afterward.
+End the subscription at <path> together with the component. In Angular 16 and later add
+takeUntilDestroyed() as the last operator before .subscribe(), so that an inner stream opened by an
+operator such as switchMap ends too. Without an argument it works only in the constructor or in a
+field initializer. In ngOnInit, in an event handler or in any other method it fails with an error,
+so add the field `private destroyRef = inject(DestroyRef)` and write
+`takeUntilDestroyed(this.destroyRef)`. If the value is only shown in the template, use the async
+pipe or toSignal() in a field initializer. In older versions use takeUntil with a subject and call
+`next()` on it in ngOnDestroy. Don't end a request that saves data together with the component,
+because leaving the page would abort the save. Send it from a service that lives longer and guard
+only the part that updates the page. Verify by opening and leaving the page several times and
+confirming that the callback no longer runs and that saving and leaving at once still saves.
 """
-why = "takeUntilDestroyed and the async pipe guarantee cleanup and prevent memory leaks, dangling listeners and surprising behavior after component destruction."
+effort = "low"
+why = "A stream that ends with its component runs no code for a page that is gone and doesn't add up over repeated visits."
 
 [[option]]
 id = "manual-subscribe-calls-are-tracked-and-unsubscrib"
 violates = true
-label = "Manual subscribe and unsubscribe as the standard pattern"
-directive = "Observable subscriptions are handled by manual .subscribe() calls as the predominant pattern: each Subscription is stored in a field and cleaned up by calling .unsubscribe() in ngOnDestroy(), instead of using takeUntilDestroyed() or the async pipe"
-why = "Manually tracking subscriptions in fields and unsubscribing in ngOnDestroy is error-prone: the cleanup hook is easy to forget when adding a new subscription, and a subscription that is active longer than needed fires handlers on a destroyed component, producing 'ExpressionChangedAfterItHasBeenChecked' errors, memory leaks and duplicate event listeners. The manual pattern is also more verbose and requires the developer to remember the cleanup obligation at every new subscribe call. A rare manual case is acceptable; manual subscribe and unsubscribe as the codebase's usual approach is not."
+label = "A subscription goes on after its component is destroyed"
+directive = "A component, a directive or a service with a shorter life than the app subscribes to a stream that goes on after it is destroyed, and nothing ends the subscription: no takeUntilDestroyed(), no takeUntil with a subject that emits on destroy, no unsubscribe(), no async pipe and no toSignal(). A take(1) or first() alone doesn't end it while the stream stays silent."
+why = "The callback keeps running for a page that is no longer shown, and each time the page is opened again one more subscription is added. Memory use grows, effects such as messages or requests run several times and code that touches the destroyed page can fail."
+remediation = """
+End the subscription at <path> together with the component. In Angular 16 and later add
+takeUntilDestroyed() as the last operator before .subscribe(), so that an inner stream opened by an
+operator such as switchMap ends too. Without an argument it works only in the constructor or in a
+field initializer. In ngOnInit, in an event handler or in any other method it fails with an error,
+so add the field `private destroyRef = inject(DestroyRef)` and write
+`takeUntilDestroyed(this.destroyRef)`. If the value is only shown in the template, use the async
+pipe or toSignal() in a field initializer. In older versions use takeUntil with a subject and call
+`next()` on it in ngOnDestroy. Don't end a request that saves data together with the component,
+because leaving the page would abort the save. Send it from a service that lives longer and guard
+only the part that updates the page. Verify by opening and leaving the page several times and
+confirming that the callback no longer runs and that saving and leaving at once still saves.
+"""
+effort = "low"

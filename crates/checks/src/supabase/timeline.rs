@@ -16,8 +16,11 @@
 
 use std::collections::BTreeMap;
 
+use super::replay_files::{series, stays, undo_starts_at};
+use super::rls_replay::Replay;
 use super::splitter::split_statements;
-use super::sql_parse::{classify_statement, ParsedStmt};
+use super::sql_parse::{classify_statements, ParsedStmt};
+use super::table_rights::TableRights;
 use crate::arch_checker::RepoView;
 
 /// Where a fact was last established: the file + 1-based line of the statement.
@@ -102,6 +105,36 @@ pub struct TableState {
     /// statement that names a table this repo never creates. Unlike `rls_established_at` it does
     /// not move when the table's protection changes. The system map (#1674) shows it.
     pub created_at: Location,
+    /// What `anon`, `authenticated` and `public` may do with the table.
+    pub rights: TableRights,
+    /// A statement in a file that may not run switches protection on. `rls_enabled` is `false` then.
+    pub rls_unsure: Option<Location>,
+    /// A statement in a block may switch it off. `rls_enabled` is `true` then.
+    pub rls_maybe_off: Option<Location>,
+    /// The `DO` block that switched Row Level Security on, when that was no plain statement.
+    pub rls_by: Option<Location>,
+    /// The policies that a `DO` block wrote, by name.
+    pub policies_by_block: Vec<String>,
+}
+
+impl TableState {
+    /// A table that a statement at `at` names and nothing has said anything about yet.
+    fn new(schema: String, table: String, at: Location) -> Self {
+        Self {
+            schema,
+            table,
+            rls_enabled: false,
+            rls_established_at: None,
+            policies: Vec::new(),
+            repo_created: false,
+            created_at: at,
+            rights: TableRights::default(),
+            rls_unsure: None,
+            rls_maybe_off: None,
+            rls_by: None,
+            policies_by_block: Vec::new(),
+        }
+    }
 }
 
 /// The replayed end-state of one `SECURITY DEFINER` function's search_path posture. Only
@@ -129,6 +162,8 @@ pub struct Timeline {
     /// D4 wrong-table re-enable narrative needs: "what happened right after THIS statement, in
     /// this SAME file?" See [`find_wrong_table_reenable`].
     pub events_by_file: BTreeMap<String, Vec<ProtectionEvent>>,
+    /// The rights a new table starts with, and what the replay did not read.
+    pub(super) replay: Replay,
 }
 
 /// Which disable/enable-pair protection a [`ProtectionEvent`] records. `Rls` is a per-table
@@ -307,14 +342,46 @@ fn fold(
 }
 
 fn fold_file(timeline: &mut Timeline, path: &str, content: &str) {
-    for stmt in split_statements(content) {
-        if let Some(parsed) = classify_statement(&stmt.text) {
-            apply_statement(timeline, path, stmt.line, parsed);
+    let undo_from = undo_starts_at(path, content);
+    fold_until(timeline, path, content, undo_from, true);
+}
+
+/// `in_series`: the file belongs to a series of migrations, so what it takes away is gone.
+fn fold_until(
+    timeline: &mut Timeline,
+    path: &str,
+    content: &str,
+    undo_from: Option<usize>,
+    in_series: bool,
+) {
+    let statements = split_statements(content);
+    for (stmt, stays) in statements.iter().zip(stays(&statements)) {
+        if undo_from.is_some_and(|line| stmt.line >= line) {
+            break;
         }
+        for parsed in classify_statements(&stmt.text) {
+            if (in_series && stays) || timeline.may_apply(path, stmt.line, stays, &parsed) {
+                apply_statement(timeline, path, stmt.line, parsed);
+            }
+        }
+        timeline.replay_other(path, stmt, in_series && stays);
     }
 }
 
-fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: ParsedStmt) {
+/// Replay `files`, which the caller has chosen and brought in the order in which they ran, with
+/// what undoes them only when `undo` asks for it.
+pub(super) fn replay(files: &[&(String, String)], undo: bool) -> Timeline {
+    let mut timeline = Timeline::default();
+    for (path, content) in files {
+        let undo_from = undo_starts_at(path, content).filter(|_| !undo);
+        let in_series = series(path).is_some();
+        fold_until(&mut timeline, path, content, undo_from, in_series);
+    }
+    timeline.settle_rights();
+    timeline
+}
+
+pub(super) fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: ParsedStmt) {
     let loc = || Location {
         file: file.to_string(),
         line,
@@ -331,18 +398,19 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                 // wipe accumulated RLS/policy state.
                 return;
             }
-            timeline.tables.insert(
-                key,
-                TableState {
-                    schema,
-                    table,
-                    rls_enabled: false, // Postgres default: RLS is off until explicitly enabled.
-                    rls_established_at: Some(loc()),
-                    policies: Vec::new(),
-                    repo_created: true, // This replay IS the CREATE TABLE for this identity.
-                    created_at: loc(),
-                },
-            );
+            let mut state = TableState {
+                // Postgres default: RLS is off until explicitly enabled.
+                rls_established_at: Some(loc()),
+                repo_created: true, // This replay IS the CREATE TABLE for this identity.
+                ..TableState::new(schema, table, loc())
+            };
+            timeline.replay.on_new_table(&mut state, !if_not_exists);
+            // Created twice without a drop: the declarative schema repeats what the migrations
+            // made, and says nothing about the rights they changed.
+            if let Some(known) = timeline.tables.get(&key) {
+                state.rights = known.rights.clone();
+            }
+            timeline.tables.insert(key, state);
         }
         ParsedStmt::DropTable { schema, table } => {
             timeline.tables.remove(&(schema, table));
@@ -358,21 +426,13 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                 // committed) — start a fresh entry under the new name rather than losing the
                 // rename entirely; a table that then never gets RLS enabled is still
                 // correctly flagged under its NEW name.
-                timeline.tables.insert(
-                    to_key,
-                    TableState {
-                        schema,
-                        table: to,
-                        rls_enabled: false,
-                        rls_established_at: Some(loc()),
-                        policies: Vec::new(),
-                        // No CREATE TABLE for the OLD name exists in this replay either — we
-                        // genuinely don't know whether this repo owns the table's lifecycle, so
-                        // stay conservative (not repo-created) rather than assume it does.
-                        repo_created: false,
-                        created_at: loc(),
-                    },
-                );
+                // No CREATE TABLE for the OLD name exists in this replay either — we genuinely
+                // don't know whether this repo owns the table's lifecycle, so stay conservative
+                // (not repo-created) rather than assume it does.
+                let mut state = TableState::new(schema, to, loc());
+                state.rls_established_at = Some(loc());
+                timeline.replay.on_known_table(&mut state);
+                timeline.tables.insert(to_key, state);
             }
         }
         ParsedStmt::AlterRls {
@@ -393,18 +453,18 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                     enabled,
                     line,
                 });
-            let entry = timeline.tables.entry(key).or_insert_with(|| TableState {
-                schema,
-                table,
-                rls_enabled: false,
-                rls_established_at: None,
-                policies: Vec::new(),
-                // Minted purely from an ALTER RLS statement — no CREATE TABLE for it in this
-                // replay, so this identity is not (yet) known to be repo-owned.
-                repo_created: false,
-                created_at: loc(),
+            let replay = &mut timeline.replay;
+            // Minted purely from an ALTER RLS statement — no CREATE TABLE for it in this replay, so
+            // this identity is not (yet) known to be repo-owned.
+            let entry = timeline.tables.entry(key).or_insert_with(|| {
+                let mut state = TableState::new(schema, table, loc());
+                replay.on_known_table(&mut state);
+                state
             });
             entry.rls_enabled = enabled;
+            entry.rls_unsure = None;
+            entry.rls_maybe_off = None;
+            entry.rls_by = None;
             entry.rls_established_at = Some(loc());
         }
         ParsedStmt::AlterTrigger {
@@ -434,18 +494,16 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
             name,
         } => {
             let key = (schema.clone(), table.clone());
-            let entry = timeline.tables.entry(key).or_insert_with(|| TableState {
-                schema,
-                table,
-                rls_enabled: false,
-                rls_established_at: None,
-                policies: Vec::new(),
-                // Minted purely from a CREATE POLICY statement — the canonical "repo adds
-                // policies to a table it never CREATE TABLEs" shape (e.g. `storage.objects`,
-                // `auth.users`). See `TableState::repo_created`'s doc comment.
-                repo_created: false,
-                created_at: loc(),
+            let replay = &mut timeline.replay;
+            // Minted purely from a CREATE POLICY statement — the canonical "repo adds policies to a
+            // table it never CREATE TABLEs" shape (e.g. `storage.objects`, `auth.users`). See
+            // `TableState::repo_created`'s doc comment.
+            let entry = timeline.tables.entry(key).or_insert_with(|| {
+                let mut state = TableState::new(schema, table, loc());
+                replay.on_known_table(&mut state);
+                state
             });
+            entry.policies_by_block.retain(|known| *known != name);
             entry.policies.retain(|p| p.name != name); // CREATE POLICY on an existing name replaces it
             entry.policies.push(PolicyRecord {
                 name,

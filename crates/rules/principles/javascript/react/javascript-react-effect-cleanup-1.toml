@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-REACT-EFFECT-CLEANUP-1"
-version = 4
-title = "An effect that starts an interval, a listener, a subscription or a connection returns a cleanup function that stops it"
+version = 8
+title = "An effect that starts an interval, a listener, a subscription or a connection also stops it"
 domain = "javascript:react"
 layer = "framework"
 # `architectural`: a native checker (`EffectCleanupChecker`, crates/checks) answers the precise
@@ -26,7 +26,7 @@ verification = "grounded"
 # sent this rule. `layouteffect` and `effect(` also admit wrapper hooks such as
 # useIsomorphicLayoutEffect, useUpdateEffect and useDeepCompareEffect.
 applies_to = { contains_any = ["useeffect", "layouteffect", "effect("] }
-qualifies = "Applies to React function components and custom hooks. One shape is checked deterministically, with no judgment involved, in JavaScript, JSX, TypeScript and TSX files where useEffect or useLayoutEffect comes from react (or from Preact's hooks): a synchronous effect callback with a block body that, in its own body (not inside a nested callback), calls setInterval, addEventListener, subscribe, onAuthStateChange, onAuthStateChanged, onIdTokenChanged or onSnapshot, or constructs a WebSocket or an EventSource, and has no return statement that hands React a value. Not reported by the deterministic check: any effect that returns a value (the check does not judge whether the cleanup is complete); an expression-bodied arrow effect, which returns the subscription's own result; an async effect callback; work started only inside a nested callback; an effect that calls clearInterval, removeEventListener, unsubscribe, removeChannel, close or abort anywhere; a handle stored on a member such as a ref for another effect to stop, assigned to an outer variable or passed as a call argument; a listener added with once set to true, or on an object the effect itself created; setTimeout; test, story, generated, vendored and minified files. The Firebase listeners (onSnapshot, onAuthStateChanged and onIdTokenChanged) count as bare calls. The checker's findings are reviewed by the operator and do not fail a client's CI on their own. Everything else this rule covers (a one-shot timeout that sets state after the component unmounts, a ResizeObserver or IntersectionObserver never disconnected, a third-party widget never destroyed, a fetch whose response is applied to state with no abort or ignore flag when the effect's dependency list can change, which means a non-empty list or no list at all (a mount-only effect with `[]` is not flagged for that), a cleanup that stops only part of what the effect started) is a judgment, and is assessed by the reviewed semantic read of the code rather than by the deterministic check. No off-the-shelf linter rule reports a missing effect cleanup: the React Hooks plugin checks hook order and dependency arrays only."
+qualifies = "Applies to React function components and custom hooks. One shape is checked deterministically, with no judgment involved, in JavaScript, JSX, TypeScript and TSX files where useEffect or useLayoutEffect comes from react (or from Preact's hooks): a synchronous effect callback with a block body that, in its own body (not inside a nested callback), calls setInterval, addEventListener, subscribe, onAuthStateChange, onAuthStateChanged, onIdTokenChanged or onSnapshot, or constructs a WebSocket or an EventSource, and has no return statement that hands React a value. Not reported by the deterministic check: any effect that returns a value (the check does not judge whether the cleanup is complete); an expression-bodied arrow effect, which returns the subscription's own result; an async effect callback; work started only inside a nested callback; an effect that calls clearInterval, removeEventListener, unsubscribe, removeChannel, close or abort anywhere; a handle stored on a member such as a ref for another effect to stop, assigned to an outer variable or passed as a call argument; a listener or a channel that the component stops outside the effect; a stream that ends by itself; one with `take(1)`, which the review judges, because it stays open until a value comes; a listener added with once set to true, with a signal that somebody outside the effect may abort or on an object the effect itself created; setTimeout; test, story, generated, vendored and minified files. The Firebase listeners (onSnapshot, onAuthStateChanged and onIdTokenChanged) count as bare calls. Held as open and not asserted: a listener on an object that may go away with the component (an element, a prop) and a subscribe call that shows no callback, because the code doesn't show that the work outlives the component. The checker's findings are reviewed by the operator and do not fail a client's CI on their own. Everything else this rule covers (a one-shot timeout that sets state after the component unmounts, a ResizeObserver or IntersectionObserver never disconnected, a third-party widget never destroyed, a fetch whose response is applied to state with no abort or ignore flag when the effect's dependency list can change, which means a non-empty list or no list at all (a mount-only effect with `[]` is not flagged for that), a cleanup that stops only part of what the effect started) is a judgment, and is assessed by the reviewed semantic read of the code rather than by the deterministic check. No off-the-shelf linter rule reports a missing effect cleanup: the React Hooks plugin has no rule for it."
 
 # Source note: Step 3 of the guide states that an effect which connects, subscribes or starts
 # work returns a cleanup function, and shows the duplicate connection in development's double mount.
@@ -34,35 +34,52 @@ qualifies = "Applies to React function components and custom hooks. One shape is
 url = "https://react.dev/learn/synchronizing-with-effects#step-3-add-cleanup-if-needed"
 title = "React docs: Synchronizing with Effects: Step 3: Add cleanup if needed"
 
-# Source note: The reference documents the setup function's optional cleanup return and when React
-# calls it (before every re-run with changed dependencies and after unmount).
 [[sources]]
 url = "https://react.dev/reference/react/useEffect"
 title = "React docs: useEffect (the setup function may return a cleanup function)"
 
-# Source note: The Supabase realtime client documents removeChannel as the call that unsubscribes
-# and removes a channel, the cleanup a channel opened in an effect needs.
 [[sources]]
 url = "https://supabase.com/docs/reference/javascript/removechannel"
 title = "Supabase JavaScript reference: removeChannel (unsubscribe and remove a Realtime channel)"
 
-# Source note: The recognised weakness code for a resource that is not released after the end
-# of its useful lifetime; the code this rule carries in `cwe`.
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/772.html"
 title = "CWE-772: Missing Release of Resource after Effective Lifetime"
 
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener"
+title = "MDN: addEventListener: a listener is removed when its signal is aborted, and by itself after one call with once"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/auth-onauthstatechange"
+title = "Supabase JavaScript reference: onAuthStateChange: data.subscription.unsubscribe() removes the callback"
+
 [decision]
 question = "When an effect starts an interval, a listener, a subscription or a connection, does it return a cleanup function that stops it?"
 default = "effects-return-a-cleanup-for-what-they-start"
-why = "React runs an effect after the component renders and runs it again whenever a dependency changes; in development it also mounts every component twice to expose exactly this fault. The only way React can stop what an effect started is the function the effect returns, which it calls before the next run and when the component unmounts. An effect that adds a window listener, starts an interval, subscribes to a realtime channel or store or opens a socket and returns nothing leaves that work running: each re-run adds another copy, so a handler fires two, three or ten times per event, memory grows with every navigation, intervals keep polling after the page is gone and realtime connections stay open against the project's connection quota. Nothing throws, so the fault shows up as duplicated side effects, slowly rising memory and network usage that is hard to trace back to one missing return."
+why = "React runs an effect after the component renders and runs it again whenever a dependency changes; in development with Strict Mode on it also runs one extra setup and cleanup for every component to expose exactly this fault. The only way React can stop what an effect started is the function the effect returns, which it calls before the next run and when the component unmounts. An effect that adds a window listener, starts an interval, subscribes to a realtime channel or store or opens a socket and returns nothing leaves that work running: each re-run adds another copy, so a handler fires two, three or ten times per event, memory grows with every navigation, intervals keep polling after the page is gone and realtime connections stay open against the project's connection quota. Nothing throws, so the fault shows up as duplicated side effects, slowly rising memory and network usage that is hard to trace back to one missing return."
 
 [[option]]
 id = "effects-return-a-cleanup-for-what-they-start"
-label = "Every effect that starts an interval, a listener, a subscription or a connection returns a cleanup function that stops it"
-directive = "An effect that starts long-lived work returns a cleanup function that stops exactly what it started: `clearInterval` or `clearTimeout` for a timer, `removeEventListener` with the same handler for a listener, `unsubscribe` (or `supabase.removeChannel(channel)`) for a subscription or realtime channel, `close` for a socket or event source, `disconnect` for an observer and an abort or an ignore flag for a request whose result is applied to state when the effect's dependencies can change (a mount-only effect with `[]` needs neither). The cleanup is returned on every path that starts the work, not only the main one. Long-lived work is never started inside an async effect callback, whose returned promise is not a cleanup."
+label = "Every effect that starts an interval, a listener, a subscription or a connection also stops it when it runs again or the component is gone"
+directive = "An effect that starts work which goes on by itself (an interval, a listener on `window`, `document` or another object that outlives the component, a subscription, a realtime channel, a socket or an observer) returns a cleanup function that stops exactly that work: `clearInterval`, `removeEventListener` with the same function and the same capture setting, `unsubscribe` or `supabase.removeChannel(channel)`, `close` or `disconnect`. Without it the work goes on after the component is gone, and every new run of the effect adds another copy. Two more cases are the same fault. A timeout or a request is started again when a dependency changes, and an older one can still finish later and replace the newer result, because nothing clears, aborts or ignores it. Or the cleanup stops only part of what the effect started, or is missing on one path. These are correct and not a fault: a listener added with `{ signal }` when the cleanup calls `abort()` on its controller, but not when nothing ever does; a listener added with `{ once: true }` whose late call does no harm; a listener on an object that the effect itself created and nothing else keeps, such as an `Image` or a `FileReader`; an effect that returns the stop function it was given (`return onAuthStateChanged(auth, f)`, `useEffect(() => store.subscribe(f), [])`); work that is kept in a ref and stopped by another effect or handler; a single timeout whose late run does no harm, such as setting the focus or hiding a message; a request in an effect that runs only on mount or whose dependencies don't change while the page is open, such as a client object or a router; a request made through a data library. Work started inside an async function in the effect needs a stop too, because React gets no cleanup from a promise. When the effect hands the work to a function whose code isn't shown, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In the effect at <path> that starts the interval, listener, subscription or connection named in the finding, keep the handle it returns and return a cleanup function that stops it: `const id = setInterval(...); return () => clearInterval(id);`, `window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize);` or `const channel = supabase.channel(...).subscribe(); return () => { supabase.removeChannel(channel); };`. Verify in development with React's Strict Mode on: the work is started once per mount (for example one interval tick per second, one realtime connection) and stops when you navigate away from the component.
+In the effect at <path>, keep what the start returns and return a function that stops it. For an
+interval: `const id = setInterval(...); return () => clearInterval(id);`. For a listener, keep the
+function in a variable, because only the same function can be removed:
+`window.addEventListener('resize', onResize); return () => window.removeEventListener('resize',
+onResize);`. For a Supabase channel: `const channel = supabase.channel(...).subscribe(); return ()
+=> { supabase.removeChannel(channel); };`. For Supabase sign-in events: `const { data } =
+supabase.auth.onAuthStateChange(...); return () => data.subscription.unsubscribe();`.
+
+If the work starts after an `await`, set a flag in the cleanup and check it before the work starts.
+For a request that a newer one can overtake, set `let ignore = false` in the effect and `ignore =
+true` in the cleanup, and use the answer only while `ignore` is false. This drops the answer and
+doesn't undo what the request did on the server, so a request that creates or sends something
+belongs in an event handler and not in an effect.
+
+Verify in development with React's Strict Mode on: the effect starts, stops and starts again, which
+is expected. After that exactly one copy runs, and it stops when you leave the page.
 """
 effort = "low"
 why = "React calls the returned function before every re-run and on unmount, so each start is paired with exactly one stop and nothing outlives the component."
@@ -70,10 +87,13 @@ why = "React calls the returned function before every re-run and on unmount, so 
 [[option]]
 id = "effects-start-work-they-never-stop"
 violates = true
-label = "An effect starts an interval, a listener, a subscription or a connection and returns no cleanup function"
-directive = "Effects may start intervals, add listeners, subscribe to channels or open connections without returning a cleanup function, relying on the component never re-rendering or unmounting."
-why = "React can only stop what an effect started by calling the function the effect returns, so with no return the interval, listener, subscription or connection keeps running after the component unmounts, and every re-run of the effect adds another one. Handlers fire more than once per event, memory and open connections grow with every navigation and state updates land on components that are gone. Nothing throws, so the fault appears as duplicated side effects and rising resource usage rather than as an error."
+label = "An effect starts an interval, a listener, a subscription or a connection and nothing ever stops it"
+directive = "Effects start intervals, add listeners, subscribe to channels or open connections, and neither a cleanup function nor other code stops them."
+why = "React can only stop what an effect started by calling the function that the effect returns. With none, the interval, listener, subscription or connection goes on after the component is gone, and every new run adds another one. Handlers fire more than once for each event, and memory and open connections grow with every page change. Nothing throws, so it shows as doubled effects and rising use."
 remediation = """
-Return a cleanup function from the effect at <path> that stops the work it starts (`clearInterval`, `removeEventListener`, `unsubscribe`, `supabase.removeChannel(channel)` or `close`). Verify with React's Strict Mode on that the work runs once per mount and stops on unmount.
+Return a cleanup function from the effect at <path> that stops the work it starts (`clearInterval`,
+`removeEventListener` with the same function, `unsubscribe`, `supabase.removeChannel(channel)` or
+`close`). Verify in development with React's Strict Mode on: the effect starts, stops and starts
+again, which is expected. After that exactly one copy runs, and it stops when you leave the page.
 """
 effort = "low"

@@ -1,58 +1,72 @@
 id = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
-version = 1
-title = "A state-changing form or endpoint served to a browser with cookie-based sessions is protected by an anti-forgery token, a required custom header with restricted CORS, Fetch Metadata rejection or SameSite cookies plus an Origin or Referer check"
+version = 3
+title = "A request that changes data is never accepted on the session cookie alone: the server also checks something that a page on another site can't supply"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-352"]
 default = true
 verification = "grounded"
-qualifies = "Applies to a server that renders HTML forms, or accepts form posts and scripted requests, from a browser that holds a session cookie, in any language or template engine (EJS, ERB, Handlebars, Pug, Jinja, Nunjucks, plain HTML and others). The fault is a state-changing request (a POST, PUT, PATCH or DELETE request or a GET request that changes data) that the server accepts on the strength of the session cookie alone, so a page on another site can make the visitor's browser send it. The request is protected when any one of these holds. The server checks an anti-forgery token that the form or script carries (a synchronizer token or a signed double-submit cookie). The server requires a custom request header on AJAX or API endpoints and the CORS policy does not allow other origins to send that header, so no token is needed. The server uses Fetch Metadata request headers (Sec-Fetch-Site) to reject cross-site requests, with an Origin or Referer check as the fallback for browsers that do not send them. Or three things are true together: the session cookie is SameSite=Strict (or SameSite=Lax with the __Host- prefix and no state change behind any GET handler), the application shares no registrable domain with a host or service its owner does not fully control and the server verifies the Origin or Referer header against its own origin on state-changing endpoints. OWASP treats SameSite alone as enough only in narrow deployments that meet those conditions and as a defense in depth layer everywhere else. Not reported: an endpoint that authenticates only with a Bearer token, API key or signed request header that a browser does not attach on its own (no session cookie is involved), a webhook verified by a signature and a form that changes nothing on the server. Code that Rails or Django governs is left to RUBY-RAILS-CSRF-1 and PYTHON-DJANGO-CSRF-AUTH-1 when those rules are selected, so one fault is not reported twice; this rule applies to every other stack and to a Rails or Django project that those rules are not selected for. Coverage is the reviewed semantic read of the code; Camerata ships no deterministic check for this rule, because whether a token or header is verified on the server depends on middleware and framework configuration that a syntax check does not follow."
+qualifies = "Applies to a server that recognizes a browser by its session cookie, in any language or framework. The fault is a request that changes data and that the server accepts on the strength of that cookie alone, so a page on another site can make the visitor's browser send it. What counts as protection and what is not reported stands in the directive. Code in a Django or Rails project belongs to PYTHON-DJANGO-CSRF-AUTH-1 and RUBY-RAILS-CSRF-1 when those rules are selected, so one fault is not reported twice. Coverage is a review of the code; there is no mechanical check, because whether a token or a header is verified depends on middleware and framework settings that a syntax check does not follow."
 
-# Source note: Defines the weakness this rule carries in `cwe`: a server that does not confirm a request was deliberately made by its sender.
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/352.html"
 title = "CWE-352: Cross-Site Request Forgery (CSRF)"
 
-# Source note: Describes the synchronizer token pattern, custom request headers for AJAX and API endpoints, Fetch Metadata and Origin or Referer verification, and SameSite cookies as a defense in depth layer that is sufficient alone only in narrow deployments.
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
-title = "OWASP Cross-Site Request Forgery Prevention Cheat Sheet"
+title = "OWASP Cross-Site Request Forgery Prevention Cheat Sheet: use built-in protection first, tokens, custom headers, Fetch Metadata, content types, origin checks and the limits of SameSite"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/config/next-config-js/serverActions"
+title = "Next.js documentation: serverActions: the host in the Origin header is compared with the host of the app"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/sveltejs/kit/version-2/packages/kit/src/runtime/server/respond.js"
+title = "SvelteKit 2 source: form submissions from another origin are refused"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS"
+title = "MDN: Cross-Origin Resource Sharing (CORS): which requests a browser sends only after a preflight"
 
 [decision]
-question = "Does the server accept a state-changing request from a browser on the strength of the session cookie alone, with none of the protections below (an anti-forgery token, a required custom header with restricted CORS, Fetch Metadata rejection or SameSite plus an Origin or Referer check)?"
+question = "When a browser asks the server to change data, does the server check anything besides the session cookie?"
 default = "cross-site-request-protection"
 why = """
-A browser attaches the visitor's session cookie to every request sent to the site, including a
-request that a page on another site triggers by submitting a hidden form or loading a URL. If the
-server treats the cookie as proof that the visitor meant to act, an attacker can change the
-visitor's email address, move money or delete data by getting them to open one malicious page
-(CWE-352). The fix is to require something a cross-site page cannot supply. That can be a random
-anti-forgery token that the server generated, put in the form and verifies on submit. It can be a
-custom request header that the server requires on AJAX or API endpoints, with a CORS policy that
-keeps other origins from sending it. It can be Fetch Metadata headers that let the server reject
-cross-site requests. It can be a SameSite cookie together with a server-side check that the Origin
-or Referer header names the site's own origin. Requests that authenticate with a header the
-browser never adds by itself, such as a Bearer token, do not have this weakness.
+A browser attaches the visitor's session cookie to requests for the site, and depending on the
+cookie's settings also to a request that a page on another site triggers. If the server treats the
+cookie as proof that the visitor meant to act, an attacker can change the visitor's email address,
+move money or delete data by getting them to open one page (CWE-352). The fix is to require
+something a page on another site can't supply: a token the server generated, a custom header, an
+origin that matches the app's own or a request that only the app's own scripts can send. Many
+frameworks do this by themselves. Requests that carry a bearer token in a header do not have this
+weakness, because the browser never adds that header by itself.
 """
 
 [[option]]
 id = "cross-site-request-protection"
-label = "Every state-changing request from a cookie-authenticated browser is protected by a server-verified anti-forgery token, a custom request header, Fetch Metadata checks or a SameSite session cookie with an Origin or Referer check"
-directive = "Every state-changing request that a browser sends with a session cookie is protected in one of four ways. It carries an anti-forgery token that the server generated and verifies before acting, sent in a hidden form field or a request header and never in the URL. It carries a custom request header that the server requires on AJAX or API endpoints, with a CORS policy that does not let other origins send it. The server rejects cross-site requests using Fetch Metadata (the Sec-Fetch-Site header), falling back to an Origin or Referer check for browsers that do not send it. Or three things are true together: the session cookie is SameSite=Strict (or SameSite=Lax with the __Host- prefix and no state change behind a GET handler), the application shares no registrable domain with a host it does not fully control and the server checks that the Origin or Referer header matches its own origin. Endpoints that authenticate only with a header a browser does not attach on its own may skip these checks."
+label = "Every request that changes data and relies on a session cookie is also checked for its origin, a token or a header that another site can't supply"
+directive = "A server that recognizes a browser by its session cookie does not accept a request that changes data on the strength of that cookie alone. The fault is a handler that changes data, identifies the user by a cookie and has none of the protections below: a page on another site can then make the visitor's browser change an email address, move money or delete data. A GET handler that changes data is the same fault, because a browser sends a SameSite=Lax cookie along when the visitor follows a link. These are correct and not a fault, and one of them is enough: the framework's own protection while it is switched on (Next.js Server Actions and SvelteKit form actions compare the origin); an anti-forgery token that the server verifies; a comparison of the Origin or Referer header with the app's own origin; a check of the Sec-Fetch-Site header; a custom request header that the server requires, as long as CORS does not let unknown origins send it; a PUT, PATCH or DELETE request, which a plain form can't send and which a script on another site can send only when CORS allows its origin, unless the app lets a POST request stand in for it; a JSON endpoint that refuses the content types a plain form can send (application/x-www-form-urlencoded, multipart/form-data and text/plain) or reads its values only from a body sent as application/json; a request that asks for the current password or a one-time code again. Also not a fault: an endpoint that only accepts a bearer token or an API key from a header; a webhook that checks a signature; a form that changes nothing, such as a search; a GET link that carries its own one-time or signed token, such as an email confirmation, an unsubscribe link or the return from a sign-in provider. A session cookie that is set to SameSite=Strict or SameSite=Lax already stops an ordinary form on another site. When that is the only protection and no GET handler changes data, it is a low finding at most: a page on a sibling subdomain can still send the request. A sign-in or sign-out form without protection is low at most too. When the cookie comes from a library whose settings the code doesn't show, or when the check may sit in a middleware or proxy that isn't in the code, the answer is \"not determined\". A fault in a Django or Rails project is covered by the convention for that framework and not by this one."
 remediation = """
-Generate an anti-forgery token per session, render it into every state-changing form (or send it
-in a request header from scripts) and reject any POST, PUT, PATCH or DELETE whose token is missing
-or does not match, using your framework's CSRF middleware where one exists. For AJAX or API
-endpoints you can instead require a custom request header and keep the CORS policy from letting
-other origins send it. You can also reject cross-site requests with Fetch Metadata (the
-Sec-Fetch-Site header), falling back to an Origin or Referer check for browsers that do not send
-it. If you rely on SameSite cookies, set SameSite=Strict (or Lax with the __Host- prefix) and add
-an Origin or Referer check on state-changing endpoints. Confirm first that no GET handler changes
-data and that the application shares no registrable domain with a host you do not fully control.
-Verify by sending the request from a page on a different origin and confirming the server rejects
-it.
+First list the requests that change data and who sends them: the web app, a mobile app, a payment
+provider, a scheduled job. Only the ones that rely on the session cookie need this check. Leave
+webhooks and callers with a key or bearer token out of it, because they send no Origin header and no
+token and would be refused.
+Then switch on the protection your framework or its maintained library offers. Without one, compare
+the Origin header on every POST, PUT, PATCH and DELETE request with the app's own public address and
+refuse a mismatch. Behind a proxy, take that address from a setting and not from the internal host
+name. List every address the app is served from, such as the one with and the one without www.
+Refuse a request that has neither an Origin nor a Referer header, unless it carries another proof
+such as a token.
+If you use tokens, ship the pages that send the token first and refuse requests without one
+afterwards. Pages that people have open will otherwise fail until they reload. Turn a GET handler
+that changes data into a POST request and change the links to it in the same release. Set the
+session cookie to SameSite=Lax as a second layer, unless your app is embedded in other sites.
+Verify in a test environment: send the request from a page on a different origin and confirm that it
+is refused, then use every form, the mobile app and one webhook once and confirm that they still
+work.
 """
-why = "A token, a custom header, a Fetch Metadata verdict or an origin check is something a page on another site cannot supply, so it separates a deliberate action from one the visitor's browser sent on an attacker's behalf."
+why = "A token, a required header or a matching origin is something a page on another site can't supply, so it separates a deliberate action from one the visitor's browser sent on an attacker's behalf."

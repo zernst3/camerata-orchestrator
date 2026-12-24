@@ -1,38 +1,61 @@
 id = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
-version = 4
-title = "Do not manipulate the DOM directly; declare the desired state and let Vue render it"
+version = 5
+title = "Code doesn't change by hand what a Vue template controls"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
+# The harm is a wrong display. Unsafe HTML in a page has its own rule (SEC-NO-UNSAFE-HTML-SINK-1).
+max_severity = "medium"
 default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://vuejs.org/guide/essentials/reactivity-fundamentals.html"
-title = "Vue.js: Reactivity Fundamentals: declare state, let Vue render"
+url = "https://vuejs.org/guide/essentials/template-refs.html"
+title = "Vue.js: Template Refs: direct access to an element to focus it or to start a library on it"
 
 [[sources]]
-url = "https://vuejs.org/guide/extras/ways-of-using-vue.html"
-title = "Vue.js: Progressive Enhancement: declarative rendering model"
+url = "https://vuejs.org/guide/extras/rendering-mechanism.html"
+title = "Vue.js: Rendering Mechanism: on a change, Vue compares its new tree with the old one and updates the page"
+
+[[sources]]
+url = "https://vuejs.org/guide/reusability/custom-directives.html"
+title = "Vue.js: Custom Directives: for work that needs direct access to an element"
 
 [decision]
 question = "How do Vue components change what is shown on the page, and does any code touch the DOM directly?"
 default = "declarative-rendering-no-direct-dom"
-why = "Vue is a declarative framework: you describe the desired state (data, computed values, props) and Vue renders it to the DOM. Directly manipulating the DOM via document.querySelector, jQuery, or vanilla JavaScript bypasses Vue's reactivity system. If you use document.querySelector to hide an element, Vue still thinks the element should be visible, so if a reactive data change causes Vue to re-render, it may unhide the element, contradicting the direct DOM change. Coordinating between direct DOM manipulation and Vue's rendering leads to bugs. The rule is: use v-if, v-show, :class (v-bind:class), :style (v-bind:style), and reactive data to declare state, and never call document.querySelector, element.style, or jQuery methods inside a Vue component. The only exceptions are animations (where you may need to measure element dimensions via getBoundingClientRect) and working with third-party libraries that require direct DOM access (in which case the third-party code is isolated in a wrapper component)."
+why = "Vue draws the page from the component's data and remembers what it drew. When data changes, it compares its own old and new version and updates the differences. A text, a class or a child element that other code changed by hand isn't in that comparison. The change then disappears at some later update, or it stays although the data says something else. Many things can't be described in a template, such as the focus, scrolling, measuring, a canvas or a map library, and Vue offers template refs and custom directives for them."
 
 [[option]]
 id = "declarative-rendering-no-direct-dom"
-label = "Declare state; let Vue render; no direct DOM manipulation"
-directive = "Vue reactivity (data, computed, props) drives the DOM state. v-if, v-show, v-bind:class, v-bind:style and other Vue directives declare the desired state. No direct DOM access via document, jQuery or element manipulation in component code."
+label = "The template and the data decide what is shown; direct access is kept to what a template can't do"
+directive = "What a Vue template shows is changed through the component's data. The fault is component code that changes by hand something the template controls: it sets the text, the HTML, a class, a style or `value` on an element that Vue drew, or it adds, moves or removes such elements, through document.querySelector, getElementById, jQuery or a template ref. Vue doesn't know of the change, so it disappears at a later update or stays when the data says something else. These are correct and not a fault: a template ref used for focus, selection, scrolling, measuring, playing media, a canvas, a dialog's showModal() or a file input that is reset; a library for maps, charts, editors or animation that gets an element of its own; custom directives and the JavaScript hooks of Transition; `document.title`, a class or a scroll lock on the body or the html element, a CSS variable on the root element for a theme; elements outside the app; listeners on window or document that are removed when the component goes away; a temporary element for a download or for copying; IntersectionObserver and ResizeObserver; code that only reads the page; tests. When you can't see whether Vue draws the element, the answer is \"not determined\". Unsafe HTML belongs to SEC-NO-UNSAFE-HTML-SINK-1."
 remediation = """
-Replace the direct document/jQuery/element manipulation with Vue's declarative bindings (v-if, v-show, v-bind:class, v-bind:style) driven by reactive data. Verify by confirming the component no longer references document, jQuery or raw element APIs, and the same visual result is driven by reactive state instead.
+Put what the code at <path> changes by hand into the component's data and bind it in the template: v-if or
+v-show for visible or hidden, `:class` and `:style` for the look, `{{ }}` for text and v-model for
+fields. Remove the direct change in the same step, or both work against each other. If another
+component draws the element, pass the data there with a prop or a store. Keep direct access for
+focus, scrolling, measuring, a canvas or a library, through a template ref and after the component is
+mounted. Give a library an element whose content Vue doesn't draw, and end the library when the
+component goes away. Verify on a test copy by using the feature, changing other data on the same page
+and confirming that the display stays right, also after leaving the page and coming back.
 """
-why = "Declarative rendering keeps Vue's reactivity system and the DOM in sync."
+effort = "medium"
+why = "The page always matches the data, whatever caused the last update."
 
 [[option]]
 id = "direct-dom-manipulation"
-label = "Directly manipulate the DOM"
-directive = "Component code accesses and modifies the DOM directly via document.querySelector, element.style, element.classList, jQuery or similar methods."
-why = "Directly manipulating the DOM bypasses Vue's reactivity system: if document.querySelector is used to hide an element, Vue still thinks the element should be visible, and the next reactive data change that triggers a re-render may unhide it, contradicting the direct change. Coordinating between direct DOM mutation and Vue's rendering produces state/view divergence bugs that are difficult to reproduce because the sequence of render cycles and direct mutations matters."
+violates = true
+label = "Component code changes elements by hand that a Vue template controls"
+directive = "Component code sets the text, a class, a style or the value of an element that a Vue template draws, or adds and removes such elements, without going through the component's data."
+why = "Vue doesn't know about the change. At some later update it disappears, or it stays although the data says something else: a hidden message comes back or a button stays disabled. It depends on what else happens on the page, so it is hard to reproduce."
+remediation = """
+Put what the code at <path> changes by hand into the component's data and bind it in the template with
+v-if, v-show, `:class`, `:style`, text or v-model. Remove the direct change in the same step. Keep
+direct access through a template ref for focus, scrolling, measuring, a canvas or a library. Verify
+on a test copy by using the feature, changing other data on the same page and confirming that the
+display stays right.
+"""
+effort = "medium"

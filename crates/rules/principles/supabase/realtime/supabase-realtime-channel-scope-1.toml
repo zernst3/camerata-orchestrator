@@ -1,86 +1,82 @@
 id = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
-version = 4
-title = "A channel topic must not be a guessable/enumerable identifier or an unvalidated client-supplied string standing in for an authorization check"
+version = 7
+title = "A private Realtime topic lets in only the people it belongs to"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor. Rationale: both branches land in the same place and neither is the lesser. An
-# enumerable topic lets an attacker iterate adjacent values into channels meant for other users;
-# a raw client-controlled topic with no server-side entitlement binding is the same
-# user-controlled-key shape (CWE-639) applied to a pub/sub identifier. High for both.
-min_severity = "high"
+# Severity. With an open policy anyone with an account can read and send on topics of other people:
+# high for messages, documents and personal notifications. The floor is medium because some topics
+# share only who is online or typing.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Whether a channel's topic string is constructed in a way that an attacker could guess, enumerate, or directly control is a semantic judgment over the client code constructing the topic, not a pattern match, so this rule routes to prose: the `supabase.channel('<topic-expression>')` call site is fed to Claude with the question: is the topic built from a sequential/predictable id, or from a raw client-controlled value (a route param, query string, user-editable field) with no server-side validation that the caller is entitled to that specific topic? Conformance holds when topic construction either embeds an unguessable identifier (a UUID) scoped by an authorization check (SUPABASE-REALTIME-AUTHORIZATION-1's realtime.messages policy) that binds the connecting user to that specific topic, or the topic value itself is server-issued rather than client-chosen; it fails when the topic is built from a sequential integer id, a freely client-editable string with no server-side ownership/membership binding, or treated as if secrecy of the topic name were itself an access control."
+qualifies = "Applies to the policies on `realtime.messages` that guard private Broadcast and Presence channels. The fault is a policy that lets every signed-in user on every topic, while topics belong to one user, room, team or order. Not a fault: a policy that compares the topic with the caller, an open policy where all topics are meant for all signed-in users, a running number in the topic of a private channel and the name of a channel that only listens to `postgres_changes`. A channel that isn't private at all is SUPABASE-REALTIME-AUTHORIZATION-1. Policies made in the dashboard can't be seen in the code."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/realtime/channels"
-title = "Supabase docs: Channels: topics are arbitrary client-chosen strings (e.g. 'realtime:chat-room'); for public channels, the documentation provides no restriction beyond knowing the topic name (topic secrecy is not an access control, only `private: true` plus a realtime.messages policy is)"
+url = "https://supabase.com/docs/guides/realtime/authorization"
+title = "Supabase docs: Realtime Authorization: permissions are calculated from the topic the user is trying to connect to, realtime.topic() returns it, and the sample policies look the caller up in a membership table"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/realtime/getting_started"
+title = "Supabase docs: Getting Started with Realtime: topics follow the pattern scope:id:entity, such as room:123:messages"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createpolicy.html"
+title = "PostgreSQL documentation: CREATE POLICY: all permissive policies that apply to a query are combined using OR"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/639.html"
-title = "CWE-639: Authorization Bypass Through User-Controlled Key: a sequential or client-controlled channel topic is the same user-controlled-key shape applied to a pub/sub identifier instead of a database row"
+title = "CWE-639: Authorization Bypass Through User-Controlled Key"
 
 [decision]
-question = "Is every channel topic either server-issued or built from an unguessable identifier that a realtime.messages RLS policy actually authorizes, rather than a sequential id or a client-controllable string treated as if its secrecy were itself the access control?"
+question = "Do the policies on realtime.messages check that the caller belongs to the topic they ask for?"
 default = "topics-are-unguessable-and-authorization-checked"
-why = """
-Supabase's own channel documentation describes topics as arbitrary strings the CLIENT chooses. There is no
-server-side issuance step by default, and for a channel left in public mode, the documentation gives no indication
-that anything beyond knowing the topic name is required to join it. Two distinct, related failure modes follow: a
-channel topic built from a sequential or otherwise predictable identifier (`room-42`, an incrementing order id) is
-directly ENUMERABLE. An attacker can iterate nearby values and join channels they were never given access to,
-exactly CWE-639's user-controlled-key shape, just applied to a pub/sub topic rather than a row id. The second,
-subtler failure mode is a developer treating topic-name secrecy itself as the access control ('nobody will guess
-this UUID, so I don't need a realtime.messages policy either'), which only holds until the UUID leaks through any
-of the ordinary channels a client-visible value leaks through (a shared link, a browser history entry, a referrer
-header, a support ticket screenshot), at which point there is still no authorization check behind it, because
-`private`/the matching policy was never configured in the first place.
-
-The durable fix is layered, and mirrors SUPABASE-REALTIME-AUTHORIZATION-1 rather than substituting for it: an
-unguessable identifier (a UUID, ideally server-issued rather than client-constructed) makes the topic hard to
-stumble onto by brute force, AND a `private: true` channel with a matching realtime.messages policy makes knowing
-the topic name insufficient on its own. The connecting user still has to be authorized for that specific topic.
-Either alone is incomplete: an unguessable topic with no RLS policy is security-through-obscurity; an authorized but
-sequentially-numbered topic is still trivially enumerable by anyone who IS authorized for their own topic and tries
-adjacent numbers.
-"""
+why = "The client chooses the topic it wants to join, so the policy has to decide whether this caller may have this topic. Realtime evaluates the policy for exactly the topic that is asked for. If the policy compares it with the caller, a guessed room number is refused and the number does no harm. If the policy only asks whether someone is signed in, every account can join every private topic, and the only thing in the way is the name, which leaks through shared links, logs and screenshots."
 
 [[option]]
 id = "topics-are-unguessable-and-authorization-checked"
-label = "Channel topics are server-issued or unguessable, and every non-public topic is authorization-checked"
-directive = """
-A channel topic is an arbitrary string the client picks, so two properties are established
-deliberately rather than assumed.
-
-The topic is not enumerable: it embeds an unguessable identifier such as a UUID tied to the
-resource, never a sequential integer or other predictable pattern that lets someone iterate adjacent
-values into channels meant for other users. And the server, not the client, decides which topics a
-given authenticated user may request: a raw route parameter or query string is never passed
-through as a topic without a server-side check that the caller is entitled to that resource.
-
-Unguessability is not the access control, though. Topic names leak through entirely ordinary paths (a shared link, browser history, a referrer header, a support screenshot, a log line) so every
-non-public topic is also a `private: true` channel with a matching `realtime.messages` policy, so
-that knowing the name is insufficient on its own. The two solve different problems: an unguessable
-topic with no policy is obscurity, and an authorized but sequentially-numbered topic is still
-trivially enumerable by anyone authorized for their own.
-"""
+label = "The policies on realtime.messages compare each topic with the caller before they let anyone receive or send"
+directive = "The policies on `realtime.messages` check that the caller belongs to the topic. The fault is a policy that lets every signed-in user, or everyone, receive on or send to any topic (`using (true)`, `with check (true)`, a condition that only asks whether the user is signed in or for the message type) while the app's topics belong to one user, room, team or order. A private channel then keeps out nobody who has an account, and whoever knows or guesses a topic reads or sends there. A condition that all topics of a kind pass, such as the prefix `room:` alone, is the same fault. It's high for messages, documents and personal notifications and medium when the topics share only who is online or typing. These are correct and not a fault: a policy that looks up `realtime.topic()` in a membership or ownership table, or compares it with the caller's id; an open policy where every private topic is meant for all signed-in users; a running number in a topic (`room:123:messages`) or an id taken from the page address, on a private channel: the policy is evaluated for exactly the topic that is asked for, so a guessed number is refused, and no second check in the app is needed; a topic without a random id, which is an extra and not the protection; the name of a channel that only listens to `postgres_changes`. A channel without `private: true` is covered by the convention on private channels and not by this one, also when its topic is a random id. When the code shows no policies on `realtime.messages`, which can be made in the dashboard, or doesn't show whom the topics belong to, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Construct `<topic>` from a server-issued or genuinely unguessable identifier (a UUID tied to the resource, not a
-sequential id) and ensure the client never gets to choose an arbitrary topic string outright: the server should
-be the one that decides, for a given authenticated user, which topic(s) they are allowed to request. Pair this with
-a realtime.messages RLS policy (SUPABASE-REALTIME-AUTHORIZATION-1) so that even a leaked topic name does not grant
-access on its own. Verify by attempting to join a channel for another user's resource using a guessed or adjacent
-identifier and confirming the connection is rejected.
+Work on a test project first. List every topic the app uses and who belongs to it, because after
+this change nobody can join a private topic that no policy covers. Then write one migration that
+creates the new policies on `realtime.messages`, for `select` and for `insert`, and drops the open
+ones in the same step. Policies add up, so a narrow policy beside an open one changes nothing. For
+topics such as `room:123:messages` a policy can check `split_part((select realtime.topic()), ':', 1)
+= 'room' and exists (select 1 from room_members m where m.user_id = (select auth.uid()) and
+m.room_id::text = split_part((select realtime.topic()), ':', 2))`. For a user's own topic compare
+the whole name with `'user:' || (select auth.uid())::text || ':notifications'`. Users must be able
+to read their own rows in the membership table, or the policy refuses everybody. Where a channel
+uses both Broadcast and Presence, cover both. People who are connected keep their access until they
+reconnect or their sign-in token is renewed. Verify with two test users: on their own topics each one
+receives, and can send where the policies are meant to allow it. On the other's topics neither
+receives anything or gets a message through.
 """
 effort = "medium"
-why = "Topic secrecy and topic authorization solve different problems and neither substitutes for the other: an unguessable topic with no RLS policy is obscurity, not access control, while an RLS-protected but sequentially-numbered topic is still enumerable by anyone otherwise authorized to try adjacent values; the fix requires both."
+why = "The policy is asked about exactly the topic the caller wants, so a check of membership there holds for every topic name, guessed or not."
 
 [[option]]
 id = "treat-an-unguessable-topic-name-as-sufficient-access-control"
 violates = true
-label = "Channel topics are unguessable UUIDs, and that unguessability is the channel's only access control"
-directive = "Topics are built from unguessable identifiers such as UUIDs, and nothing further gates the channel: it is not marked private and no matching `realtime.messages` policy exists, so knowing the topic name is sufficient to join."
-why = "Rejected: this is security through obscurity applied to a value that routinely leaks through entirely ordinary channels a developer doesn't think of as a secret-disclosure path: a shared link, browser history, a referrer header, a support screenshot, a logging pipeline that happens to capture the URL. Once the identifier is known to anyone outside the intended audience, there is no second check behind it, because the whole point of this option is that no realtime.messages policy exists to catch that case."
+label = "Every signed-in user can join any private topic, although topics belong to single users, rooms or teams"
+directive = "The policies on `realtime.messages` let every signed-in user, or everyone, receive on or send to any topic, so only the topic's name stands between an account and the messages of other people."
+remediation = """
+Work on a test project first. List every topic the app uses and who belongs to it, because after
+this change nobody can join a private topic that no policy covers. Then write one migration that
+creates the new policies on `realtime.messages`, for `select` and for `insert`, and drops the open
+ones in the same step. Policies add up, so a narrow policy beside an open one changes nothing. For
+topics such as `room:123:messages` a policy can check `split_part((select realtime.topic()), ':', 1)
+= 'room' and exists (select 1 from room_members m where m.user_id = (select auth.uid()) and
+m.room_id::text = split_part((select realtime.topic()), ':', 2))`. For a user's own topic compare
+the whole name with `'user:' || (select auth.uid())::text || ':notifications'`. Users must be able
+to read their own rows in the membership table, or the policy refuses everybody. Where a channel
+uses both Broadcast and Presence, cover both. People who are connected keep their access until they
+reconnect or their sign-in token is renewed. Verify with two test users: on their own topics each one
+receives, and can send where the policies are meant to allow it. On the other's topics neither
+receives anything or gets a message through.
+"""
+effort = "medium"
+why = "Anyone with an account can join the private topics of other users, rooms or teams, read what is sent there and, where the send policy is open too, send messages in them. Knowing the topic's name is enough, and names are easy to guess when they hold a running number and leak through shared links, logs and screenshots when they don't."

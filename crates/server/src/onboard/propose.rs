@@ -15,6 +15,8 @@ mod ai_reader_tests;
 mod ai_signal_tests;
 #[cfg(test)]
 mod general_rules_tests;
+#[cfg(test)]
+mod rule_reach_tests;
 
 /// Map a file extension to a language label.
 pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
@@ -315,7 +317,7 @@ fn detect_frameworks_and_ai(
     // reliable structural marker independent of any package.json dependency (a repo
     // can point at a Supabase Postgres instance with only the CLI + raw SQL, no JS
     // client at all). Either marker alone is sufficient.
-    if path.contains("supabase/config.toml") {
+    if super::files::is_supabase_settings(path) {
         add("Supabase");
     }
     if path.contains("supabase/migrations/") && file.ends_with(".sql") {
@@ -607,10 +609,10 @@ pub(crate) const PIPELINE_SELECTED_DOMAINS: &[&str] = &["universal", "agentic"];
 /// Corpus domains implied by the presence of `api-layer` — i.e. any repo with a backend API
 /// surface:
 /// - `permissions` — an app with an API almost certainly enforces authorization.
-/// - `integration` — consumer/producer seams (route shapes, event wiring, the UI-affordance →
-///   guarded-endpoint map) only exist where there IS an API surface. Note the single-repo case
-///   is real: `INTEGRATION-AUTH-SEAM-1` and `INTEGRATION-EVENT-WIRING-1` are intra-repo seams.
-pub(crate) const API_SURFACE_DOMAINS: &[&str] = &["permissions", "integration"];
+///
+/// Whether the two sides of a call, an event or a guarded action agree (formerly the domain
+/// `integration`) is asked by rules of `api-layer` and `permissions` since December 2026.
+pub(crate) const API_SURFACE_DOMAINS: &[&str] = &["permissions"];
 
 /// LANGUAGE → corpus domains. The `<lang>:testing` domain is added separately by
 /// [`testing_domain_for_language`] (kept apart because it is keyed on the same label but is a
@@ -1491,7 +1493,6 @@ mod tests {
         ("fullstack", &[("src/app.js", "")]),
         ("api-layer", &[("src/app.js", "")]),
         ("permissions", &[("src/app.js", "")]),
-        ("integration", &[("src/app.js", "")]),
         (
             "ui",
             &[("src/app.jsx", ""), ("package.json", r#"{"dependencies":{"react":"18.2.0"}}"#)],
@@ -2491,6 +2492,98 @@ mod tests {
         }
     }
 
+    /// #1642: slow work inside a request is a problem on every stack. Calls that wait in line are
+    /// one where the language has a documented way to run them together: the parallel rule is
+    /// suggested for JavaScript, Python, Go, C#, Rust, Java and Ruby and not for PHP, where its
+    /// fix would not work. The rule on a query for each row is suggested wherever the parallel
+    /// rule is, because that one hands such a loop over. On Rails the general slow work rule is
+    /// not sent the Ruby files (`tests/applies_to_corpus.rs`).
+    #[tokio::test]
+    async fn the_waiting_rules_are_proposed_for_every_server_stack() {
+        for (repo, path, manifest, manifest_body) in [
+            (
+                "acme/next-app",
+                "app/api/orders/route.ts",
+                "package.json",
+                r#"{"dependencies":{"next":"15.0.0","react":"19.0.0"}}"#,
+            ),
+            (
+                "acme/express-api",
+                "server.js",
+                "package.json",
+                r#"{"dependencies":{"express":"4.19.0"}}"#,
+            ),
+            (
+                "acme/fastapi-app",
+                "app/main.py",
+                "requirements.txt",
+                "fastapi==0.115\n",
+            ),
+            (
+                "acme/go-svc",
+                "internal/http/orders.go",
+                "go.mod",
+                "module acme/svc\n",
+            ),
+            (
+                "acme/rails-app",
+                "app/controllers/orders_controller.rb",
+                "Gemfile",
+                "gem 'rails', '~> 8.0'\n",
+            ),
+            (
+                "acme/laravel-app",
+                "app/Http/Controllers/OrderController.php",
+                "composer.json",
+                "{}",
+            ),
+            (
+                "acme/spring-app",
+                "src/main/java/OrderController.java",
+                "pom.xml",
+                "<groupId>org.springframework.boot</groupId>",
+            ),
+            (
+                "acme/dotnet-app",
+                "Controllers/OrderController.cs",
+                "Shop.csproj",
+                "<PackageReference Include=\"Microsoft.AspNetCore.OpenApi\" />",
+            ),
+            (
+                "acme/axum-svc",
+                "src/routes/orders.rs",
+                "Cargo.toml",
+                "[dependencies]\naxum = \"0.8\"\n",
+            ),
+        ] {
+            let repo_files = files(&[(path, ""), (manifest, manifest_body)]);
+            let domains = domains_for_stack(&detect_stack(repo, &repo_files));
+            let proposed = propose_corpus_rules(&[(repo.to_string(), domains)]).await;
+            for id in [
+                "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
+                "ARCH-PARALLEL-INDEPENDENT-1",
+                "SQL-DB-NPLUSONE-1",
+            ] {
+                let rule = proposed
+                    .iter()
+                    .find(|r| r.id == id)
+                    .unwrap_or_else(|| panic!("{id} must be proposed for {repo}"));
+                let offered = id != "ARCH-PARALLEL-INDEPENDENT-1" || repo != "acme/laravel-app";
+                assert_eq!(rule.recommended, offered, "{repo}: {id} is suggested");
+                assert_eq!(rule.is_auto_recommended, offered, "{repo}: {id}");
+                assert_eq!(rule.repos, vec![repo.to_string()], "{id}");
+            }
+            let rails = proposed
+                .iter()
+                .find(|r| r.id == "RUBY-RAILS-BACKGROUND-JOBS-1")
+                .expect("in the library");
+            assert!(
+                !rails.recommended,
+                "{repo}: the general rule reports it in Rails too"
+            );
+        }
+    }
+
     /// `JAVASCRIPT-REACT-EFFECT-CLEANUP-1` lives in the `javascript:react` domain, which any repo
     /// whose manifest depends on React arms (a Next.js app included), so no `domains_for_stack`
     /// edit is needed. A Python-only repo is not handed it.
@@ -2737,21 +2830,41 @@ mod tests {
         }
     }
 
-    /// req_a6: `integration` rides on having an API surface, not on repo count —
-    /// `INTEGRATION-AUTH-SEAM-1` and `INTEGRATION-EVENT-WIRING-1` are intra-repo seams. A
-    /// docs-only repo must NOT get them (H1: "a rule that does not run because it is
-    /// irrelevant to the scanned stack is CORRECT").
-    #[test]
-    fn req_a6_integration_rides_on_an_api_surface_not_on_repo_count() {
-        let api = detect_stack("acme/api", &files(&[("src/server.js", "")]));
-        assert!(domains_for_stack(&api).iter().any(|d| d == "integration"));
-
-        let docs = detect_stack("acme/docs", &files(&[("README.md", "")]));
-        let docs_domains = domains_for_stack(&docs);
-        assert!(
-            !docs_domains.iter().any(|d| d == "integration"),
-            "a repo with no API surface has no consumer/producer seam: {docs_domains:?}"
-        );
+    /// The rules on whether the two sides of a call agree come with the API surface, whatever the
+    /// number of repos, and a docs-only repo gets none of them (H1: "a rule that does not run
+    /// because it is irrelevant to the scanned stack is CORRECT").
+    #[tokio::test]
+    async fn the_rules_on_both_sides_of_a_call_come_with_an_api_surface() {
+        let ids = [
+            "ARCH-APP-SERVER-AGREE-1",
+            "ARCH-MESSAGE-BOTH-ENDS-1",
+            "ARCH-SERVER-AUTHZ-1",
+        ];
+        let offered = |path: &'static str| async move {
+            let stack = detect_stack("acme/app", &files(&[(path, "")]));
+            propose_corpus_rules(&[("acme/app".to_string(), domains_for_stack(&stack))]).await
+        };
+        for path in ["src/server.js", "src/server.ts", "app/main.py"] {
+            let rules = offered(path).await;
+            for id in ids {
+                let rule = rules
+                    .iter()
+                    .find(|r| r.id == id && r.recommended)
+                    .unwrap_or_else(|| panic!("{id} must be offered for {path}"));
+                assert!(rule.is_auto_recommended, "{id} must be on by default");
+            }
+        }
+        // The whole library is always listed, so a rule can be switched on by hand: not suggested is
+        // what "gets none of them" means.
+        let docs = offered("README.md").await;
+        for id in ids {
+            assert!(
+                !docs
+                    .iter()
+                    .any(|r| r.id == id && (r.recommended || r.is_auto_recommended)),
+                "{id} has nothing to compare in a repo of documents"
+            );
+        }
     }
 
     /// Guards the no-false-positive direction of the new framework detectors: a plain

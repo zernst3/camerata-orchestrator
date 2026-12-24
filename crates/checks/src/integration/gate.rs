@@ -174,7 +174,7 @@ pub fn run_gate(
         let Some(rule) = SeamRule::from_rule_id(rule_id) else {
             // A selected INTEGRATION-* rule with no engine seam (a future prose /
             // staged rule) is honestly review-tier, never silently passed.
-            if rule_id.starts_with("INTEGRATION-") {
+            if camerata_rules::rule_names::is_integration_gate_id(rule_id) {
                 review.push(ReviewItem {
                     rule_id: rule_id.clone(),
                     repo: String::new(),

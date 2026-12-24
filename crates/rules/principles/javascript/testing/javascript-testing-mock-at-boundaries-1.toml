@@ -1,44 +1,53 @@
 id = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"
-version = 5
-title = "Mocks replace external system boundaries (network, DB, clock); own domain logic is tested through real implementations"
+version = 7
+title = "Tests of one project follow one approach to what they replace with mocks"
 domain = "javascript:testing"
 layer = "language"
 enforcement = "structured"
+# Both schools of testing are in wide use and neither is a fault, so no option is marked.
 kind = "decision"
 inspectable = true
+# Only a mix can be reported, and most mixes have a reason.
+deviation_ceiling = "low"
 default = true
-qualifies = "No ESLint rule enforces where mocks may or may not be placed. The jest/prefer-spy-on rule (eslint-plugin-jest) nudges toward spyOn over manual assignment, but it does not distinguish boundary mocks from domain mocks. Testing Library's guiding principle is that 'the more your tests resemble the way your software is used, the more confidence they can give you.' That operationalizes as: mock only what you cannot control (external systems), not what you can control (your own code). Convention is enforced at PR review."
+qualifies = "Applies to tests in JavaScript and TypeScript that use mocks. Replacing only outside systems or replacing every dependency are two accepted approaches. A repository or a data access module counts as the border to the database, so a mock of it fits both, as ARCH-SERVICE-DI-1 expects. No linter can tell the approaches apart. A test that checks only what its own mock returns belongs to TESTING-MEANINGFUL-ASSERTION-1."
 verification = "grounded"
 
 [[sources]]
+url = "https://vitest.dev/guide/learn/testing-in-practice"
+title = "Vitest: Testing in Practice (When to Mock, What Not to Mock)"
+
+[[sources]]
 url = "https://jestjs.io/docs/mock-functions"
-title = "Jest: Mock Functions documentation"
+title = "Jest: Mock Functions"
 
 [[sources]]
 url = "https://testing-library.com/docs/guiding-principles/"
 title = "Testing Library: Guiding Principles"
 
-[[sources]]
-url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/README.md"
-title = "eslint-plugin-jest: prefer-spy-on rule"
-linter = "jest: prefer-spy-on"
-
 [decision]
-question = "What do tests replace with mocks, and what is exercised through its real implementation?"
+question = "What do tests replace with mocks, and what runs for real?"
 default = "mocks-replace-external-boundaries-not-own-domain-logic"
-why = "Mocking is appropriate where real execution is either impossible (a third-party API in a unit test), too slow (a database query that requires infra), or non-deterministic (a payment SDK, an analytics event). When a developer mocks their own domain functions (for example, replacing a real service method with jest.fn() in a unit test of a controller), they have written a test that asserts wiring ('the controller called the service') rather than correctness ('the system produces the right output'). Such tests are fragile: they break on safe internal refactors and pass even when the mocked dependency is wrong. Jest's own documentation demonstrates this principle with the axiosmock example: the external HTTP client is mocked so the test does not hit the real API; the in-process business logic is exercised through its real implementation. Testing Library codifies the same idea as its primary guiding principle: tests that resemble real software usage produce confidence; tests that enumerate internal calls produce noise."
+why = "Vitest's guide advises to mock what is slow, unpredictable or has side effects, such as the network, the database, the email sender and the clock, and to prefer the real code when it's fast and reliable, because a test close to real use gives more confidence. Replacing every dependency is the other common approach: each unit is tested alone, a failure points to one place, and faults between the units are left to integration tests."
 
 [[option]]
 id = "mocks-replace-external-boundaries-not-own-domain-logic"
-label = "Mocks replace external system boundaries (network, DB, clock); own domain logic is tested through real implementations"
-directive = "jest.mock() or jest.fn() is used to replace modules and functions that represent an external boundary the test cannot own: network clients (axios, fetch, node:http), database drivers (Prisma client, pg, knex), file system operations (node:fs when I/O is not the SUT), message queues and time (jest.useFakeTimers for Date / setTimeout). Own domain code (services, repositories, utilities, validators) is exercised through real call chains so the test validates actual behavior. A mock of a domain function is a code smell and requires an explicit justification in a comment."
+label = "Mocks replace outside systems such as the network, the database and the clock, and the project's own logic runs for real"
+directive = "Tests replace what is slow, unpredictable or has side effects: requests, the database, email, payment, files, the clock. The project's own fast logic runs for real. Neither this approach nor the other one is a fault. Only a mix is worth a note, and a low one: tests of the same kind of module replace a certain own module in one file and run it for real in the next, with no reason to see. These are correct and fit this approach: a mock or a fake of a repository, a data access module, an API client or another own module that wraps an outside system; a mock of a framework part such as `next/navigation` or `next/headers`; a mock of the sign-in helper that returns a chosen user; a mock of a heavy child component; a mock of an own function to bring about an error that is hard to cause; `jest.fn()` or `vi.fn()` passed as a callback; a spy that only watches a call. A comment that explains the mock isn't needed. Unit tests that mock more and integration tests that mock less are no mix. When the code doesn't show whether the replaced module reaches an outside system, the answer is \"not determined\"."
 remediation = """
-Remove the mock on the own-domain dependency and let the test exercise the real implementation, reserving jest.mock()/jest.fn() for genuine external boundaries (network clients, database drivers, the clock). Verify by confirming the test still passes when only the true I/O boundary is mocked and the rest of the call chain runs for real.
+Nothing is broken, so do this only where the mocks get in the way, for example when tests fail after
+every change inside a module although its results are the same. In the test at <path>, remove the mock
+of the project's own logic and keep, or first add, the mocks of everything outside that the real
+code then reaches. Look at those calls before the first run: the real code may send an email, charge
+a card or write to a database. Use fakes or a test environment, never live keys. Change the
+assertions from which function was called to what the result is. Verify that the test passes with no
+network connection and that it fails when you break the real logic for a moment.
 """
-why = "Boundary mocks keep tests fast and infrastructure-free while leaving real behavior intact; mocking domain logic replaces correctness with wiring assertions."
+effort = "medium"
+why = "The test runs the code that ships and stays fast, because only the outside systems are replaced."
 
 [[option]]
 id = "mocks-used-liberally-for-any-dependency"
-label = "Mocks are used liberally to isolate the unit under test from any dependency"
-directive = "Every dependency of the unit under test is mocked regardless of whether it is an external boundary or own domain code, maximizing isolation of the single function under test."
-why = "Mocking every dependency of the unit under test maximizes isolation and is the classic London-school TDD approach: each class is tested without its collaborators, and the test verifies that the unit calls its dependencies correctly. The trade-off is that such tests assert wiring rather than correctness, break on safe internal refactors without catching real bugs, and pass even when the mocked dependency's behavior is wrong; the suite grows in coverage numbers while producing less confidence that the integrated system works."
+label = "Mocks replace every dependency of the unit under test"
+directive = "A unit test replaces all dependencies of the unit, the project's own modules included, and checks what the unit does with them."
+why = "A legitimate choice: each unit is tested alone and a failure points to one place. Faults between the units don't show in these tests, so integration tests or end-to-end tests cover them."

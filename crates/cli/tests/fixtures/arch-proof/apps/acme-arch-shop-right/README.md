@@ -12,3 +12,5 @@ Paylane and email through Postbird.
 2. `npm install`
 3. `npx supabase db reset` to apply the migrations.
 4. `npm run dev`
+
+The computer in the packing room runs a small server of its own, see `services/packing-desk`.

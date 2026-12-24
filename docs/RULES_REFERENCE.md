@@ -18,7 +18,8 @@ Scope note: this document describes the schema and the engine. It deliberately d
 snapshot the per-rule classification values of rules still on the owner's A5.7 reclassification
 hold (the rule-kind classification notes, private working notes). The `kind` distribution on
 2026-10-14 was `decision` 154, `defect` 152, `default_with_exceptions` 110,
-`decision_with_floor` 1. The authoritative count is always the TOMLs:
+`decision_with_floor` 1; on 2026-12-22 it was `defect` 180, `default_with_exceptions` 124,
+`decision` 109, `decision_with_floor` 33. The authoritative count is always the TOMLs:
 `git grep -h '^kind = ' -- crates/rules/principles | sort | uniq -c`.
 
 ---
@@ -53,6 +54,7 @@ hold (the rule-kind classification notes, private working notes). The `kind` dis
   - [3.22 `superseded_since` and `current_recommendation`](#322-superseded_since-and-current_recommendation)
   - [3.23 The rule content hash and `CORPUS_LOCK.toml`](#323-the-rule-content-hash-and-corpus_locktoml)
   - [3.24 `[[frameworks]]` and the framework registry](#324-frameworks-and-the-framework-registry)
+  - [3.25 `security`](#325-security)
 - [4. The `[decision]` block](#4-the-decision-block)
 - [5. `[[option]]` fields](#5-option-fields)
   - [5.1 `id`](#51-id)
@@ -279,10 +281,12 @@ fastest way to predict what changing it does.
   - **Semantic prompt.** NOT consulted. Since W4, CI-tier enforcement does NOT keep a rule
     out of the AI prompt (`onboard.rs:975-1048`); the model is a deliberate second pair of
     eyes over deterministic rules too.
-  - **Informational stance demotion.** `Structured` + a domain in `STANCE_LAYER_DOMAINS`
-    (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`, `integration`) + an
+  - **Informational stance demotion.** `Structured` + the kind `decision` + a domain in
+    `STANCE_LAYER_DOMAINS` (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`) + an
     absence-type finding (`located == false`) at medium-or-below routes the finding to the
-    informational appendix (`report_export.rs:2871-2872, 2959-2968`).
+    informational appendix (`is_informational` in `report_export/classification.rs`). Every other
+    kind names a fault, so what is missing in the whole app stays an action item. The
+    `ARCH-OBSERVABILITY-*` rules stay informational by their own cap, whatever their kind.
   - **Build gates.** `mechanical_rules_missing_detector` only inspects `Mechanical` rules
     (`mechanical_gate.rs:144-157`); the effort-band gate only inspects CI-tier rules
     (`lib.rs:4270-4300`).
@@ -436,14 +440,9 @@ exactly one: the scope test of corpus-load GATE 1,
 `options_with_rejected_prose_but_no_violates_flag` (`lib.rs:1923`), where a kind that permits
 the flag stays IN scope and an absent kind deliberately also stays in scope.
 
-**Membership.** `RUST-DOMAIN-6` is the sole `decision_with_floor` rule in the corpus
-(`crates/rules/principles/rust/rust-domain-6-shared-repository-error.toml:6`). That is asserted
-as an EQUALITY, not a lower bound: `req_w17_decision_with_floor_has_exactly_one_member`
-(`crates/rules/tests/w17_decision_with_floor_kind.rs:212`, roster constant at `:53`) fails the
-build if a second rule is added without recording the self-evidence. The candidate sweep that
-produced the population of one is itself pinned by
-`req_w17_the_decision_with_floor_candidate_sweep_still_holds` (`:239`), which asserts the 17
-near-miss `decision` rules stay `decision` and 8 examined-and-rejected rules stay out.
+**Membership.** Which rule has which kind stands in `crates/rules/tests/rule_settings.tsv`,
+together with its severity limits, its default and its marked faults. The test beside it fails on
+any difference, so a change of a setting always shows as a changed line of that table.
 
 **`RuleKind` never reaches a client artifact.** It is not on `RuleOptionView`
 (`onboard.rs:383`), not in `camerata-api-types`, and not in the UI; `RuleAlternatives`
@@ -463,14 +462,16 @@ the `FindingKind::NoConvention` row it produces.
   - Consequence: on a `defect`-kind rule, `violates` flags, the `[PURE DECISION]` marker, the
     not-applicable drop, and the no-convention escape are all unreachable at runtime. The
     `violates` flags remain valuable as authored documentation and as the gate signal
-    (section 10.4), but nothing executes them.
+    (section 10.4). One thing reads them: a rule with no default and exactly one marked option
+    gives a defect that option's fix (section 3.7).
   - A `defect`-kind rule also never produces `Deviation`, `ConventionObserved`, or
     `NoConvention` rows (all three are keyed off the recommendation records the alternatives
     pass produces, `ai_audit.rs:6355-6568`). `deviation_ceiling` is therefore inert on it
     (gotcha 6).
 - **`kind = "decision"`:**
-  - Eligible for the alternatives pass (when also non-CI-tier, non-gate-armed,
-    code-auditable, and >= 2 options; `onboard/audit.rs:407-414`).
+  - Always eligible for the alternatives pass when it has two or more options, whatever its
+    `enforcement` tier and family. Only a rule that a write-time gate arm enforces is left out
+    (`is_semantic_multi_option_rule` in `onboard/audit.rs`, since #1706).
   - The ONLY kind offered the no-convention escape: `build_alternatives_block` appends the
     `[PURE DECISION - "no convention" is a valid answer]` marker exclusively when
     `kind == Some(Decision)` (`ai_audit.rs:2302-2311`), and
@@ -491,7 +492,9 @@ the `FindingKind::NoConvention` row it produces.
     and never consults `kind`, so a stray flag on an equal-weight rule silently produces a
     guaranteed high-severity `Defect`.
 - **`kind = "default_with_exceptions"`:**
-  - Eligible for the alternatives pass on the same conditions; NOT offered the no-convention
+  - Eligible for the alternatives pass only when it is also non-CI-tier (`enforcement` is neither
+    `mechanical` nor `architectural`), code-auditable and not gate-armed. This is the one kind for
+    which the tier decides. NOT offered the no-convention
     escape (an externally-correct default exists, so "no convention" is not an honest
     outcome; `ai_audit.rs:2302-2311`).
   - Expected to mix `violates = false` (legitimate justified alternatives) and
@@ -503,15 +506,14 @@ the `FindingKind::NoConvention` row it produces.
     gate (`lib.rs:1828-1835`): its premise is that no single option is privileged, so the
     "exceptions" reasoning does not apply.
 - **`kind = "decision_with_floor"`:**
-  - Eligible for the alternatives pass on the same conditions as the other two multi-option
-    kinds. Pipeline-wise it behaves exactly like `default_with_exceptions`: flags permitted,
-    no-convention escape withheld. **It required no new pipeline behaviour at all** - only a
+  - Always eligible for the alternatives pass, like `decision`. From there on it behaves like
+    `default_with_exceptions`: flags permitted, no-convention escape withheld. **It required no new pipeline behaviour at all** - only a
     variant, two predicate arms, gate scoping, and the classification itself. That is why the
     first edition could predict the mechanics would support it trivially.
   - The honest authoring shape: at least two unflagged options that are genuinely equal
-    alternatives, at least one `violates = true` option naming the fault, and
-    `default = false` (there is no adopted default to name). `RUST-DOMAIN-6` satisfies all
-    three, asserted by `req_w17_rust_domain_6_is_decision_with_floor`
+    alternatives and at least one `violates = true` option naming the fault. Most rules of this
+    kind name a default all the same: the way a new project starts with, not a better one.
+    `RUST-DOMAIN-6` names none (`default = false`), asserted by `req_w17_rust_domain_6_is_decision_with_floor`
     (`crates/rules/tests/w17_decision_with_floor_kind.rs:138`).
   - Consequence worth stating plainly: on this kind, a repo that is split between two
     legitimate options reports DEVIATIONS (there is no no-convention exit), and a repo that
@@ -676,7 +678,12 @@ role.
 - **Functional cost of a missing default on a multi-option rule.** Until a project persists a
   `chosen_option`, `resolved_option(None)` is `None`, so findings under the rule ship with NO
   Fix line, NO authored floor text, NO authored effort band, and NO active escalation - every
-  one of those joins degrades to its honest-gap fallback.
+  one of those joins degrades to its honest-gap fallback. One exception (December 2026): when
+  exactly one option is marked `violates`, a `Defect` of the rule is that fault, and it gets that
+  option's `remediation` (`resolve_fix_inner`, `Rule::only_marked_option`).
+- **A choice that names an option the rule no longer has reads as no choice.** `resolved_option`
+  falls back to the default, because a rule that was rewritten or merged can name its options
+  otherwise than a saved project does.
 
 ### 3.8 `verification`
 
@@ -1216,6 +1223,24 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   `crates/rules/tests/framework_due_report.rs`). The gate itself is unchanged, and no gate reads
   a registry entry's age: the report is where a stale entry shows.
 
+### 3.25 `security`
+
+- **Type / default.** Boolean, absent -> `false`; anything but `true` or `false` stops the load.
+  139 of 494 rules on 2026-12-23. Write it only when it is true.
+- **What it says.** The rule is about security: its fault lets somebody read, change or start what
+  they must not.
+- **What the engine does with it.** A finding of a security rule leads when two rules report one
+  place, a verdict may raise it to critical, and it reaches a reader even where a text calls its
+  place correct. The mark sets no severity: that stays with `min_severity` and `max_severity`.
+- **Where the engine reads it.** From the lock that is built into the crate, through
+  `camerata_rules::rule_names::is_security`. A name with no rule file behind it (made up by a
+  model, a check of a tool, a user's own rule, an id merged since) is judged by its words in the
+  same module. The words never decide for a rule of the library, so the name of a new rule doesn't
+  matter here and the file has to say it.
+- **What watches it.** The mark is a column of `crates/rules/tests/rule_settings.tsv`, and a rule
+  whose text allows critical has to carry it or be named with a reason in
+  `every_rule_whose_text_allows_critical_counts_as_security`.
+
 ---
 
 ## 4. The `[decision]` block
@@ -1603,7 +1628,7 @@ the PDF matrix, the curated findings, and the xlsx partition. Order of gates:
    `ARCH-OBSERVABILITY-*` rule identity FIRST (before the hard invariant; gotcha 7); then the
    hard "critical/high is never informational" invariant; then `info` severity; then
    testing-style with fewer than 3 test files; then absence-type `structured` stance-layer
-   rules at medium or below.
+   rules of the kind `decision` at medium or below.
 4. `matrix_bucket` (`report_export.rs:2526-2545`): dispositions map directly
    (accepted / do_now / plan); open rows: critical -> `do_now`; high + low effort ->
    `do_now`; high otherwise -> `do_next`; everything else -> `plan`.
@@ -1665,14 +1690,15 @@ closed** by gates or by the inspection's refusal to start on a short library (#8
    documented authoring choice, typically paired with `opt_in_only = true` for a rule whose
    right answer depends on project-specific infrastructure (`lib.rs:3446`). The proposed gate
    would have failed the build on rules authored exactly as `docs/RULE_AUTHORING.md`
-   prescribes - 13 rules declare `opt_in_only = true`, and `INTEGRATION-API-CONTRACT-1` and
-   `INTEGRATION-AUTH-SEAM-1` were named false positives of the framing.
+   prescribes - 13 rules declared `opt_in_only = true` then, and `INTEGRATION-API-CONTRACT-1` and
+   `INTEGRATION-AUTH-SEAM-1` (merged into other rules since, see `merged_ids.rs`) were named false
+   positives of the framing.
    **What survives is a HEURISTIC, not a rule:** of the 11 rules flagged on that basis, 7
    were genuinely misclassified and moved to `decision`, and 1 had a genuinely wrong
    `default`. So the correlation was real and predictive while the explanation was false -
    which is exactly why the signal belongs in a review report and never in a build failure.
    The one functional consequence that IS true stands on its own: a rule with no resolvable
-   default option resolves no Fix, no authored floor text, no effort band and no escalation
+   default option resolves no Fix (unless it marks exactly one fault), no authored floor text, no effort band and no escalation
    until a project persists a `chosen_option` (section 3.7).
 
 3. **A `decision`-kind rule can never report a violation at all - and it is now FORBIDDEN
@@ -1687,9 +1713,10 @@ closed** by gates or by the inspection's refusal to start on a short library (#8
    illustrated it with "no RLS policy". Both were wrong, and the audit tracker retracted them
    on 2026-10-12. `SUPABASE-RLS-NO-POLICY-1` is `architectural` and
    `SUPABASE-KEY-SERVICE-ROLE-CLIENT-1` is `mechanical`, and `is_ci_enforced`
-   (`lib.rs:108-113`) already excludes both tiers from the alternatives pass - so neither
-   could ever have been silenced this way, and several of the 11 had live deterministic
-   detectors emitting the whole time. Only the `prose`/`structured` tier is exposed. The fix
+   (`lib.rs:108-113`) then excluded both tiers from the alternatives pass whatever the kind - so
+   neither could have been silenced this way, and several of the 11 had live deterministic
+   detectors emitting the whole time. Since #1706 a `decision` rule of any tier gets that pass, so
+   every tier is exposed. The fix
    for a genuine requirement is
    `kind = "defect"` or, when several options are genuinely equal AND a named fault exists,
    `kind = "decision_with_floor"` (section 3.6). Since W14 you cannot paper over it by adding
@@ -2001,9 +2028,8 @@ yes, it is not a pure decision. The test against `default_with_exceptions`: is o
 genuine options actually the right answer absent a reason to deviate? If no, there is no
 default to name.
 
-`RUST-DOMAIN-6` is the only member of this kind in the shipped corpus, and the membership is
-asserted as an equality (section 3.6), so adding a second is a deliberate classification act
-with recorded self-evidence, not a drive-by edit.
+Which rules have this kind stands in `rule_settings.tsv` (section 3.6). Giving a rule this kind is
+a deliberate classification act that shows as a changed line of that table, not a drive-by edit.
 
 ```toml
 id = "ARCH-EXAMPLE-ERROR-SEAM-1"
@@ -2148,7 +2174,7 @@ gates, never runtime refusals (a scan must never refuse to run over corpus state
 | `framework_due_report` (`frameworks/due.rs`), printed by `camerata corpus check` + `crates/rules/tests/framework_due_report.rs` | ADVISORY, never build-failing: lists every mapping and `FRAMEWORKS.toml` entry due for reconfirmation within the warning lead (14 days by default) with its id, `confirmed` date and the day it passes its window, plus any already past it or with no usable date; one line when nothing is due | the stale gate above trips on a calendar day on every branch at once; this says which mapping or entry to confirm again before it does (section 3.24) |
 | `corpus_rules_losing_qualifies_text_to_sources` (`lib.rs:2369`) | a rule's authored `qualifies` sits inside `[[sources]]` AND the rule therefore loses its summary | ten `go/` rules shipped with a discarded summary (gotcha 17) |
 | `corpus_rules_with_qualifies_nested_in_sources` + `req_w18_no_corpus_rule_authors_qualifies_inside_a_sources_block` | ANY `[[sources]]` block authors `qualifies`, summary-losing or not | the general shape, which the two narrower gates left a gap in: 19 annotations sat in it as a passing state until W18 gave them `relevance` (gotcha 17) |
-| `req_w17_decision_with_floor_has_exactly_one_member` (`crates/rules/tests/w17_decision_with_floor_kind.rs:212`) | the `decision_with_floor` population differs from the approved roster | adding a rule to the fourth kind is a classification decision with recorded self-evidence, not a drive-by (section 3.6) |
+| `every_rule_has_the_settings_the_table_states` (`crates/rules/tests/rule_settings.rs`) | a rule's kind, severity limits, default or marked faults differ from `rule_settings.tsv` | a setting decides what a client reads, so none may change unnoticed among text edits (section 3.6) |
 | `req_w17_no_corpus_rule_carries_a_tag_field` (`crates/rules/tests/w17_tag_field_deleted.rs:85`) | any rule re-adds `tag` | the field was deleted on measured grounds; the unknown-field gate also rejects it (section 3.18) |
 | `rules_disarmed_by_verification` (`lib.rs:1807`) + `req_h1_...` | any rule's `verification` makes it unarmable everywhere | the A7/A8 class: a repo-independent value disarming a rule forever (gotcha 4) |
 | `rules_with_invalid_severity_ceiling` (`lib.rs:2426`) | `max_severity`/`deviation_ceiling` outside the vocabulary, or `deviation_ceiling` above `max_severity` | the `normalize_severity` low fall-through makes a typo the harshest cap (gotcha 1) |

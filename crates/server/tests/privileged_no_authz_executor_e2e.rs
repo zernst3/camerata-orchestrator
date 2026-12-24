@@ -219,7 +219,7 @@ async fn deterministic_scan_finds_the_planted_privileged_no_authz_function() {
 /// The scan-path proof: proves the checker's output reaches the CURATED finding set through the
 /// real report pipeline — not just the checker's own unit tests, and not just `report.findings`
 /// (the raw scan output the sibling test above already covers) — at High, with a grounded
-/// citation (CWE-862 + OWASP ASVS V8 + the Supabase SECURITY DEFINER docs).
+/// citation (CWE-862 + the Supabase SECURITY DEFINER docs).
 #[tokio::test]
 async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded() {
     let repo_spec = "e2e/privileged-no-authz-fixture".to_string();
@@ -264,7 +264,7 @@ async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded(
     );
 
     // ═══ STEP 3: the finding survives as a CURATED finding — High, right file:line, grounded ═══
-    // citation (CWE-862 + OWASP ASVS V8 + the Supabase docs — the SAME corpus rule this
+    // citation (CWE-862 + the Supabase docs — the SAME corpus rule this
     // hardening cycle grounded — not a bare "preview, not corpus-documented" label).
     let group = json
         .curated_findings
@@ -289,8 +289,8 @@ async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded(
     );
     assert_eq!(
         group.citation.kind, "grounded",
-        "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 carries real citations (CWE-862, OWASP ASVS, and \
-         Supabase's own docs) in the bundled corpus: {:?}",
+        "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 carries real citations (CWE-862 and Supabase's \
+         own docs) in the bundled corpus: {:?}",
         group.citation
     );
     assert!(!group.citation.sources.is_empty());
@@ -303,13 +303,25 @@ async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded(
         "expected a CWE-862 citation: {:?}",
         group.citation.sources
     );
+    // The rule names its weakness by the CWE title. OWASP ASVS needs no citation, but one that is
+    // there names the chapter on authorization (V8 in version 5, where V4 is about APIs).
     assert!(
         group
             .citation
             .sources
             .iter()
-            .any(|s| s.url.contains("0x17-V8-Authorization")),
-        "expected an OWASP ASVS citation: {:?}",
+            .any(|s| s.title.contains("Missing Authorization")),
+        "expected the weakness by name: {:?}",
+        group.citation.sources
+    );
+    assert!(
+        group
+            .citation
+            .sources
+            .iter()
+            .filter(|s| s.title.contains("ASVS") || s.url.contains("ASVS"))
+            .all(|s| s.url.contains("V8-Authorization")),
+        "an ASVS citation of another chapter: {:?}",
         group.citation.sources
     );
     assert!(

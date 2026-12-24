@@ -299,7 +299,8 @@ async fn outputs_and_trace_come_back_as_scripted() {
                 lines_returned: 1
             },
             ToolEvent::Grep {
-                pattern: "unsafe".into()
+                pattern: "unsafe".into(),
+                within: None
             },
             ToolEvent::Ls { path: "src".into() },
             ToolEvent::Write {
@@ -663,6 +664,7 @@ pub(crate) fn parity_checklist() -> Checklist {
             directive: "Check the caller.".into(),
             min_severity: None,
             max_severity: None,
+            policy: false,
             options: Vec::new(),
             applies_when: None,
             stacks: Vec::new(),
@@ -1848,4 +1850,29 @@ fn only_a_read_of_the_saved_result_is_exempt() {
         json!({"file_path": foreign}),
     ));
     assert_eq!(parsed.outside, vec![foreign]);
+}
+
+#[test]
+fn a_search_is_recorded_with_the_files_it_was_limited_to() {
+    let within = |folder, glob, kind, most| super::searched_files(folder, glob, kind, most);
+    let is = |pattern: &str| Some(pattern.to_string());
+    assert_eq!(within(None, "", "", 0), None, "the whole room");
+    assert_eq!(within(Some("."), "", "", 250), None);
+    assert_eq!(within(Some("1-api"), "", "", 0), is("1-api/**"));
+    assert_eq!(within(Some("1-api"), "*.js", "", 0), is("1-api/**/*.js"));
+    assert_eq!(
+        within(Some("1-api"), "src/*.js", "", 0),
+        is("1-api/src/*.js")
+    );
+    assert_eq!(within(Some("app/[id]"), "", "", 0), is("app/[[]id[]]/**"));
+    assert_eq!(within(None, "**/*.js", "", 0), is("**/*.js"));
+    assert_eq!(within(None, "code/1-api/**", "", 0), is("1-api/**"));
+    // What the trace cannot say names no file, so the search proves nothing.
+    for unknown in [
+        within(None, "1-api/**", "", 0),
+        within(None, "", "js", 0),
+        within(None, "", "", 1),
+    ] {
+        assert_eq!(unknown, is(super::LIMIT_NOT_KNOWN));
+    }
 }

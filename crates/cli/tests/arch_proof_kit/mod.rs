@@ -18,7 +18,7 @@ use camerata::inspect_cmd::finder::FinderArgs;
 use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, InspectOutcome, Seams};
 use camerata_server::ai_audit::agent_finder::api_agent::scripted::{ScriptedFailure, ScriptedWire};
 use camerata_server::ai_audit::agent_finder::api_agent::ApiPieceAgent;
-use camerata_server::ai_audit::agent_finder::brief_text::JOINTS_BRIEF;
+use camerata_server::ai_audit::agent_finder::brief_text::{COMPARE_BRIEF, JOINTS_BRIEF};
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
 };
@@ -32,6 +32,53 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::rehearsal::{self, Batches, Scale, Spend};
+
+/// Words that would tell a reader where a case is, as whole words in any letter case.
+const GIVEAWAYS: [&str; 26] = [
+    "todo",
+    "fixme",
+    "hack",
+    "xxx",
+    "bug",
+    "buggy",
+    "race",
+    "racy",
+    "unbounded",
+    "atomic",
+    "non-atomic",
+    "planted",
+    "trap",
+    "twin",
+    "unsafe",
+    "vulnerable",
+    "insecure",
+    "leak",
+    "leaks",
+    "fault",
+    "faulty",
+    "waterfall",
+    "naive",
+    "oops",
+    "deliberately",
+    "intentionally",
+];
+
+/// Where `text` holds such a word, as `line: word`.
+pub fn giveaways_in(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let words: Vec<String> = line
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        for word in GIVEAWAYS {
+            if words.iter().any(|w| w == word) {
+                found.push(format!("{}: {word}", n + 1));
+            }
+        }
+    }
+    found
+}
 
 /// One saved answer: a problem the finder writes, at the one line of `path` whose text is
 /// `code`, in the app named `app`.
@@ -194,11 +241,25 @@ fn tree_paths(tree: &str) -> BTreeSet<String> {
     paths
 }
 
+/// How many files of the room read the same in `app`, a folder of `root`.
+fn same_texts(room: &Room, root: &Path, app: &str) -> usize {
+    let root = root.join(app);
+    room.piece_files()
+        .iter()
+        .filter(|path| {
+            let on_disk = std::fs::read_to_string(root.join(path)).unwrap_or_default();
+            room.piece_file_text(path)
+                .is_some_and(|text| plain(&text).trim_end() == on_disk.trim_end())
+        })
+        .count()
+}
+
 /// The app a room was built from. A room does not name its repository, and an app and its twin
 /// share most paths, so it is told by the files: the repository's whole file list when the room
 /// has one (`_camerata/context/tree.txt`, in a piece of a split repository), else its own files.
-/// The app whose files match the most of them and miss the fewest.
-fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
+/// The app whose files match the most of them and miss the fewest; between two with the same
+/// files, the one that holds more of the room's files with the same text.
+fn room_app(room: &Room, root: &Path, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
     let listed: BTreeSet<String> = match room.read("_camerata/context/tree.txt", 1, 100_000) {
         Ok(page) if page.lines_returned > 0 => tree_paths(&plain(&page.text)),
         _ => room.piece_files().iter().cloned().collect(),
@@ -209,9 +270,10 @@ fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<St
             let miss = listed.difference(files).count() as i64;
             (hit - 2 * miss, app)
         })
-        .max()
         .filter(|(score, _)| *score > 0)
-        .map(|(_, app)| app.clone())
+        .map(|(score, app)| (score, same_texts(room, root, app), app))
+        .max()
+        .map(|(_, _, app)| app.clone())
 }
 
 /// The saved answers this room holds: those of its app whose file is in the room, at the one
@@ -219,9 +281,10 @@ fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<St
 fn answers_in_room<'a>(
     room: &Room,
     answers: &'a [Answer],
+    root: &Path,
     apps: &BTreeMap<String, BTreeSet<String>>,
 ) -> Vec<(&'a Answer, usize)> {
-    let Some(app) = room_app(room, apps) else {
+    let Some(app) = room_app(room, root, apps) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -236,6 +299,41 @@ fn answers_in_room<'a>(
     out
 }
 
+/// What the comparison of an app with its server is played with (#1776): the lists each app's
+/// agents write, and what the reviewer of the differences answers.
+#[derive(Debug, Clone, Default)]
+pub struct Compared {
+    pub lists: BTreeMap<String, Vec<Value>>,
+    pub second_look: Vec<Value>,
+}
+
+/// The reviewer of the differences: it reads its questions and every file it answers from,
+/// searches both repositories for the words of the addresses that are missing, and answers.
+fn second_look(room: &Room, compared: &Compared) -> Vec<Vec<Value>> {
+    let read = |path: &str| {
+        assert!(room.contains(path), "{path} is in the reviewer's room");
+        rehearsal::tool("Read", json!({"file_path": path}))
+    };
+    let files: BTreeSet<&str> = compared
+        .second_look
+        .iter()
+        .filter_map(|a| a["server"]["path"].as_str())
+        .collect();
+    let grep = |word: &str| rehearsal::tool("Grep", json!({ "pattern": word }));
+    vec![
+        vec![read("_camerata/compare/questions.md")],
+        files.into_iter().map(read).collect(),
+        vec![grep("/close"), grep("dashboard")],
+        vec![rehearsal::tool(
+            "Write",
+            json!({
+                "file_path": "_camerata/out/answers-1.json",
+                "content": Value::Array(compared.second_look.clone()).to_string(),
+            }),
+        )],
+    ]
+}
+
 /// The script of one piece: read every file in full, write the saved answers this room holds,
 /// read the checklist and answer each rule (with its problems where there are some), then the
 /// card and the list of files not read.
@@ -243,8 +341,10 @@ fn script_for(
     room: &Room,
     joints: bool,
     answers: &[Answer],
+    root: &Path,
     apps: &BTreeMap<String, BTreeSet<String>>,
     seen: &Seen,
+    lists: Option<&Compared>,
 ) -> Vec<Vec<Value>> {
     let write = |file: &str, text: String| {
         rehearsal::tool(
@@ -276,7 +376,7 @@ fn script_for(
     }
     let mut turns: Vec<Vec<Value>> = reads.chunks(8).map(<[Value]>::to_vec).collect();
 
-    let here = answers_in_room(room, answers, apps);
+    let here = answers_in_room(room, answers, root, apps);
     let mut by_rule: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     let mut problems = Vec::new();
     for (n, (answer, line)) in here.iter().enumerate() {
@@ -300,6 +400,16 @@ fn script_for(
         "problems-1.json",
         Value::Array(problems).to_string(),
     )]);
+
+    if let Some(lists) = lists {
+        let app = room_app(room, root, apps).expect("the room is one of an app");
+        let mut entries = lists.lists[&app].clone();
+        entries.retain(|e| room.piece_file_text(e["path"].as_str().unwrap()).is_some());
+        turns.push(vec![write(
+            "app-server-1.json",
+            Value::Array(entries).to_string(),
+        )]);
+    }
 
     let mut checklist = String::new();
     let mut checklist_reads: Vec<Value> = Vec::new();
@@ -354,7 +464,10 @@ pub struct Playback {
     pub meter: Arc<UsageMeter>,
     pub seen: Arc<Seen>,
     pub answers: Arc<Vec<Answer>>,
+    /// The folder that holds the folders `apps` names.
+    pub root: PathBuf,
     pub apps: Arc<BTreeMap<String, BTreeSet<String>>>,
+    pub compared: Arc<Compared>,
     pub kept: Mutex<HashMap<String, Arc<ApiPieceAgent>>>,
 }
 
@@ -383,13 +496,23 @@ impl PieceAgent for Playback {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         let joints = brief.starts_with(JOINTS_BRIEF);
-        let agent = self.agent_over(script_for(
-            room,
-            joints,
-            &self.answers,
-            &self.apps,
-            &self.seen,
-        ));
+        let lists = brief
+            .contains("app-server-1.json")
+            .then_some(&*self.compared);
+        let script = if brief.starts_with(COMPARE_BRIEF) {
+            second_look(room, &self.compared)
+        } else {
+            script_for(
+                room,
+                joints,
+                &self.answers,
+                &self.root,
+                &self.apps,
+                &self.seen,
+                lists,
+            )
+        };
+        let agent = self.agent_over(script);
         let run = agent.run(room, brief, limits).await?;
         self.kept
             .lock()
@@ -433,6 +556,8 @@ impl PieceAgent for Playback {
 
 /// What a playback leaves.
 pub struct Played {
+    /// Whether typst is installed. Without it a run has its saved report and no package.
+    pub pdf: bool,
     /// The run's outcome, when the release gate let the package out.
     pub outcome: Option<InspectOutcome>,
     /// The client package, when it was written.
@@ -450,7 +575,6 @@ pub struct Played {
     _out: tempfile::TempDir,
 }
 
-/// The folder of the one run saved under the state folder (the test's own, empty at its start).
 fn saved_run() -> PathBuf {
     let runs = camerata_server::run_store::runs_dir();
     let mut stack = vec![runs.clone()];
@@ -480,6 +604,25 @@ fn saved_run() -> PathBuf {
 /// Build `apps` into git repositories and inspect `app` and `twin` as one project, the finder
 /// answering from `answers`. Run it under [`rehearsal::zero_token_env`].
 pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> Played {
+    play_project(apps, &[app, twin], answers).await
+}
+
+/// Play one client inspection of `repos` as one project (the first is the main repository). A
+/// room is matched to an app among these repositories only: an app and its twin can have the
+/// same file list, and only one of them is in a project of an app and its server.
+pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> Played {
+    play_compared(apps, repos, answers, Compared::default()).await
+}
+
+/// The same with the lists and the second look that the comparison of an app with its server asks
+/// for. They are only used with its flag on.
+pub async fn play_compared(
+    apps: &Path,
+    repos: &[&str],
+    answers: Vec<Answer>,
+    compared: Compared,
+) -> Played {
+    let (app, others) = repos.split_first().expect("a project has a repository");
     let built = tempfile::tempdir().unwrap();
     camerata::arch_proof::build::build_apps(apps, built.path())
         .await
@@ -497,15 +640,24 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
     let fake = Arc::new(Batches::new(spend, &CALM));
     let seam = BatchSeam::new(fake.clone());
     let answers = Arc::new(answers);
-    let files = Arc::new(app_files(apps));
+    let compared = Arc::new(compared);
+    let files = Arc::new(
+        app_files(apps)
+            .into_iter()
+            .filter(|(name, _)| repos.contains(&name.as_str()))
+            .collect::<BTreeMap<_, _>>(),
+    );
     let factory: AgentFactoryOverride = {
         let seen = seen.clone();
+        let root = apps.to_path_buf();
         Arc::new(move |meter| {
             Arc::new(Playback {
                 meter,
                 seen: seen.clone(),
                 answers: answers.clone(),
+                root: root.clone(),
                 apps: files.clone(),
+                compared: compared.clone(),
                 kept: Mutex::new(HashMap::new()),
             }) as Arc<dyn PieceAgent>
         })
@@ -514,11 +666,11 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
     let _dead_api = camerata_server::api_base::DeadApiGuard::set();
     let args = InspectArgs {
         repo: built.path().join(app),
-        also_repos: vec![built.path().join(twin)],
-        repo_names: vec![
-            format!("{}/{app}", camerata::arch_proof::cli::OWNER),
-            format!("{}/{twin}", camerata::arch_proof::cli::OWNER),
-        ],
+        also_repos: others.iter().map(|r| built.path().join(r)).collect(),
+        repo_names: repos
+            .iter()
+            .map(|r| format!("{}/{r}", camerata::arch_proof::cli::OWNER))
+            .collect(),
         export: export.clone(),
         backend: ProjectBackend::Api,
         batch: true,
@@ -557,8 +709,16 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
         run_inspect_pipeline_with(args, true, &rehearsal::store(), seams),
     ))
     .await;
+    // The inspection saves its report before it writes the PDF, so without typst everything but
+    // the package can still be judged (`saved_run` below fails when no report was saved). Under
+    // CI a missing typst fails the test right here.
+    let pdf = rehearsal::typst_available(app);
     let (outcome, held) = match result {
         Ok(outcome) => (Some(outcome), None),
+        Err(camerata::inspect_cmd::InspectError::Failed(why)) if !pdf && why.contains("typst") => {
+            eprintln!("LEFT OUT, because typst is not installed: the client package of {app}");
+            (None, None)
+        }
         Err(camerata::inspect_cmd::InspectError::ReleaseBlocked(failure))
             if failure.report.only_missing_decisions() =>
         {
@@ -582,6 +742,7 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
         .collect();
     Played {
         outcome,
+        pdf,
         export: export.exists().then_some(export),
         run,
         held,

@@ -122,14 +122,15 @@ pub fn valid_run_id(id: &str) -> bool {
 
 /// The run `run` names. `latest` is the newest saved inspection of any state and origin: a bundle
 /// is for the run that just went wrong, whether it ended incomplete or was started in the
-/// cockpit. A pass of `camerata repeatability` (#907) is passed over: it is a measurement with no
-/// ledger of its own, so `latest` after one still names the inspection; name a pass by its id.
+/// cockpit. A run of a measuring command (a pass of `camerata repeatability`, #907, or an inspection
+/// of `camerata prove-rule`) is passed over: it has no ledger of its own, so `latest` after one
+/// still names the inspection; name such a run by its id.
 pub fn resolve_run_id(run: &str, runs: &[RunSummary]) -> Result<String, String> {
     let run = run.trim();
     if run == "latest" {
         return runs
             .iter()
-            .find(|r| r.origin != run_store::RunOrigin::Repeatability)
+            .find(|r| !r.origin.is_measurement())
             .map(|r| r.run_id.clone())
             .ok_or_else(|| "there is no saved run".to_string());
     }
@@ -144,9 +145,12 @@ pub fn resolve_run_id(run: &str, runs: &[RunSummary]) -> Result<String, String> 
 /// Where `camerata inspect` keeps the ledger of the run in `run` (its repos' folders): the one
 /// repo's own ledger, or the project's ledger for several repos.
 pub fn default_ledger(run: &Value) -> Option<PathBuf> {
-    // A pass of `camerata repeatability` writes no ledger; the one in its repo's folder belongs
-    // to the last `camerata inspect` of that repo, another run (#907).
-    if run.get("origin").and_then(Value::as_str) == Some("repeatability") {
+    // A run of a measuring command writes no ledger; the one in its repo's folder belongs to the
+    // last `camerata inspect` of that repo, another run (#907).
+    if matches!(
+        run.get("origin").and_then(Value::as_str),
+        Some("repeatability" | "rule_proof")
+    ) {
         return None;
     }
     let dirs: Vec<PathBuf> = run
@@ -486,10 +490,10 @@ mod tests {
     /// #907: `latest` passes over the passes of `camerata repeatability` (newest first in the
     /// listing) to the newest inspection; an explicit pass id is still taken as given.
     #[test]
-    fn latest_passes_over_repeatability_passes() {
-        use run_store::RunOrigin::{Cli, Repeatability};
+    fn latest_passes_over_the_runs_of_measuring_commands() {
+        use run_store::RunOrigin::{Cli, Repeatability, RuleProof};
         let runs = [
-            listed("20261209T120002Z-bbbbbb", Repeatability),
+            listed("20261209T120002Z-bbbbbb", RuleProof),
             listed("20261209T120001Z-aaaaaa", Repeatability),
             listed("20261208T090000Z-cccccc", Cli),
         ];
@@ -514,7 +518,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run_record(dir.path());
         assert!(default_ledger(&run).is_some(), "an inspection has one");
-        run["origin"] = json!("repeatability");
-        assert_eq!(default_ledger(&run), None);
+        for origin in ["repeatability", "rule_proof"] {
+            run["origin"] = json!(origin);
+            assert_eq!(default_ledger(&run), None);
+        }
     }
 }

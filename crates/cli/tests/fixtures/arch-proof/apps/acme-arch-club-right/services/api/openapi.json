@@ -1,0 +1,66 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Acme Club, coaches", "version": "1.2.0" },
+  "servers": [{ "url": "/api" }],
+  "paths": {
+    "/coaches": {
+      "get": {
+        "operationId": "listCoaches",
+        "responses": {
+          "200": {
+            "description": "Every coach with one line about them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["coaches"],
+                  "properties": {
+                    "coaches": { "type": "array", "items": { "$ref": "#/components/schemas/CoachLine" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/coaches/{id}": {
+      "get": {
+        "operationId": "readCoach",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page of one coach",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Coach" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CoachLine": {
+        "type": "object",
+        "required": ["id", "name", "headline"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "headline": { "type": "string" }
+        }
+      },
+      "Coach": {
+        "type": "object",
+        "required": ["id", "name", "headline", "about", "lessons_given"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "headline": { "type": "string" },
+          "about": { "type": "string" },
+          "lessons_given": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

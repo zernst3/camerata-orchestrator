@@ -1,0 +1,69 @@
+id = "ARCH-TYPES-SAY-WHAT-1"
+version = 3
+title = "A value of one kind is never used where another kind is expected"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "high"
+default = true
+cwe = ["CWE-683"]
+verification = "grounded"
+qualifies = "Applies to values that look alike and mean different things, such as the ids of two tables, and to words from a fixed set, such as a status. The fault is a mix-up that the code shows: an id of one record passed or compared where another one is expected, arguments in the wrong order, a text compared with a number, a wrong unit or a comparison with a word that nothing ever writes. Missing types are a free choice and no fault by themselves. When the origin of a value can't be seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+title = "TypeScript documentation: Everyday Types: a union of literals lets a function accept only a known set of values, and types are compared by their structure"
+
+[[sources]]
+url = "https://docs.python.org/3/library/typing.html"
+title = "Python documentation: typing: NewType makes a distinct type, such as a user id, and Literal a fixed set of values"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/683.html"
+title = "CWE-683: Function Call With Incorrect Order of Arguments"
+
+[decision]
+question = "Can an id or a status end up in a place where a different one belongs without anybody noticing?"
+default = "values-are-used-for-what-they-are"
+why = "To the computer the id of a customer and the id of an order are both just text. If the code passes one where the other belongs, nothing complains. The search finds nothing, a check is always false or, at worst, the change hits another record. A misspelled status works the same way: the code waits for \"refund\" while the database says \"refunded\", so the email to the customer is never sent. Types with names of their own let the tools find such a mix-up at once."
+
+[[option]]
+id = "values-are-used-for-what-they-are"
+label = "Each id, amount and status is used only where that kind of value is expected"
+directive = "A value is used only where a value of its kind is expected. The fault is a mix-up that the code itself shows, in one of four forms. An id or another value is passed, stored or compared where a different one belongs: `getInvoice(user.id)` when the function looks up an invoice by its own id, `.eq('org_id', user.id)` when the column holds the id of an organization, `order.id === customer.id`. Arguments of the same type are in the wrong order: `transfer(toId, fromId)` for `function transfer(fromId, toId)`. Or a status, a role or another word from a fixed set is compared with a spelling that nothing in the code or the schema ever writes, such as `status === 'canceled'` when only `'cancelled'` is written, so the branch never runs. Or a value has the wrong form or unit for the other side, such as a text from the address compared with a number (`request.args.get(\"id\") == user.id` in Flask) or seconds where milliseconds are expected (`maxAge: 3600` for `res.cookie` in Express). Name both places: where the value comes from and what the other side expects. It is high when the mix-up opens, changes or charges the wrong record or skips a check of rights, medium when a main action doesn't work, also because the wrong value finds no record at all or a cookie that the action needs ends too early, and low otherwise. One mix-up is one problem. These are correct and not a fault: ids that are the same on purpose, such as `profiles.id`, which holds the id of the user in many Supabase projects, or a customer id at a payment provider that is stored as such; plain `string` and `number` for ids, a dictionary with no declared shape, a type that is wider than needed or no types at all, because how much a project declares is its choice; a comparison with a word that comes from outside, such as the status of a payment provider; an old spelling that is still accepted for old rows; names that differ while the value is right, such as `getUser(ownerId)`; a text that the other side turns into a number by itself, such as an id from the address in a database query; named arguments in any order; tests that pass a wrong value on purpose. When the code doesn't show what a value holds, what the other side expects or who writes the word, the answer is \"not determined\" and no fault is asserted. A comparison with `==` or `!=` in JavaScript that converts one side is no mix-up for that alone, and JAVASCRIPT-STRICT-EQUALITY-1 judges it where that rule is in your list; a strict comparison that can never be true stays here. The use of `any` is covered by JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1, amounts in two currencies or in cents and dollars by ARCH-CURRENCY-CONSISTENCY-1, a column or a table that the schema lacks by ARCH-APP-DATABASE-AGREE-1, a field that the project's own API doesn't send by ARCH-APP-SERVER-AGREE-1 and a missing check of who owns a record by the conventions on rights. None of these is reported here."
+remediation = """
+Correct the value or the order of the arguments at <path> first, and look for the same call
+elsewhere. For a wrong word, look in the live data at which spellings are really stored before you
+choose one. Change the code to accept both, convert the old rows after a backup, and remove the old
+spelling from the code last. Then see what the mix-up did: records that were linked to the wrong
+owner, or a step such as a refund that never ran. Decide with the owner of the app what to repeat,
+because running it now can send messages or move money. To keep it from coming back, pass values
+with names (`transfer({ fromId, toId })`), use one union type or enum for the words of a status and
+give the ids types of their own where two of them travel together. Verify with a test that uses two
+different ids and one with each status, and confirm that the right record changes and that each step
+runs.
+"""
+effort = "low"
+why = "The right record is found, changed and charged, and each status leads to the step that belongs to it."
+
+[[option]]
+id = "values-are-used-in-place-of-another-kind"
+violates = true
+label = "An id, an argument or a status is used where another one is expected"
+directive = "The code passes, stores or compares an id where a different one belongs, hands arguments over in the wrong order, compares a status with a spelling that nothing writes or uses a value in the wrong form or unit."
+remediation = """
+Correct the value or the order of the arguments at <path> first, and look for the same call
+elsewhere. For a wrong word, look in the live data at which spellings are really stored before you
+choose one. Change the code to accept both, convert the old rows after a backup, and remove the old
+spelling from the code last. Then see what the mix-up did: records that were linked to the wrong
+owner, or a step such as a refund that never ran. Decide with the owner of the app what to repeat,
+because running it now can send messages or move money. To keep it from coming back, pass values
+with names (`transfer({ fromId, toId })`), use one union type or enum for the words of a status and
+give the ids types of their own where two of them travel together. Verify with a test that uses two
+different ids and one with each status, and confirm that the right record changes and that each step
+runs.
+"""
+effort = "low"
+why = "Both values look alike, so nothing fails with a clear error. A record isn't found, a step such as a refund never runs or the change hits somebody else's record."

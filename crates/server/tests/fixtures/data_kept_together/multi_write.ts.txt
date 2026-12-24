@@ -1,0 +1,429 @@
+=== separate-calls | planted | src/orders/create-order.ts
+import { prisma } from "../db";
+
+export async function createOrder(customerId: string, items: { sku: string; quantity: number }[]) {
+  const order = await prisma.order.create({ data: { customerId, state: "open" } });
+  for (const item of items) {
+    await prisma.orderItem.create({ data: { orderId: order.id, ...item } });
+  }
+  return order;
+}
+=== separate-calls | right | src/orders/create-order.ts
+import { prisma } from "../db";
+
+export async function createOrder(customerId: string, items: { sku: string; quantity: number }[]) {
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.order.create({ data: { customerId, state: "open" } });
+    await tx.orderItem.createMany({ data: items.map((item) => ({ orderId: order.id, ...item })) });
+    return order;
+  });
+}
+=== supabase-calls | planted | src/app/api/teams/route.ts
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({ name: z.string().trim().min(1).max(80) });
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { name } = body.parse(await request.json());
+
+  const { data: team, error } = await supabase.from("teams").insert({ name }).select().single();
+  if (error) return Response.json({ error: "Could not create the team" }, { status: 500 });
+
+  const { error: memberError } = await supabase
+    .from("team_members")
+    .insert({ team_id: team.id, user_id: auth.user.id, role: "owner" });
+  if (memberError) return Response.json({ error: "Could not add you" }, { status: 500 });
+
+  return Response.json(team);
+}
+=== supabase-calls | right | src/app/api/teams/route.ts
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({ name: z.string().trim().min(1).max(80) });
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { name } = body.parse(await request.json());
+
+  const { data: team, error } = await supabase.rpc("create_team_with_owner", { team_name: name });
+  if (error) return Response.json({ error: "Could not create the team" }, { status: 500 });
+
+  return Response.json(team);
+}
+=== supabase-calls | right | supabase/migrations/0002_create_team.sql
+create table public.teams (
+  id uuid primary key default gen_random_uuid(),
+  name text not null
+);
+create table public.team_members (
+  team_id uuid not null references public.teams (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  role text not null check (role in ('owner', 'member')),
+  primary key (team_id, user_id)
+);
+create index team_members_user_id on public.team_members (user_id);
+
+alter table public.teams enable row level security;
+alter table public.team_members enable row level security;
+create policy "people see their own memberships" on public.team_members
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "members see their teams" on public.teams
+  for select to authenticated using (
+    id in (select team_id from public.team_members where user_id = (select auth.uid()))
+  );
+
+create function public.create_team_with_owner(team_name text) returns public.teams
+language plpgsql security definer set search_path = '' as $$
+declare
+  caller uuid := auth.uid();
+  created public.teams;
+begin
+  if caller is null then
+    raise exception 'Sign in first';
+  end if;
+  insert into public.teams (name) values (team_name) returning * into created;
+  insert into public.team_members (team_id, user_id, role) values (created.id, caller, 'owner');
+  return created;
+end;
+$$;
+revoke execute on function public.create_team_with_owner(text) from public, anon;
+grant execute on function public.create_team_with_owner(text) to authenticated;
+=== single-write | planted | src/accounts/close-account.ts
+import { db } from "../db";
+
+export async function closeAccount(accountId: string) {
+  await db.query("UPDATE accounts SET closed_at = now() WHERE id = $1", [accountId]);
+  await db.query("UPDATE cards SET active = false WHERE account_id = $1", [accountId]);
+}
+=== single-write | right | src/accounts/close-account.ts
+import { db } from "../db";
+
+export async function closeAccount(accountId: string) {
+  await db.query("UPDATE accounts SET closed_at = now(), active = false WHERE id = $1", [accountId]);
+}
+=== nested-write | planted | src/invoices/create-invoice.ts
+import { prisma } from "../db";
+
+export async function createInvoice(customerId: string, lines: { text: string; cents: number }[]) {
+  const invoice = await prisma.invoice.create({ data: { customerId } });
+  await prisma.invoiceLine.createMany({
+    data: lines.map((line) => ({ invoiceId: invoice.id, ...line })),
+  });
+  return invoice;
+}
+=== nested-write | right | src/invoices/create-invoice.ts
+import { prisma } from "../db";
+
+export async function createInvoice(customerId: string, lines: { text: string; cents: number }[]) {
+  return prisma.invoice.create({
+    data: { customerId, lines: { create: lines } },
+    include: { lines: true },
+  });
+}
+=== log-or-counter | planted | src/bookings/create-booking.ts
+import { supabase } from "../supabase";
+
+export async function createBooking(roomId: string, guestId: string, night: string) {
+  const { data: booking, error } = await supabase
+    .from("bookings")
+    .insert({ room_id: roomId, guest_id: guestId, night })
+    .select()
+    .single();
+  if (error) throw error;
+  await supabase.from("booking_charges").insert({ booking_id: booking.id, state: "due" });
+  return booking;
+}
+=== log-or-counter | right | src/bookings/create-booking.ts
+import { supabase } from "../supabase";
+
+export async function createBooking(roomId: string, guestId: string, night: string) {
+  const { data: booking, error } = await supabase
+    .from("bookings")
+    .insert({ room_id: roomId, guest_id: guestId, night })
+    .select()
+    .single();
+  if (error) throw error;
+  await supabase.from("activity_log").insert({ text: "booking created", booking_id: booking.id });
+  return booking;
+}
+=== repair-step | planted | src/signup/register.ts
+import { supabaseAdmin } from "../supabase-admin";
+
+export async function register(email: string, password: string, company: string) {
+  const { data, error } = await supabaseAdmin.auth.admin.createUser({ email, password });
+  if (error) throw error;
+  const { error: profileError } = await supabaseAdmin
+    .from("profiles")
+    .insert({ id: data.user.id, company });
+  if (profileError) {
+    console.error("profile was not saved", profileError);
+    return { ok: false };
+  }
+  return { ok: true };
+}
+=== repair-step | right | src/signup/register.ts
+import { supabaseAdmin } from "../supabase-admin";
+
+export async function register(email: string, password: string, company: string) {
+  const { data, error } = await supabaseAdmin.auth.admin.createUser({ email, password });
+  if (error) throw error;
+  const { error: profileError } = await supabaseAdmin
+    .from("profiles")
+    .insert({ id: data.user.id, company });
+  if (profileError) {
+    const { error: undoError } = await supabaseAdmin.auth.admin.deleteUser(data.user.id);
+    if (undoError) throw undoError;
+    return { ok: false };
+  }
+  return { ok: true };
+}
+=== unrelated-writes | planted | src/accounts/save.ts
+import { supabase } from "../supabase";
+
+export async function moveMoney(fromId: string, toId: string, cents: number) {
+  await supabase.from("transfers").insert({ account_id: fromId, cents: -cents });
+  await supabase.from("transfers").insert({ account_id: toId, cents });
+}
+=== unrelated-writes | right | src/accounts/save.ts
+import { supabase } from "../supabase";
+
+export async function saveSettings(userId: string, theme: string, newsletter: boolean) {
+  const look = await supabase.from("appearance").upsert({ user_id: userId, theme });
+  const mail = await supabase.from("mail_choices").upsert({ user_id: userId, newsletter });
+  return { themeSaved: !look.error, newsletterSaved: !mail.error };
+}
+=== passed-transaction | planted | src/orders/order-service.ts
+import { db } from "../db";
+import { itemRepository, orderRepository } from "./repositories";
+
+export async function placeOrder(order: NewOrder, items: NewItem[]) {
+  const saved = await orderRepository.insert(db, order);
+  await itemRepository.insertAll(db, saved.id, items);
+  return saved;
+}
+=== passed-transaction | right | src/orders/order-service.ts
+import { db } from "../db";
+import { itemRepository, orderRepository } from "./repositories";
+
+export async function placeOrder(order: NewOrder, items: NewItem[]) {
+  return db.transaction(async (tx) => {
+    const saved = await orderRepository.insert(tx, order);
+    await itemRepository.insertAll(tx, saved.id, items);
+    return saved;
+  });
+}
+=== surrounding-transaction | planted | src/orders/refund.ts
+import { currentDb } from "../db-context";
+
+export async function refund(orderId: string, cents: number) {
+  await currentDb().insert("refunds", { orderId, cents });
+  await currentDb().insert("ledger", { orderId, cents: -cents });
+}
+=== surrounding-transaction | planted | src/db-context.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { db, type Db } from "./db";
+
+const store = new AsyncLocalStorage<Db>();
+export const currentDb = () => store.getStore() ?? db;
+=== surrounding-transaction | right | src/orders/refund.ts
+import { currentDb, inTransaction } from "../db-context";
+
+export async function refund(orderId: string, cents: number) {
+  await inTransaction(async () => {
+    await currentDb().insert("refunds", { orderId, cents });
+    await currentDb().insert("ledger", { orderId, cents: -cents });
+  });
+}
+=== surrounding-transaction | right | src/db-context.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { db, type Db } from "./db";
+
+const store = new AsyncLocalStorage<Db>();
+export const currentDb = () => store.getStore() ?? db;
+export const inTransaction = <T>(work: () => Promise<T>) =>
+  db.transaction((tx) => store.run(tx, work));
+=== declared-transaction | planted | src/members/member.service.ts
+import { Injectable } from "@nestjs/common";
+
+@Injectable()
+export class MemberService {
+  constructor(private readonly members: MemberRepository, private readonly plans: PlanRepository) {}
+
+  async join(userId: string, planId: string) {
+    const member = await this.members.save({ userId });
+    await this.plans.save({ memberId: member.id, planId });
+  }
+}
+=== declared-transaction | right | src/members/member.service.ts
+import { Injectable } from "@nestjs/common";
+import { Transactional } from "typeorm-transactional";
+
+@Injectable()
+export class MemberService {
+  constructor(private readonly members: MemberRepository, private readonly plans: PlanRepository) {}
+
+  @Transactional()
+  async join(userId: string, planId: string) {
+    const member = await this.members.save({ userId });
+    await this.plans.save({ memberId: member.id, planId });
+  }
+}
+=== own-records | planted | src/app/api/recipes/route.ts
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({
+  title: z.string().trim().min(1).max(120),
+  steps: z.array(z.string().trim().min(1).max(2000)).min(1).max(50),
+});
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { title, steps } = body.parse(await request.json());
+
+  const { data: recipe, error } = await supabase.from("recipes").insert({ title }).select().single();
+  if (error) return Response.json({ error: "Could not save the recipe" }, { status: 500 });
+  const rows = steps.map((text, i) => ({ recipe_id: recipe.id, position: i + 1, text }));
+  const { error: stepsError } = await supabase.from("recipe_steps").insert(rows);
+  if (stepsError) return Response.json({ error: "Could not save the steps" }, { status: 500 });
+
+  return Response.json(recipe);
+}
+=== own-records | right | src/app/api/recipes/route.ts
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({
+  title: z.string().trim().min(1).max(120),
+  steps: z.array(z.string().trim().min(1).max(2000)).min(1).max(50),
+});
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { title, steps } = body.parse(await request.json());
+
+  const { data: recipe, error } = await supabase.rpc("save_recipe", { recipe_title: title, steps });
+  if (error) return Response.json({ error: "Could not save the recipe" }, { status: 500 });
+
+  return Response.json(recipe);
+}
+=== own-records | right | supabase/migrations/0003_recipes.sql
+create table public.recipes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  title text not null
+);
+create index recipes_user_id on public.recipes (user_id);
+create table public.recipe_steps (
+  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  position bigint not null,
+  text text not null,
+  primary key (recipe_id, position)
+);
+
+alter table public.recipes enable row level security;
+alter table public.recipe_steps enable row level security;
+create policy "people see their own recipes" on public.recipes
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "people add their own recipes" on public.recipes
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "people see the steps of their recipes" on public.recipe_steps
+  for select to authenticated using (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+create policy "people add steps to their recipes" on public.recipe_steps
+  for insert to authenticated with check (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+
+create function public.save_recipe(recipe_title text, steps text[]) returns public.recipes
+language plpgsql security invoker set search_path = '' as $$
+declare
+  created public.recipes;
+begin
+  insert into public.recipes (title) values (recipe_title) returning * into created;
+  insert into public.recipe_steps (recipe_id, position, text)
+  select created.id, step.position, step.text
+  from unnest(steps) with ordinality as step (text, position);
+  return created;
+end;
+$$;
+revoke execute on function public.save_recipe(text, text[]) from public, anon;
+grant execute on function public.save_recipe(text, text[]) to authenticated;
+=== repeated-until-saved | planted | src/app/api/payments/webhook/route.ts
+import { admin } from "@/lib/supabase-admin";
+import { currentSubscription, paymentOf, verified } from "@/lib/payments";
+
+export async function POST(request: Request) {
+  const event = await verified(request);
+  if (!event) return new Response(null, { status: 400 });
+  const payment = paymentOf(event);
+  const subscription = await currentSubscription(event);
+  const { error: a } = await admin.from("payments").upsert(payment, { onConflict: "event_id" });
+  const { error: b } = await admin.from("subscriptions").upsert(subscription, { onConflict: "user_id" });
+  if (a || b) console.error("payment event was not saved", a, b);
+  return new Response("ok", { status: 200 });
+}
+=== repeated-until-saved | right | src/app/api/payments/webhook/route.ts
+import { admin } from "@/lib/supabase-admin";
+import { currentSubscription, paymentOf, verified } from "@/lib/payments";
+
+export async function POST(request: Request) {
+  const event = await verified(request);
+  if (!event) return new Response(null, { status: 400 });
+  const payment = paymentOf(event);
+  const subscription = await currentSubscription(event);
+  const { error: a } = await admin.from("payments").upsert(payment, { onConflict: "event_id" });
+  const { error: b } = await admin.from("subscriptions").upsert(subscription, { onConflict: "user_id" });
+  if (a || b) return new Response("retry", { status: 500 });
+  return new Response("ok", { status: 200 });
+}
+=== repair-never-runs | planted | src/app/api/orders/route.ts
+import { orderRows } from "@/lib/orders";
+import { requireUser } from "@/lib/session";
+import { admin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const { items } = await request.json();
+  const { data: order } = await admin.from("orders").insert({ user_id: user.id }).select().single();
+  try {
+    await admin.from("order_items").insert(orderRows(order.id, items));
+  } catch {
+    await admin.from("orders").delete().eq("id", order.id);
+    return new Response(null, { status: 500 });
+  }
+  return Response.json({ id: order.id });
+}
+=== repair-never-runs | right | src/app/api/orders/route.ts
+import { orderRows } from "@/lib/orders";
+import { requireUser } from "@/lib/session";
+import { admin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const { items } = await request.json();
+  const { data: order } = await admin
+    .from("orders")
+    .insert({ user_id: user.id })
+    .select()
+    .single()
+    .throwOnError();
+  const { error } = await admin.from("order_items").insert(orderRows(order.id, items));
+  if (error) {
+    await admin.from("orders").delete().eq("id", order.id).throwOnError();
+    return new Response(null, { status: 500 });
+  }
+  return Response.json({ id: order.id });
+}

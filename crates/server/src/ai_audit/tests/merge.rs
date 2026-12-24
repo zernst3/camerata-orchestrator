@@ -14,7 +14,7 @@ fn p1_security_row_heads_the_pair_at_one_location_regardless_of_severity() {
     // and the structural row links to it.
     let code = "app.use(cors())";
     let files = vec![("middleware.ts".to_string(), code.to_string())];
-    let structural = site_finding("ARCH-MIDDLEWARE-FIRST-1", "middleware.ts", 12, "high", code);
+    let structural = site_finding("ARCH-SERVICE-DI-1", "middleware.ts", 12, "high", code);
     let security = site_finding(
         "AI-CORS-REFLECTED-ORIGIN-CREDENTIALS",
         "middleware.ts",
@@ -36,7 +36,7 @@ fn p1_security_row_heads_the_pair_at_one_location_regardless_of_severity() {
     assert_eq!(
         crate::review_tree::test_support::link_pairs(&rows),
         vec![(
-            "ARCH-MIDDLEWARE-FIRST-1".to_string(),
+            "ARCH-SERVICE-DI-1".to_string(),
             "AI-CORS-REFLECTED-ORIGIN-CREDENTIALS".to_string(),
             "same_line".to_string()
         )]
@@ -49,7 +49,7 @@ fn p1_semantic_group_shared_object_security_heads_the_cluster() {
     // finding and a Security finding both name the SAME table, in different files.
     // Security heads the cluster even though the structural finding is deterministic AND
     // more severe, and each row keeps its own severity.
-    let mut structural = site_finding("ARCH-MIDDLEWARE-FIRST-1", "router.ts", 5, "critical", "");
+    let mut structural = site_finding("ARCH-SERVICE-DI-1", "router.ts", 5, "critical", "");
     structural
         .captures
         .insert("table".to_string(), "profiles".to_string());
@@ -712,7 +712,7 @@ fn merge_c4_same_rule_same_severity_in_different_files_stays_two_rows() {
 
 #[test]
 fn p1_c4_same_sink_security_clusters_despite_different_categories() {
-    // Design point 1: a boundary-validation rule and a privileged-key-bypass rule flagged on
+    // Design point 1: a rule on missing values and a privileged-key-bypass rule flagged on
     // the SAME handler body, with DIFFERENT categories — signal (a) alone would never fire.
     // REG-3 tightened the same-construct-security override to additionally require the pair
     // be about the SAME defect (same category class, or a shared captured object) — so this
@@ -726,7 +726,7 @@ fn p1_c4_same_sink_security_clusters_despite_different_categories() {
     // they must still merge into one row with the security rule as primary.
     let content = "fn handler() {\n let x = input();\n if debug_mode {\n return bypass_check(x);\n }\n ok(x)\n}\n";
     let files = vec![("h.rs".to_string(), content.to_string())];
-    let mut validation = site_finding("ARCH-BOUNDARY-VALIDATION-1", "h.rs", 2, "high", "");
+    let mut validation = site_finding("ARCH-MISSING-VALUE-1", "h.rs", 2, "high", "");
     validation.category = Some("error-handling".to_string());
     validation
         .captures
@@ -739,7 +739,7 @@ fn p1_c4_same_sink_security_clusters_despite_different_categories() {
     assert_eq!(
         finding_class(&validation),
         FindingClass::Hygiene,
-        "sanity: the plain validation rule is not itself security-tier"
+        "sanity: the plain rule on missing values is not itself security-tier"
     );
     assert_eq!(
         finding_class(&bypass),
@@ -1411,7 +1411,7 @@ fn req_c4_genuinely_shared_object_still_merges() {
 }
 
 // ── P1: finding_class corpus-verified false-positive/negative regressions ──────────────
-// These pin the EXACT bugs found by cross-checking `SECURITY_RULE_TOKENS` against every
+// These pin the EXACT bugs found by cross-checking the words that say security against every
 // real rule id in `crates/rules/principles/**` (not a synthetic id) — a naive substring
 // scan misclassified real corpus rules in both directions. Real ids used deliberately: the
 // point is that THESE SPECIFIC ids, which exist in the corpus today, classify correctly.
@@ -1424,13 +1424,9 @@ fn p1_finding_class_rce_substring_inside_resource_is_not_security() {
     assert_eq!(finding_class(&f), FindingClass::Hygiene);
     let f2 = site_finding("JAVA-RESOURCE-MANAGEMENT-1", "a.java", 1, "medium", "");
     assert_eq!(finding_class(&f2), FindingClass::Hygiene);
-    let f3 = site_finding(
-        "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1",
-        "a.ts",
-        1,
-        "medium",
-        "",
-    );
+    // An id that no library rule has, because a library rule says itself whether it is about
+    // security.
+    let f3 = site_finding("NEST-INTERCEPTORS-SHAPE-1", "a.ts", 1, "medium", "");
     assert_eq!(finding_class(&f3), FindingClass::Hygiene);
 }
 
@@ -1479,11 +1475,26 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
         "ARCH-NO-SECRETS-IN-URL-1",
         "ARCH-FETCH-THEN-AUTHORIZE-1",
         "ARCH-SERVER-AUTHZ-1",
+        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
+        "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
+        "ARCH-CACHE-SCOPE-1",
+        "ARCH-OUTBOUND-ADDRESS-CHECKED-1",
+        "ARCH-PATH-STAYS-IN-FOLDER-1",
+        "ARCH-PAYMENT-MATCHES-ORDER-1",
+        "ARCH-PRIVILEGED-FIELD-WRITE-1",
+        "FIREBASE-RTDB-RULES-OPEN-1",
+        "FIREBASE-RULES-OPEN-1",
+        "FIREBASE-RULES-RECURSIVE-WILDCARD-1",
+        "FIREBASE-RULES-TEST-MODE-1",
+        "FIREBASE-STORAGE-RULES-OPEN-1",
+        "ARCH-NO-PAN-STORAGE-1",
+        "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
+        "ARCH-NO-TEST-BRANCH-1",
         "CSHARP-ASPNETCORE-CORS-EXPLICIT-1",
         "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
         "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
         "JAVA-SPRING-METHOD-SECURITY-1",
-        "CICD-CODEQL-SECURITY-SCAN-1",
+        "ARCH-MIDDLEWARE-FIRST-1",
     ] {
         let f = site_finding(rule_id, "a.rs", 1, "medium", "");
         assert_eq!(
@@ -1494,15 +1505,83 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
     }
 }
 
+/// Rules whose texts hold the word "critical" and whose files don't say `security = true`, each
+/// with the reason.
+const CRITICAL_AND_NOT_SECURITY: &[(&str, &str)] = &[
+    (
+        "ORCH-CONTEXT-OVERRIDE-1",
+        "speaks of safety-critical contexts, not of a severity",
+    ),
+    (
+        "ORCH-OUTPUT-DIGEST-1",
+        "speaks of critical items in a digest, not of a severity",
+    ),
+    (
+        "PROC-REGRESSION-TEST-1",
+        "speaks of less critical areas, not of a severity",
+    ),
+    (
+        "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1",
+        "speaks of the critical section of a lock",
+    ),
+    (
+        "RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1",
+        "speaks of the critical section of a lock",
+    ),
+];
+
+/// A verdict never raises the row of a rule on another subject to critical. So a rule whose own
+/// text allows critical says `security = true` in its file, or stands on the list with a reason.
+#[tokio::test]
+async fn every_rule_whose_text_allows_critical_counts_as_security() {
+    let (corpus, errors) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    // The word itself: "critically" speaks of no severity.
+    let says_critical = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| word.eq_ignore_ascii_case("critical"))
+    };
+    let named = |id: &str| CRITICAL_AND_NOT_SECURITY.iter().any(|(n, _)| *n == id);
+    let (mut missing, mut stale, mut allowed) = (Vec::new(), Vec::new(), 0);
+    for rule in corpus.iter() {
+        let allows = match rule.max_severity.as_deref() {
+            Some(max) => max == "critical",
+            None => {
+                says_critical(&rule.summary)
+                    || says_critical(&rule.title)
+                    || rule.options.iter().any(|o| {
+                        [&o.label, &o.directive, &o.why]
+                            .into_iter()
+                            .any(|text| says_critical(text))
+                    })
+            }
+        };
+        let id = rule.id_str();
+        allowed += usize::from(allows);
+        match (allows && !rule.security, named(id)) {
+            (true, false) => missing.push(id),
+            (false, true) => stale.push(id),
+            _ => {}
+        }
+    }
+    assert!(allowed > 30, "anti-vacuity: {allowed}");
+    assert!(
+        missing.is_empty(),
+        "set `security = true` in the files of these rules: {missing:?}"
+    );
+    assert!(stale.is_empty(), "take these off the list: {stale:?}");
+}
+
 #[test]
 fn p1_finding_class_generic_hygiene_rules_stay_hygiene() {
     // A spot check of genuinely structural/style/testing/process rules across several
     // stacks — none of these should ever classify as Security.
     for rule_id in [
-        "ARCH-MIDDLEWARE-FIRST-1",
+        "ARCH-SERVICE-DI-1",
+        "CICD-CODEQL-SECURITY-SCAN-1",
         "ARCH-CURSOR-PAGINATION-1",
         "ARCH-MONOLITH-FIRST-1",
-        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         "RUST-TESTING-1",
         "TESTING-PYRAMID-1",
         "GO-TESTING-TABLE-DRIVEN-T-RUN-1",
@@ -1516,6 +1595,52 @@ fn p1_finding_class_generic_hygiene_rules_stay_hygiene() {
             "{rule_id} must classify as Hygiene"
         );
     }
+}
+
+/// A private Next.js page guarded only by its layout is an access fault, so it shares the merge
+/// category of ARCH-SERVER-AUTHZ-1: the two can speak about the same place.
+#[test]
+fn next_route_placement_shares_the_category_of_server_authorization() {
+    let authz = categorize_rule_id("ARCH-SERVER-AUTHZ-1");
+    assert_eq!(authz.as_deref(), Some("authorization"));
+    assert_eq!(
+        categorize_rule_id("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"),
+        authz
+    );
+}
+
+/// One private page that no guard covers, reported by both rules a few lines apart, is one cluster:
+/// the reader sees one fault with two sources and not two faults.
+#[test]
+fn one_unguarded_page_under_two_rules_is_one_cluster() {
+    let code = "export default async function Page() {\n  const user = await loadUser();\n  \
+                return <Account user={user} />;\n}\n";
+    let files = vec![("app/account/page.tsx".to_string(), code.to_string())];
+    let placement = site_finding(
+        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
+        "app/account/page.tsx",
+        1,
+        "medium",
+        "export default async function Page() {",
+    );
+    let authz = site_finding(
+        "ARCH-SERVER-AUTHZ-1",
+        "app/account/page.tsx",
+        2,
+        "high",
+        "const user = await loadUser();",
+    );
+    let heads = crate::review_tree::test_support::cluster_heads(vec![placement, authz], &files);
+    let ids: Vec<&str> = heads.iter().map(|f| f.rule_id.as_str()).collect();
+    assert_eq!(ids, ["ARCH-SERVER-AUTHZ-1"]);
+}
+
+/// The model names a sign-in fault with an id of its own when no rule fits. It is a security
+/// finding like the rule on the addresses a sign-in may lead back to.
+#[test]
+fn a_sign_in_fault_under_an_id_the_model_made_up_is_security() {
+    let f = site_finding("AI-SIGNIN-RETURN-ADDRESS-WILDCARD", "a.ts", 1, "medium", "");
+    assert_eq!(finding_class(&f), FindingClass::Security);
 }
 
 /// The floor's private-key and vendor-token rules get NO category from the rule-id map, and
@@ -1542,7 +1667,7 @@ fn floor_credential_rules_carry_no_secret_exposure_merge_category() {
 // ── D5 pt.2: categorize_rule_id word-boundary matching ────────────────────────────────
 //
 // Mirrors the p1_finding_class_* tests above: `categorize_rule_id` had the SAME raw-
-// substring bug `finding_class`'s `SECURITY_RULE_TOKENS` was fixed for (commit f80ad83),
+// substring bug `finding_class`'s word list was fixed for (commit f80ad83),
 // never propagated to this function. Cross-checked against every real rule id in
 // `crates/rules/principles/**`.
 
@@ -1635,10 +1760,9 @@ fn categorize_rule_id_positive_cases_across_every_category_still_match() {
         ("SEC-NO-RAW-SQL-CONCAT-1", "injection"),
         ("SEC-NO-QUERY-GRAMMAR-INJECTION-1", "injection"),
         ("SEC-NO-UNSAFE-DESERIALIZATION-1", "injection"),
-        ("PYTHON-FLASK-PARAMETERIZED-SQL-1", "injection"),
         ("SUPABASE-AUTH-GETSESSION-SERVER-1", "authentication"),
         ("SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1", "authorization"),
-        ("JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1", "input-validation"),
+        ("ARCH-BOUNDARY-VALIDATION-1", "input-validation"),
         ("RUST-NO-UNWRAP-1", "error-handling"),
         (
             "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1",

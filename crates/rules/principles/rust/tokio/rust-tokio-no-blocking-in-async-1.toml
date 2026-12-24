@@ -1,5 +1,5 @@
 id = "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1"
-version = 5
+version = 6
 title = "Do not call blocking operations directly in async code; use tokio::task::spawn_blocking"
 domain = "rust:tokio"
 layer = "framework"
@@ -17,7 +17,7 @@ why = "Tokio is a cooperative multitasking runtime; it schedules many async task
 [[option]]
 id = "use-spawn-blocking-for-blocking-calls"
 label = "Use tokio::task::spawn_blocking for blocking operations"
-directive = "Any blocking operation (synchronous I/O, CPU work, blocking lock acquisition) is wrapped in tokio::task::spawn_blocking so it runs on a separate thread pool. The async function awaits the spawn_blocking result. Blocking calls are not made directly inside async functions."
+directive = "Any blocking operation (synchronous I/O, CPU work, blocking lock acquisition) is wrapped in tokio::task::spawn_blocking so it runs on a separate thread pool. The async function awaits the spawn_blocking result. Blocking calls are not made directly inside async functions. A place this rule reports is not reported again by ARCH-NO-BLOCKING-IN-ASYNC-1."
 remediation = """
 Wrap the blocking call (synchronous I/O, CPU-bound work or a blocking lock) in tokio::task::spawn_blocking so it runs on a separate thread pool, and await its result from the async function instead of calling it directly on the async task. Verify by running a load test with several concurrent requests and confirming the blocking call no longer stalls other async tasks on the same runtime worker.
 """

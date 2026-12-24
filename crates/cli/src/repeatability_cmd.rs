@@ -56,7 +56,7 @@ pub const EXIT_INCOMPLETE: i32 = 4;
 /// the alternatives pass that picks which option a rule is judged against, anything this list
 /// has never heard of) makes the run incomplete, so an unknown failure errs toward a flagged
 /// comparison rather than a silently trusted one.
-const FINDING_NEUTRAL_PASSES: &[&str] = &["hour estimation", "fix-specific generation"];
+pub(crate) const FINDING_NEUTRAL_PASSES: &[&str] = &["hour estimation", "fix-specific generation"];
 
 /// Output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,6 +453,7 @@ pub async fn run_repeatability_with(
         consensus: false,
         // No project: every stage at its default effort, as the measured run sends it.
         efforts: camerata_api_types::limits::StageEfforts::default(),
+        compares_app_and_server: false,
     });
     let mut text = pf.text.clone();
     match pf.estimate_usd {
@@ -498,6 +499,8 @@ pub async fn run_repeatability_with(
         finder_force_pieces: None,
         checkpoint: Default::default(),
         batch_highlight_budget: Default::default(),
+        // The lists would be paid for in both runs, and the two runs are compared by their rows.
+        compare_app_and_server: false,
     };
     let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
     let models = camerata_server::cost_cap::models_the_run_will_use(

@@ -1,13 +1,16 @@
 id = "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1"
-version = 4
-title = "any is forbidden; unknown is the typed escape hatch at boundaries"
+version = 5
+title = "A value whose type isn't known is typed unknown and checked before use, not typed any"
 domain = "javascript:typescript"
 layer = "language"
 enforcement = "mechanical"
-kind = "defect"
+kind = "default_with_exceptions"
 inspectable = true
+# Kind and severity: the directive and the source both accept any in some places, and an any
+# breaks nothing by itself when the app runs.
+max_severity = "medium"
 default = true
-qualifies = "Enforced by the @typescript-eslint/no-explicit-any rule, which fails the lint step on an explicit any annotation. Conformance holds when the rule is at error severity and an any in the codebase fails the build; it fails when the rule is absent or only warns. A narrow, commented eslint-disable on a single line is the sanctioned escape valve where any is genuinely unavoidable."
+qualifies = "Checked by the @typescript-eslint/no-explicit-any rule, which reports every explicit any, also the ones that are fine: a place with a comment that gives the reason, a package without types, generated files and tests."
 verification = "grounded"
 
 [[sources]]
@@ -18,21 +21,32 @@ linter = "@typescript-eslint: no-explicit-any"
 [decision]
 question = "How does the code type values whose shape is not known at a boundary, such as parsed JSON or caught errors?"
 default = "any-is-forbidden-unknown-is-the-typed-escape-hatch-at-boundaries"
-why = "any is not a type, it is an instruction to the compiler to stop checking: a value typed any propagates through every assignment, call, and property access it touches, disabling type checking transitively along the way, so one any near a boundary can silently void the guarantees of a large region of otherwise-typed code. unknown serves the same 'I do not know the shape yet' purpose without the contagion: it accepts any value but permits no operation until the code narrows it (a type guard, a schema parse, an assertion), which forces the validation to happen exactly where untrusted data enters. Reaching for any to make an error go away works at that line and moves the failure somewhere with no type information, where it resurfaces as a runtime TypeError far from the cast; unknown keeps the obligation visible and local to the boundary where the shape is actually unknown."
+why = "any tells the compiler to stop checking. The value can be assigned to everything, and whatever is made from it is unchecked too, so one any where data comes in can switch off checking for a large part of the code. unknown also accepts every value, but nothing can be done with it until the code has checked what it is. The check then stands where the data comes in, and a wrong value is noticed there and not as an error somewhere else."
 
 [[option]]
 id = "any-is-forbidden-unknown-is-the-typed-escape-hatch-at-boundaries"
-label = "any is forbidden; unknown is the typed escape hatch at boundaries"
-directive = "Explicit any annotations are forbidden. At boundaries where a value's type is genuinely not known at compile time (parsed JSON, third-party payloads, dynamic input), the value is typed unknown and narrowed via a type guard or validated via a schema parser before use. Where any is truly unavoidable, it is isolated behind a single commented lint-disable rather than spread through the surrounding types."
+label = "A value whose type isn't known is typed unknown and checked before use, not typed any"
+directive = "A value that comes from outside and whose shape isn't known (a request body, parsed JSON, the answer of another service or of an AI model, a caught error) is typed `unknown` and checked before use, by a type guard or a schema. The fault is an explicit `any` in the app's own code: the compiler stops checking the value and everything made from it, so a wrong field name or a missing value shows only when the app runs. It is medium when such a value from outside is used with no check, and low everywhere else. These are correct and not a fault: `any` with a comment beside it that says why no better type works; a package without types; a general function type or a type parameter in which `unknown` doesn't fit; generated files such as database types; test files; `any` in the declaration files of a package. A value typed `any` by a library, as `JSON.parse` and `response.json()` return it, is not an explicit `any`."
 remediation = """
-Replace the explicit any annotation with unknown, and add a type guard or schema-based parser (zod or similar) that narrows the value to a concrete type before it's used. Verify by confirming the linter's no-explicit-any rule passes and the value cannot be used without first being narrowed.
+Replace `any` at <path> with the real type when the shape is known, or with `unknown` when it isn't.
+The compiler then points at each place that needs a check: add a type guard or a schema there. In a
+type that has to accept any function, write `(...args: never[]) => unknown`, because `unknown[]`
+doesn't fit a function with typed parameters.
+
+A new check refuses values that got through until now. On a live app, first log what the check would
+refuse, then make optional what real data leaves out and only then let it refuse. Find out what
+your schema library does with fields that the schema doesn't name: if it drops them and the result
+is saved, those fields are lost.
+
+Verify by running the type check and the tests, and by sending one correct and one wrong value in a
+test environment.
 """
 effort = "medium"
-why = "any disables type checking transitively along every assignment, call, and property access it touches, so one any near a boundary can silently void the guarantees of a large region of typed code; unknown serves the same purpose without the contagion."
+why = "unknown accepts every value too, but the compiler asks for a check before the value is used."
 
 [[option]]
 id = "any-is-permitted-as-an-escape-hatch-wherever-a-t"
 violates = true
-label = "Allow any as an escape hatch"
-directive = "any is permitted as an escape hatch wherever a type is inconvenient to express, accepting that values so typed disable checking transitively, rather than requiring unknown plus explicit narrowing at boundaries"
-why = "Using any as an escape hatch wherever a type is inconvenient to express makes the compiler stop checking at that point: any propagates through every assignment, call and property access it touches, disabling type checking transitively along the way, so one any near a boundary can silently void the guarantees of a large region of otherwise-typed code. The failure surfaces as a runtime TypeError far from the cast rather than a lint error at commit time."
+label = "any is used wherever a type is hard to write"
+directive = "Values are typed any wherever a type is hard to write, also values that come from outside, and nothing says why."
+why = "The compiler stops checking the value and everything made from it. A wrong field name or a missing value is then found by a user, as an error far away from the place where the value came in."

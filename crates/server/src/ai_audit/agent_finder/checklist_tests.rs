@@ -285,6 +285,7 @@ fn a_clean_answer_naming_a_file_the_trace_never_read_is_not_clean() {
     // The file exists in the piece but the trace shows only a search, never a read.
     let trace = [ToolEvent::Grep {
         pattern: "pub fn".into(),
+        within: None,
     }];
     let out = list.check(&file, &[], &trace, &piece());
     assert_eq!(out.downgraded_clean, vec!["RUST-ZED-1".to_string()]);

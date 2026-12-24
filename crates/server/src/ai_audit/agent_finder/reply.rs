@@ -2,6 +2,7 @@
 //! `leads.json`, `card.md` and `unread.json`, each checked against a schema in code, and the
 //! turn of the problems into the engine's `Finding` through `parse_ai_findings`.
 
+use camerata_rules::rule_names::MADE_UP_MARK;
 use std::collections::{BTreeMap, HashSet};
 
 use super::checklist::{
@@ -760,10 +761,12 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
     serde_json::json!({ "findings": findings }).to_string()
 }
 
-/// How strict a rule's severity range is, for ordering a problem's cited rules: a rule with no
-/// maximum before one with a maximum, then the higher minimum. A rule that is not on the
-/// checklist sorts after every listed one.
-fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8) {
+/// Which of a problem's cited rules comes first: a rule with a source before one that is only this
+/// library's own policy (#1642: an opinion never takes a place from another rule, whatever its
+/// bounds), then by how strict the severity range is (a rule with no maximum before one with a
+/// maximum, then the higher minimum). A rule that is not on the checklist sorts after every listed
+/// one.
+fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
     let min_rank = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
@@ -778,10 +781,11 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8) {
     {
         Some(r) => (
             0,
+            u8::from(r.policy),
             u8::from(r.max_severity.is_some()),
             5 - min_rank(&r.min_severity),
         ),
-        None => (1, 0, 0),
+        None => (1, 0, 0, 0),
     }
 }
 
@@ -814,10 +818,12 @@ fn rule_of_title(tied: &[String], checklist: &Checklist, problem: &Problem) -> O
 /// The citations of a checked piece as `scan_reply` wants them: for each problem the rule ids it
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
-/// Strictest is: a rule with no maximum before one with a maximum, then the higher minimum. Among
-/// rules that are equally strict the one the agent wrote as the label is first, then the one the
-/// problem's title was clearly written for ([`rule_of_title`]), then the id: the finding keeps that
-/// title, and its fix is written for its rule, so the two must be about one fault (#1772).
+/// Strictest is: a rule with a source before our own policy, then a rule with no maximum before one
+/// with a maximum, then the higher minimum. Among rules that are equally strict the one the agent
+/// wrote as the label is first, then the one the problem's title was clearly written for
+/// ([`rule_of_title`]), then the id: the finding keeps that title, and its fix is written for its
+/// rule, so the two must be about one fault (#1772). Between rules that report the same place the
+/// order of [`crate::one_speaker`] decides last.
 pub fn citation_map(
     checklist: &Checklist,
     citations: &[Citation],
@@ -843,6 +849,7 @@ pub fn citation_map(
         if let Some(at) = problem.and_then(|p| rule_of_title(&list[..tied], checklist, p)) {
             list[..=at].rotate_right(1);
         }
+        crate::one_speaker::order_cited(list);
     }
     map
 }
@@ -867,7 +874,7 @@ pub fn to_findings(
         if !cites && adopted.contains(&finding.rule_id) {
             let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
             finding.rule_id = format!(
-                "AI-{}",
+                "{MADE_UP_MARK}{}",
                 if label.is_empty() {
                     "ARCHITECTURE"
                 } else {

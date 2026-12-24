@@ -1,0 +1,12 @@
+# Who is called when. The lines come from the output of the containers.
+rules:
+  - name: errors-of-the-server
+    container: api
+    match: { level: error }
+    more_than: 5
+    within: 10m
+    call: on-duty
+  - name: worker-stands-still
+    container: worker
+    silent_for: 30m
+    call: on-duty

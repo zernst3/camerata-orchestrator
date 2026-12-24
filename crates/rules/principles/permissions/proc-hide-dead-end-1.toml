@@ -1,45 +1,63 @@
 id = "PROC-HIDE-DEAD-END-1"
-version = 4
-title = "Hide dead-end affordances"
+version = 5
+title = "A control that a user has no right to use is hidden, disabled with a reason or explains itself on click"
 domain = "permissions"
 layer = "universal"
 enforcement = "structured"
-kind = "default_with_exceptions"
+kind = "decision_with_floor"
 inspectable = true
 default = true
+# The harm is a confusing click. A missing check on the server is ARCH-SERVER-AUTHZ-1.
+max_severity = "low"
 verification = "grounded"
-
-[[sources]]
-url = "CONVENTIONS.md"
-title = "CONVENTIONS.md: §PROC-HIDE-DEAD-END-1 (hide dead-end affordances)"
+qualifies = "Applies to controls for actions that need a role, a permission or a plan. Hiding, disabling with a reason and explaining on click are equal choices. This is about clarity for the user and not about protection, which only the server can give (ARCH-SERVER-AUTHZ-1)."
 
 [[sources]]
 url = "https://www.smashingmagazine.com/2024/05/hidden-vs-disabled-ux/"
-title = "Smashing Magazine: Hidden vs. Disabled In UX (2024)"
+title = "Smashing Magazine: Hidden vs. Disabled In UX (2024): hide what a user will never use, disable with a reason or explain on click"
 
 [decision]
-question = "What does the UI do with an action the current user lacks permission to perform?"
+question = "What does the UI do with an action that the current user has no right to carry out?"
 default = "hide-dead-end-affordances"
-why = "The logical extension of 'a missing permission is a config task': the code's job is to not offer what the user can't do. Rendering every action regardless of the user's permissions and relying on the endpoint to reject unauthorized attempts produces a 403 then error-page redirect on click, and that redirect IS the bug the rule exists to prevent; it's a poor user experience and reveals which capabilities exist without granting them."
+why = "A user who clicks a button and gets a bare error doesn't know whether the app is broken or a right is missing, and asks support. Hiding the control keeps the screen clear when the user will never have the right. Disabling it with a reason, or explaining on click, tells the user that the feature exists and how to get it. Which one fits depends on the feature."
 
 [[option]]
 id = "hide-dead-end-affordances"
-label = "Hide dead-end affordances"
-directive = "For permission-gated UIs: never render a UI action the user's permissions can't execute. Gate each affordance's render on the same permission its endpoint requires. A button that 403s drives the user to an error page; that redirect IS the bug."
+label = "Controls that a user has no right to use are hidden"
+directive = "A control for an action that the current user has no right to carry out doesn't end in a bare error. It is hidden, it is disabled with a visible reason or its click explains what is missing. The fault is a control that looks usable, although the page already knows that the user lacks the right, and whose click then ends in a general error, an empty page or nothing at all. It is low: the user is confused, but nothing is lost. These are correct and not a fault: a hidden control; a disabled control with a reason, such as `<button disabled>Delete</button>` beside \"Only an admin can delete this workspace\"; a control that opens an upgrade offer, a sign-in or a request for access; a control whose refused request shows a message that names what is missing; a control for which only the server knows the right, when the refusal is shown; the same way or different ways for different features in one app; an internal tool whose users all have the same rights. When the page doesn't show what a refused request leads to, the answer is \"not determined\" and no fault is asserted. A missing check on the server is covered by the convention on authorization on the server (ARCH-SERVER-AUTHZ-1) and not by this one."
 remediation = """
-Gate the rendering of this UI action on the same permission its endpoint requires, so a user who cannot perform the action never sees the button, instead of showing it and letting the click 403. Verify by loading the page as a user without the permission and confirming the affordance does not render at all, rather than rendering and failing on click.
+Use the right that the page already knows. Hide the control at <path> when this user will never be able to use
+it, such as an admin tool. Disable it with a visible reason, or let the click explain what is missing, when
+the user could get the right, for example with another role or plan. Don't put the reason only in a hover
+text, because phones don't show that. While the rights are still loading, show nothing or a placeholder, so
+that users who have the right don't lose the button. Show a clear message for a refused request anyway,
+because a right can end while the page is open. Leave the check on the server exactly as it is: the control in
+the UI protects nothing. Verify on a test copy with two test users: the one with the right does the action as
+before, and the other one sees no control or learns why it doesn't work.
 """
-why = "The logical extension of 'a missing permission is a config task': the code's job is to not offer what the user can't do."
+effort = "low"
+why = "Keeps the screen clear for users who will never have the right, and doesn't show them which internal functions exist."
 
 [[option]]
 id = "the-ui-renders-every-action-regardless-of-the-cu"
 violates = true
-label = "Render every action regardless of permissions"
-directive = "the UI renders every action regardless of the current user's permissions, and unauthorized clicks are caught at the endpoint with a 403 response that drives the user to an error page"
-why = "Rendering every action and relying on the endpoint to reject unauthorized attempts produces a 403 then error-page redirect on click; that redirect is a poor user experience and reveals which capabilities exist without granting them."
+label = "A control looks usable for users without the right, and its click ends in a bare error"
+directive = "The page knows that the user lacks the right and shows the control as usable anyway, and the refused request leads to a general error, an empty page or nothing."
+remediation = """
+Use the right that the page already knows. Hide the control at <path> when this user will never be able to use
+it, such as an admin tool. Disable it with a visible reason, or let the click explain what is missing, when
+the user could get the right, for example with another role or plan. Don't put the reason only in a hover
+text, because phones don't show that. While the rights are still loading, show nothing or a placeholder, so
+that users who have the right don't lose the button. Show a clear message for a refused request anyway,
+because a right can end while the page is open. Leave the check on the server exactly as it is: the control in
+the UI protects nothing. Verify on a test copy with two test users: the one with the right does the action as
+before, and the other one sees no control or learns why it doesn't work.
+"""
+effort = "low"
+why = "The user clicks, gets an error without a reason and can't tell a missing right from a broken app."
 
 [[option]]
 id = "render-disabled-with-a-reason-instead-of-hiding"
-label = "render the affordance disabled with a reason, instead of hiding it entirely"
-directive = "For permission-gated UIs: render the action but disable it (greyed out, non-interactive) when the current user's permissions don't allow it, paired with a visible reason (tooltip or inline text) naming the permission or role they'd need, e.g. 'You need Organization Admin to do this.' The endpoint still enforces the permission independently; the disabled affordance is purely a UI signal, not the security boundary."
-why = "Trades a small cost (a harmless, non-actionable element stays visible) for real discoverability: users learn a capability exists and what they'd need to unlock it, rather than the feature disappearing from the UI entirely as if it didn't exist. This matters most for capabilities users might reasonably want to request access to (an upgrade, a role change): full hiding gives them no signal to act on. The trade-off against hide-dead-end-affordances is real: a disabled control still surfaces the existence of the feature to users who can't use it, which is exactly the exposure hiding avoids, and a disabled-with-reason implementation has to keep its reason text in sync with the actual permission check or it misleads the user about what they need."
+label = "Controls that a user has no right to use are disabled with a reason or explain it on click"
+directive = "A control for an action that the user has no right to carry out stays visible. It is disabled with a visible reason, or its click explains what is missing, for example the role or the plan. The server checks the right by itself."
+why = "Users learn that the feature exists and how to get it. That fits features that a user can ask for or buy, and less an internal admin function."

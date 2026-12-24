@@ -6,6 +6,7 @@
 //! Pure: no I/O, no model, deterministic output order (every list is sorted), so the text and
 //! JSON a caller renders from a [`RunDiff`] read the same for the same two inputs.
 
+use camerata_rules::merged_ids::{current_id, same_rule};
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -29,13 +30,14 @@ pub const RUN_MATCH_WINDOW: usize = 5;
 /// The identity two runs agree on: repo, path and the content fingerprint of the finding's
 /// rule id and snippet ([`crate::suppression::fingerprint`], the one baselines use). The line
 /// is left out on purpose: the fingerprint survives a line moving, and a model that quotes the
-/// same code at a neighbouring line has found the same thing.
+/// same code at a neighbouring line has found the same thing. A rule that was merged since counts as
+/// the rule that covers it now.
 pub fn finding_match_key(f: &Finding) -> String {
     format!(
         "{}\u{0}{}\u{0}{}",
         f.repo,
         f.path,
-        crate::suppression::fingerprint(&f.rule_id, &f.snippet)
+        crate::suppression::fingerprint(current_id(&f.rule_id), &f.snippet)
     )
 }
 
@@ -154,9 +156,9 @@ impl RunDiff {
 /// How two runs' findings pair up, as indices into the two slices given to [`pair_runs`]. The
 /// one pairing [`diff_runs`] (which counts it), `review_tree::match_runs` (which names the pairs)
 /// and the agent finder's operator note (which reads `match_runs`) are built on, so "the same
-/// finding" means one thing in all three.
+/// finding" means one thing in all three, and in `camerata run compare`, which calls it directly.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct RunPairing {
+pub struct RunPairing {
     /// Pairs the fingerprint pass matched: same repo, path and [`finding_match_key`].
     pub exact: Vec<(usize, usize)>,
     /// Pairs the second pass matched by site: same repo, path and rule id, within
@@ -173,7 +175,7 @@ pub(crate) struct RunPairing {
 /// Pair the findings of two runs. Inside one match key, rows pair in the order they appear in
 /// the slices, so the unmatched copies are always the later ones; a caller that needs the pairs
 /// to follow line order (the site key's ordinals do) passes slices already in line order.
-pub(crate) fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
+pub fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
     // Group each run by match key, keeping run order inside a key.
     let mut groups: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
     for (i, f) in first.iter().enumerate() {
@@ -208,7 +210,7 @@ pub(crate) fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
                 !second_used[*k]
                     && g.repo == f.repo
                     && g.path == f.path
-                    && g.rule_id == f.rule_id
+                    && same_rule(&g.rule_id, &f.rule_id)
                     && g.line.abs_diff(f.line) <= RUN_MATCH_WINDOW
             })
             .min_by_key(|(_, &si)| second[si].line.abs_diff(f.line))

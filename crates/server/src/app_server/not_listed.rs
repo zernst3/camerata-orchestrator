@@ -1,0 +1,286 @@
+//! The code files of a repository that no agent listed (#1776). An address in one of them would look
+//! as if the server did not have it, so they are a gap in its list.
+
+use std::path::Path;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::onboard::files::{
+    has_code_ext, is_not_inspected_type, is_regular_file_inside, is_smart_contract_type,
+    MAX_FILE_BYTES,
+};
+
+/// The languages the inspection does not read yet in which a server may be written.
+const NOT_READ_SERVERS: &[&str] = &[
+    ".aspx", ".cshtml", ".razor", ".vb", ".fs", ".fsx", ".ex", ".exs", ".erl", ".clj", ".hs",
+    ".groovy", ".jsp", ".phtml", ".lua", ".pl", ".pm",
+];
+
+/// Files that are read, sent to an agent and can hold no address.
+const NO_CODE: &[&str] = &[
+    ".md", ".mdx", ".txt", ".css", ".scss", ".less", ".sql", ".lock", ".csv", ".svg",
+];
+
+/// Data and settings. They hold an address only when they describe one.
+const DATA: &[&str] = &[".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml"];
+
+/// What the name of a file that describes addresses holds: an API description, or the settings of
+/// a host that sends addresses on.
+const DESCRIBES: &[&str] = &[
+    "openapi",
+    "swagger",
+    "api",
+    "rout",
+    "spec",
+    "serverless",
+    "vercel",
+    "firebase",
+    "gateway",
+    "wrangler",
+    "netlify",
+    "template",
+];
+
+/// Folders the inspection leaves out that hold what others wrote, or what a tool made and nobody
+/// runs as the server.
+const NOT_OF_THIS_APP: &[&str] = &[
+    "node_modules",
+    "bower_components",
+    "jspm_packages",
+    "Pods",
+    "DerivedData",
+    "venv",
+    "coverage",
+    "storybook-static",
+    "__pycache__",
+    "__snapshots__",
+    "node_modules.bin",
+];
+
+/// The names of files a tool writes that hold no address of a server.
+const WRITTEN_BY_TOOLS: &[&str] = &[
+    ".min.js",
+    ".min.css",
+    ".bundle.js",
+    ".map",
+    ".d.ts",
+    ".d.mts",
+    "routetree.gen.ts",
+    ".pb.ts",
+    ".pb.go",
+    ".pb.cc",
+    ".pb.h",
+    "_pb2.py",
+    "_pb2.pyi",
+    ".dart",
+];
+
+/// Why files left out for their name were not listed.
+pub(crate) const BY_NAME: &str =
+    "the inspection leaves out files in such a folder or with such a name";
+
+/// The same, for a client that a tool wrote: it holds calls and no address of a server.
+pub(crate) const A_CLIENT: &str = "a client that a tool wrote, so its calls are not compared";
+
+/// How many files left out for their name may hold an address, and how many are only a client.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    pub(crate) servers: usize,
+    pub(crate) clients: usize,
+}
+
+/// Look into the files of `root` that the inspection leaves out for their name (`src/build/`,
+/// `api.gen.go`). They are read here only to see whether an address may stand in them.
+pub(crate) fn left_out_by_name(root: &Path, paths: &[String]) -> LeftOut {
+    let mut out = LeftOut::default();
+    for path in paths.iter().filter(|p| may_answer(p) && !of_others(p)) {
+        let full = root.join(path);
+        if !is_regular_file_inside(root, &full) {
+            continue;
+        }
+        let small = std::fs::metadata(&full).is_ok_and(|m| m.len() <= MAX_FILE_BYTES as u64);
+        let text = small.then(|| std::fs::read(&full).ok()).flatten();
+        match text.map(|bytes| kind_of(&String::from_utf8_lossy(&bytes))) {
+            // It cannot be read, so nobody can say.
+            None | Some(Kind::Server) => out.servers += 1,
+            Some(Kind::Client) => out.clients += 1,
+            Some(Kind::Neither) => {}
+        }
+    }
+    out
+}
+
+/// Whether a path stands among what others wrote or a tool made. `vendor` is the usual folder of
+/// copied packages, but below the app's own folders it is a word of the app.
+fn of_others(path: &str) -> bool {
+    const OWN: &[&str] = &[
+        "src", "app", "apps", "lib", "server", "api", "routes", "pages",
+    ];
+    let lower = path.to_ascii_lowercase();
+    let folders: Vec<&str> = path.split('/').collect();
+    let folders = &folders[..folders.len() - 1];
+    let mut own = false;
+    let left_out = folders.iter().any(|folder| {
+        own |= OWN.contains(folder);
+        folder.starts_with('.') || NOT_OF_THIS_APP.contains(folder) || (*folder == "vendor" && !own)
+    });
+    left_out || WRITTEN_BY_TOOLS.iter().any(|end| lower.ends_with(end))
+}
+
+enum Kind {
+    Server,
+    Client,
+    Neither,
+}
+
+fn kind_of(text: &str) -> Kind {
+    // A text that begins like an address.
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"["'`]/[A-Za-z0-9_:{\[<$*]"#).expect("a pattern of this file")
+    });
+    static SERVER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?x)[Rr]out(?:e|er|es|ing)\b | Router | Controller | Handle(?:r|Func)\b
+              | \bHttp(?:Get|Post|Put|Patch|Delete)\b | \b(?:express|fastify|koa|hono)\b
+              | \b(?:app|server|mux)\.(?:get|post|put|patch|delete|all|use)\b | \breq\b",
+        )
+        .expect("a pattern of this file")
+    });
+    static CLIENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)axios|\bfetch\s*\(|XMLHttpRequest|HttpClient|useQuery|useMutation|createApi\b|\brequest\s*[<(]",
+        )
+        .expect("a pattern of this file")
+    });
+    match (SERVER.is_match(text), ADDRESS.is_match(text)) {
+        (true, _) => Kind::Server,
+        (false, true) if CLIENT.is_match(text) => Kind::Client,
+        (false, true) => Kind::Server,
+        (false, false) => Kind::Neither,
+    }
+}
+
+/// How many files were not listed, by why.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NotListed(Vec<(usize, &'static str)>);
+
+impl NotListed {
+    /// Count the files among `paths` that may hold an address.
+    pub(crate) fn add<'p>(
+        &mut self,
+        why: &'static str,
+        paths: impl IntoIterator<Item = &'p String>,
+    ) {
+        self.count(why, paths.into_iter().filter(|p| may_answer(p)).count());
+    }
+
+    pub(crate) fn count(&mut self, why: &'static str, files: usize) {
+        match self.0.iter_mut().find(|(_, w)| *w == why) {
+            Some((n, _)) => *n += files,
+            None => self.0.push((files, why)),
+        }
+    }
+
+    /// Count what [`left_out_by_name`] found.
+    pub(crate) fn add_left_out(&mut self, left: LeftOut) {
+        self.count(BY_NAME, left.servers);
+        self.count(A_CLIENT, left.clients);
+    }
+
+    /// Count the files of a type nobody knows that are known to hold addresses: `conf/routes`.
+    pub(crate) fn add_unknown(&mut self, paths: &[String]) {
+        let holds = |path: &&String| {
+            let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+            name == "routes" || name.ends_with(".routes")
+        };
+        let files = paths.iter().filter(holds).count();
+        self.count("a type the inspection does not read", files);
+    }
+
+    /// The reasons with at least one file.
+    pub(crate) fn reasons(&self) -> impl Iterator<Item = (usize, &'static str)> + '_ {
+        self.0.iter().copied().filter(|(files, _)| *files > 0)
+    }
+}
+
+fn may_answer(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let ends = |types: &[&str]| types.iter().any(|t| lower.ends_with(t));
+    if is_not_inspected_type(path) {
+        return !is_smart_contract_type(path) && ends(NOT_READ_SERVERS);
+    }
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let describes = || DESCRIBES.iter().any(|word| name.contains(word));
+    has_code_ext(path) && !ends(NO_CODE) && (!ends(DATA) || describes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_files_that_may_hold_an_address_count() {
+        let paths = |list: &[&str]| list.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let mut left = NotListed::default();
+        left.add(
+            "too large",
+            &paths(&["src/server.js", "docs/a.md", "a.css", "logo.png"]),
+        );
+        left.add("too large", &paths(&["src/routes.py"]));
+        left.add(
+            "not read",
+            &paths(&["lib/router.ex", "Token.sol", "a.graphql"]),
+        );
+        left.add("generated", &paths(&["package-lock.json.md"]));
+        // Data holds an address only when it describes one.
+        left.add(
+            "data",
+            &paths(&["src/countries.json", "compose.yaml", "docs/openapi.yaml"]),
+        );
+        left.add_unknown(&paths(&["conf/routes", "Makefile"]));
+        assert_eq!(
+            left.reasons().collect::<Vec<_>>(),
+            [
+                (2, "too large"),
+                (1, "not read"),
+                (1, "data"),
+                (1, "a type the inspection does not read")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_left_out_for_its_name_counts_when_an_address_may_stand_in_it() {
+        let root = tempfile::tempdir().unwrap();
+        let route = "router.get('/orders', list);\n";
+        let files = [
+            ("internal/api/api.gen.go", "r.Get(\"/orders\", list)\n"),
+            ("src/generated/routes.ts", route),
+            ("src/build/routes.js", route),
+            ("src/vendor/routes.js", route),
+            // What others wrote, what a tool made, and what holds no address.
+            ("node_modules/express/index.js", route),
+            ("vendor/github.com/x/mux.go", route),
+            (".next/server/app.js", route),
+            ("web/src/routeTree.gen.ts", route),
+            (
+                "src/generated/types.ts",
+                "export type Order = { id: string };\n",
+            ),
+            // Calls only.
+            (
+                "web/src/generated/api.ts",
+                "export const list = () => axios.get('/orders');\n",
+            ),
+        ];
+        for (path, text) in files {
+            let full = root.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        }
+        let all: Vec<String> = files.iter().map(|(path, _)| path.to_string()).collect();
+        let left = left_out_by_name(root.path(), &all);
+        assert_eq!((left.servers, left.clients), (4, 1));
+    }
+}

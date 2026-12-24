@@ -1,38 +1,66 @@
 id = "JAVASCRIPT-STRICT-EQUALITY-1"
-version = 2
-title = "Comparisons use strict equality (=== / !==), never the coercing == / !="
+version = 6
+title = "Values that can have different types are compared with === or !==, not with == or !="
 domain = "javascript"
 layer = "language"
 enforcement = "mechanical"
-kind = "defect"
+# One way is right unless a comparison has a reason: a value of the same type on both sides or a
+# test for null gives the same answer with ==.
+kind = "default_with_exceptions"
 inspectable = true
+# A maximum of medium: a comparison that goes the wrong way is a bug in one place.
+max_severity = "medium"
 default = true
-qualifies = "Enforced by the ESLint eqeqeq rule (set to 'always', or 'smart' if intentional == null checks are sanctioned), which fails the lint step on any abstract-equality operator. Conformance holds when eqeqeq is configured at error severity and a == or != in the codebase fails the build; it fails when the rule is absent or downgraded to a warning that does not block."
+qualifies = "Applies to == and != in JavaScript and TypeScript. The fault is such a comparison between values that can have different types, because JavaScript converts them first and the result can surprise. Not a fault: == null and != null as a test for null or undefined, and a comparison where both sides certainly have the same type. ESLint's eqeqeq rule finds every == and !=, with { \"null\": \"ignore\" } it leaves the test for null alone."
 verification = "grounded"
 
 [[sources]]
 url = "https://eslint.org/docs/latest/rules/eqeqeq"
-title = "ESLint eqeqeq rule"
+title = "ESLint documentation: eqeqeq: == converts types before it compares, \"smart\" and \"null\": \"ignore\" accept a test for null, and replacing == can change behavior"
 linter = "eslint: eqeqeq"
 
 [decision]
-question = "Which equality operators does JavaScript code use when comparing values?"
+question = "How does the code compare two values that can have different types?"
 default = "comparisons-use-strict-equality-never-the-coercing"
-why = "Abstract equality (==) runs the Abstract Equality Comparison algorithm, which coerces operands across types before comparing, producing results that are non-obvious and non-transitive (the classic 0 == '', '' == false, 0 == false chain, or [] == ![] resolving to true). Reviewers cannot tell at a glance whether a given == was a deliberate coercion or a typo for ===, so every loose comparison costs reading time and hides bugs. Strict equality compares type-and-value with no coercion, which is what the author almost always means. Allowing == across the codebase relying on coercion works for the cases the author tested but silently misfires the first time an operand's runtime type differs from the assumed one (a number arrives as a string from a form or query param), and the build still passes; the defect surfaces as a wrong branch taken in production rather than a lint error at commit time."
+why = "With `==`, JavaScript converts the two values to a common type before it compares them, by rules few people know by heart: an empty text equals 0, and the text \"0\" equals false. Where a value comes from a form, an address or a file, its type is easily another one than expected, and the comparison then takes the wrong branch without any error. `===` compares the type as well and never converts. When both sides have the same type, the two give the same answer."
 
 [[option]]
 id = "comparisons-use-strict-equality-never-the-coercing"
-label = "Comparisons use strict equality (=== / !==), never the coercing == / !="
-directive = "All equality comparisons use === and !==. The abstract-equality operators == and != are forbidden. The one sanctioned exception, if the project opts into it, is the == null / != null idiom to test for null-or-undefined in a single check; if that exception is not adopted, an explicit value === null || value === undefined is required instead."
+label = "Values that can have different types are compared with === or !==; == appears only as a test for null or between values of the same type"
+directive = "Comparisons use `===` and `!==`. The fault is `==` or `!=` between two values that can have different types, such as a number and a text from a form, an address or a header, or anything compared with `0`, `''`, `true` or `false`, because JavaScript converts them first: `'' == 0` and `'0' == false` are true. It is medium when a wrong branch would grant something, charge something or lose data and low otherwise. These are correct and not a fault: `value == null` and `value != null` as a test for null or undefined, unless the project's own lint settings forbid it; a comparison whose two sides certainly have the same type, such as `typeof x == 'string'` or `items.length == 0`; generated, bundled and vendored code. Make one finding for each file, with its places. When the code doesn't show the types and the comparison isn't with one of the values named above, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Replace the == or != comparison with === or !==, unless the project has explicitly opted into the == null idiom for a combined null-or-undefined check. Verify by confirming the linter's eqeqeq rule passes on this file and the comparison no longer relies on implicit type coercion.
+At <path> look at the type of both sides first, because `==` may be the reason why the code works
+today. When a number is compared with a text from a form, an address or a header, convert first
+and compare with `===` afterwards. A bare change to `===` makes the branch never run, because a text
+never equals a number. Check before that that the value is one text and not a list and that it has the
+form of an id or a number, because `Number('')` is 0. Then bring both sides to the same type
+(`Number(value) === 3`, `String(user.id) === req.params.id`). When a comparison with null also has to catch
+undefined, keep `== null` or write `x === null || x === undefined`, and never `x === null` alone.
+Then replace `==` with `===` and `!=` with `!==`, a few places at a time and not in the whole project
+at once. ESLint's `eqeqeq` rule finds the places. Set to `["warn", "always", { "null": "ignore" }]`, it
+leaves `== null` alone and only warns. Verify with a test
+that passes the value in the type it really arrives in, such as the text "3".
 """
 effort = "medium"
-why = "Abstract equality (==) coerces operands across types before comparing, producing results that are non-obvious and non-transitive, and reviewers cannot tell whether a given == was deliberate or a typo for ===."
+why = "`===` never converts, so the comparison means what it says."
 
 [[option]]
 id = "loose-equality-is-used-relying-on-javascripts-ty"
 violates = true
-label = "Use loose equality (==/!=) throughout"
-directive = "loose equality (== / !=) is used throughout, relying on JavaScript's type coercion rules to compare values across types, rather than requiring strict === / !== comparisons"
-why = "Allowing loose equality (==) requires every reader to mentally run the Abstract Equality Comparison algorithm to know what any given == comparison actually checks, and reviewers cannot distinguish a deliberate coercion from a typo for ===. The non-obvious, non-transitive coercions (0 == '' == false, [] == ![]) mean a comparison that appears correct silently misfires the first time an operand's runtime type differs from what the author assumed, with the failure surfacing as a wrong branch taken rather than a lint error."
+label = "Values that can have different types are compared with == or !=, so JavaScript converts them first"
+directive = "The code compares values that can have different types with `==` or `!=` and leaves the conversion to JavaScript."
+why = "The values are converted by rules that are hard to foresee: an empty text equals 0, and the text \"0\" equals false. When a value arrives in another type than expected, the code takes the wrong branch without any error."
+remediation = """
+At <path> look at the type of both sides first, because `==` may be the reason why the code works
+today. When a number is compared with a text from a form, an address or a header, convert first
+and compare with `===` afterwards. A bare change to `===` makes the branch never run, because a text
+never equals a number. Check before that that the value is one text and not a list and that it has the
+form of an id or a number, because `Number('')` is 0. Then bring both sides to the same type
+(`Number(value) === 3`, `String(user.id) === req.params.id`). When a comparison with null also has to catch
+undefined, keep `== null` or write `x === null || x === undefined`, and never `x === null` alone.
+Then replace `==` with `===` and `!=` with `!==`, a few places at a time and not in the whole project
+at once. ESLint's `eqeqeq` rule finds the places. Set to `["warn", "always", { "null": "ignore" }]`, it
+leaves `== null` alone and only warns. Verify with a test
+that passes the value in the type it really arrives in, such as the text "3".
+"""
+effort = "medium"

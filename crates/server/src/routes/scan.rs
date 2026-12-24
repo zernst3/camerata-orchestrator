@@ -509,7 +509,7 @@ pub struct CorpusLoadFailure {
 /// Derive the rule id for an unparseable corpus file from its FILE STEM, uppercased.
 ///
 /// In this corpus the stem IS the lowercased rule id for every single file
-/// (`principles/api-layer/arch-handler-no-db-1.toml` declares `id = "ARCH-HANDLER-NO-DB-1"`),
+/// (`principles/api-layer/arch-strict-layering-1.toml` declares `id = "ARCH-STRICT-LAYERING-1"`),
 /// so the stem is the most faithful handle available — and the id inside the file cannot be
 /// read, because failing to read the file is the whole problem.
 ///

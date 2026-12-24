@@ -404,7 +404,6 @@ mod tests {
 
     const RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
     const RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-    const RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
     const FUNC_SEARCH_PATH: &str = "SUPABASE-FUNC-SEARCH-PATH-1";
 
     // ── maps ArchViolation -> CheckOutcome correctly ──────────────────────────
@@ -417,7 +416,7 @@ mod tests {
             "20240101000000_init.sql",
             "create table public.profiles (id uuid primary key);\n",
         );
-        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY, RLS_POLICY_DISABLED]);
+        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY]);
         let runner = NativeArchCheckRunner::new();
 
         let outcome = runner.check(&role, dir.path()).await.expect("must not err");
@@ -487,7 +486,7 @@ mod tests {
     async fn clean_when_no_interest_glob_files_exist() {
         let dir = tmpdir(); // no supabase/ directory at all
         fs::write(dir.path().join("README.md"), "hello").unwrap();
-        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY, RLS_POLICY_DISABLED]);
+        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY]);
         let runner = NativeArchCheckRunner::new();
 
         let outcome = runner.check(&role, dir.path()).await.expect("must not err");
@@ -510,7 +509,7 @@ mod tests {
              alter table public.orders enable row level security;\n\
              create policy \"orders_select_own\" on public.orders for select using (auth.uid() = user_id);\n",
         );
-        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY, RLS_POLICY_DISABLED]);
+        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY]);
         let runner = NativeArchCheckRunner::new();
 
         let outcome = runner.check(&role, dir.path()).await.expect("must not err");
@@ -540,12 +539,7 @@ mod tests {
              /* unterminated comment\n\
              \u{0}\u{1}\u{2} garbage bytes",
         );
-        let role = role_armed_with(&[
-            RLS_ENABLED,
-            RLS_NO_POLICY,
-            RLS_POLICY_DISABLED,
-            FUNC_SEARCH_PATH,
-        ]);
+        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY, FUNC_SEARCH_PATH]);
         let runner = NativeArchCheckRunner::new();
 
         // The only contract under test: this must not panic and must return Ok. Whatever it
@@ -597,7 +591,7 @@ mod tests {
              alter table public.orders enable row level security;\n\
              create policy \"p\" on public.orders for select using (true);\n",
         );
-        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY, RLS_POLICY_DISABLED]);
+        let role = role_armed_with(&[RLS_ENABLED, RLS_NO_POLICY]);
         let runner = NativeArchCheckRunner::new();
 
         let outcome = runner.check(&role, dir.path()).await.expect("must not err");

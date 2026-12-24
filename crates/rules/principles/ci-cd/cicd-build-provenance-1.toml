@@ -1,6 +1,6 @@
 id = "CICD-BUILD-PROVENANCE-1"
-version = 6
-title = "Published build artifacts (container images, packages, binaries) carry signed build provenance a consumer can verify back to the exact source commit and workflow run"
+version = 8
+title = "Packages, images and programs that others install or deploy carry a signed statement of how they were built"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "architectural"
@@ -9,42 +9,57 @@ inspectable = true
 default = false
 opt_in_only = true
 verification = "grounded"
-qualifies = "Deterministically checkable (does the publish step generate and attach a provenance attestation, versus publishing the raw artifact with no accompanying signed statement), but adopting it is a genuine project decision rather than a universal floor: it requires the project's artifact type and distribution channel to actually support attestation verification (container registries, GitHub Packages, and several language package registries support it; many internal/ad hoc distribution channels do not), and it adds a real step and a real verification dependency for consumers. This is architectural, not mechanical: Camerata ships no detector; the project wires the attestation step itself and, ideally, a consumer-side verification step. Conformance holds when every publish step for a production artifact generates a provenance attestation signed by the CI platform's identity and a documented verification step exists for consumers; it fails when an artifact is published with no accompanying attestation at all, for a project that has the distribution channel to support one."
+qualifies = "A choice and not a requirement. It fits a project that publishes packages, container images or programs which other people install or a deployment fetches from a registry. A project whose host builds and runs the app straight from the repository publishes no such artifact and has nothing to do here. Not every plan and registry supports signed build statements: GitHub offers them for private repositories only on Enterprise Cloud, and npm makes none for packages built from a private repository. Coverage is by review of the build files; there is no mechanical check."
 
 [[sources]]
-url = "https://slsa.dev/spec/v1.0/provenance"
-title = "SLSA (Supply-chain Levels for Software Artifacts) v1.0: Provenance: a verifiable statement about how an artifact was built, from what source, by what builder"
+url = "https://slsa.dev/spec/v1.2/build-provenance"
+title = "SLSA v1.2: Build: Provenance: information that lets consumers verify how and from what an artifact was built"
 
 [[sources]]
-url = "https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds"
-title = "GitHub docs: Using artifact attestations to establish provenance for builds: generating and verifying provenance in the SLSA format for GitHub Actions builds"
+url = "https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations"
+title = "GitHub documentation: Using artifact attestations to establish provenance for builds: plans, permissions and the verify command"
+
+[[sources]]
+url = "https://docs.github.com/en/actions/concepts/security/artifact-attestations"
+title = "GitHub documentation: Artifact attestations: what to sign, what not to sign and that a statement is no proof of security"
+
+[[sources]]
+url = "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+title = "GitHub documentation: Workflow syntax: permissions that are not named are set to none"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/npm/documentation/main/content/packages-and-modules/securing-your-code/trusted-publishers.mdx"
+title = "npm documentation: Trusted publishing: statements are made automatically, but not for packages from private repositories"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/345.html"
 title = "CWE-345: Insufficient Verification of Data Authenticity"
 
 [decision]
-question = "Does every published production artifact (container image, package, binary) carry a signed provenance attestation a consumer can verify back to the exact source commit and CI run that produced it, or is the artifact published with no verifiable record of its own build origin?"
-why = "Provenance answers a question none of this corpus's other CI/CD rules answer: given an artifact sitting in a registry, can a CONSUMER of it (a deployment pipeline, another team, an external user installing the package) verify where it actually came from, independent of trusting the registry's own access controls? CICD-PIN-THIRD-PARTY-ACTIONS-1 and CICD-LEAST-PRIVILEGE-TOKEN-1 both harden the BUILD process itself against compromise; provenance is the complementary control that lets anyone DOWNSTREAM of a successful build detect if the artifact they received did not actually come from that hardened process: a compromised publish step, a registry-level tampering, or an artifact substituted somewhere in the distribution path all produce an artifact with no attached provenance, or provenance that fails verification against the expected source repository and commit, even though the artifact might otherwise look identical. Weighed against this is a real cost: not every artifact type or distribution channel supports attestation verification yet, and wiring it adds both a build-time step and a consumer-side verification step that only pays off once something downstream actually checks it. A project publishing to a registry with no consumer ever verifying provenance gets the generation cost with none of the detection benefit until that verification step is added too."
+question = "Can somebody who installs or deploys one of the project's artifacts verify from which source and build it came?"
+why = "A signed build statement ties a published file to the repository, the commit and the build run that made it. Somebody who checks it notices a file that was put into the registry in another way, for example with a stolen password. It has a cost: another build step, a plan and a registry that support it, and somebody who really checks. Without a check it finds nothing. For a project with one app and one private registry, trusting the registry's access rights is a fair choice."
 
 [[option]]
 id = "signed-provenance-attestation-on-every-published-artifact"
-label = "Every production artifact publish step generates a signed provenance attestation; consumers verify it before use"
-directive = "The CI workflow step that publishes a production artifact (a container image push, a package publish, a release binary upload) also generates a signed provenance attestation (the CI platform's native attestation mechanism, such as GitHub Actions' artifact attestations (built on Sigstore/in-toto and in the provenance format SLSA defines) or an equivalent for the project's platform) binding the artifact's digest to the exact source repository, commit SHA and workflow run that produced it. At least one consumer of the artifact (a deployment pipeline pulling the image, a documented manual verification step for external consumers) verifies the attestation against the expected source and commit before using the artifact, so the control has an actual point where a tampered or substituted artifact would be caught rather than only a generation step with nothing downstream checking it."
+label = "Published artifacts carry a signed build statement, and it is checked before use"
+directive = "Each build step that publishes an artifact for others (a package, a container image or a program to download) also publishes a signed statement that ties the artifact's digest to the repository, the commit and the build run. Whoever uses the artifact checks the statement first: the deployment that fetches the image, or outside users with a documented command. The gap is a project that publishes signed statements for some of these artifacts and not for others, or a deployment that is meant to check them and doesn't. It is low: nothing is broken, but a swapped file would go unnoticed. These are correct and not a gap: an app that its host builds and runs straight from the repository; builds that are only for tests or previews; packages that npm's trusted publishing signs by itself, with no step in the workflow; a statement made by the registry or by a shared workflow; a private repository on a plan that doesn't offer signed statements. When the publishing happens outside the code you can see, or a shared workflow hides the step, the answer is \"not determined\" and nothing is reported."
 remediation = """
-Add a provenance-attestation generation step immediately after this artifact's publish step, using the CI
-platform's native attestation mechanism (GitHub Actions artifact attestations, or the platform equivalent) to bind
-the published artifact's digest to its source commit and workflow run. Add a verification step in whatever consumes
-this artifact (a deployment pipeline, a documented check for external consumers) that confirms the attestation
-before the artifact is used. Verify by attempting to verify an artifact that was NOT produced by this pipeline (a
-locally-built copy with the same name/tag) and confirming verification fails, while a genuinely pipeline-built
-artifact verifies successfully.
+Add the statement to the job that publishes the artifact at <path>. On GitHub that is `actions/attest`, fixed
+to a full commit SHA, with the digest of the pushed image or the path of the file. The job needs the
+permissions `id-token: write` and `attestations: write`. Write down all permissions the job already uses as
+well, such as `contents: read` and `packages: write`, because GitHub sets every one that isn't named to none
+and the publishing would stop working. An npm package gets its statement from trusted publishing without an
+extra step. Then add the check where the artifact is used, for example `gh attestation verify` in the
+deployment. Let it only warn at first. Older images have no statement, so a check that refuses them would
+block a rollback in an emergency. Let it refuse once every version you may go back to has one. Verify with a
+test artifact, not with a production deployment: the command accepts the file from the build and refuses a
+copy of it in which you changed one byte.
 """
-effort = "high"
-why = "Provenance is the one control in this rule set that protects a CONSUMER of the artifact rather than the build process itself, closing the gap between 'the build pipeline is hardened' and 'this specific artifact in the registry actually came from that hardened pipeline'. Without it, a compromise anywhere between a successful build and the artifact's eventual use (registry tampering, a substituted upload, a compromised publish credential used out-of-band) produces an artifact indistinguishable from a legitimate one to anyone who only checks the registry's own access controls."
+effort = "medium"
+why = "A file that was put into the registry in another way has no matching statement, so whoever checks it notices before the file runs."
 
 [[option]]
 id = "publish-artifacts-with-no-provenance-attestation"
-label = "Publish artifacts with no provenance attestation, relying on registry access controls alone"
-directive = "Production artifacts are published to their registry or distribution channel with no accompanying signed provenance attestation, relying entirely on the registry's own access controls (who can push) to establish trust in what gets published."
-why = "This is a reasonable default for a project whose distribution channel does not yet support attestation verification, or whose threat model does not currently justify the added build- and consumer-side complexity. It is not a universal floor the way signature verification on a payment webhook is. But it does mean a consumer has no way to verify an artifact's actual build origin independent of trusting the registry's access controls were never bypassed, which is precisely the gap a registry-level compromise or a substituted upload exploits."
+label = "Artifacts are published without a signed build statement"
+directive = "Artifacts are published without a signed statement of their origin. The registry's access rights decide who can publish."
+why = "A fair choice when the registry or the plan doesn't support signed statements, or when nobody would check them. A file that somebody publishes with a stolen password can then not be told from a real one."

@@ -1,42 +1,77 @@
 id = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
-version = 4
-title = "Use computed properties for derived state, not methods with side effects"
+version = 7
+title = "Costly derived values are computed properties, and computed properties change nothing"
 domain = "javascript:vue"
 layer = "framework"
 enforcement = "prose"
-kind = "defect"
+kind = "default_with_exceptions"
 inspectable = true
+# Repeated work on each update, or a list whose order changes by itself: never more than medium.
+max_severity = "medium"
 default = true
 verification = "grounded"
 
-qualifies = "vue/no-side-effects-in-computed-properties checks a narrower, different thing than 'prefer computed over methods': it flags a computed property whose getter itself performs a side effect (assigning to a different reactive property, mutating external state), which is a smell inside a computed property that already exists. It says nothing about whether a given template expression should have been a computed property instead of a method in the first place. That judgment call (is this method call pure and cacheable, or does calling it repeatedly matter, e.g. because it has a side effect or its cost is negligible) is not something a linter can generally determine by inspection, since it requires knowing whether the method is actually pure and whether re-computation cost matters for that specific case. So the core of this rule (prefer computed for derived state, not methods) is enforced by code review and convention, not by CI lint; the cited rule only catches one specific downstream mistake (a side effect leaking into a computed getter) after the computed-vs-method choice has already been made correctly."
+qualifies = "Applies to Vue components. Two faults: a method without arguments that the template calls and that filters, sorts or adds up a list which grows with the data, and a computed property that changes other state, sends a request or changes the page. A short method in a template is fine. The lint rule vue/no-side-effects-in-computed-properties finds only the second fault. The first one needs a review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://vuejs.org/guide/essentials/computed.html"
-title = "Vue.js: Computed Properties: computed caching vs methods"
+title = "Vue.js: Computed Properties: caching compared with methods, and getters without side effects"
+
+[[sources]]
+url = "https://vuejs.org/guide/essentials/list.html"
+title = "Vue.js: List Rendering: filtered and sorted lists as computed properties, a method inside nested loops, and a copy before sort() and reverse()"
 
 [[sources]]
 url = "https://eslint.vuejs.org/rules/no-side-effects-in-computed-properties.html"
-title = "eslint-plugin-vue: vue/no-side-effects-in-computed-properties"
+title = "eslint-plugin-vue: vue/no-side-effects-in-computed-properties: finds changes inside computed properties, not methods that could be computed"
 linter = "eslint-plugin-vue: vue/no-side-effects-in-computed-properties"
 
 [decision]
 question = "How is state derived from other reactive state in Vue components?"
 default = "computed-for-derived-state"
-why = "A computed property derives a value from reactive data and caches the result. When the underlying data changes, the computed property recomputes automatically. When data does not change, the computed property returns the cached value without recomputing. A method, by contrast, runs every time it is called, so if you call the same method twice with no data change in between, the computation happens twice. Using a method to derive state (e.g., a method that filters and transforms a list) means the transformation runs on every template render and every method call, even if the input data has not changed. Using a computed property for the same transformation means the result is computed once and cached. Computed properties also signal intent: a computed property is a pure function with no side effects that transforms input data. A method can have side effects (call an API, mutate global state). Using computed for derived state and methods for side-effect-triggering actions keeps the code readable."
+why = "A computed property keeps its result until the data it uses changes. A method called from a template runs again on every update of the component. The result is the same, so for a short text it doesn't matter. For a list with many entries that is filtered and sorted, the work is repeated each time anything in the component changes, for example on every key press. A computed property must only compute: if it changes other data, that change happens at times nobody expects."
 
 [[option]]
 id = "computed-for-derived-state"
-label = "Use computed properties for derived state"
-directive = "Derived values that depend on reactive data are computed properties. A computed property transforms or filters reactive data without side effects and is only recomputed when its dependencies change. Methods are used for event handlers or actions with side effects (API calls, mutations), not for deriving state."
+label = "Costly derived values are computed properties, and computed properties only compute"
+directive = "In a Vue component, a value that takes real work to derive from reactive data is a computed property, and a computed property changes nothing. There are two faults. First, a method without arguments that the template calls and that filters, sorts, groups or adds up a list which grows with the data: it runs again on every update of the component, even when the list is the same. Second, a computed property that changes other state, sends a request, writes to storage or changes the page, and that includes `sort()`, `reverse()` or `splice()` on the source list without a copy: the original order changes as a side effect. These are correct and not a fault: a method in a template that formats a date or a price, joins a name or returns a class; a method that takes an argument, such as one per row of a list; a method for a value that must be new each time, such as the current time; methods as event handlers and methods that change data; a list whose length is fixed or small by nature, such as tabs or menu items; a page of a list that the server has limited; a computed property with a setter that changes the source; `[...items].sort()` and toSorted(). When you can't see where the list comes from or how long it gets, the answer is \"not determined\"."
 remediation = """
-Convert the method that derives a value from reactive data with no side effects into a computed property, and have the template reference the computed property instead of calling the method. Verify by confirming the derived value is only recalculated when its underlying reactive dependencies change, not on every re-render or template access.
+Turn the method at <path> into a computed property and use it in the template without parentheses. Change
+every call in the same step, in other methods and in parents too: `list()` on a computed property
+fails. The result is now kept until reactive data changes, so check that everything it uses is
+reactive. A value read from the clock, from localStorage or from a plain variable would no longer be
+updated. In that case keep the method. In a computed property that changes something, copy the list
+before sorting it, and move requests and other changes into an event handler or a watcher. If other
+code relied on the changed order of the original list, sort there too. Verify on a test copy by
+changing the data, the filter and the sorting and confirming that the screen follows each time.
 """
-why = "Computed properties cache derived state and improve performance."
+effort = "low"
+why = "The work is done once and repeated only when the data changes, and reading a value has no effect elsewhere."
 
 [[option]]
 id = "methods-for-derived-state"
 violates = true
-label = "Use methods for derived state"
-directive = "Derived values are computed using methods. The method is called from the template and recomputes every time it is invoked."
-why = "Using a method to derive state means the computation runs on every template render and every call, even when the underlying reactive data has not changed, because methods have no caching. Calling the same method twice in a template runs the transformation twice; in a list render, it runs once per row per render cycle. This choice trades the free cache that computed properties provide for code that looks simpler at the definition site but silently re-executes more than intended."
+label = "The template calls a method that filters, sorts or adds up a growing list on every update"
+directive = "A method without arguments that the template calls derives its result from a list that grows with the data, and nothing keeps the result between updates."
+why = "The whole list is worked through again each time anything in the component changes, even when the list is the same. With a few entries nobody notices. With many, typing and clicking on that page get slow."
+remediation = """
+Turn the method at <path> into a computed property and use it in the template without parentheses.
+Change every call in the same step. Check that everything it uses is reactive, because the result is
+now kept until reactive data changes. Verify on a test copy by changing the data and the filter and
+confirming that the screen follows each time.
+"""
+effort = "low"
+
+[[option]]
+id = "computed-properties-with-side-effects"
+violates = true
+label = "A computed property changes other data, sends a request or changes the page"
+directive = "The getter of a computed property does more than compute: it assigns to other state, sorts or reverses the source list in place, sends a request, writes to storage or changes the page."
+why = "Vue decides when a computed property runs, and how often. A change hidden in it happens at times nobody expects: a list elsewhere on the page changes its order, a request is sent again or an update starts the next one."
+remediation = """
+In the computed property at <path>, copy the list before you sort or reverse it, for example
+`[...items].sort(...)`. Move requests and changes of other data into an event handler or a watcher.
+If other code relied on the changed order of the original list, sort there too. Verify on a test copy
+by changing the data and confirming that only the intended part of the page changes.
+"""
+effort = "low"

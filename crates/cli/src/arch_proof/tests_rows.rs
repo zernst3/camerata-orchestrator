@@ -46,6 +46,7 @@ fn a_row_reads_with_its_counted_rule_first_and_its_other_places() {
             rules: vec!["ARCH-EXAMPLE-1".into(), "ARCH-EXAMPLE-2".into()],
             severity: "high".into(),
             kind: "defect".into(),
+            reason: String::new(),
             also: vec![AlsoAt {
                 repo: "acme/acme-x".into(),
                 path: "app/route.ts".into(),
@@ -413,4 +414,22 @@ fn a_row_in_another_script_with_a_very_long_path_reads_as_written() {
     f.path = long.clone();
     let input = rows_from_report(&saved_report(vec![f]), "r").expect("reads");
     assert_eq!(input.rows[0].path, long);
+}
+
+/// The library has rules of its own whose ids start with `AI-`: they count under their whole id.
+#[test]
+fn a_library_rule_with_an_ai_id_counts_under_its_whole_id() {
+    let mut row = exported_row();
+    row["fitted_rule_id"] = json!("");
+    row["rule_id"] = json!("AI-APP-SEARCH-SCOPED-1");
+    row["fix_merged_rules"] = json!(["AI-AI-APP-FAILURE-HANDLED-1", "AI-ARCH-OTHER-1"]);
+    let rows = rows_from_json(&json!([row]).to_string(), "r").expect("reads");
+    assert_eq!(
+        rows[0].rules,
+        [
+            "AI-APP-SEARCH-SCOPED-1",
+            "AI-APP-FAILURE-HANDLED-1",
+            "ARCH-OTHER-1"
+        ]
+    );
 }

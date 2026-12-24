@@ -130,7 +130,29 @@ impl Cond {
         }
         split_top(strip_parens(&self.text), "||")
             .iter()
-            .find_map(|member| time_limit(strip_parens(member)))
+            .find_map(|member| match &real_parts(strip_parens(member), 0)[..] {
+                [only] => time_limit(strip_parens(only)),
+                _ => None,
+            })
+    }
+
+    /// The condition is one alternative only.
+    pub fn is_single(&self) -> bool {
+        !self.opaque && split_top(strip_parens(&self.text), "||").len() == 1
+    }
+
+    /// One alternative lets in every signed-in caller, so the condition refuses none of them.
+    pub fn admits_every_signed_in_caller(&self) -> bool {
+        !self.opaque
+            && split_top(strip_parens(&self.text), "||")
+                .iter()
+                .any(|member| truthy(member, 1) || auth_only(member, 1))
+    }
+
+    /// The operands of `||` and `&&`, or `None` when the condition was not read in full.
+    pub fn atoms(&self) -> Option<Vec<String>> {
+        let mut atoms = Vec::new();
+        (!self.opaque && collect_atoms(&self.text, &mut atoms, 0)).then_some(atoms)
     }
 
     /// Whether `token` occurs as a whole token (`request.resource.data`, a wildcard name).
@@ -705,11 +727,15 @@ fn auth_only(t: &str, depth: usize) -> bool {
     if ors.len() > 1 {
         return ors.iter().all(|m| auth_only(m, depth + 1));
     }
-    let ands = split_top(t, "&&");
-    if ands.len() > 1 {
-        return ands.iter().all(|m| AUTH_ATOMS.contains(&strip_parens(m)));
-    }
-    AUTH_ATOMS.contains(&t)
+    let ands = real_parts(t, depth);
+    !ands.is_empty() && ands.iter().all(|m| AUTH_ATOMS.contains(&strip_parens(m)))
+}
+
+/// The conjuncts of `t` without those that are always true (`isOk()` that returns `true`).
+fn real_parts(t: &str, depth: usize) -> Vec<String> {
+    let mut parts = split_top(t, "&&");
+    parts.retain(|part| !truthy(part, depth + 1));
+    parts
 }
 
 /// `request.time<timestamp.date(Y,M,D)` (or `<=`, or `timestamp.value(ms)`), and the mirrored

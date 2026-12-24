@@ -40,7 +40,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::ai_audit::agent_finder::run::StoredPiece;
+use crate::ai_audit::agent_finder::run::{compare, StoredPiece};
 
 use super::journal::{entry_replays, stored_batch_payments, CallEntry, CallFile, StoredResponse};
 use super::{read_json, PartKind, PartRecord, PartStatus, RunRecord};
@@ -179,7 +179,8 @@ pub(crate) struct StoredFinder {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FinderLine {
     /// The joints call of a repository: `joints:<digest>` (the agent finder's run) or a bare
-    /// `joints`.
+    /// `joints`. The second look at an app and its server ([`compare`]) is one call beside the
+    /// pieces too.
     Joints,
     /// A marker, not a finished piece: `<key>#refused` or `<key>#split`. A resume runs the piece
     /// again as two halves, `<key>/a` and `<key>/b` (a one-file piece cannot be halved and runs
@@ -193,7 +194,7 @@ enum FinderLine {
 /// What the checkpoint line under `key` is (see `split_key` and `refused_key` in
 /// `ai_audit/agent_finder/run.rs` for the markers, `expand` there for the halves).
 fn finder_line(key: &str) -> FinderLine {
-    if key == "joints" || key.starts_with("joints:") {
+    if key == "joints" || key.starts_with("joints:") || key.starts_with(compare::KEY_START) {
         return FinderLine::Joints;
     }
     if key.ends_with("#refused") || key.ends_with("#split") {

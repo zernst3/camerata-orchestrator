@@ -24,6 +24,7 @@ mod repair;
 mod repros;
 mod rows;
 mod seam;
+mod separate_programs;
 mod size_check;
 mod unsure_rows;
 

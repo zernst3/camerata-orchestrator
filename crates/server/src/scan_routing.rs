@@ -256,7 +256,7 @@ pub fn lang_for_extension(ext: &str) -> Option<&'static str> {
 }
 
 /// The scope key for rules that apply to every JVM language (Java and Kotlin).
-const JVM_SCOPE: &str = "jvm";
+const JVM_SCOPE: &str = camerata_rules::rule_names::JVM;
 
 /// Whether a scope's language key covers a file whose own language is `file_lang`: the same
 /// language, or the JVM scope over a Java or Kotlin file.
@@ -270,68 +270,13 @@ fn file_language(path: &str) -> Option<&'static str> {
     lang_for_extension(&ext)
 }
 
-/// Recognized id-prefix tokens that pin a rule to a single language. Matched against the rule
-/// id's leading segment (case-insensitive). Only HIGH-CONFIDENCE language pins live here — a
-/// token here means "a rule whose id starts with this provably targets that language's code".
-const LANGUAGE_PREFIXES: &[(&str, &str)] = &[
-    ("RUST", "rust"),
-    ("DIOXUS", "rust"), // Dioxus is a Rust UI framework
-    ("LEPTOS", "rust"),
-    ("AXUM", "rust"),
-    ("SEAORM", "rust"),
-    ("PY", "python"),
-    ("PYTHON", "python"),
-    ("DJANGO", "python"),
-    ("FLASK", "python"),
-    ("FASTAPI", "python"),
-    ("TS", "web"),
-    ("TYPESCRIPT", "web"),
-    ("JS", "web"),
-    ("JAVASCRIPT", "web"),
-    ("REACT", "web"),
-    ("NEXT", "web"),
-    ("NEXTJS", "web"),
-    ("VUE", "web"),
-    ("SVELTE", "web"),
-    ("ANGULAR", "web"),
-    ("NODE", "web"),
-    ("GO", "go"),
-    ("GOLANG", "go"),
-    ("JAVA", "java"),
-    // Spring runs on both JVM languages: a Spring Boot service in Kotlin is as common as one in
-    // Java, and a Spring rule routed to `java` alone never saw it. `jvm` is a scope key, not an
-    // `applies_to` language: it covers Java and Kotlin files (see [`language_covers`]).
-    ("SPRING", JVM_SCOPE),
-    ("KOTLIN", "kotlin"),
-    ("RUBY", "ruby"),
-    ("RAILS", "ruby"),
-    ("PHP", "php"),
-    ("LARAVEL", "php"),
-    ("CSHARP", "csharp"),
-    ("DOTNET", "csharp"),
-    ("SWIFT", "swift"),
-];
-
 /// Classify a rule's scope from its id. Returns [`Scope::Language`] only when the id's leading
 /// segment is a recognized single-language token; everything else (architectural, security, SQL,
 /// process, or unknown) is [`Scope::All`] so it audits every file. Ignores `applies_to`; see
 /// [`scope_of`] for the full classification.
 pub fn rule_scope(rule_id: &str) -> Scope {
-    // The corpus's Spring rules are `JAVA-SPRING-*`: the leading token says Java, but Spring is as
-    // often written in Kotlin, so these take the JVM scope (Java and Kotlin files) rather than
-    // the Java-only one the leading token alone gives.
-    if rule_id.to_ascii_uppercase().starts_with("JAVA-SPRING-") {
-        return Scope::Language(JVM_SCOPE);
-    }
-    let head = rule_id
-        .split(['-', '_', ':'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_uppercase();
-    for (tok, lang) in LANGUAGE_PREFIXES {
-        if head == *tok {
-            return Scope::Language(lang);
-        }
+    if let Some(language) = camerata_rules::rule_names::language_of(rule_id) {
+        return Scope::Language(language);
     }
     match text_kinds_for(rule_id) {
         TextKinds::NONE => Scope::All,

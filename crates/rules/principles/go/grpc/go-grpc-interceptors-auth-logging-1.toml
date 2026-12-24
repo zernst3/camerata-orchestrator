@@ -1,10 +1,11 @@
 id = "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1"
-version = 4
+version = 5
 title = "Authentication, logging, error recovery and other cross-cutting concerns are implemented as interceptors, not duplicated in handler methods"
 domain = "go:grpc"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

@@ -1,0 +1,95 @@
+id = "ARCH-NO-TEST-BRANCH-1"
+version = 3
+title = "Code that goes live has no branch for tests that skips or replaces a step"
+domain = "universal"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+cwe = ["CWE-489"]
+default = true
+verification = "grounded"
+qualifies = "Applies to code that goes live and acts differently for a test. There are two faults. In the first the live app can reach the branch, through a header, an address, a fixed code, a test route or a setting, and gets past a payment, a check or another step. In the second only a test run enters it, and no test runs the step that customers use. Settings that choose an address or a key, stand-ins that a test hands in, a provider's own test mode that nobody outside can switch on, outside calls that a test run leaves out, development aids that the live app can't reach and small things that a test run turns off, such as logs, are not a fault. A branch that skips the login or a permission check belongs to ARCH-SERVER-AUTHZ-1 where that rule is in the list. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/489.html"
+title = "CWE-489: Active Debug Code: code made for debugging or testing that stays in the live product opens ways in that nobody planned"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/example/simple.html"
+title = "pytest documentation: Basic patterns and examples: it is usually a bad idea to make application code behave differently if called from a test"
+
+[[sources]]
+url = "https://nodejs.org/en/learn/getting-started/nodejs-the-difference-between-development-and-production"
+title = "Node.js: The difference between development and production: optimizations and behavior that depend on NODE_ENV make reliable testing impossible"
+
+[[sources]]
+url = "https://firebase.google.com/docs/auth/web/phone-auth"
+title = "Firebase documentation: Authenticate with a phone number: fictional phone numbers for tests are set at the provider and not in the app's code"
+
+[[sources]]
+url = "https://docs.stripe.com/testing"
+title = "Stripe documentation: Testing: a payment is tested with test keys and test cards"
+
+[[sources]]
+url = "https://developers.cloudflare.com/turnstile/troubleshooting/testing/"
+title = "Cloudflare documentation: Turnstile testing: a test secret key always passes and test keys work on any domain"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/expressjs/express/master/lib/application.js"
+title = "Express source code: a missing NODE_ENV counts as development"
+
+[decision]
+question = "Does code that goes live hold a branch that exists only for tests and skips or replaces a step?"
+default = "live-code-runs-the-same-steps-under-test"
+why = "A way around a payment or a check that was made for tests works for anybody who finds it, and code that is public in the browser or has leaked shows it. A branch that only a test run enters does another harm: the tests pass while the step that customers use has never been run by any of them."
+
+[[option]]
+id = "live-code-runs-the-same-steps-under-test"
+label = "Code that goes live runs the same steps under test as for customers"
+directive = "Code that goes live has no branch that exists only for tests and that skips or replaces a step the app relies on. The fault has two forms. First, the live app can reach the branch. Something from outside sets it off: a header, a field, an address parameter, an email address, a fixed code or a route made for tests (`if (req.headers['x-test-mode']) return markPaid(order)`, `if (code === '000000') return true`, `if (email.endsWith('@test.com')) total = 0`, `req.query.test ? stripeTest : stripeLive`, `/api/test/grant-credits` for everybody who is signed in). Or a setting does that nothing keeps out of the live app (`if (process.env.SKIP_PAYMENT === 'true')`). Second, only a test run enters the branch, and there it skips or replaces a payment, a price, a change of stock, a check of data or another rule of the app itself (`if (process.env.NODE_ENV === 'test') return { paid: true }`, `if \"pytest\" in sys.modules: return True`), so no test runs the step that customers use. Name the condition and the step. A branch that can be set off from outside is critical when it signs people in or brings a product, access, credit, money or somebody else's data. It is high otherwise. One that hangs on a setting is medium, also when only the host could set the value, and is as grave as one from outside when the files show that the live app switches it on. One that asks for a secret from the app's settings is medium too. One that only a test run enters is low. One way around is one problem, also when several files ask for the same condition. These are correct and not a fault: a setting that chooses an address, a key, a database or a mail server; a clock, a client or a stand-in that a test passes in, with the real one as its default; a mail, a text message, a call to a model or another outside call that a test run or a developer's computer leaves out or answers with a fixed value, but not a payment; a cheaper form of the same step in a test run, such as fewer rounds for a password hash or no waiting time; a test run that doesn't start the server, a timer, a log, tracking or a limit on requests (`if (process.env.NODE_ENV !== 'test') app.listen(3000)`); a provider's own test mode, test keys, test cards or fictional phone numbers, as long as nobody outside can switch the live app to them; a branch for development that the live app can't enter, such as `NODE_ENV === 'development'` or `import.meta.env.DEV`, and also `NODE_ENV !== 'production'` or `settings.DEBUG` where the framework's build, a start script, a container file or the live settings set the value (where nothing sets it, Express and others take a missing value for development, so a branch under `NODE_ENV !== 'production'` that skips a payment or a check hangs on a setting that nothing keeps out); `if __name__ == \"__main__\"`; a feature flag or a comparison of two versions with customers; a free trial, a voucher or a price of zero that the product offers; free access for the team's own accounts whose address is confirmed; test accounts that are left out of figures, tracking or mailings; a demo account, such as one for the review of an app store, whose data is all made up, also with a fixed code that works for that account alone; a captcha or a limit on requests that is skipped for a caller who sends a secret; test files, fixtures, seeds and a server that only tests start. When the code doesn't show whether the live app can reach the branch or what the condition stands for, the answer is \"not determined\" and no fault is asserted. A branch that skips the login, a permission check or the check of whose record it is, such as a test header that stands in for a login, belongs to ARCH-SERVER-AUTHZ-1 alone where that rule is in your list, and so does a route made for tests that asks for no login at all. A fixed code or password that was made for tests and that the app takes from anybody in place of the real one is reported here, also when it signs people in, and not by ARCH-SERVER-AUTHZ-1 or SEC-NO-HARDCODED-SECRETS-1. A key, a token, a signing secret or the password of a real account in the code stays with SEC-NO-HARDCODED-SECRETS-1. A branch for tests that skips the check of a webhook's sender, of any provider, is reported here and not by ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1."
+remediation = """
+Find out first who uses the branch at <path>: look for its header, setting or code in the tests, in the
+deployment settings, in monitoring and in the logs of the live app. If it could be reached from outside, look
+too for orders, accounts or credits that went through it, because they may have to be corrected.
+
+If the branch can be set off from outside, close it in the live app first, even if some tests fail for a day. If
+only a test run enters it, give the tests another way before you remove it. For a
+payment use the provider's test mode with its test keys and test cards. For a code by text message or email
+use the provider's fictional numbers or read the message from a test mailbox. For everything else hand the
+client or the clock in as an argument, with the real one as the default, and let the test pass a stand-in. If
+the review of an app store needs an account, give it one that holds only made-up data and has its own
+password or a code that works for it alone.
+
+Remove the branch and its setting. Verify on a test copy: send the request with the old header, code or
+setting and confirm that the step now runs as it does for everybody, then run the tests and confirm that they
+go through the real step.
+"""
+effort = "medium"
+why = "What the tests run is what customers use, and there is no second way that nobody watches."
+
+[[option]]
+id = "a-test-branch-skips-a-step-in-live-code"
+violates = true
+label = "A branch made for tests skips a payment, a check or another step in code that goes live"
+directive = "Code that goes live asks for a test header, a fixed code, a test address, a setting of its own or a test run and then leaves out or replaces a step that the app relies on."
+remediation = """
+Find out first who uses the branch at <path>: look for its header, setting or code in the tests, in the
+deployment settings, in monitoring and in the logs of the live app. If it could be reached from outside, look
+too for orders, accounts or credits that went through it, because they may have to be corrected.
+
+If the branch can be set off from outside, close it in the live app first, even if some tests fail for a day. If
+only a test run enters it, give the tests another way before you remove it. For a
+payment use the provider's test mode with its test keys and test cards. For a code by text message or email
+use the provider's fictional numbers or read the message from a test mailbox. For everything else hand the
+client or the clock in as an argument, with the real one as the default, and let the test pass a stand-in. If
+the review of an app store needs an account, give it one that holds only made-up data and has its own
+password or a code that works for it alone.
+
+Remove the branch and its setting. Verify on a test copy: send the request with the old header, code or
+setting and confirm that the step now runs as it does for everybody, then run the tests and confirm that they
+go through the real step.
+"""
+effort = "medium"
+why = "Anybody who finds the header or the code gets the goods without paying or gets past the check. Where only a test run enters the branch, the tests pass although the step that customers use may be broken."

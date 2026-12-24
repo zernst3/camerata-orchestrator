@@ -1,45 +1,68 @@
 id = "SEC-NO-PRIVATE-KEY-1"
-version = 4
-title = "PEM private-key blocks are never committed to the repository; ephemeral keys are generated at test runtime"
+version = 8
+title = "Private keys are never committed to the repository; tests create their own key when they run"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-798"]
 default = true
 verification = "grounded"
+qualifies = "Applies to every committed file. A deterministic search finds the header line of a PEM private key (RSA, EC, DSA, OPENSSH, PGP and PKCS#8). The header alone is no key: a match counts only when key text follows it, which has to be checked. A private key in PEM form belongs to this rule wherever it stands, also in a .pem file, an .env file or a JSON file; SEC-NO-SECRET-FILE-1 and SEC-NO-HARDCODED-SECRETS-1 leave it to this one."
 
 [[sources]]
-url = "docs/ENFORCEMENT.md"
-title = "docs/ENFORCEMENT.md: RULE_REGISTRY §SEC-NO-PRIVATE-KEY-1 (enforced gate rule)"
+url = "https://cwe.mitre.org/data/definitions/798.html"
+title = "CWE-798: Use of Hard-coded Credentials"
 
 [[sources]]
 url = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository"
-title = "GitHub Docs: Removing sensitive data from a repository"
+title = "GitHub Docs: Removing sensitive data from a repository: revoke or rotate the secret first, after that rewriting the history is generally not needed"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+title = "OWASP Secrets Management Cheat Sheet"
 
 [decision]
-question = "Where do private key materials live, and how are they supplied to tests?"
+question = "Where do private keys live, and where do tests get theirs from?"
 default = "secrets-manager-or-generated"
-why = "A committed private key is a catastrophic and irreversible secret leak: git history is permanent and widely mirrored. Even a key committed for 'one second' and immediately revoked can have been cloned. RSA, EC, DSA, OPENSSH, PGP, and PKCS#8 private-key headers all indicate real key material that must never reach the repo. Tests that genuinely need a private key must generate one at runtime (using the crypto library under test) or retrieve it from a secrets manager at test startup."
+why = "A private key proves an identity: a server, a cloud account, a developer or the app itself. Whoever has a copy can act as that identity, and a committed key is copied with every clone and stays in the version history. The header line of a PEM file marks key material when a key body follows. The header alone also appears in code that reads or checks keys and in templates. Tests that need a key can create one when they run."
 
 [[option]]
 id = "secrets-manager-or-generated"
-label = "Private keys live in a secrets manager or are generated at test runtime"
-directive = "Private key material (RSA, EC, DSA, OPENSSH, PGP, PKCS#8) is never committed to the repository in any branch or file. Tests that require a key generate it at runtime using the appropriate crypto library; integration tests retrieve it from a secrets manager or environment variable at test startup. Public keys and certificates may be committed. The gate enforces this by denying any file content containing a PEM private-key block header."
+label = "Private keys live in a secrets manager or an environment variable, and tests create their own when they run"
+directive = "A private key never stands in a file of the repository. The fault is a PEM block with a private key in it: a header line whose words begin with BEGIN and end with PRIVATE KEY (such as BEGIN PRIVATE KEY, BEGIN RSA PRIVATE KEY, BEGIN EC PRIVATE KEY, BEGIN DSA PRIVATE KEY, BEGIN ENCRYPTED PRIVATE KEY or BEGIN OPENSSH PRIVATE KEY) or the words BEGIN PGP PRIVATE KEY BLOCK, followed by the key text. It counts in every file, also inside a string or in the `private_key` field of a cloud service account file, such as the one for the Firebase Admin SDK. Everyone who can read the repository can act as the server, account or person the key belongs to. Apart from the low cases below, a working private key is high at least. In a file that describes infrastructure or a CI workflow, one that belongs to a production system or opens private data is critical. These are correct and not a fault: code that only contains the header, for example to check or build a key it reads from the environment; a template or a document with the header and a placeholder; a public key; a certificate; a key that is created when the tests run; a key encrypted for committing by a tool made for that. A key that only tests or a local development server use, such as one for localhost, is a low finding. An example key published in a standard or in a library's documentation is low at most. When the code doesn't show what a key is for, report it as a working one and say that this isn't known."
 remediation = """
-Remove the committed private-key file (or PEM block) from the repository and its git history, and change the test that needs a key to generate one at runtime with the appropriate crypto library or fetch it from a secrets manager or environment variable at test startup. Rotate the key if it was ever a real credential rather than a clearly-fake test fixture. Verify by confirming a repository-wide secret scan finds no private-key material and the test still passes using a runtime-generated or externally-fetched key.
+Replace the key before you delete the file. Something may be reading it, and a release without it
+would stop. Create a new key, store it in a secrets manager or an environment variable, change the
+code to read it from there, release and check that it works. Then make the old key useless: delete
+it in the cloud console, remove its public half from the servers or have the certificate revoked.
+Only then remove the file from the repository. When you replace a key for server access, keep a
+working session open until you have signed in with the new one.
+Some keys need more care. For a key that signs tokens, keep the old public half for checking until
+the old tokens have expired, or everyone is signed out. A key that encrypts stored data must stay
+readable until the data has been encrypted again, after a backup. Never delete the only copy of a
+key that signs a mobile app: move it to a safe place first and follow the app store's steps for a
+compromised key.
+A key that no longer opens anything may stay in the version history. Rewriting the history is
+optional and disturbs everyone who works on the repository. For tests, create the key at the start
+of the test run. Verify by searching the repository for `PRIVATE KEY` and checking that no match
+is followed by key text, by confirming that the old key is refused and by running the tests.
 """
 effort = "low"
 finding_headline = "Your `<path>` file contains a committed <secret-kind>."
 finding_detail = """
-A private key committed to source control lets anyone who can read this repository (now, or later from its git history) impersonate whatever system that key authenticates: TLS termination, SSH access or a signing identity. `<path>` is <gitignore-status> and is <history-status>. Remove it from the repository and its history, then generate and deploy a replacement key, since the original must now be treated as compromised.
+Anyone who can read this repository, now or later from its version history, can use a private key in
+it to act as whatever the key belongs to: a server, a cloud account or a signing identity. `<path>`
+is <gitignore-status> and is <history-status>. Create and release a new key first, then make the old
+one useless and remove it.
 """
-why = "Git history is permanent: a committed private key is immediately mirrored to forks, pull-request caches and CI artifact stores. Revocation after a commit is harder than preventing the commit. Runtime key generation is a one-liner in every major crypto library."
+why = "A key outside the repository is seen only by the systems that use it and can be replaced without a code change. A key that a test creates for itself opens nothing."
 
 [[option]]
 id = "commit-keys-for-tests"
 violates = true
-label = "Commit fake private keys for test fixtures"
-directive = "Test fixture private keys are committed alongside the tests that use them, clearly marked as non-production values"
-why = "Rejected: even clearly-labeled 'fake' PEM blocks trigger automated secret-scanning and CI failures, normalize the pattern of key material in the repo and are occasionally real keys mislabeled as fake. Runtime generation eliminates the cost with no upside loss."
+label = "Private keys are committed as test data"
+directive = "Private keys for tests are committed next to the tests that use them."
+why = "A committed test key trains everyone to overlook the next one, and nobody can tell from the file whether it is really unused elsewhere. If it was ever used on a real system, everyone who can read the repository can act as that system."

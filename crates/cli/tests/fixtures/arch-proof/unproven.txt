@@ -1,6 +1,8 @@
 # Architecture rules of the rule library with no planted case in a proof app yet (#1663).
 # This list may only shrink: a rule leaves it when a key plants a case of it, and a rule added
 # to the library must come with its planted case and its twin. One rule id a line.
+# A rule off this list has a planted case and a twin. That says nothing about a real run: which
+# rules have been found by a model stands in no file of this repository.
 ARCH-API-DTOS-1
 ARCH-API-VERSIONING-1
 ARCH-BOUNDARY-VALIDATION-1
@@ -10,9 +12,6 @@ ARCH-CURSOR-PAGINATION-1
 ARCH-DEAD-CODE-1
 ARCH-EXACT-DECIMALS-1
 ARCH-EXPAND-CONTRACT-1
-ARCH-EXPLICIT-TX-1
-ARCH-FETCH-THEN-AUTHORIZE-1
-ARCH-HANDLER-NO-DB-1
 ARCH-HOT-READ-CACHE-1
 ARCH-IAC-1
 ARCH-IDEMPOTENCY-KEYS-1
@@ -34,8 +33,6 @@ ARCH-REPO-PER-AGGREGATE-1
 ARCH-REPO-RETURNS-DOMAIN-1
 ARCH-RESOURCE-LIFECYCLE-1
 ARCH-RESPONSE-FIELD-PROJECTION-1
-ARCH-SERVER-CLIENT-PROJECTION-1
-ARCH-SERVER-COMPUTED-AMOUNT-1
 ARCH-SERVICE-DI-1
 ARCH-SHARED-CONSTANT-1
 ARCH-SINGLE-SOURCE-LOGIC-1

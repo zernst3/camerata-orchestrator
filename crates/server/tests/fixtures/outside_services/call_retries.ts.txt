@@ -1,0 +1,350 @@
+=== without-an-end | planted | src/sms.ts
+import { setTimeout as wait } from "node:timers/promises";
+import { provider } from "./sms-provider";
+
+export async function price(country: string) {
+  while (true) {
+    try {
+      return await provider.price(country, { timeout: 5000 });
+    } catch (error) {
+      console.error("price failed", error);
+      await wait(1000);
+    }
+  }
+}
+=== without-an-end | right | src/sms.ts
+import { setTimeout as wait } from "node:timers/promises";
+import { provider } from "./sms-provider";
+
+export async function price(country: string) {
+  for (let tried = 1; ; tried += 1) {
+    try {
+      return await provider.price(country, { timeout: 5000 });
+    } catch (error) {
+      console.error("price failed", { tried, error });
+      if (tried === 4) throw error;
+      await wait(500 * 2 ** tried + Math.random() * 300);
+    }
+  }
+}
+=== at-once | planted | src/stock.ts
+export async function pieces(sku: string, left = 5): Promise<number> {
+  try {
+    const answer = await fetch(`https://stock.example.com/${sku}`, { signal: AbortSignal.timeout(3000) });
+    if (!answer.ok) throw new Error(`stock answered ${answer.status}`);
+    return (await answer.json()).pieces;
+  } catch (error) {
+    if (left === 0) throw error;
+    return pieces(sku, left - 1);
+  }
+}
+=== at-once | right | src/stock.ts
+import { setTimeout as wait } from "node:timers/promises";
+
+const CAN_PASS = [429, 502, 503, 504];
+
+export async function pieces(sku: string, tried = 1): Promise<number> {
+  const answer = await fetch(`https://stock.example.com/${sku}`, {
+    signal: AbortSignal.timeout(3000),
+  }).catch((error: Error) => error);
+  if (!(answer instanceof Error) && answer.ok) return (await answer.json()).pieces;
+  const canPass = answer instanceof Error || CAN_PASS.includes(answer.status);
+  if (!canPass || tried === 3) throw new Error(`no stock for ${sku}`, { cause: answer });
+  await wait(400 * 2 ** tried);
+  return pieces(sku, tried + 1);
+}
+=== answer-that-stays | planted | src/invite.ts
+import axios from "axios";
+import { setTimeout as wait } from "node:timers/promises";
+
+export async function calendarOf(email: string) {
+  for (let tried = 1; tried <= 10; tried += 1) {
+    const answer = await axios.get(`https://calendar.example.com/${email}`, {
+      timeout: 4000,
+      validateStatus: () => true,
+    });
+    if (answer.status === 200) return answer.data;
+    await wait(1000 * tried);
+  }
+  return null;
+}
+=== answer-that-stays | right | src/invite.ts
+import axios from "axios";
+import { setTimeout as wait } from "node:timers/promises";
+
+export async function calendarOf(email: string) {
+  for (let tried = 1; tried <= 3; tried += 1) {
+    const answer = await axios.get(`https://calendar.example.com/${email}`, {
+      timeout: 4000,
+      validateStatus: () => true,
+    });
+    if (answer.status === 200) return answer.data;
+    if (answer.status !== 429 && answer.status < 500) break;
+    await wait(1000 * tried);
+  }
+  return null;
+}
+=== library-set-to-forever | planted | src/rates.ts
+import pRetry from "p-retry";
+import { readRates } from "./bank";
+
+export const rates = () => pRetry(readRates, { forever: true, minTimeout: 0, factor: 1 });
+=== library-set-to-forever | right | src/rates.ts
+import pRetry from "p-retry";
+import { readRates } from "./bank";
+
+export const rates = () => pRetry(readRates, { retries: 4 });
+=== same-wait | planted | src/geo.ts
+import { lookUp } from "./geo-service";
+
+export async function place(ip: string) {
+  let found;
+  while (!found) found = await lookUp(ip).catch(() => undefined);
+  return found;
+}
+=== same-wait | right | src/geo.ts
+import { setTimeout as wait } from "node:timers/promises";
+import { lookUp } from "./geo-service";
+
+export async function place(ip: string) {
+  for (let tried = 1; tried <= 3; tried += 1) {
+    const found = await lookUp(ip).catch(() => undefined);
+    if (found) return found;
+    await wait(1000);
+  }
+  return undefined;
+}
+=== wait-from-the-answer | planted | src/ads.ts
+const URL_OF_REPORT = "https://ads.example.com/report";
+
+export async function report() {
+  let answer = await fetch(URL_OF_REPORT, { signal: AbortSignal.timeout(9000) });
+  while (answer.status === 429) {
+    answer = await fetch(URL_OF_REPORT, { signal: AbortSignal.timeout(9000) });
+  }
+  return answer.json();
+}
+=== wait-from-the-answer | right | src/ads.ts
+import { setTimeout as wait } from "node:timers/promises";
+
+const URL_OF_REPORT = "https://ads.example.com/report";
+
+export async function report() {
+  let answer = await fetch(URL_OF_REPORT, { signal: AbortSignal.timeout(9000) });
+  for (let tried = 1; answer.status === 429 && tried <= 3; tried += 1) {
+    const seconds = Number(answer.headers.get("retry-after")) || 2 ** tried;
+    await wait(Math.min(seconds, 60) * 1000);
+    answer = await fetch(URL_OF_REPORT, { signal: AbortSignal.timeout(9000) });
+  }
+  if (!answer.ok) throw new Error(`ads answered ${answer.status}`);
+  return answer.json();
+}
+=== library-does-it | planted | src/news.ts
+import got from "got";
+
+export async function news(): Promise<unknown> {
+  try {
+    return await got("https://news.example.com/latest", { timeout: { request: 4000 } }).json();
+  } catch {
+    return news();
+  }
+}
+=== library-does-it | right | src/news.ts
+import got from "got";
+
+export async function news(): Promise<unknown> {
+  return got("https://news.example.com/latest", { timeout: { request: 4000 } }).json();
+}
+=== queue-tries | planted | src/workers/label.ts
+import { Worker } from "bullmq";
+import { redis } from "../redis";
+import { fetchLabel } from "../carrier";
+
+export const labels = new Worker(
+  "labels",
+  async (job) => {
+    for (;;) {
+      const label = await fetchLabel(job.data.parcel).catch(() => null);
+      if (label) return label;
+    }
+  },
+  { connection: redis },
+);
+=== queue-tries | right | src/workers/label.ts
+import { Queue, Worker } from "bullmq";
+import { redis } from "../redis";
+import { fetchLabel } from "../carrier";
+
+const queue = new Queue("labels", {
+  connection: redis,
+  defaultJobOptions: { attempts: 5, backoff: { type: "exponential", delay: 2000 } },
+});
+
+export const askForLabel = (parcel: string) => queue.add("label", { parcel });
+
+export const labels = new Worker(queue.name, (job) => fetchLabel(job.data.parcel), {
+  connection: redis,
+});
+=== new-token | planted | src/mailbox.ts
+import { newToken, readInbox } from "./mail-api";
+
+export async function inbox(token: string) {
+  let answer = await readInbox(token);
+  while (answer.status === 401) answer = await readInbox(token);
+  return answer.messages;
+}
+=== new-token | right | src/mailbox.ts
+import { newToken, readInbox } from "./mail-api";
+
+export async function inbox(token: string) {
+  let answer = await readInbox(token);
+  if (answer.status === 401) answer = await readInbox(await newToken());
+  if (answer.status !== 200) throw new Error(`mail answered ${answer.status}`);
+  return answer.messages;
+}
+=== database-conflict | planted | src/seat.ts
+import { reserveAtPartner } from "./partner";
+
+export async function reserve(seat: string) {
+  for (let tried = 0; tried < 50; tried += 1) {
+    const done = await reserveAtPartner(seat).catch(() => false);
+    if (done) return true;
+  }
+  return false;
+}
+=== database-conflict | right | src/seat.ts
+import { inTransaction } from "./db";
+import { takeSeat } from "./seats";
+
+const CONFLICT = "40001";
+
+export async function reserve(seat: string) {
+  for (let tried = 1; ; tried += 1) {
+    try {
+      return await inTransaction("serializable", (tx) => takeSeat(tx, seat));
+    } catch (error) {
+      if ((error as { code?: string }).code !== CONFLICT || tried === 5) throw error;
+    }
+  }
+}
+=== not-a-failed-call | planted | src/export.ts
+import { exportState } from "./reports-api";
+
+export async function finished(id: string) {
+  let state = "new";
+  while (state !== "done") {
+    state = await exportState(id).catch(() => "unknown");
+  }
+}
+=== not-a-failed-call | right | src/export.ts
+import { setTimeout as wait } from "node:timers/promises";
+import { exportState } from "./reports-api";
+
+export async function finished(id: string) {
+  const end = Date.now() + 5 * 60_000;
+  while (Date.now() < end) {
+    if ((await exportState(id)) === "done") return true;
+    await wait(3000);
+  }
+  return false;
+}
+=== not-a-failed-call | right | src/live.ts
+import { WebSocket } from "ws";
+import { show } from "./board";
+
+export function follow(url: string, pause = 1000) {
+  const socket = new WebSocket(url);
+  socket.on("open", () => (pause = 1000));
+  socket.on("message", (data) => show(String(data)));
+  socket.on("error", (error) => console.error("live board", error));
+  socket.on("close", () => setTimeout(() => follow(url, Math.min(pause * 2, 60_000)), pause));
+}
+=== two-right-ways | planted | src/sync.ts
+import pRetry from "p-retry";
+import { pullOrders, pullPrices } from "./erp";
+
+export const prices = () => pRetry(pullPrices, { retries: 3 });
+
+export async function orders() {
+  for (;;) {
+    try {
+      return await pullOrders();
+    } catch (error) {
+      console.error("orders failed", error);
+    }
+  }
+}
+=== two-right-ways | right | src/sync.ts
+import pRetry from "p-retry";
+import { pullOrders, pullPrices } from "./erp";
+
+export const prices = () => pRetry(pullPrices, { retries: 3 });
+
+export const orders = () => pRetry(pullOrders, { retries: 3 });
+=== handed-straight-back | planted | src/workers/resize.ts
+import { channel } from "../rabbit";
+import { resize } from "../images";
+
+export async function start() {
+  await channel.consume("resize", async (message) => {
+    if (!message) return;
+    try {
+      await resize(message.content.toString());
+      channel.ack(message);
+    } catch (error) {
+      console.error("resize failed", error);
+      channel.nack(message, false, true);
+    }
+  });
+}
+=== handed-straight-back | right | src/workers/resize.ts
+import { channel } from "../rabbit";
+import { resize } from "../images";
+
+export async function start() {
+  await channel.assertQueue("resize-failed");
+  await channel.assertQueue("resize", { deadLetterExchange: "", deadLetterRoutingKey: "resize-failed" });
+  await channel.consume("resize", async (message) => {
+    if (!message) return;
+    try {
+      await resize(message.content.toString());
+      channel.ack(message);
+    } catch (error) {
+      console.error("resize failed", error);
+      channel.nack(message, false, false);
+    }
+  });
+}
+=== next-run-takes-it | planted | src/jobs/exports.ts
+import cron from "node-cron";
+import { exportsToSend, markSent } from "../exports";
+import { upload } from "../bookkeeping";
+
+cron.schedule("30 4 * * *", async () => {
+  for (const id of await exportsToSend()) {
+    while (!(await upload(id).catch(() => false))) console.warn("upload failed", id);
+    await markSent(id);
+  }
+});
+=== next-run-takes-it | right | src/jobs/exports.ts
+import cron from "node-cron";
+import { exportsToSend, markSent } from "../exports";
+import { upload } from "../bookkeeping";
+
+cron.schedule("30 4 * * *", async () => {
+  for (const id of await exportsToSend()) {
+    try {
+      await upload(id);
+      await markSent(id);
+    } catch (error) {
+      console.error("upload failed, tomorrow's run takes it", { id, error });
+    }
+  }
+});
+=== next-run-takes-it | right | src/start.ts
+import { setTimeout as wait } from "node:timers/promises";
+import { database } from "./database";
+import { server } from "./server";
+
+while (!(await database.answers())) await wait(1000);
+server.listen(3000);

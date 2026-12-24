@@ -1,44 +1,94 @@
 id = "ARCH-TRIGGER-ENV-1"
-version = 2
-title = "Trigger→environment mapping with immutable prod tags"
+version = 5
+title = "It is clear which change goes to which environment, and a published version tag always stands for the same code"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+# Several equal ways to deploy and one named fault: an exact version tag that is moved.
+kind = "decision_with_floor"
+max_severity = "medium"
 inspectable = true
 default = true
+qualifies = "Applies to projects that deploy. No branching or deployment model is required: a push to main that goes to production, a branch per environment, version tags, a hosting platform that deploys by itself and a deployment started by hand are equal ways. The one fault is a script or a workflow that moves an exact version tag, such as v1.4.2, to other code or uses it a second time. How a fix gets into a release branch and back is ARCH-TRUNK-SYNC-1, and what has to pass before production is CICD-PRIVILEGED-DEPLOY-GATE-1. Coverage is by review of the files in the repository. Tag protection and the settings of a hosting platform don't show there."
 verification = "grounded"
 
 [[sources]]
-url = "CONVENTIONS.md"
-title = "CONVENTIONS.md: Deployment section (Trigger→environment mapping table: push to main → dev; release branch → staging; semver tag → prod)"
+url = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+title = "Microsoft: How Microsoft develops with DevOps: release branches cut from main, one of several sound models"
 
 [[sources]]
-url = "https://devblogs.microsoft.com/devops/release-flow-how-we-do-branching-on-the-vsts-team/"
-title = "Microsoft: Release Flow: How We Do Branching on the VSTS Team"
+url = "https://docs.github.com/en/get-started/using-github/github-flow"
+title = "GitHub docs: GitHub flow: short branches that merge into the default branch, with no release branches"
+
+[[sources]]
+url = "https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases"
+title = "GitHub docs: Immutable releases: the tag of a published release can't be moved to another commit"
 
 [decision]
-question = "How do changes map to deploy environments?"
+question = "How does a change get to each environment, and does a published version keep standing for the same code?"
 default = "git-ref-environment-immutable-prod-tags"
-why = "Direct mapping reduces human error; immutable tags make a release always resolve to the same SHA (auditability/rollback). Selecting the deploy environment manually at deploy time reintroduces the human-error surface the ref-to-env mapping is designed to remove, since the same SHA can be deployed to the wrong environment by a slip. A trunk-based model with everything gated by feature flags is a legitimate alternative strategy but moves the safety surface entirely into the flag layer, where any flag-system outage or misconfiguration becomes a release-control failure."
+why = "When a branch, a tag or a named step decides where a change goes, nobody has to remember it. Which model a team uses is its own choice: a small web app that deploys main to production is as sound as one with release branches. What does cause harm in any model is a version tag that is moved. Two people who deploy v1.4.2 then run different code, a rollback to it doesn't bring back what ran before and nobody can say afterwards which code a customer used."
 
 [[option]]
 id = "git-ref-environment-immutable-prod-tags"
-label = "git-ref → environment, immutable prod tags"
-directive = "Map git refs to environments (push to main → dev; release branch → staging; semver tag → prod). Tags are immutable, never moved. Hotfixes branch from the broken tag."
+label = "A branch or a tag decides which environment a change goes to, and a version tag is never moved"
+directive = "A branch, a tag or a finished step in the pipeline decides which environment a change goes to, and an exact version tag, such as v1.4.2, always stands for the same code. The one fault is a script, a workflow or a written release step that moves an exact version tag or uses it again for other code (`git tag -f v1.4.2`, a forced push of version tags, a tag that is deleted and created again on another commit): a rollback then brings back the wrong code. These are correct and not a fault: a push to main that goes to production; one branch per environment; a release branch or version tags; a hosting platform that deploys main and makes a preview for each pull request; an app with only one environment; a manual start for a rollback or a repeated deployment; several apps in one repository that deploy in different ways; tags that are meant to move, such as `latest`, `nightly`, `staging` or the major tag `v1` of a published action; a project with no version tags. When no deployment settings are in the repository, the answer is \"not determined\" and no fault is asserted. Missing tag protection is a setting that the files don't show, so it isn't reported."
 remediation = """
-Set up the deploy pipeline so a push to the trunk branch deploys to dev, a push to a release branch deploys to staging, and pushing a semver tag on a release branch deploys to prod, with tags treated as immutable and never moved or reused. Route any hotfix from the broken tag itself, not from trunk. Verify by confirming a tag push triggers the prod workflow and that re-pushing or force-moving an existing tag is rejected or blocked by branch/tag protection.
+Take the forced tag out of the script or workflow at <path> and give each release a new version
+number, also when the last one failed. Leave the tags that exist as they are. A tag that has already
+been moved stays where it is now, and the next release gets a new number, because moving it back
+changes the code a second time for whoever has deployed it since. Then protect version
+tags on the repository host, on GitHub with a ruleset for tags, so that no one can update or delete them. Keep
+moving tags such as `latest` out of that rule. Verify without a release: read the trigger of each
+deployment workflow and the tag rule in the settings, and try to move a tag only in a test
+repository. Never push a version tag to the live repository as a test, because it can start a
+production deployment.
 """
-why = "Direct ref-to-env mapping reduces human error, and immutable tags make a release always resolve to the same SHA for auditability and rollback."
+effort = "low"
+why = "Nobody has to remember where a change goes, and a version always brings back the same code."
 
 [[option]]
 id = "manual-environment-selection"
-label = "manual environment selection"
-directive = "deploys are triggered manually and the target environment is selected by the operator at deploy time, rather than derived from a git ref-to-environment mapping"
-why = "Manual environment selection reintroduces the human-error surface the ref-to-env mapping is designed to remove: the same SHA can be deployed to the wrong environment by a slip."
+label = "A person starts each deployment and chooses the environment"
+directive = "A person starts each deployment and chooses the environment, for example from a list in a manually started workflow or on the page of the hosting platform. This is a sound choice for a small team. These are correct and not a fault: a production entry in that list; automatic previews beside it; a rollback started by hand. The one fault is the same as for the other ways: a script, a workflow or a written release step that moves an exact version tag, such as v1.4.2, or uses it again for other code. When no deployment settings are in the repository, the answer is \"not determined\"."
+remediation = """
+Show the chosen environment and the exact commit in the name or the first line of each run at <path>,
+so the person sees what goes where before it starts. Allow production only from the main branch or a
+version tag, in the workflow or in the settings of the environment. Check first that the branches
+which are deployed today are on that list, or the next release is refused. Verify in a test
+environment that a run for another branch is refused. Don't start a production deployment as a test.
+"""
+effort = "low"
+why = "It is simple, and a person decides about the moment. A slip in the list can send a change to the wrong place, so the run should show the target clearly."
 
 [[option]]
 id = "trunk-based-with-feature-flags"
-label = "trunk-based with feature flags"
-directive = "the project runs trunk-based with no release branches or per-environment ref mapping; environment-specific behavior is controlled entirely by feature flags at runtime"
-why = "Trunk-based with flags moves the safety surface entirely into the flag layer; any flag-system outage or misconfiguration becomes a release-control failure."
+label = "Every change to the main branch is deployed, and feature flags decide what users see"
+directive = "Every change to the main branch is deployed, there are no release branches, and feature flags decide what users see. This is a sound and common choice. These are correct and not a fault: parts with no flag; an app with only one environment; previews for pull requests; a short release branch for a mobile app. The one fault is the same as for the other ways: a script, a workflow or a written release step that moves an exact version tag, such as v1.4.2, or uses it again for other code. When no deployment settings are in the repository, the answer is \"not determined\"."
+remediation = """
+Put a change that isn't ready for users behind a flag that is off, and choose for each flag what
+happens when the flag service can't be reached: the state that is safe for users. Before you give up
+an existing release branch, bring every fix that is only there into main and deploy it. Remove a flag
+once its feature is on for everyone. Verify in a test environment that the app starts and works with
+the flag service switched off.
+"""
+effort = "medium"
+why = "Changes reach production in small steps, and a feature can be switched off without a new deployment. The flags need care, because they decide what users see."
+
+[[option]]
+id = "an-exact-version-tag-is-moved-or-used-again"
+violates = true
+label = "A script or workflow moves an exact version tag or uses it again for other code"
+directive = "A script, a workflow or a written release step moves an exact version tag, such as v1.4.2, to another commit, or deletes it and creates it again on other code. Tags that are meant to move, such as `latest`, `nightly` or the major tag `v1`, don't count."
+why = "The same version number stands for two different states of the code. A rollback to it doesn't bring back what ran before, two servers with the same version can behave differently and nobody can say afterwards which code a customer used."
+remediation = """
+Take the forced tag out of the script or workflow at <path> and give each release a new version
+number, also when the last one failed. Leave the tags that exist as they are. A tag that has already
+been moved stays where it is now, and the next release gets a new number, because moving it back
+changes the code a second time for whoever has deployed it since. Then protect version
+tags on the repository host, on GitHub with a ruleset for tags, so that no one can update or delete them. Keep
+moving tags such as `latest` out of that rule. Verify by reading the workflow and the tag rule, and
+try to move a tag only in a test repository. Never push a version tag to the live repository as a
+test, because it can start a production deployment.
+"""
+effort = "low"

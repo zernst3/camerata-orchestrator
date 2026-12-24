@@ -1,78 +1,63 @@
 id = "SUPABASE-EXPOSURE-MATVIEW-1"
-version = 5
-title = "A materialized view in an API-exposed schema cannot be row-secured; its exposure is all-or-nothing"
+version = 10
+title = "A materialized view that the API roles can read holds only rows that everyone with that role may see"
 domain = "supabase:exposure"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in
 # SQL files and migration folders, and also inside TypeORM / Knex / Alembic / Rails / sqlx migrations in
 # other languages, which the `contains_any` markers catch wherever the file sits.
 applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/migration/**", "**/db/**", "**/database/**", "**/schema/**", "**/schemas/**", "**/seeds/**", "**/*seed*", "**/alembic/**", "**/supabase/**", "**/*.psql", "**/*.pgsql", "**/*.ddl"], contains_any = ["create policy", "alter policy", "drop policy", "row level security", "security definer", "security invoker", "create or replace function", "create function", "create or replace procedure", "create procedure", "create view", "create or replace view", "create materialized view", "grant ", "alter table", "storage.objects", "auth.users", "search_path"] }
-# Severity ceiling. Rationale: a rollup or aggregate materialized view is often genuinely meant
-# to be public, so the exposure fact alone can never justify an automatic critical — the reader
-# has to judge whether this view's all-or-nothing contents are appropriate for public access.
+# Severity ceiling. Many exposed materialized views hold rollups that are harmless, and whether the
+# rows are private is judged from the columns, so the finding never goes to critical.
 max_severity = "high"
-# Severity floor. Rationale: Postgres gives materialized views no per-row policy hook at all, so
-# an exposed one is unconditionally unscopeable — there is no partial remediation and no weaker
-# reading of the fact. Floor and ceiling are both high: this rule is pinned at exactly high.
-min_severity = "high"
+# Severity floor. Supabase rates its lint 0016 WARN. A rollup by customer that shows little is a
+# smaller leak than one with names or revenue, so the floor is medium and not high.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement scan for CREATE MATERIALIZED VIEW targeting an API-exposed schema (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse). Postgres materialized views do not support Row Level Security at all. There is no policy mechanism to apply, so any exposed materialized view grants either full access to its contents or none. Conformance holds when materialized views are kept out of exposed schemas (moved to a non-exposed schema and accessed only through a RLS-capable wrapper, e.g. a security_invoker view or a function) or are deliberately, reviewably intended as fully public data."
+qualifies = "Applies to materialized views in a schema that the API exposes (`public` by default). PostgreSQL has no Row Level Security for them, so a role that can select from one sees every row. The fault is one that `anon` or `authenticated` can select from although its rows aren't meant for everyone with that role. Not a fault: `select` revoked from `public`, `anon` and `authenticated`, a schema that isn't exposed and a rollup that every role with access may see in full. A `security_invoker` view on top filters nothing. When the columns don't show whose rows they are, the answer is \"not determined\"."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/database-advisors?lint=0016_materialized_view_in_api"
-title = "Supabase Database Linter: 0016_materialized_view_in_api (\"Materialized view exposed in API\")"
+title = "Supabase Database Linter: 0016_materialized_view_in_api (\"Materialized view exposed in API\"): all rows are visible to a role that can select from it"
 linter = "splinter: materialized_view_in_api"
 
-[decision]
-question = "Does any materialized view sit in an API-exposed schema, where Postgres can apply no row-level security to it?"
-default = "flag-exposed-materialized-views"
-why = """
-Row Level Security policies attach to TABLES and (via security_invoker) ordinary VIEWS: Postgres
-provides no equivalent mechanism for MATERIALIZED views, which are physically-stored snapshots
-with no per-row policy hook at all. This is Splinter's materialized_view_in_api lint (0016,
-confirmed against the live database-advisors page): once a materialized view is reachable through
-PostgREST, there is no way to scope which rows a given caller sees. It is either fully open to
-whatever role can query it, or not exposed at all. This differs structurally from
-SUPABASE-RLS-VIEW-INVOKER-1 (ordinary views, which CAN be fixed with security_invoker): a
-materialized view has no equivalent fix short of moving it out of the exposed schema or wrapping
-its data behind a RLS-capable interface.
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createview.html"
+title = "PostgreSQL documentation: CREATE VIEW: an ordinary view reads with the rights of its owner"
 
-Because the finding is unconditional given the exposure fact (there is no partial-remediation
-option beyond removing exposure or wrapping the data differently), the report should name the
-specific materialized view and let the reader judge whether its (necessarily all-or-nothing)
-content is appropriate for public access. Often a rollup/aggregate view is genuinely meant to be public, so this ships as a high-severity finding for review, not an automatic critical.
-"""
+[[sources]]
+url = "https://supabase.com/changelog/45329-breaking-change-tables-not-exposed-to-data-and-graphql-api-automatically"
+title = "Supabase changelog: Tables not exposed to Data and GraphQL API automatically: new tables need explicit grants, existing tables keep the grants they have"
+
+[decision]
+question = "Can anon or authenticated select from a materialized view in an API-exposed schema that holds rows not meant for everyone with that role?"
+default = "flag-exposed-materialized-views"
+why = "Row Level Security works on tables and, through `security_invoker`, on ordinary views. PostgreSQL has nothing like it for materialized views, so access is all or nothing. Supabase's lint page revokes `select` from the API roles. Data that only some may see is then read through a view or function that filters by the caller. A rollup that everyone with the role may see is fine as it is."
 
 [[option]]
 id = "flag-exposed-materialized-views"
-label = "Materialized views stay out of API-exposed schemas unless their full contents are meant to be public"
-directive = """
-Row Level Security attaches to tables and, through `security_invoker`, to ordinary views. Postgres
-offers no equivalent for MATERIALIZED views: they are stored snapshots with no per-row policy hook,
-so one reachable through PostgREST is either entirely readable by whatever role can query it or not
-exposed at all. There is no middle setting to configure. Materialized views therefore live in a
-schema that is not listed in `supabase/config.toml`'s `[api] schemas`, and anything the API needs
-from them is read through a thin `security_invoker` view or a SECURITY DEFINER function that applies
-its own row-scoping first. The exception is deliberate: a rollup or aggregate whose every row is
-genuinely meant to be public can stay exposed, as a choice someone made rather than a default.
-"""
+label = "The API roles can select only from materialized views whose every row they may see"
+directive = "Row Level Security doesn't work on a materialized view: a role that can select from it sees every row. The fault is a materialized view in an API-exposed schema (`public` unless the settings say otherwise) that `anon` or `authenticated` can select from although its rows aren't meant for everyone with that role, such as totals per customer, user or team. These are correct and not a fault: `revoke select on <matview> from public, anon, authenticated;`; a materialized view in a schema that the API doesn't expose; one whose every row may be seen by each role that can select from it, such as public figures or a leaderboard for all signed-in users with `anon` revoked; a closed materialized view that is read through a SECURITY DEFINER function or an ordinary view that filters by the caller (`where user_id = (select auth.uid())`). A `security_invoker` view over it filters no rows, and neither does a function without a condition on the caller. Older Supabase projects gave `anon` and `authenticated` every right on new tables and views in `public`, so a materialized view there counts as readable unless the code revokes the rights or switches these defaults off. A materialized view that shows rows of `auth.users` belonging to other accounts is reported by SUPABASE-AUTH-USERS-EXPOSED-1 alone where that rule is in your list, once and at the higher severity when it holds other private data as well. When the columns don't show whose rows they are, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Move `<matview>` to a schema that is NOT listed in `supabase/config.toml`'s `[api] schemas`, then
-create a thin `security_invoker` view (or a SECURITY DEFINER function with its own row-scoping
-check) in an exposed schema that reads from it, so RLS applies at that layer. If every row in
-`<matview>` is genuinely meant to be public, no change is needed beyond confirming that
-intentionally. Verify by confirming `<matview>` itself is no longer directly reachable through
-the PostgREST API (only the wrapping view/function is).
+First decide who may see the rows of `<matview>`. If every visitor or every signed-in user may see
+all of them, keep it and only revoke `select` from the role that shouldn't have it. Otherwise find
+out which pages read it through the API and give them a replacement first: an ordinary view that
+filters by the caller (`create view public.<name> as select ... from <matview> where user_id =
+(select auth.uid());`) with `revoke all` on that view from `public`, `anon` and `authenticated` and
+`grant select` on it to `authenticated`. Don't set `security_invoker` on this view, because its
+readers no longer have a right on `<matview>`. Move the pages to it and then run `revoke all on
+<matview> from public, anon, authenticated;` in a new migration. If the rows are sensitive, revoke
+first and accept that these pages show an error until they are moved. Refreshing keeps working. A
+migration that drops and creates a materialized view or a view again starts with new rights, so set
+them again there. Verify on a test copy. Where pages still read `<matview>` itself, the role that
+should read it can, and the role you revoked is refused. Where they read the new view, a
+visitor and a signed-in user are refused on `<matview>`, and two users each see only their own rows in the new view.
 """
-why = "The finding is unconditional given the exposure fact (there is no RLS mechanism a materialized view could adopt), so naming every instance and explaining the structural limitation is the correct, honest framing rather than a probabilistic guess."
-
-# Design note (W22, 2026-10-20): this rule previously carried a second `[[option]]`
-# describing a REJECTED scanner/corpus design, not a client-code state. Removed — a
-# single-option defect is the right shape here, the fault is the absence of the option
-# above. The rejected design was: " security_invoker is not a valid WITH-option for CREATE MATERIALIZED VIEW in Postgres — there is no RLS-equivalent mechanism to check for, so applying the ordinary-view rule would either silently no-
-
+effort = "medium"
+why = "With no Row Level Security to rely on, the right to select is the only thing that decides who sees the rows."

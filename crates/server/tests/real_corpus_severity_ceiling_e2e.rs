@@ -73,6 +73,7 @@ fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanRepor
         patterns_across_services: Default::default(),
         system_map: None,
         architecture_review: None,
+        app_server: None,
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],
         stacks: Vec::new(),
@@ -228,15 +229,14 @@ async fn req_e2_an_authored_ceiling_clamps_a_real_rule() {
 /// if some unrelated part of the export pipeline happened to cap everything — it proves the
 /// clamp is attributable to the authored ceiling specifically.
 ///
-/// `SUPABASE-RLS-DISABLED-NOT-RESTORED-1` is the deliberate counterpart: its prose says the
-/// finding "is always SEVERITY_CRITICAL, because a deliberate-but-unrestored disable" is its
-/// own defect, so it is exactly the rule that must NOT have been swept into a ceiling.
+/// `SUPABASE-RLS-ENABLED-1` is the deliberate counterpart: a table that anyone can read or
+/// change can be critical, so it is exactly the rule that must NOT get a ceiling.
 #[tokio::test]
 async fn req_e2_a_rule_that_authored_no_ceiling_still_exports_critical() {
     let Some(corpus) = real_corpus().await else {
         return;
     };
-    const RULE: &str = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1";
+    const RULE: &str = "SUPABASE-RLS-ENABLED-1";
     assert!(
         corpus
             .iter()
@@ -244,7 +244,7 @@ async fn req_e2_a_rule_that_authored_no_ceiling_still_exports_critical() {
             .expect("the control rule exists in the corpus")
             .max_severity
             .is_none(),
-        "{RULE}'s prose authors \"always SEVERITY_CRITICAL\" — it must carry NO ceiling. A \
+        "{RULE} can be critical, so it must carry NO ceiling. A \
          ceiling here would be the over-reach failure: silently capping a real finding."
     );
 

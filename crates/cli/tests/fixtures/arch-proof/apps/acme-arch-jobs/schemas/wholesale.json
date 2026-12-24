@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WholesaleOrder",
+  "type": "object",
+  "required": ["reference", "part_number", "pieces"],
+  "properties": {
+    "reference": { "type": "string" },
+    "part_number": { "type": "string" },
+    "pieces": { "type": "integer" }
+  }
+}

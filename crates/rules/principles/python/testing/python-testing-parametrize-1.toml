@@ -1,45 +1,58 @@
 id = "PYTHON-TESTING-PARAMETRIZE-1"
-version = 3
-title = "Multiple input/output variants use @pytest.mark.parametrize, not copy-paste test functions"
+version = 6
+title = "Cases of one rule are written as one parametrized test or as separate tests"
 domain = "python:testing"
 layer = "language"
 enforcement = "structured"
 kind = "decision"
 inspectable = true
+# Pure habit: both ways check the same thing, so nothing here is above low.
+max_severity = "low"
 default = true
-qualifies = "Ruff PT006 and PT007 are style checks on parametrize calls already in the code: PT006 flags a wrong argnames type (a tuple used where a plain string is expected for a single parameter) and PT007 flags a wrong values-list element type. Neither rule detects whether parametrize was used AT ALL in preference to copy-pasted test functions, or whether the parametrization is complete; a suite of N copy-pasted, non-parametrized test functions triggers no PT006/PT007 finding, because there is no parametrize call for the rule to check the style of. So the linter enforces idiomatic style once a team has already adopted parametrize, not the underlying discipline of using it instead of duplicating test functions. That part of the rule is enforced by code review, not by CI lint. Conformance for the style layer holds when PT006/PT007 pass on every parametrize call in the codebase; it fails when either rule reports an offense on an existing parametrize call."
 verification = "grounded"
-
-[decision]
-question = "How should a test that validates the same logic across multiple input/output combinations be written?"
-default = "parametrize-decorator"
-why = "pytest's @pytest.mark.parametrize decorator enables a single test function to run independently for each set of parameters, producing a separate result line in the output for each case (with the parameter values shown in brackets). This eliminates copy-paste duplication: adding a new case requires one more tuple in the params list, not a new test function. Each parametrized case fails or passes independently, so a failure in case 3 does not prevent cases 4 onward from running, giving maximum diagnostic information in a single test run. Ruff's PT006 rule flags the common mistake of wrapping a single-parameter argnames in a tuple (use a string instead), and PT007 flags wrong value types, keeping parametrize calls idiomatic. The alternative, copy-pasting test functions with hardcoded values, scales quadratically with case count, diverges over time as one copy is updated but not others, and adds noise to test output without adding diagnostic signal."
-
-[[option]]
-id = "parametrize-decorator"
-label = "single test function with @pytest.mark.parametrize"
-directive = "When the same test logic must run with multiple different inputs and expected outputs, express it as a single test function decorated with @pytest.mark.parametrize('arg1,arg2,...', [...]) where each element of the list is a (input, expected) tuple or a pytest.param(). For a single parameter, pass a plain string as the argnames argument (not a one-element tuple). Mark individual cases with pytest.param(..., marks=pytest.mark.xfail) when a known-failing case must be included. Do not copy-paste the test body into multiple functions differing only in their literals."
-remediation = """
-Consolidate the copy-pasted test functions covering different input/output combinations into a single test function decorated with @pytest.mark.parametrize, with each combination expressed as one entry in the parameter list. Verify by confirming pytest reports each parametrized case as a separate, individually-named test result.
-"""
-why = "Each case produces an independent result; adding a new case is a one-line change; Ruff PT006/PT007 keep the decorator call idiomatic."
-
-[[option]]
-id = "copy-pasted-test-functions"
-label = "one test function per input combination"
-directive = "Write a separate test function for each input/output combination, repeating the assertion logic in each body."
-why = "Duplicates logic that will diverge; scales poorly; adding a case requires a new function, not a new tuple."
+qualifies = "A habit and not a fault: tests that differ only in their values share one parametrized test. Separate tests, subtests, a loop and property tests are correct too, and so is each way of writing the parameter names. Coverage is by review of the code. Ruff's PT006 looks only at how the names are written."
 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/how-to/parametrize.html"
-title = "pytest: How to parametrize fixtures and test functions"
+title = "pytest: How to parametrize fixtures and test functions, with names in one comma-separated string"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/unittest.html"
+title = "pytest: How to use unittest-based tests with pytest: parametrization isn't supported in TestCase classes, subTest is"
+
+[[sources]]
+url = "https://docs.python.org/3/library/unittest.html"
+title = "Python documentation: unittest: Distinguishing test iterations using subtests"
 
 [[sources]]
 url = "https://docs.astral.sh/ruff/rules/pytest-parametrize-names-wrong-type/"
-title = "Ruff PT006: pytest-parametrize-names-wrong-type"
+title = "Ruff PT006: pytest-parametrize-names-wrong-type: the style is a setting"
 linter = "Ruff: PT006"
 
-[[sources]]
-url = "https://docs.astral.sh/ruff/rules/pytest-parametrize-values-wrong-type/"
-title = "Ruff PT007: pytest-parametrize-values-wrong-type"
-linter = "Ruff: PT007"
+[decision]
+question = "How are several cases of the same rule tested?"
+default = "parametrize-decorator"
+why = "With parametrize a new case is one more line, and each case has its own result. Separate functions check the same thing and give each case a name that can be read in the report. Neither one lets a bug through."
+
+[[option]]
+id = "parametrize-decorator"
+label = "Cases that differ only in their values share one parametrized test"
+directive = "Cases of the same check that differ only in their input and expected result share one test function with `@pytest.mark.parametrize`, so that a new case is one more line. This is a habit. Separate test functions check just as well and are not a fault. These are all correct, also side by side in one suite: parameter names as a tuple, a list or one string with commas (`\"value,expected\"`), as pytest's own guide writes them; `self.subTest()` in `unittest` and Django classes; a loop over cases in one test; property tests with Hypothesis; separate functions with names that say what each case is about; a few copied tests. At most a remark is due for a long row of copied tests that differ only in a value. When it isn't clear that they check the same thing, nothing is reported."
+remediation = """
+Separate tests that work need no repair. If you want to join tests at <path> that differ only in
+their values, write one test with `@pytest.mark.parametrize` and one entry for each old test. Give
+the entries names (`pytest.param(..., id="empty cart")`), so that a failure still says which case
+broke. Keep each value, also those that look like doubles, and leave a test apart that checks
+something more. In a `unittest.TestCase` class use `self.subTest()`, because parametrize doesn't
+work there. Verify that pytest lists as many cases as there were tests before. With
+`self.subTest()` it lists one test for all cases, so run it and check that each old case ran as a
+subtest.
+"""
+effort = "low"
+why = "A new case is one more line, and each case has its own result."
+
+[[option]]
+id = "copy-pasted-test-functions"
+label = "Each case has a test function of its own"
+directive = "Each case has its own test function with a name that says what it is about."
+why = "A legitimate choice: the name of each case can be read in the report, and a case can be changed without touching the others."

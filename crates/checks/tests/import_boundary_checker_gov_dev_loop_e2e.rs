@@ -21,7 +21,6 @@ use camerata_checks::runner_for_worktree;
 use camerata_core::{Role, RuleId};
 
 const RULE_NO_CROSS_BOUNDARY_IMPORTS: &str = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1";
-const RULE_API_DTOS: &str = "ARCH-API-DTOS-1";
 const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 
 const ARCHITECTURE_TOML: &str = r#"
@@ -43,14 +42,10 @@ domain       = []
 fn role_armed_with_import_boundary_family() -> Role {
     Role {
         name: "Backend".to_string(),
-        rule_subset: [
-            RULE_NO_CROSS_BOUNDARY_IMPORTS,
-            RULE_API_DTOS,
-            RULE_STRICT_LAYERING,
-        ]
-        .into_iter()
-        .map(|id| RuleId(id.to_string()))
-        .collect(),
+        rule_subset: [RULE_NO_CROSS_BOUNDARY_IMPORTS, RULE_STRICT_LAYERING]
+            .into_iter()
+            .map(|id| RuleId(id.to_string()))
+            .collect(),
         allowed_paths: vec!["src/".to_string()],
     }
 }

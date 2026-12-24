@@ -1,6 +1,6 @@
 id = "ARCH-DEAD-CODE-1"
-version = 4
-title = "Every source file is used: another file imports it, a framework or tool loads it by convention or a comment records how it is loaded"
+version = 7
+title = "A source file that nothing imports, loads or runs is removed"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
@@ -12,51 +12,70 @@ inspectable = true
 # the exported finding down to low.
 max_severity = "low"
 default = true
+verification = "grounded"
 # `grounded`: CWE-561 states the principle, that code which can never run is a maintainability
 # weakness to remove. The three-language, file-level form specified here is this project's own.
-# Related controls (not citations, and deliberately not in `[[sources]]`): knip reports unused
-# files in JavaScript and TypeScript projects, vulture reports unused code in Python and rustc's
-# `dead_code` lint reports unused Rust items; none of them reports a whole source file that no
-# import, framework convention, manifest entry or text mention reaches, and none of them is told
-# to stay silent for a name that a build script or a README mentions.
-# Only the owner sets `verified`.
-verification = "grounded"
-qualifies = "Deterministically checkable from the repository's files, with no judgment involved, at the level of a whole source file in TypeScript, JavaScript, Python or Rust. Unused individual exports, dead private functions and unreferenced style classes are a separate, later rule and are not reported here. A file is reported only when four things hold at once: no file imports it, either directly or through a barrel or a package index; no entry point loads it (a package manifest's main, bin or exports entry, a framework's file-system route or convention folder, a script with a shebang or a Python main guard, a test runner, a computed import or glob that could reach its folder); its name appears as a whole word in no other file that is itself reachable, in any file type, so a build script, a CI step, an HTML script tag, a component import or a README line that names it keeps it; and it carries no `keep-file:` comment in its first lines. A file reached only through other unreachable files is reported with those files, and a folder whose source files are all unreachable is reported once. For Rust, a file is compiled only when a `mod` declaration reaches it from a crate root, a Cargo target or a `#[path]` attribute, so a file no `mod` statement declares is reported; crates whose roots or declarations the check cannot see (no library or main file in the scan, binary targets declared in the manifest, macro-generated modules) are skipped. Never reported: tests, fixtures, mocks, stories and end-to-end files; declaration files; files at the repository root, in dot-folders or shaped like tool configuration; generated files; files in folders that people or tools run by hand (scripts, examples, docs, migrations); a file with a short or generic name; and every file of a public package that other projects can import deeply. The check does not run on a scan that stopped at its file limit, since an importer may be missing, and it does not report a repository with no source in these languages as clean. The check is a precise but conservative signal: a file loaded by a mechanism the repository does not show is the one case it can wrongly report, and the `keep-file:` comment is how a project records that."
+# Related controls (not citations, and deliberately not in `
+qualifies = "A mechanical check and a review of the code look at this rule. The mechanical check works at the level of a whole source file in TypeScript, JavaScript, Python or Rust. Unused individual exports, dead private functions and unreferenced style classes are a separate, later rule and are not reported here. A file is reported only when four things hold at once: no file that is itself in use imports it, either directly or through a barrel or a package index; no entry point loads it (a package manifest's main, bin or exports entry, a framework's file-system route or convention folder, a script with a shebang or a Python main guard, a test runner, a computed import or glob that could reach its folder); its name appears as a whole word in no other file that is itself reachable, in any file type, so a build script, a CI step, an HTML script tag, a component import or a README line that names it keeps it; and no comment in its first lines says how it is loaded or why it is kept (a `keep-file:` comment with a reason is one form). Files that only import each other are one finding, and a folder whose source files are all unreachable is reported once. For Rust, a file is compiled only when a `mod` declaration reaches it from a crate root, a Cargo target or a `#[path]` attribute, so a file no `mod` statement declares is reported; crates whose roots or declarations the check cannot see (no library or main file in the inspection, binary targets declared in the manifest, macro-generated modules) are skipped. Never reported: tests, fixtures, mocks, stories and end-to-end files; components copied in from a library, such as `components/ui`; files that define the tables a migration tool reads; declaration files; files at the repository root, in dot-folders or shaped like tool configuration; generated files; files in folders that people or tools run by hand (scripts, examples, docs, migrations); a file with a short or generic name; and every file of a public package that other projects can import deeply. The check does not run on an inspection that stopped at its file limit, since an importer may be missing, and it does not report a repository with no source in these languages as clean. The check is a precise but conservative signal: a file loaded by a mechanism the repository does not show is the one case it can wrongly report, and such a comment is how a project records that. The review of the code follows the directive: a production file that only its own test imports counts as unused there, although the mechanical check doesn't report it, and a missing `keep-file:` comment proves nothing, since any comment that says how the file is loaded will do."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/561.html"
-title = "MITRE CWE-561: Dead Code (code that can never be executed degrades maintainability and is removed)"
+title = "MITRE CWE-561: Dead Code: code that can never be executed makes a product harder to maintain and is removed before it is deployed"
 
 [[sources]]
-url = "docs/design/2026-10-21_w29-detector-implementation.md"
-title = "Design notes: how the check decides that a source file is unreachable, and the cases it must not report"
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import"
+title = "MDN: import(): a module can be loaded by a name that is built at run time"
 
 [[sources]]
-url = "CORPUS_WORK_ORDER_CONSISTENCY_RULES.md"
-title = "Project policy: every source file is used"
+url = "https://docs.djangoproject.com/en/5.2/howto/custom-management-commands/"
+title = "Django documentation: custom management commands: a command is registered for each module in management/commands, with no import in the project"
 
 [[sources]]
-url = "docs/decisions/2026-10-28_consistency_rules_scope.md"
-title = "Decision record: the check works on whole files; unused individual exports are a separate rule"
+url = "https://knip.dev/features/production-mode"
+title = "Knip documentation: Production mode: tests that import production files keep unused ones from being reported"
+
+[[sources]]
+url = "https://alembic.sqlalchemy.org/en/latest/autogenerate.html"
+title = "Alembic documentation: Auto generating migrations: a table that the models no longer define is dropped by the generated migration"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/project-structure"
+title = "Next.js documentation: Project structure: files with certain names and places are loaded by the framework"
 
 [decision]
-question = "What does the project do with a source file that no other file imports and nothing loads?"
+question = "What does the project do with a source file that nothing imports, loads or runs?"
 default = "every-source-file-is-reachable"
-why = "A source file that nothing imports or loads still has to be read, searched, type-checked and kept compiling, and it answers every search for the names it defines, so engineers change it, copy from it or build on it believing it is live. It hides which code is actually used, keeps its own dependencies alive, and misleads anyone estimating what a change can affect. Because it never runs, nothing fails when it drifts, so the first sign of trouble is a person trusting it. Deleting a file that is still referenced is caught by the build; keeping a file that nothing references is caught by no one, which is why the project states the rule."
+why = "A source file that nothing uses still has to be read, searched, type-checked and kept compiling, and it answers every search for the names it defines. Engineers then change it, copy from it or build on it believing that it is live. It also hides which code is really used and keeps its own dependencies alive. Deleting is cheap once it is certain that nothing loads the file. The care goes into that question, because a file can be loaded by a name that is written nowhere."
 
 [[option]]
 id = "every-source-file-is-reachable"
-label = "Every source file is imported by another file, loaded by a framework, build tool, manifest or test by convention or carries a keep-file comment saying how it is loaded"
-directive = "Every source file is imported by another file, is an entry point that a framework, build tool, manifest or test loads by convention or carries a `keep-file:` comment in its first lines saying how it is loaded. When code stops being used, delete its file in the same change that removes its last use, and delete the files that only it imported. In Rust, every module file is declared by a `mod` statement in its crate."
+label = "Every source file is imported, loaded by a framework or tool or run by somebody"
+directive = "Every source file of the app is used: another file that is itself in use imports it, a framework or a tool loads it or somebody runs it. The fault is a source file that nothing in the repository uses in any of these ways: engineers read it, find it in searches and change it, believing that it is live. A production file that only its own unit test imports is unused too. Files that only import each other are one problem. These are correct and not a fault: a file that a framework or a tool finds by its name or place (a page, a route, `proxy.ts`, `middleware.ts` or `instrumentation.ts` in Next.js, a module in Django's `management/commands`, a task module that a worker discovers, a migration, a Supabase edge function, a test); a file that is named in a manifest, a build, CI or hosting setting, a container file, an HTML page, a README or a string in the code, such as `new Worker(new URL('./worker.ts', import.meta.url))`; a script that people run by hand, such as `scripts/backfill-orders.ts`, also when no text names it; a file in a folder that is loaded by a name built at run time (`` import(`./locales/${lang}.ts`) ``, `importlib.import_module(...)`, `import.meta.glob`, `require.context`); the definition of a database table that a migration tool reads; a file that other projects import from a published package; helpers and fixtures for tests; stories and examples; type declarations, configuration, generated files and files copied in from a library, such as a set of ready-made components in `components/ui`; a file with a comment that says how it is loaded or why it is kept. A function or an export that nobody uses inside a file that is used is not part of this. When code loads files by a computed name and its reach can't be told, when only part of the repository is seen or when another repository may use the file, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Delete the file after confirming that nothing loads it: search the whole repository for its name, build and CI configuration included, and check that the build and the tests still pass without it. If something loads it in a way the repository does not show, such as a plugin host that reads a folder or a consumer outside this repository, say so in a `keep-file:` comment in the first lines of the file so the reason travels with the code. In Rust, either delete the file or add the `mod` declaration that was meant to bring it into the build.
+First find out whether something loads <file> without importing it. Search the whole repository for
+its name, with and without the ending, build, CI, hosting and worker settings included. A name that
+turns up nowhere proves nothing yet. Look for code that builds a path or a module name at run time
+and could reach the file's folder, and for a framework or a tool that loads every file in that
+folder. Ask the team whether a person or a schedule runs it by hand. A build that passes without the
+file proves nothing either, because a file that is loaded at run time is missed only when a user
+gets there. When the file is in use, or when you aren't sure, keep it and write in its first lines
+how it is loaded.
+
+A file that defines a database table for an ORM needs more care: once it is gone, the next generated
+migration can drop the table with all its data. Leave such a file in place until the owner has
+decided about the table and there is a backup, and read the next migration before it runs.
+
+When nothing uses the file, delete it in a commit of its own, so that it can be brought back at
+once. Check each file that only it imported in the same way before you delete that one too. Verify
+that the type check, the build and the tests pass, then open the pages and run the jobs that belong
+to the same folder on a test copy, and watch the error log after the release.
 """
 effort = "low"
-why = "Deleting an unused file, or recording why it is kept, is a small edit with a clear check. It removes a source of confusion for every later reader and keeps searches and dependency lists honest."
+why = "Without files that nobody uses, a search shows only live code, and nobody spends time on a page or a function that no user can reach."
 
 [[option]]
 id = "unreachable-files-are-kept"
 violates = true
-label = "Source files that no file imports and nothing loads are kept in the repository"
-directive = "Leave a source file in place after nothing imports it and nothing loads it."
-why = "A file that nothing imports or loads is still read, searched and maintained, and it turns up in every search for the names it defines, so engineers change it, copy from it or build on it believing it is live. It keeps its own dependencies alive and hides which code is actually used. Because it never runs, nothing fails when it drifts out of date, and the first sign of a problem is a person trusting it."
+label = "Source files that nothing imports, loads or runs are kept in the repository"
+directive = "The repository holds source files that no other file imports, that no framework or tool loads and that nobody runs."
+why = "A file that nothing uses is still read, searched and maintained, so engineers change it, copy from it or build on it believing that it is live. Because it never runs, nothing fails when it goes out of date, and the first sign of a problem is a person who trusted it."

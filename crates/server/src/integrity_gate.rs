@@ -973,7 +973,7 @@ mod tests {
         let mut l = healthy_ledger();
         l.record_rule(
             "",
-            "PYTHON-PARAMETERIZED-SQL-1",
+            "ARCH-NO-PAN-STORAGE-1",
             RuleTier::Deterministic,
             false,
             Some("no matching files".to_string()),
@@ -1002,7 +1002,7 @@ mod tests {
         assert_eq!(
             justified,
             &vec![
-                "PYTHON-PARAMETERIZED-SQL-1".to_string(),
+                "ARCH-NO-PAN-STORAGE-1".to_string(),
                 "VUE-COMPONENT-API-STYLE-1".to_string()
             ],
             "a justified skip is still REPORTED — unreported is how eyeballing starts"

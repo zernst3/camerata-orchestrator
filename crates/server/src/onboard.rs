@@ -43,9 +43,13 @@ pub mod symbol_refs;
 mod symbol_search;
 
 #[cfg(test)]
+mod app_server_saved_tests;
+#[cfg(test)]
 mod binary_types_tests;
 #[cfg(test)]
 mod compiled_types_tests;
+#[cfg(test)]
+mod floor_text_fit_tests;
 #[cfg(test)]
 mod git_reads_tests;
 #[cfg(test)]
@@ -379,6 +383,11 @@ pub struct Finding {
     /// (back-compatible serde default).
     #[serde(default)]
     pub also_locations: Vec<MergedLocation>,
+    /// The other place this row's own place was compared with: the server's side of a call (#1776).
+    /// Shown in every output and counted in none, so it is no entry of [`Self::also_locations`],
+    /// which becomes a row of its own on load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<camerata_api_types::app_server::ComparedWith>,
     /// A codebase-specific fix for THIS finding — names the actual file/symbol/column from
     /// this finding's own evidence, and points at the repo's own correct pattern elsewhere
     /// when one exists ("use `safeInternalPath` from lib/redirect.ts, as
@@ -675,6 +684,7 @@ impl Default for Finding {
             captures: std::collections::BTreeMap::new(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
             // A blank finding has no producer yet, so it has no kind yet — every PRODUCTION
@@ -1236,6 +1246,11 @@ pub struct ScanReport {
     /// that review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture_review: Option<camerata_api_types::system_map::ArchitectureReview>,
+    /// The calls the app makes and the addresses its server answers (#1776), by repository.
+    /// `None` when the comparison was not switched on, which is never the same as lists with
+    /// nothing in them. Never a finding and never counted as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_server: Option<camerata_api_types::app_server::AppServer>,
     /// The files and source lines of each repo read, in scan order. [`Self::code_lines`] and
     /// [`Self::files_scanned`] are the totals over these.
     #[serde(default)]
@@ -1579,6 +1594,7 @@ impl ScanReport {
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -1625,6 +1641,7 @@ impl ScanReport {
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -2751,6 +2768,10 @@ pub async fn audit_repos_with_llm_controlled(
     let mut repos_not_inspected: Vec<(String, String)> = Vec::new();
     // The convention records of every repo the agent finder judged.
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
+    let mut app_server = (run_ai_review && controls.compares_app_and_server())
+        .then(camerata_api_types::app_server::AppServer::default);
+    // The code of every repository whose calls are compared: the reviewer reads it again there.
+    let mut app_server_code: Vec<crate::app_server::in_scan::Inspected> = Vec::new();
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -2783,6 +2804,8 @@ pub async fn audit_repos_with_llm_controlled(
     // Git reads of a repository that is there but could not be read (#587): (repo, what failed
     // and why), each a coverage note on the report, never a silent gap.
     let mut git_read_notes: Vec<(String, String)> = Vec::new();
+    // #1639: the coverage lines for a setting whose default could not be determined.
+    let mut version_default_notes: Vec<CoverageNote> = Vec::new();
     // When the deep tier is on, the WHOLE file set per repo is captured here (the deep lenses
     // read the full repo, not just the incrementally-changed files) and run after the standard
     // audit completes. Empty / unused when `deep` is false.
@@ -2916,6 +2939,7 @@ pub async fn audit_repos_with_llm_controlled(
         let dir = dir.clone();
         // The project's exclusion list, bound to this repo: the walk never reads a file on it.
         let repo_scope = controls.scope.for_repo(spec);
+        let compares_app_and_server = app_server.is_some();
         // The excluded-noise line count (22c) is read in the same blocking task, through the
         // function `camerata count` uses (`count::excluded_noise_lines`).
         match tokio::task::spawn_blocking(move || {
@@ -2924,7 +2948,13 @@ pub async fn audit_repos_with_llm_controlled(
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
                 // Opened for stack detection only (#370): never read, billed or counted.
                 let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
-                (extracted, noise_lines, ai_manifests)
+                // #1776: files left out for their name that may still hold an address.
+                let left_out = if compares_app_and_server {
+                    crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
+                } else {
+                    Default::default()
+                };
+                (extracted, noise_lines, ai_manifests, left_out)
             })
         })
         .await
@@ -2974,6 +3004,7 @@ pub async fn audit_repos_with_llm_controlled(
                 },
                 noise_lines,
                 ai_manifests,
+                left_out,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -2990,6 +3021,24 @@ pub async fn audit_repos_with_llm_controlled(
                     + unrecognized.len()
                     + names_not_text.len()
                     + symlinks.len();
+                // #1776: the same files as a gap in the list of the server's addresses.
+                let mut not_listed = crate::app_server::NotListed::default();
+                if app_server.is_some() {
+                    not_listed.add("too large to read", &skipped_oversize);
+                    not_listed.add("over the limit on the number of files", &skipped_beyond_cap);
+                    not_listed.add("they could not be read as text", &skipped_unreadable);
+                    not_listed.add("a line in them is too long", &skipped_long_line);
+                    not_listed.add("too deeply nested to read", &skipped_too_deep);
+                    not_listed.add("too deeply nested to read", &too_deep_on_disk);
+                    not_listed.add("excluded by agreement", &excluded_by_agreement);
+                    not_listed.add("they say that they are generated", &generated);
+                    not_listed.add("a type the inspection does not read yet", &not_inspected);
+                    not_listed.add("their name cannot be read", &names_not_text);
+                    not_listed.add("links are not followed", &symlinks);
+                    not_listed.add_left_out(left_out);
+                    not_listed.add_unknown(&unrecognized);
+                    not_listed.count("a submodule that was not fetched", submodules.len());
+                }
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
@@ -3586,8 +3635,7 @@ pub async fn audit_repos_with_llm_controlled(
                             // W5: that silence is honest ONLY when nothing was ever shipped for
                             // this id. A rule a REAL checker answers but that didn't produce a
                             // credited verdict for THIS repo (config-gated,
-                            // `.camerata/architecture.toml` absent — `ARCH-HANDLER-NO-DB-1`,
-                            // `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`,
+                            // `.camerata/architecture.toml` absent — `ARCH-STRICT-LAYERING-1`,
                             // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today) must NOT silently read
                             // the same as an ordinary prose-only rule once the semantic phase
                             // records it `ran=true` — queue the honest disclosure now, before
@@ -3779,6 +3827,8 @@ pub async fn audit_repos_with_llm_controlled(
                 // findings (those are AI results from a prior run), no per-repo audit, no
                 // tokens. A deterministic-only scan therefore never touches the LLM.
                 let mut ai_for_repo: Vec<Finding> = Vec::new();
+                // The calls and addresses the agents listed (#1776).
+                let mut repo_lists = None;
                 // Set when none of this repo's files was reviewed by the AI pass (the spend limit
                 // had already stopped the run, or the whole review failed). The incremental cache
                 // must not record those files as audited.
@@ -3928,7 +3978,8 @@ pub async fn audit_repos_with_llm_controlled(
                             )
                             .await
                             {
-                                Ok((found, rules, recs, failed_parts, samples, extras)) => {
+                                Ok((found, rules, recs, failed_parts, samples, mut extras)) => {
+                                    repo_lists = extras.app_server.take();
                                     finder_extras = Some(extras);
                                     Ok((found, rules, recs, failed_parts, samples))
                                 }
@@ -4279,12 +4330,25 @@ pub async fn audit_repos_with_llm_controlled(
                 };
                 manifest_builder.record_repo_except(spec, &files, &ai_for_repo, &unreviewed);
                 // A dirty tree is not the commit: recording HEAD would name a state that was not audited.
-                if let Some(sha) = audited_refs
+                let commit = audited_refs
                     .last()
                     .filter(|r| !r.dirty)
-                    .and_then(|r| r.sha.as_deref())
-                {
+                    .and_then(|r| r.sha.as_deref());
+                if let Some(sha) = commit {
                     manifest_builder.record_commit(spec, sha);
+                }
+                if let Some(lists) = &mut app_server {
+                    let unchanged = files.len().saturating_sub(part.changed.len());
+                    not_listed.count("unchanged since the last inspection", unchanged);
+                    lists.repos.insert(
+                        spec.to_string(),
+                        crate::app_server::of_repo(repo_lists, &not_listed, commit),
+                    );
+                    app_server_code.push(crate::app_server::in_scan::Inspected {
+                        repo: spec.to_string(),
+                        files: files.clone(),
+                        root: repo_root_for_history.clone(),
+                    });
                 }
 
                 repo_findings.extend(ai_for_repo);
@@ -4326,6 +4390,16 @@ pub async fn audit_repos_with_llm_controlled(
                         );
                     }
                 }
+                // #1639: a row that says a line is missing where the project's own version has the
+                // setting on by default, or may have. Needs no corpus, only the checkout.
+                repo_findings = crate::version_defaults::settle(
+                    repo_findings,
+                    spec,
+                    &repo_root_for_history,
+                    &mut pipeline_ledger,
+                    &mut all_discarded,
+                    &mut version_default_notes,
+                );
                 // Bug 3, now without absorption: the COMBINED floor + arch + AI set is first
                 // collapsed on mechanical identity only (the same rule family, the same file, the
                 // same place; every collapsed source stays on the survivor in `flagged_by`), then
@@ -4495,6 +4569,37 @@ pub async fn audit_repos_with_llm_controlled(
     // here, absorbing the rest. Nothing is absorbed any more: every one of those rows stays a row
     // and the review tree holds them together (a rule node of routine rows, decided as a batch).
     bookkeeping.restore(&mut all_findings);
+    // The app against its server (#1776), once every repository was reviewed. Like every stage that
+    // spans repositories it does not start while a part is missing: an address there would be
+    // reported as not in the code.
+    if let Some(lists) = &mut app_server {
+        let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
+        so_far.failed_passes.clone_from(&all_failed_passes);
+        so_far.repos_not_inspected.clone_from(&repos_not_inspected);
+        so_far.ai_error.clone_from(&first_ai_error);
+        if so_far.cross_repo_stage_refusal().is_none() && !meter.outage_stopped() {
+            let in_scan = crate::app_server::in_scan::InScan {
+                run: crate::ai_audit::agent_finder::run::compare::OfRun {
+                    llm,
+                    controls: &controls,
+                    backend: &backend_resolution,
+                    meter: &meter,
+                },
+                corpus,
+                findings: &mut all_findings,
+                ledger: &mut pipeline_ledger,
+                failed: &mut all_failed_passes,
+                nodes: &mut tree_sub_nodes,
+                groups: &mut sub_allocator,
+            };
+            Box::pin(crate::app_server::in_scan::compare(
+                lists,
+                app_server_code,
+                in_scan,
+            ))
+            .await;
+        }
+    }
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;
     for (repo, message) in git_read_notes {
@@ -4505,6 +4610,7 @@ pub async fn audit_repos_with_llm_controlled(
             message,
         });
     }
+    report.coverage_notes.extend(version_default_notes);
     report.tree = Some(crate::review_tree::ReviewTree {
         nodes: tree_sub_nodes,
         ..crate::review_tree::ReviewTree::default()
@@ -4558,6 +4664,7 @@ pub async fn audit_repos_with_llm_controlled(
     #[cfg(any(test, feature = "test-support"))]
     let lost_finder_rows = crate::test_defects::lost_finder_rows(lost_finder_rows);
     report.conventions = all_conventions;
+    report.app_server = app_server;
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
     // refuses the export or drops a row; an unaccounted pipeline stage is recorded here so
@@ -4569,7 +4676,7 @@ pub async fn audit_repos_with_llm_controlled(
     // Client-report fix (2026-10-07 grading pass): a rule declaring mechanical/architectural
     // enforcement with no wired detector is deliberately NOT folded in here per-rule anymore.
     // `rule_disclosure` used to be called once per such rule, each becoming its own
-    // internal-vocabulary `FailedPass` ("PYTHON-PARAMETERIZED-SQL-1 declares mechanical
+    // internal-vocabulary `FailedPass` ("ARCH-NO-PAN-STORAGE-1 declares mechanical
     // enforcement but has no wired detector...") — a corpus with 19 such rules shipped 19 of
     // these bullets to the CLIENT, duplicated across the executive summary and methodology
     // (`report_export::build_report_json` renders `failed_passes` in both sections). The full
@@ -6003,7 +6110,7 @@ mod tests {
             "PROCESS-BRANCH-NAMING-1",
             "SEC-NO-HARDCODED-SECRETS-1",
             "SUPABASE-RLS-ENABLED-1",
-            "ARCH-HANDLER-NO-DB-1",
+            "ARCH-STRICT-LAYERING-1",
             "UI-UTC-DATES-1",
             "RUBY-FROZEN-STRING-LITERAL-1",
         ];
@@ -6679,6 +6786,30 @@ mod tests {
     }
 
     #[test]
+    fn detect_stack_recognizes_supabase_from_a_json_settings_file_alone() {
+        // `supabase init` writes config.jsonc since command line version 3.4.0 (#1638).
+        for path in [
+            "supabase/config.jsonc",
+            "supabase/config.json",
+            "apps/web/supabase/config.jsonc",
+        ] {
+            let files = vec![(
+                path.to_string(),
+                "{ \"project_id\": \"acme\" }\n".to_string(),
+            )];
+            let stack = detect_stack("acme/app", &files);
+            assert!(
+                stack.frameworks.contains(&"Supabase".to_string()),
+                "{path}: {stack:?}"
+            );
+        }
+        let other = vec![("app/config.jsonc".to_string(), "{}".to_string())];
+        assert!(!detect_stack("acme/app", &other)
+            .frameworks
+            .contains(&"Supabase".to_string()));
+    }
+
+    #[test]
     fn detect_stack_recognizes_supabase_from_migration_alone() {
         // A migration file under supabase/migrations/ alone (no config.toml checked in,
         // no JS dependency) is also sufficient.
@@ -6694,7 +6825,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn propose_corpus_rules_proposes_all_35_supabase_rules_for_a_supabase_repo() {
+    async fn propose_corpus_rules_proposes_all_32_supabase_rules_for_a_supabase_repo() {
         // The end-to-end regression guard for the reported bug: given a repo whose stack
         // is unambiguously Supabase, the REAL onboarding path (detect_stack ->
         // domains_for_stack -> propose_corpus_rules against the real corpus) must
@@ -6725,8 +6856,6 @@ mod tests {
             "SUPABASE-RLS-NO-POLICY-1",
             "SUPABASE-RLS-INITPLAN-1",
             "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-            "SUPABASE-RLS-POLICY-DISABLED-1",
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
             "SUPABASE-RLS-USER-METADATA-1",
             "SUPABASE-RLS-VIEW-INVOKER-1",
             "SUPABASE-AUTH-EDGE-JWT-1",
@@ -6747,7 +6876,7 @@ mod tests {
             "SUPABASE-EXPOSURE-MATVIEW-1",
             "SUPABASE-EXPOSURE-SCHEMAS-1",
             "SUPABASE-AUTH-ANON-SIGNIN-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
+            "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
             "SUPABASE-AUTH-SESSION-LIFETIME-1",
             "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
             "SUPABASE-AUTH-PASSWORD-POLICY-1",
@@ -6781,7 +6910,7 @@ mod tests {
                 );
             }
         }
-        // All 35 supabase rules — not just the ones spot-checked above — must be present
+        // All 32 supabase rules — not just the ones spot-checked above — must be present
         // and domain-matched to this repo, so a future corpus addition under
         // supabase/<area>/ that isn't wired into domains_for_stack would still be
         // caught here failing to match.
@@ -6791,8 +6920,8 @@ mod tests {
             .collect();
         assert_eq!(
             supabase_rules.len(),
-            35,
-            "expected all 35 supabase corpus rules in the payload: {:?}",
+            32,
+            "expected all 32 supabase corpus rules in the payload: {:?}",
             supabase_rules.iter().map(|r| &r.id).collect::<Vec<_>>()
         );
         assert!(
@@ -6873,14 +7002,12 @@ mod tests {
         );
     }
 
-    /// P7: the real onboarding path (detect_stack -> domains_for_stack -> propose_corpus_rules
-    /// against the real corpus) must NOT recommend JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 for a
-    /// Next.js repo — it is opt-in only (its option set conflates route organization with auth
-    /// enforcement; see the corpus audit) — even though it's grounded and this repo's stack
-    /// matches its domain exactly. It must still be LISTED (present in the payload) so the
-    /// architect can deliberately opt in.
+    /// The real onboarding path (detect_stack -> domains_for_stack -> propose_corpus_rules against
+    /// the real corpus) recommends and pre-checks JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 for a Next.js
+    /// repo (owner, 2026-12-22; it was opt-in only while its options mixed up route organization
+    /// and access checks).
     #[tokio::test]
-    async fn propose_corpus_rules_never_recommends_the_opt_in_next_route_placement_rule() {
+    async fn propose_corpus_rules_recommends_the_next_route_placement_rule_for_a_next_repo() {
         let files = vec![
             (
                 "app/page.tsx".to_string(),
@@ -6907,19 +7034,13 @@ mod tests {
         let rule = proposed
             .iter()
             .find(|r| r.id == "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1")
-            .expect("the rule must still be LISTED for the architect to opt into manually");
+            .expect("the rule must be proposed for a Next.js repo");
         assert!(
             rule.repos.contains(&"acme/web".to_string()),
-            "it must still be domain-matched to this Next.js repo: {rule:?}"
+            "it must be domain-matched to this Next.js repo: {rule:?}"
         );
-        assert!(
-            !rule.recommended,
-            "an opt-in-only rule must never be pre-recommended, even when stack-matched: {rule:?}"
-        );
-        assert!(
-            !rule.is_auto_recommended,
-            "an opt-in-only rule must never be pre-checked, even when grounded: {rule:?}"
-        );
+        assert!(rule.recommended, "must be recommended: {rule:?}");
+        assert!(rule.is_auto_recommended, "must be pre-checked: {rule:?}");
     }
 
     #[tokio::test]
@@ -7058,6 +7179,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         };
@@ -7107,6 +7229,7 @@ mod tests {
                 captures: Default::default(),
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7140,6 +7263,7 @@ mod tests {
                 captures: Default::default(),
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7194,6 +7318,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         }
@@ -7351,6 +7476,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         };
@@ -8958,6 +9084,7 @@ mod tests {
             verified: None,
             opt_in_only,
             layer3_only: false,
+            security: false,
             stack_exceptions: Vec::new(),
             extra_domains: Vec::new(),
             kind: None,
@@ -9013,6 +9140,7 @@ mod tests {
             verified: None,
             opt_in_only: false,
             layer3_only: false,
+            security: false,
             stack_exceptions: Vec::new(),
             extra_domains: Vec::new(),
             kind,

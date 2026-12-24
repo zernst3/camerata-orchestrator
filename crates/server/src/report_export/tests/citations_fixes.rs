@@ -263,18 +263,13 @@ async fn resolve_fix_falls_back_to_the_chosen_option_param_when_the_finding_has_
         errors.is_empty(),
         "corpus must load cleanly, got errors: {errors:?}"
     );
-    let f = finding(
-        "SUPABASE-RLS-ENABLED-1",
-        "supabase/migrations/1.sql",
-        1,
-        "critical",
-    );
+    let f = finding("ARCH-SERVICE-DI-1", "src/orders/service.ts", 1, "critical");
     assert!(f.evaluated_option_id.is_none());
     let fix = resolve_fix(
-        "SUPABASE-RLS-ENABLED-1",
+        "ARCH-SERVICE-DI-1",
         Some(&corpus),
         &f,
-        Some("regex-grep-each-migration-independently"),
+        Some("import-a-shared-module"),
     );
     assert_eq!(
         fix, None,
@@ -730,9 +725,9 @@ async fn deterministic_finding_with_real_location_exports_high_confidence_and_an
 /// has already had its say, never before it.
 #[test]
 fn deterministic_finding_downgraded_to_informational_is_not_high() {
-    let unlocated = finding("SUPABASE-RLS-POLICY-DISABLED-1", "", 0, "critical");
+    let unlocated = finding("SUPABASE-RLS-ENABLED-1", "", 0, "critical");
     assert_eq!(unlocated.confidence, None, "never calibrated");
-    let report = report_with(vec![unlocated], vec!["SUPABASE-RLS-POLICY-DISABLED-1"]);
+    let report = report_with(vec![unlocated], vec!["SUPABASE-RLS-ENABLED-1"]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
@@ -1667,7 +1662,7 @@ async fn w4_golden_vendor_token_headline_has_no_doubled_article() {
             .expect("SEC-NO-VENDOR-TOKEN-1 must have an authored floor template");
     assert_eq!(
         headline,
-        "Your `config.py` file contains a live AWS access key."
+        "Your `config.py` file contains an AWS access key."
     );
     for doubled in ["a a ", "an a ", "a an ", "a live a ", "a live an "] {
         assert!(
@@ -2232,25 +2227,39 @@ fn is_known_authority_url(url: &str) -> bool {
     // that exact page, so a documentation citation cannot widen to a whole site.
     const KNOWN_AUTHORITY_HOSTS: &[&str] = &[
         "cwe.mitre.org",
-        "owasp.org",
         "cheatsheetseries.owasp.org",
         "supabase.com",
         "react.dev",
         "developer.mozilla.org",
-        "postgrest.org",
-        "github.com/mde/ejs/blob/main/README.md",
-        "api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html",
-        "api.rubyonrails.org/classes/String.html",
-        "guides.rubyonrails.org/active_support_core_extensions.html",
-        "handlebarsjs.com/guide/expressions.html",
-        "github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js",
-        "pugjs.org/language/code.html",
-        "pugjs.org/language/interpolation.html",
-        "jinja.palletsprojects.com/en/stable/templates/",
-        "jinja.palletsprojects.com/en/stable/api/",
-        "mozilla.github.io/nunjucks/templating.html",
-        "docs.ruby-lang.org/en/master/ERB.html",
-        "flask.palletsprojects.com/en/stable/templating/",
+        "www.postgresql.org/docs/current/",
+        "docs.python.org/3/library/secrets.html",
+        "nextjs.org/docs/app/guides/json-ld",
+        "nodejs.org/api/crypto.html",
+        "raw.githubusercontent.com/Automattic/mongoose/master/docs/migrating_to_6.md",
+        "raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x15-V6-Authentication.md",
+        "raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x16-V7-Session-Management.md",
+        "raw.githubusercontent.com/PostgREST/postgrest/main/docs/references/api/tables_views.rst",
+        "raw.githubusercontent.com/PostgREST/postgrest/main/docs/references/api/url_grammar.rst",
+        "raw.githubusercontent.com/cure53/DOMPurify/main/README.md",
+        "raw.githubusercontent.com/encode/starlette/master/starlette/middleware/cors.py",
+        "raw.githubusercontent.com/expressjs/cors/master/README.md",
+        "raw.githubusercontent.com/handlebars-lang/docs/master/src/guide/expressions.md",
+        "raw.githubusercontent.com/handlebars-lang/handlebars.js/master/spec/basic.js",
+        "raw.githubusercontent.com/markdown-it/markdown-it/master/README.md",
+        "raw.githubusercontent.com/markedjs/marked/master/README.md",
+        "raw.githubusercontent.com/mde/ejs/main/README.md",
+        "raw.githubusercontent.com/messense/nh3/main/README.md",
+        "raw.githubusercontent.com/mozilla/nunjucks/master/docs/templating.md",
+        "raw.githubusercontent.com/pallets/flask/main/docs/templating.rst",
+        "raw.githubusercontent.com/pallets/jinja/main/docs/api.rst",
+        "raw.githubusercontent.com/pallets/jinja/main/docs/templates.rst",
+        "raw.githubusercontent.com/pugjs/pug-en/master/src/language/code.md",
+        "raw.githubusercontent.com/pugjs/pug-en/master/src/language/interpolation.md",
+        "raw.githubusercontent.com/rails/rails/main/actionview/lib/action_view/helpers/output_safety_helper.rb",
+        "raw.githubusercontent.com/rails/rails/main/guides/source/active_support_core_extensions.md",
+        "raw.githubusercontent.com/ruby/erb/master/lib/erb.rb",
+        "raw.githubusercontent.com/supabase/postgrest-js/master/src/PostgrestFilterBuilder.ts",
+        "raw.githubusercontent.com/whatwg/fetch/main/fetch.bs",
     ];
     is_external_source_url(url)
         && KNOWN_AUTHORITY_HOSTS.iter().any(|entry| {
@@ -2426,3 +2435,86 @@ fn citation_join_labels_preview_finding_by_its_real_tool() {
 }
 
 // ── What's-healthy derivation ──────────────────────────────────────────────
+
+/// A rule can leave the choice open (no default) and still mark one fault. A defect of such a rule
+/// gets the fix of that fault, and no fix is made up for a finding of another kind.
+#[tokio::test]
+async fn a_defect_of_a_rule_without_a_default_gets_the_fix_of_its_marked_fault() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    for id in [
+        "ARCH-API-DTOS-1",
+        "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1",
+    ] {
+        let rule = corpus.get_by_id(id).expect("the rule is in the corpus");
+        assert!(rule.default_option.is_none(), "{id}");
+        assert!(rule.only_marked_option().is_some(), "{id}");
+        let mut f = finding(id, "src/app.ts", 3, "high");
+        assert_eq!(resolve_fix(id, Some(&corpus), &f, None), None, "{id}");
+        f.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+        let fix = resolve_fix(id, Some(&corpus), &f, None).expect("a defect has a fix");
+        assert!(fix.contains("src/app.ts"), "{id}: {fix}");
+    }
+}
+
+/// A saved project keeps the option ids of the rules as they were. An id that the rule no longer
+/// has must not leave the finding without a fix.
+#[tokio::test]
+async fn an_option_id_the_rule_no_longer_has_reads_as_its_default() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    let id = "ARCH-WORKFLOW-ONE-PATH-1";
+    let f = finding(id, "src/app.ts", 3, "medium");
+    let standard = resolve_fix(id, Some(&corpus), &f, None);
+    assert!(standard.is_some());
+    assert_eq!(
+        resolve_fix(id, Some(&corpus), &f, Some("an-option-of-the-old-rule")),
+        standard
+    );
+}
+
+/// Every library rule whose id starts with `AI-` gives its rows its own title, its own sources,
+/// its own fix and its own severity range, and a checker's row under one isn't filed as a
+/// proposal of the AI pass.
+#[tokio::test]
+async fn library_ai_rules_give_their_rows_title_sources_fix_and_severity_range() {
+    let (corpus, errors) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut seen = 0;
+    for rule in corpus.iter().filter(|r| r.id_str().starts_with("AI-")) {
+        seen += 1;
+        let id = rule.id_str();
+        let mut f = finding(id, "src/chat.ts", 7, "low");
+        f.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+        assert!(!is_ai_tier(&f), "{id}");
+        assert_eq!(title_for_finding(&f, Some(&corpus)), rule.title);
+        assert_eq!(
+            citation_for_finding(&f, Some(&corpus)).kind,
+            "grounded",
+            "{id}"
+        );
+        assert!(!is_uncited_ai_finding(&f, Some(&corpus)), "{id}");
+        assert!(resolve_fix(id, Some(&corpus), &f, None).is_some(), "{id}");
+        let bounded = |rated: &str| {
+            let rated = camerata_rules::severity_bounds::normalize_severity(rated);
+            camerata_rules::severity_bounds::clamp_to_max_severity(rated, Some(rule))
+        };
+        assert_eq!(
+            bounded("critical"),
+            rule.max_severity
+                .clone()
+                .unwrap_or_else(|| "critical".into()),
+            "{id}"
+        );
+    }
+    assert!(seen > 10, "anti-vacuity: {seen}");
+    assert!(is_ai_tier(&finding(
+        "AI-RETRY-STORM",
+        "src/chat.ts",
+        7,
+        "low"
+    )));
+}

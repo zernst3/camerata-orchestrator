@@ -40,17 +40,6 @@ use camerata_rules::{corpus_path, load_corpus_lenient, RuleKind};
 
 /// `(rule id, options that are faults and must be flagged)`.
 const RESOLVED: &[(&str, &[&str])] = &[
-    // Both rejected options ship the full object to the browser and differ only in when they
-    // pretend otherwise: one trusts the UI not to render extra fields, the other strips them
-    // in client-side JS after the data has already been transmitted. Neither is a context in
-    // which the choice is correct, which is what distinguishes a fault from an exception.
-    (
-        "ARCH-SERVER-CLIENT-PROJECTION-1",
-        &[
-            "pass-raw-query-result-rely-on-ui-to-not-render-extra-fields",
-            "strip-sensitive-fields-client-side-after-hydration",
-        ],
-    ),
     // "Carry the local-dev scaffold default into the production-linked configuration
     // unreviewed" is a real state a repository can be in, and the rule's own `why` calls it
     // "precisely the gap the rule targets".

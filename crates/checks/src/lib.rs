@@ -34,18 +34,11 @@
 //! [`query_grammar_injection_checker`], and others).
 //!
 //! [`architecture_config`] is the layer/boundary map these checkers need. It is read
-//! from a repo's authored `.camerata/architecture.toml` when one exists, and
-//! otherwise **INFERRED from the repo** by `infer_architecture_config` (added
-//! 2026-10-09, finding A4). Inference matters because the config gate used to
-//! silence the import-boundary and strict-layering checkers on every brownfield
-//! repo: an operator will never write Camerata's config format before an audit they
-//! have not yet bought, so gating the product's architecture analysis on that file
-//! gated it on nothing happening. Inference is conservative by construction -- it
-//! returns `None` unless at least two distinct canonical layers each own a file the
-//! extractor understands, its segment vocabulary excludes every overloaded directory
-//! name, its inferred import map denies only UPWARD edges, and findings from an
-//! inferred map are `medium` rather than `high` and say in their own message that
-//! the map was inferred and from which globs.
+//! from a repo's authored `.camerata/architecture.toml`. Without that file the
+//! import-boundary and strict-layering checkers find nothing: folder names alone set
+//! no boundary, so no map is inferred from them (decided 2026-12-23, requirement A4
+//! withdrawn). The AI review still looks for database calls that bypass the app's
+//! data layer.
 //!
 //! This crate is deliberately free of any `camerata-server` dependency, which is
 //! what lets `camerata-check` ship the architectural registry as a standalone
@@ -82,7 +75,7 @@ pub mod client_server;
 
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
-/// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`, `ARCH-API-DTOS-1`, and the import facet of
+/// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
 /// `ARCH-STRICT-LAYERING-1` against the `.camerata/architecture.toml` boundary map
 /// ([`architecture_config`]). See `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group C
 /// and the "Pass 4b-2 landed" note.
@@ -113,7 +106,7 @@ pub mod python_testing;
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §4.
 pub mod ui_dates;
 
-/// Pass 4c — the PRODUCTION AST checker for `ARCH-HANDLER-NO-DB-1`: classifies handler
+/// Pass 4c — the PRODUCTION AST checker for `ARCH-STRICT-LAYERING-1`: classifies handler
 /// functions structurally (a `.camerata/architecture.toml` `"handlers"` layer, or a route
 /// attribute/decorator/registration marker, or — weakest — a name marker) and flags a direct
 /// `[db].handles` call inside one. Supersedes the Pass 4a interim lexical promotion (deleted);
@@ -127,6 +120,8 @@ pub mod handler_no_db_checker;
 /// `[db].tx_flow_control_in` exemption scoped to an actual `.transaction(...)` call. See
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group D.
 pub mod strict_layering_call_checker;
+
+mod database_calls;
 
 /// Pass 4c — the spawn facet of `ARCH-RESOURCE-LIFECYCLE-1`: a `syn`-based scan for a
 /// `tokio::process::Command` builder chain (inline or variable-tracked) that reaches
@@ -166,9 +161,8 @@ pub mod ai_reviewer_injection_checker;
 
 /// D3 (the codebase-inspection hardening notes) — lexical (comment-aware)
 /// detection of `SEC-NO-QUERY-GRAMMAR-INJECTION-1`: user-controlled data concatenated or
-/// interpolated into a query/filter GRAMMAR string — PostgREST `.or()`/`.filter()`, a raw SQL
-/// string issued via `.query()`/`.execute()`/`.raw()`, a MongoDB `$where` clause, or an LDAP
-/// `filter:` value — rather than passed as a bound argument. See
+/// interpolated into a query/filter GRAMMAR string — PostgREST `.or()`/`.filter()`, a MongoDB
+/// `$where` clause, or an LDAP `filter:` value — rather than passed as a bound argument. See
 /// `crates/rules/principles/universal/sec-no-query-grammar-injection-1.toml`.
 pub mod query_grammar_injection_checker;
 
@@ -239,6 +233,10 @@ pub mod needless_complexity_checker;
 /// stub" is a judgment left to the semantic pass. See
 /// `crates/rules/principles/testing/testing-meaningful-assertion-1.toml`.
 pub mod test_assertion_checker;
+
+/// Whether a linter's row agrees with the text of the rule it stands for: a fault, correct code,
+/// or a place only a reader can judge. The scan asks it for each ESLint, Ruff and SQL row.
+pub mod text_fit;
 
 /// The Layer-2 (Governed Development write-time gate) executor for [`arch_checker`]'s
 /// checker registry — "Plug point B" in

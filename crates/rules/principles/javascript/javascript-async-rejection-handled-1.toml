@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
-version = 3
-title = "Async event handlers, effects and callbacks catch the failure of every awaited call and show or report it, so no rejection goes unhandled"
+version = 7
+title = "When an awaited call fails in an async event handler, effect or callback, the failure is caught and shown or reported"
 domain = "javascript"
 layer = "language"
 enforcement = "structured"
@@ -23,13 +23,13 @@ verification = "grounded"
 # Routing: only ECMAScript files (the JAVASCRIPT- id prefix) with async code are sent this rule.
 # `async` covers every function that can await; `.then(` covers promise chains without one.
 applies_to = { contains_any = ["async", ".then("] }
-qualifies = "Applies where async code runs with no caller that waits for its promise, so a rejection inside it has nowhere to go: a React event handler (an async function passed to onClick, onSubmit, onChange or any other event prop, or called from one), an async function started from a useEffect body (an async IIFE, a load() call), a timer, listener or subscription callback and a route or request handler on a runtime that does not turn a rejected promise into an error response (Express 4 without an async wrapper, a plain Node http server, a custom server, a streaming response after headers are sent). The fault is an awaited call that can reject (fetch on a network failure, a parsed response, a server action, an SDK or ORM call that throws) with no try/catch around it, no .catch on the chain and no wrapper that handles it, so the failure becomes an unhandled promise rejection: nothing is shown to the user, loading state stays stuck and on Node the process can exit. The same silent failure includes an awaited call that reports failure in its result instead of throwing (the Supabase client resolves with { data, error }) whose error is never read before the handler carries on as if it succeeded. Rate it high when the unhandled call writes data (an insert, update, delete, payment or upload), medium otherwise. Not a fault: a handler whose awaited calls sit inside a try/catch (or a .catch) that shows, reports or rethrows the error into a path that handles it; a call wrapped by a project helper that does so; a promise returned to a caller that awaits it (that caller is then the place to judge); a Next.js route handler, server action or server component render whose thrown error the framework turns into an error response or routes to the nearest error.tsx boundary, unless it is awaited from a client event handler with no catch, where the rejection lands in the handler. A `queryFn` given to React Query, React Query's `mutate` (not `mutateAsync`, which still rejects when awaited without a catch), SWR's fetcher and a React 19 form action or transition are not a fault: the library surfaces the rejection to its error state. A global unhandledrejection listener that only logs is a backstop, not the handling: the user still sees nothing and the handler's state is still stuck. Floating promises (a promise-returning call that is not awaited at all) are JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1, and the Express 4 async-wrapper requirement is JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1; this rule covers the awaited case those two leave open. Coverage is the reviewed semantic read of the code; Camerata ships no deterministic check for this rule, because whether an awaited call can reject, and whether an enclosing helper or boundary handles it, is not decidable from one function's syntax without false alarms."
+qualifies = "Applies where async code runs with no caller that waits for its promise: an event handler, an async function started from an effect, a timer, a listener or a subscription callback, and a request handler on a runtime that doesn't turn a rejected promise into an error answer. The fault is an awaited call in such a place that can fail with nothing that catches the failure, or whose returned error is never read. Not a fault: a failure that is handled in the called function, in a wrapper, in the framework or library or in a caller that awaits the promise, and an optional call that drops its error on purpose. When the code doesn't show whether the called function handles its failure, the answer is \"not determined\". A promise that nobody awaits at all is covered by JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1 and async handlers in Express 4 by JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1. Coverage is by review of the code; there is no mechanical check."
 
 # Source note: The page lists what error boundaries do not catch, among them event handlers and
 # asynchronous code, so a rejection in an async handler never reaches a boundary.
 [[sources]]
-url = "https://legacy.reactjs.org/docs/error-boundaries.html"
-title = "React docs (legacy): Error Boundaries (error boundaries do not catch errors in event handlers or asynchronous code)"
+url = "https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary"
+title = "React docs: Error boundaries (they do not catch errors in event handlers or asynchronous code, apart from a transition)"
 
 # Source note: Documents the unhandledRejection event and that the default mode raises an
 # unhandled rejection as an uncaught exception, which ends the process.
@@ -56,28 +56,57 @@ title = "typescript-eslint: no-misused-promises (checksVoidReturn: promise-retur
 url = "https://cwe.mitre.org/data/definitions/248.html"
 title = "CWE-248: Uncaught Exception"
 
+# Source note: a function passed to `action` runs in a Transition and errors go to the nearest Error Boundary. Opened 2026-12-22.
+[[sources]]
+url = "https://react.dev/reference/react-dom/components/form"
+title = "React docs: form: an action function's errors are passed to the nearest Error Boundary"
+
+# Source note: errors of the startTransition that useTransition returns reach an Error Boundary; errors of the standalone startTransition don't. Opened 2026-12-22.
+[[sources]]
+url = "https://react.dev/reference/react/useTransition"
+title = "React docs: useTransition: an Error Boundary shows errors from its startTransition, but can't handle those of the standalone startTransition"
+
+# Source note: route handlers and middleware that return a Promise call next(value) when they reject. Opened 2026-12-22.
+[[sources]]
+url = "https://expressjs.com/en/guide/error-handling.html"
+title = "Express documentation: Error handling: a rejected promise of a route handler is passed to the error handler"
+
 [decision]
-question = "When an async event handler, effect or callback awaits a call that can fail, is the failure caught and shown or reported, or can it escape as an unhandled rejection?"
+question = "When an async event handler, effect or callback awaits a call that fails, does anyone find out?"
 default = "async-handlers-catch-and-surface-rejections"
-why = "React calls an event handler and ignores what it returns, so an async handler's promise has no one waiting on it; the same holds for an async function started from an effect, a timer or a listener. When an awaited call inside it rejects and nothing catches it, the rejection is unhandled. Error boundaries do not see it, because they only catch errors thrown while rendering. The user gets no message, a spinner set before the call is never cleared and a save the user believes succeeded did not happen; on Node an unhandled rejection ends the process by default. The fault is invisible in local testing, where the network and the database answer, and appears in production on the first timeout, expired session or constraint violation. A try/catch (or a .catch) that resets loading state, tells the user and reports the error turns the same failure into a visible, recoverable one. Clients that resolve with an error object instead of rejecting need the same care: an unread error is the same silent failure."
+why = "React calls an event handler and ignores what it returns, so nobody waits for an async handler's promise. The same holds for an async function started from an effect, a timer or a listener. When a call inside fails and nothing catches it, the user sees no message, a spinner that was switched on before the call keeps turning, and a save that the user believes in didn't happen. React's Error Boundaries don't catch these errors. On a Node.js server an unhandled rejection ends the process by default. None of this shows while everything answers, only at the first timeout or expired session."
 
 [[option]]
 id = "async-handlers-catch-and-surface-rejections"
-label = "Every awaited call in an async event handler, effect or callback is inside a try/catch or a .catch that shows or reports the failure"
-directive = "Every async function that no caller awaits (an event handler passed to an event prop, an async function started from an effect, a timer, listener or subscription callback, a request handler on a runtime that does not catch rejections) wraps its awaited calls in try/catch, or ends its promise chain with .catch, and the catch does something visible: it resets loading state, shows the user an error and reports the error to logging or monitoring, or rethrows into a path that handles it. A call that reports failure in its result instead of throwing (the Supabase client's { data, error }) has its error checked before the code proceeds. A handler that writes data (insert, update, delete, payment, upload) never reports success until the write has succeeded. A global unhandledrejection listener is a backstop, never the handling."
+label = "The failure of an awaited call in an async event handler, effect or callback is caught and shown or reported, there or in what it calls"
+directive = "Async code that nobody waits for deals with its own failures. That is an event handler, an async function started from an effect, a timer, listener or subscription callback, or a request handler on a runtime that doesn't turn a rejected promise into an error answer. The fault is an awaited call in such a place that can fail (a request, a server action, a database or SDK call) with nothing that catches the failure: the user sees no message, a loading state stays on and on a Node.js server the process can end. It is the same fault when a call reports its failure as a value (`{ data, error }` of the Supabase client) and the code goes on without looking at it. It is high when the call writes data (a save, a payment, a delete, an upload) and the user could believe that it worked, and medium otherwise. A global listener for unhandled rejections or an error reporting service alone is not handling, because the user still sees nothing. These are correct and not a fault: a try/catch or a .catch that shows the failure to the person or rethrows it into a path that handles it; on a server one that logs it; in browser code one that only logs it or resets the loading state, when no person waits for the result, such as a poll that asks again, but never for a save, a delete, a payment or an upload; a called function that catches and reports itself, also when it returns false or an error object that the caller looks at; a wrapper that does it for all handlers; a function that returns its promise to a caller that awaits it; a function passed to a React form `action` or `formAction`, or to the `startTransition` that `useTransition` returns, because React passes its errors to the nearest Error Boundary (the standalone `startTransition` import doesn't); a query library that turns the failure into an error state (`queryFn` and `mutate` of React Query, the fetcher of SWR, but not an awaited `mutateAsync`); a framework that turns the rejection into an error answer, such as Express 5 or a Next.js route handler; a canceled request that is ignored on purpose (`AbortError`); an optional call that drops its error on purpose with a .catch, such as analytics or a prefetch; a small convenience of the browser, such as copying, sharing or playing a sound, whose failure leaves nothing stuck and shows no false success. When you haven't seen the called function or the wrapper, the answer is \"not determined\" and no fault is asserted. A call whose failure is ignored is reported here when this rule covers the place, so ARCH-FAILED-CALL-HANDLED-1 does not report it again. A change that is shown on the screen before it is saved belongs to UI-OPTIMISTIC-UNDO-1 and is not reported here."
 remediation = """
-Wrap the awaited calls in the handler at <path> in try/catch (or add .catch to the chain): in the catch, reset any loading state set before the call, show the user that the action failed and report the error to the project's logging or monitoring. Where the call resolves with an error object instead of throwing, check that error and handle it the same way before proceeding. For a write, report success only after the write succeeded. Verify by making the call fail (block the request in the browser's network tools, or point it at a missing record) and confirming the user sees an error, the loading state clears and no unhandled rejection appears in the console.
+At <path> put the awaited calls in try/catch, or add .catch to the chain. In the catch, tell the user
+that it didn't work, report the error to your logging and leave the input in the form, so that
+nothing typed is lost. Reset the loading state in `finally`, so that it ends in both cases. Where a
+call returns an error as a value, check it before going on. Show success only after the write has
+succeeded. Don't repeat a payment or another write by itself in the catch: it may have worked although
+the answer got lost. If several handlers need the same, put it into one shared function. Verify in a
+test environment by blocking the request in the browser's network tools: a message appears, the
+loading state ends and the console shows no unhandled rejection.
 """
 effort = "low"
-why = "A caught failure resets the interface, tells the user the action did not happen and leaves a report to diagnose, instead of a stuck spinner and a silent unhandled rejection."
+why = "The user learns that the action didn't happen, and the team gets a report to work with."
 
 [[option]]
 id = "async-handler-rejections-go-unhandled"
 violates = true
-label = "An async event handler, effect or callback awaits a call that can fail with no try/catch or .catch, so a failure becomes an unhandled rejection"
-directive = "Async event handlers, effects and callbacks may await calls with no try/catch or .catch, relying on the call succeeding or on a global handler to notice a failure."
-why = "When an awaited call in an async handler fails and nothing catches it, the rejection is unhandled: error boundaries do not see it, the user gets no message, loading state set before the call is never cleared and on Node the process can exit. When the call writes data, the user is left believing a save, payment or delete succeeded when it did not. The fault is invisible while the network and database answer and appears on the first timeout, expired session or rejected write."
+label = "An async event handler, effect or callback awaits a call that can fail, and nothing catches or reads the failure"
+directive = "An async function that nobody waits for awaits a call that can fail, with no try/catch, no .catch, no handling in the called function and no library or framework that takes the failure, or it goes on without reading a returned error."
+why = "When the call fails, the user sees no message and a loading state never ends. If the call was a save, a payment or a delete, the user believes that it worked although it didn't. On a Node.js server the process can end."
 remediation = """
-Wrap the awaited calls in the handler at <path> in try/catch (or add .catch), reset loading state, show the user the failure and report it. Check the error field of any call that resolves with one instead of throwing. Verify by forcing the call to fail and confirming an error is shown and no unhandled rejection appears in the console.
+At <path> put the awaited calls in try/catch, or add .catch to the chain. In the catch, tell the user
+that it didn't work, report the error to your logging and leave the input in the form, so that
+nothing typed is lost. Reset the loading state in `finally`, so that it ends in both cases. Where a
+call returns an error as a value, check it before going on. Show success only after the write has
+succeeded. Don't repeat a payment or another write by itself in the catch: it may have worked although
+the answer got lost. If several handlers need the same, put it into one shared function. Verify in a
+test environment by blocking the request in the browser's network tools: a message appears, the
+loading state ends and the console shows no unhandled rejection.
 """
 effort = "low"

@@ -1,6 +1,7 @@
 //! The per-chunk code digest, the scan system prompt and the parser that turns a scan reply into findings.
 
 use super::*;
+use camerata_rules::rule_names::MADE_UP_MARK;
 
 /// Per-call safety cap on a single digest's size (chars). A digest is built PER CHUNK
 /// (see `chunk_files`), so this only bounds one chunk's line-numbered text; it sits above
@@ -710,7 +711,7 @@ pub fn parse_ai_findings(
             } else if let Some(typo) = adopted_typo_match(&norm, adopted) {
                 typo
             } else {
-                format!("AI-{norm}")
+                format!("{MADE_UP_MARK}{norm}")
             };
             let severity =
                 parse_model_severity(f["severity"].as_str().unwrap_or("medium"), "medium");
@@ -825,6 +826,7 @@ pub fn parse_ai_findings(
                 // comment. `None` here is the correct pre-tag state, not a gap.
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 // Set by `generate_fix_specifics` in a later pass; a raw pre-generation
                 // finding has no fix opinion yet.
                 fix_specific: None,
@@ -871,7 +873,10 @@ pub fn parse_ai_findings(
             if name.is_empty() {
                 continue;
             }
-            let id = format!("AI-{}", name.to_ascii_uppercase().replace(' ', "-"));
+            let id = format!(
+                "{MADE_UP_MARK}{}",
+                name.to_ascii_uppercase().replace(' ', "-")
+            );
             // Both mechanical and architectural tiers are CI-tier deterministic checks.
             let mechanical = matches!(
                 r["enforcement"].as_str(),

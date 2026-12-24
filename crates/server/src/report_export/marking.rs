@@ -30,6 +30,10 @@ pub struct EscalatedSiteJson {
     /// The place as the PDF prints it: `repo / path, line 12`, or `, whole file` for a problem in
     /// a whole file. Never "line 0".
     pub place: String,
+    /// "Compared with: ..." (#1776): the other place of a problem two places make together. Never
+    /// a place of its own.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub compared_line: String,
     /// "Rules: A, B": every rule at the place, by id. One entry, however many rules.
     pub rules_line: String,
     /// The Fix's change in at most two sentences.
@@ -793,7 +797,7 @@ pub(crate) fn tool_coverage_disclosures_for(
 
 /// One line per tool with a note, in the client's words. `repo_count` is how many repositories
 /// the inspection covers: in a package of several, the private-copy notes name their repository
-/// and stay one line per repository ([`private_copy_lines`], #992).
+/// and stay one line per repository ([`lines_by_repo`], #992).
 pub(crate) fn tool_coverage_disclosures(
     notes: &[crate::onboard::CoverageNote],
     repo_count: usize,
@@ -809,7 +813,16 @@ pub(crate) fn tool_coverage_disclosures(
             if tool == crate::scan_mirror::MIRROR_NOTE_TOOL && repo_count > 1 {
                 // Files that could not be copied into the private copy, in a package of several
                 // repositories: one line per repository, each naming it (#992).
-                return private_copy_lines(notes);
+                return lines_by_repo(notes, tool);
+            }
+            if tool == crate::scan_tools::RULE_TEXT_NOTE_TOOL {
+                // Not a tool and not a gap: the places left out because the rule texts call them
+                // correct, counted. Written for the reader already.
+                return if repo_count > 1 {
+                    lines_by_repo(notes, tool)
+                } else {
+                    vec![every_note_text(notes, tool)]
+                };
             }
             vec![if tool == "unrouted" {
                 // Not a tool name a client would recognize: these notes mean "a selected
@@ -834,6 +847,10 @@ pub(crate) fn tool_coverage_disclosures(
                 // tools run on. The note already names them in client words. A one-repo package
                 // keeps these words: the note can only mean that repository.
                 every_note_text(notes, tool)
+            } else if tool == crate::version_defaults::VERSION_DEFAULT_NOTE_TOOL {
+                // Not a tool either: a setting whose default depends on a version that could not
+                // be determined (#1639). The note is already written for the reader.
+                every_note_text(notes, tool)
             } else if crate::runtime_audit::is_runtime_note_tool(tool) {
                 // Not a tool either: the runtime end-of-life and runtime vulnerability pass. Its
                 // notes are already written for the reader and name what was not checked.
@@ -848,17 +865,14 @@ pub(crate) fn tool_coverage_disclosures(
         .collect()
 }
 
-/// The private-copy notes of a package of several repositories (#992), one line per repository in
+/// The private-copy notes (or the counts of places left out) of a package of several repositories (#992), one line per repository in
 /// the order the notes first name it: that repository's notes, in order and deduplicated, after
 /// "In acme/api: " ([`crate::dep_audit::in_repo`]). Notes of different repositories are never
 /// merged, even when their words are the same. Notes stored without a repository say "In one of
 /// the repos in this inspection: " and are one line, since they cannot be told apart.
-fn private_copy_lines(notes: &[crate::onboard::CoverageNote]) -> Vec<String> {
+fn lines_by_repo(notes: &[crate::onboard::CoverageNote], tool: &str) -> Vec<String> {
     let mut by_repo: Vec<(Option<&str>, Vec<&str>)> = Vec::new();
-    for n in notes
-        .iter()
-        .filter(|n| n.tool == crate::scan_mirror::MIRROR_NOTE_TOOL)
-    {
+    for n in notes.iter().filter(|n| n.tool == tool) {
         let repo = n.repo.as_deref().filter(|r| !r.trim().is_empty());
         let at = match by_repo.iter().position(|(r, _)| *r == repo) {
             Some(at) => at,

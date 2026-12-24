@@ -1,6 +1,6 @@
 id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
-version = 5
-title = "Payment-provider webhook handlers deduplicate by the provider's event id so redelivery never re-applies a side effect"
+version = 9
+title = "A webhook event that arrives twice has its effect once"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -8,93 +8,162 @@ kind = "default_with_exceptions"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over payment-provider webhook handlers for a side effect (crediting a wallet, marking an order paid, extending a subscription, incrementing a usage counter, sending a fulfillment notification) applied directly from the event payload with no prior check against a persisted record of the provider's own event id (e.g. Stripe's evt_... id, PayPal's webhook event id). Conformance holds when the event id (in a dedicated processed-events record, with a unique constraint on the id) and its effect are committed together in one database transaction. For an effect outside the database, it holds when the id is first stored as in progress, marked completed after the effect and a stale entry is retried or checked. Only an event whose effect is complete counts as a duplicate, which gets a 2xx without re-applying the effect. A delivery that finds its entry still in progress gets no 2xx, so that the provider sends the event again. A handler that stores the whole event for its own worker, which applies the effect once and retries it until it is complete, may answer with a 2xx as soon as the event is stored. The rule fails when the side effect runs unconditionally on every delivery, or when a delivery is answered with a 2xx while the effect of its event is still in progress and only another delivery would complete it, or when deduplication is attempted by a non-atomic 'check if seen, then insert' pair that a concurrent redelivery can race. A handler that stores only the id, answers with a 2xx and has no worker fails."
+qualifies = "Applies to handlers of webhooks from an outside service, such as a payment provider, a sign-in service or a shop system. The fault is an effect that adds up or goes out again on each delivery (credit, a longer term, usage, a payout, a shipment, a second order or account) with nothing that recognizes the repeat, a look for the event's id followed by a separate save, and an id that is saved before the effect while nothing finishes the work after a stop. Not a fault: an effect that ends the same however often it runs, with no table of events; the id saved in one transaction with the effect; a step that only one delivery can win; a unique key on the payment; a stored event that the app's own worker finishes. When the code doesn't show whether a constraint or a called function stops the repeat, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks#handle-duplicate-events"
-title = "Stripe docs: Webhooks: 'Webhook endpoints might occasionally receive the same event more than once. You can guard against duplicated event receipts by logging the event IDs you've processed, and then not processing already-logged events.' and 'Configure your handler to process incoming events with an asynchronous queue'"
+title = "Stripe documentation: Webhooks: the same event can arrive more than once, two events can stand for one thing, events can arrive in any order, `created` doesn't tell the order, and Stripe advises to work through events with a queue"
+
+[[sources]]
+url = "https://docs.stripe.com/checkout/fulfillment"
+title = "Stripe documentation: Fulfill orders: the function might be called several times, possibly at the same moment, for the same Checkout Session"
+
+[[sources]]
+url = "https://docs.stripe.com/error-low-level"
+title = "Stripe documentation: Advanced error handling: when the result of a call is unknown after 24 hours, look it up and don't retry it"
 
 [[sources]]
 url = "https://developer.paypal.com/api/rest/webhooks/rest/"
-title = "PayPal Developer docs: Webhooks REST API: without a 2xx answer 'PayPal will retry each delivery up to 25 times over 3 days'"
+title = "PayPal Developer documentation: Webhooks: without a 2xx answer PayPal retries each delivery up to 25 times over 3 days"
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/azure/architecture/patterns/idempotent-consumer"
-title = "Azure Architecture Center: Idempotent Consumer pattern: commit the processed key and the side effects in the same transaction; for an external action, record the key as in progress and reconcile it before acknowledging redelivery"
+title = "Azure Architecture Center: Idempotent Consumer pattern: prefer operations that are idempotent by nature, commit the key with the effect and reconcile an entry that is still in progress"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/api/securing-your-api"
-title = "Supabase docs: Securing your API: 'New functions are callable by every role' and the roles a revoke has to name"
+title = "Supabase documentation: Securing your API: new functions are callable by every role, and automatic grants are being taken back"
+
+[[sources]]
+url = "https://shopify.dev/docs/apps/build/webhooks/verify-deliveries"
+title = "Shopify documentation: Verify webhook deliveries: an app might receive the same webhook more than once, and a retry keeps the same id"
 
 [decision]
-question = "Does a payment-provider webhook handler deduplicate by the provider's own event id before applying its side effect, given that a provider can send the same event more than once, or does it apply the effect unconditionally on every delivery it receives?"
+question = "When a provider sends the same event twice, does its effect come twice, such as a credit for the customer?"
 default = "dedupe-by-provider-event-id-before-applying-effect"
-why = """
-ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 establishes that an incoming webhook request actually came from the
-provider; it says nothing about whether this is the FIRST time the provider has sent this particular event. A payment
-provider can send the same event more than once: a network blip, a slow response from the merchant's endpoint,
-or the provider's own retry policy after a non-2xx response can cause the exact same event to arrive two or more
-times, each one carrying a valid signature because it genuinely is the provider resending it. A handler that applies
-its side effect unconditionally on every delivery (crediting a wallet, extending a subscription period or
-incrementing a usage counter) double-applies that effect on a redelivered event exactly as surely as a client-side
-retry without an idempotency key double-charges a card, except here the DEVELOPER has no control over whether or
-when the provider retries.
-
-The fix is the receiving side's responsibility: persist the provider's own event id (Stripe's `evt_...`, or
-PayPal's webhook event id) together with the effect, and treat any later delivery of an event whose effect is
-complete as a no-op that still returns a 2xx acknowledgment (so the provider does not keep retrying) without
-re-running the effect. The dedup check and the first-processing record must be a single atomic operation (an
-insert with a unique constraint on the event id, checked via the insert's own conflict result) rather than a
-'look up, then act, then record' sequence, because two near-simultaneous redeliveries can both pass a
-non-atomic lookup before either has recorded the id.
-
-The id must not be saved on its own before the effect. If the process stops in between, the provider's next
-delivery looks like a duplicate and the effect is lost.
-
-An effect outside the database can't share the transaction, so its id is stored as in progress first. When
-nothing but the provider's next delivery would finish the work, a delivery that finds such an entry must not
-get a 2xx: the provider would stop sending the event, and if the first attempt had died nobody would apply the
-effect. Only an app that stores the whole event and lets its own worker retry the effect until it is complete
-can answer at once, because it needs no other delivery.
-"""
+why = "A provider sends an event again until it gets a 2xx answer, and sometimes after that. Each copy carries a valid signature. A handler that sets a state isn't hurt by this, because the second run ends the same. A handler that adds something is: the credit, the longer term or the payout comes twice. Saving the event's id in one transaction with the effect closes it, because the database refuses the second copy and a stop in between leaves neither. An effect outside the database can't join that transaction, so there the first try has to be looked up before it is repeated."
 
 [[option]]
 id = "dedupe-by-provider-event-id-before-applying-effect"
-label = "Record the provider's event id under a unique constraint in the same transaction as the side effect; a duplicate delivery is a no-op 2xx"
-directive = "The webhook handler, after verifying the provider's signature, attempts to INSERT the event's provider-assigned id into a dedicated processed-events table (or equivalent key-value record) with a unique constraint on that id, in the same database transaction as the event's side effect, so both are saved or neither is. For an effect outside the database, the handler first stores the id as in progress and marks it completed afterwards, so that a stale entry is retried or checked. If the insert fails on the uniqueness constraint (this event id has already been recorded and its effect is complete), the handler treats this as an already-processed duplicate: it does NOT re-apply the side effect, and it still returns a 2xx response so the provider stops retrying. An entry that is still in progress is not acknowledged as done: the handler answers with a status outside 2xx, so that the provider sends the event again. A handler that stores the whole event for its own worker, which applies the effect once and retries it until it is complete, may answer with a 2xx as soon as the event is stored. The dedup check is never implemented as a separate read followed by a separate write, since that sequence is racy under concurrent redelivery."
+label = "A repeated event changes nothing: its id is saved together with the effect, or the effect ends the same each time"
+directive = "An outside service can send the same webhook event more than once, also twice at the same moment, and what the handler does is still right after the second one. The fault is a handler that adds or sends something on each delivery (adds credit, makes a term longer, counts usage, pays out, refunds, ships, creates another order or record) with nothing that recognizes the repeat. It is the same fault when the handler first looks for the event's id and saves it later in a separate step with no unique constraint that stops the second one before the effect, because two deliveries can both find nothing. It is also a fault when the handler saves the id before the effect in a step of its own and nothing finishes the work after a stop in between: the next delivery then looks like a repeat and the customer never gets what they paid for. It is high when money, credit, a longer term or goods go out twice, or when a customer never gets what they paid for. Another record that is there twice or is lost for good is medium. An email or a notice that may go out twice is at low. One handler is one problem. These are correct and not a fault: the event's id saved under a unique constraint in one transaction with the effect; an effect that ends the same however often it runs, with no table of events (setting a status, an upsert by the provider's id for the object, reading the current state from the provider's API and saving it); a step that only one delivery can win (`UPDATE orders SET status = 'paid' WHERE id = ... AND status = 'pending'`), when the rest happens only if a row changed; a unique key on the payment, the invoice or the checkout session instead of the event; an idempotency key made from the event or the payment and handed to the service that does the effect; an id saved as in progress first, when a later delivery or a job looks at entries that stay open; a handler that stores the whole event under its id, answers 2xx and lets its own worker do the work until it is complete; an event that the handler ignores or only logs, also in a log that keeps one line for each delivery on purpose. The id is the one that the provider keeps the same when it sends the event again, or the id of the object where the effect may come only once for it, because two different events about one object both count. An older event that overwrites a newer status belongs to the convention on status changes. A repeated delivery from any outside service is reported here and not by ARCH-ATOMIC-UPDATE-1 or ARCH-JOB-SAFE-RERUN-1. When the code doesn't show whether a unique constraint or a called function stops the repeat, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a processed-events table (or equivalent) keyed by the payment provider's own event id with a
-unique constraint, and change the webhook handler to insert the incoming event's id and apply its
-side effect in one database transaction: a unique-constraint violation is then an already-processed
-duplicate that still returns a 2xx response with no further action. For an effect outside the
-database, store the id as in progress first, mark it completed after the effect and retry or check
-a stale entry. There, answer a delivery that finds its entry in progress with a status outside 2xx,
-so that the provider sends it again, unless the app stores the whole event and its own worker
-retries the effect until it is complete. Verify by replaying the same provider event payload (same
-event id, valid signature) twice and confirming the side effect (wallet credit, subscription
-extension, usage increment) occurs exactly once across both deliveries. Then stop the handler
-between the two steps and confirm that the next delivery still applies the effect.
+Look first at what the handler at <path> does. When it only sets a state, let it set the same state
+each time: an update or an upsert by the provider's id, with the state read from the provider's API,
+because events can arrive in the wrong order. It needs no table of events. When it adds something in
+the app's own database (credit, usage, a longer term), create a table for the event ids with a
+unique constraint and save the id in one transaction with the effect. A refused id means that the
+work is done: answer with a 2xx and do nothing more. When two events, or an event and the page after
+the payment, can start the same work, make the id from the payment, the invoice or the checkout
+session.
 
-When the app has only a client that can't hold a transaction over two calls, such as the Supabase
-client, that transaction is a database function that only the server calls. PostgreSQL lets every
-role call a new function, so without the next step anyone could run it. Take the right to call it
-from `public`, `anon` and `authenticated` and set its `search_path`. Then grant it to the server's
-own role, such as `service_role`, and confirm that a call with the public key is refused. An app
-that opens the transaction in its own code needs no such function.
+When the effect is outside the database (a payout, a refund, a shipment), save the id as in progress
+first, hand the service an idempotency key made from the payment or the event, one for each effect,
+and mark the entry as done afterwards. A delivery that finds the entry in progress gets an answer
+outside 2xx, so that the provider sends it again, unless the app stores the whole event and its own
+worker finishes the work. A sender such as GitHub doesn't send again by itself, so there you need
+that worker. Never simply run an entry again that stayed in progress: the first try may
+have paid out already. A later delivery or a job that finds an entry open for longer than the work
+can take asks the service first whether it did, by a reference saved with the payment. If it did,
+mark the entry as done. If it surely didn't, run the work with the same key. Hand what can't be
+cleared up to a person. A key alone doesn't protect a late try, because Stripe may forget it after
+24 hours.
+
+The Supabase client can't hold a transaction over two calls, so put both steps into one database
+function that only the server calls. Take the right to call it from `public`, `anon` and
+`authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`,
+and confirm that a call with the public key is refused. Create the table and the function before the
+new handler goes live. Events handled before that aren't in the table, so don't resend old events by
+hand afterwards.
+
+Verify in the provider's sandbox and with a test database, never with a live event: send the same
+event twice, one after the other and both at once, and confirm that there is one effect. Then stop
+the handler between the two steps and confirm that the work is finished later and nothing is paid
+out twice.
 """
 effort = "medium"
-why = "Payment providers send an event again until they get a 2xx answer and sometimes after it, so a webhook handler that applies its effect unconditionally on every delivery WILL eventually double-apply it in production; a unique-constrained insert of the provider's own event id, committed together with the effect, is the standard, race-free way to make the handler idempotent against redelivery the developer cannot prevent or control."
+why = "The provider decides how often it sends an event. The handler decides that only one of them counts."
 
 [[option]]
 id = "apply-the-effect-unconditionally-on-every-delivery"
 violates = true
-label = "Apply the webhook's side effect unconditionally every time the handler receives a signed event"
-directive = "The webhook handler verifies the provider's signature and then applies the event's side effect (crediting a wallet, extending a subscription, incrementing a counter) directly, with no check for whether this specific event id has already been processed."
-why = "Rejected: a provider that sends the same event more than once is normal behavior, not an edge case: a handler with no dedup step is guaranteed to eventually double-apply an effect on a redelivered event, through no fault of the client and with no attacker involved at all. This is a correctness defect that WILL manifest in production operation, not merely a theoretical risk."
+label = "Each delivery of an event adds credit, pays out, ships or creates a record again"
+directive = "The handler checks the signature and then adds credit, makes a term longer, counts usage, pays out, ships or creates a record, with nothing that recognizes an event it has already handled."
+why = "A provider that sends an event twice is normal and needs no attacker. The customer is then credited, extended or paid out twice, and nothing in the log looks wrong."
+remediation = """
+Look first at what the handler at <path> does. When it only sets a state, let it set the same state
+each time: an update or an upsert by the provider's id, with the state read from the provider's API,
+because events can arrive in the wrong order. It needs no table of events. When it adds something in
+the app's own database (credit, usage, a longer term), create a table for the event ids with a
+unique constraint and save the id in one transaction with the effect. A refused id means that the
+work is done: answer with a 2xx and do nothing more. When two events, or an event and the page after
+the payment, can start the same work, make the id from the payment, the invoice or the checkout
+session.
+
+When the effect is outside the database (a payout, a refund, a shipment), save the id as in progress
+first, hand the service an idempotency key made from the payment or the event, one for each effect,
+and mark the entry as done afterwards. A delivery that finds the entry in progress gets an answer
+outside 2xx, so that the provider sends it again, unless the app stores the whole event and its own
+worker finishes the work. A sender such as GitHub doesn't send again by itself, so there you need
+that worker. Never simply run an entry again that stayed in progress: the first try may
+have paid out already. A later delivery or a job that finds an entry open for longer than the work
+can take asks the service first whether it did, by a reference saved with the payment. If it did,
+mark the entry as done. If it surely didn't, run the work with the same key. Hand what can't be
+cleared up to a person. A key alone doesn't protect a late try, because Stripe may forget it after
+24 hours.
+
+The Supabase client can't hold a transaction over two calls, so put both steps into one database
+function that only the server calls. Take the right to call it from `public`, `anon` and
+`authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`,
+and confirm that a call with the public key is refused. Create the table and the function before the
+new handler goes live. Events handled before that aren't in the table, so don't resend old events by
+hand afterwards.
+
+Verify in the provider's sandbox and with a test database, never with a live event: send the same
+event twice, one after the other and both at once, and confirm that there is one effect. Then stop
+the handler between the two steps and confirm that the work is finished later and nothing is paid
+out twice.
+"""
+effort = "medium"
 
 [[option]]
 id = "non-atomic-check-then-insert-dedup"
 violates = true
-label = "Deduplicate by checking whether the event id has been seen, then inserting it as a separate step"
-directive = "The handler performs a SELECT to check whether the incoming event id already exists in a processed-events table, and if not, proceeds to apply the side effect and then INSERT the event id as a separate subsequent write."
-why = "Rejected: the read and the write are not atomic, so two redeliveries of the same event arriving close together can both pass the SELECT before either has completed its INSERT, both proceeding to apply the side effect: the exact race this rule exists to close. The insert attempt itself must be the uniqueness check (via its own constraint violation), not a value a prior read already decided."
+label = "The handler looks whether the event is known and saves its id in a separate step"
+directive = "The handler reads whether the event's id is already stored, applies the effect and saves the id afterwards, or saves the id first in a step of its own, with no transaction around both and no unique constraint that stops a second delivery before the effect."
+why = "Two deliveries that arrive together both find nothing and both apply the effect. When the handler stops between the two steps, the effect is applied again or is lost, depending on which step came first."
+remediation = """
+Look first at what the handler at <path> does. When it only sets a state, let it set the same state
+each time: an update or an upsert by the provider's id, with the state read from the provider's API,
+because events can arrive in the wrong order. It needs no table of events. When it adds something in
+the app's own database (credit, usage, a longer term), create a table for the event ids with a
+unique constraint and save the id in one transaction with the effect. A refused id means that the
+work is done: answer with a 2xx and do nothing more. When two events, or an event and the page after
+the payment, can start the same work, make the id from the payment, the invoice or the checkout
+session.
+
+When the effect is outside the database (a payout, a refund, a shipment), save the id as in progress
+first, hand the service an idempotency key made from the payment or the event, one for each effect,
+and mark the entry as done afterwards. A delivery that finds the entry in progress gets an answer
+outside 2xx, so that the provider sends it again, unless the app stores the whole event and its own
+worker finishes the work. A sender such as GitHub doesn't send again by itself, so there you need
+that worker. Never simply run an entry again that stayed in progress: the first try may
+have paid out already. A later delivery or a job that finds an entry open for longer than the work
+can take asks the service first whether it did, by a reference saved with the payment. If it did,
+mark the entry as done. If it surely didn't, run the work with the same key. Hand what can't be
+cleared up to a person. A key alone doesn't protect a late try, because Stripe may forget it after
+24 hours.
+
+The Supabase client can't hold a transaction over two calls, so put both steps into one database
+function that only the server calls. Take the right to call it from `public`, `anon` and
+`authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`,
+and confirm that a call with the public key is refused. Create the table and the function before the
+new handler goes live. Events handled before that aren't in the table, so don't resend old events by
+hand afterwards.
+
+Verify in the provider's sandbox and with a test database, never with a live event: send the same
+event twice, one after the other and both at once, and confirm that there is one effect. Then stop
+the handler between the two steps and confirm that the work is finished later and nothing is paid
+out twice.
+"""
+effort = "medium"

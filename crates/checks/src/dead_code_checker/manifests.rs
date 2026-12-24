@@ -75,6 +75,31 @@ impl Packages {
         !internal && self.list.iter().any(|p| p.depends_on(|k| k == name))
     }
 
+    /// Whether code could be written once and imported by both files: they are in one package,
+    /// one package depends on the other, or both depend on a package of this repository. A
+    /// manifest without a name and dependencies marks no package.
+    pub(crate) fn share_code(&self, a: &str, b: &str) -> bool {
+        let owner = |path: &str| {
+            self.list
+                .iter()
+                .filter(|p| p.name().is_some() || p.depends_on(|_| true))
+                .find(|p| is_inside(path, &p.dir))
+        };
+        // A file outside every package can be reached by a relative import.
+        let (Some(a), Some(b)) = (owner(a), owner(b)) else {
+            return true;
+        };
+        let uses = |x: &Package, name: &str| x.depends_on(|d| d == name);
+        a.dir == b.dir
+            || b.name().is_some_and(|n| uses(a, n))
+            || a.name().is_some_and(|n| uses(b, n))
+            || self
+                .list
+                .iter()
+                .filter_map(Package::name)
+                .any(|n| uses(a, n) && uses(b, n))
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = &Package> {
         self.list.iter()
     }
@@ -115,6 +140,10 @@ impl ManifestDirs {
 }
 
 impl Package {
+    fn name(&self) -> Option<&str> {
+        self.json.get("name").and_then(Value::as_str)
+    }
+
     /// Whether the manifest names an entry point other code loads the package through
     /// (`main`, `module`, `browser`, `types`, `typings`, `bin` or `exports`): a published or
     /// shared package whose importers may live outside the repository.
@@ -132,7 +161,7 @@ impl Package {
         self.json.contains_key("exports")
     }
 
-    pub(super) fn depends_on(&self, matches: impl Fn(&str) -> bool) -> bool {
+    pub(crate) fn depends_on(&self, matches: impl Fn(&str) -> bool) -> bool {
         [
             "dependencies",
             "devDependencies",

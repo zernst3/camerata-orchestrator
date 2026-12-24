@@ -1,5 +1,5 @@
 id = "JAVA-SQL-PARAMETERIZED-1"
-version = 4
+version = 5
 title = "SQL queries are parameterized with PreparedStatement or JPA parameters; strings are never built via concatenation"
 domain = "java"
 layer = "language"
@@ -11,6 +11,7 @@ layer = "language"
 # mechanically enforced) until a real SpotBugs/Semgrep detector is wired.
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 qualifies = "Enforced by static analysis (SpotBugs, Semgrep, IDE linters) that detect SQL string concatenation, string interpolation or format() flowing into query execution. Conformance holds when the gate runs in CI and concatenated queries fail the build."

@@ -1878,6 +1878,35 @@ pub const AGENT_FINDER_MODEL_FITS: [(&str, AgentFinderTokenFit); 1] = [(
 
 /// Dollars for each joints call (one for a repository that was cut into two or more pieces).
 pub const AGENT_FINDER_USD_PER_JOINTS_CALL: f64 = 1.50;
+
+/// What the comparison of an app with its server (#1776) adds to a piece: each one also writes a
+/// list of its calls and addresses, in one more turn. NOT fitted, because no recorded run has it
+/// on: calculated from the size of such a list for the test pair (51 entries in 2,392 lines, about
+/// 1,900 output tokens for each 1,000 lines) and set to twice that, so the estimate errs high.
+pub const AGENT_FINDER_COMPARISON_LISTS: AgentFinderTokenFit = AgentFinderTokenFit {
+    per_1000_lines: FinderTokens {
+        input: 0.0,
+        cache_read: 0.0,
+        cache_write: 4_000.0,
+        output: 4_000.0,
+    },
+    per_piece: FinderTokens {
+        input: 0.0,
+        cache_read: 150_000.0,
+        cache_write: 1_000.0,
+        output: 500.0,
+    },
+};
+/// One call of the second look, which reads the code of every difference again. NOT fitted either:
+/// twenty differences, with the files they stand in, read in about twenty turns.
+pub const AGENT_FINDER_COMPARISON_CALL: FinderTokens = FinderTokens {
+    input: 0.0,
+    cache_read: 2_000_000.0,
+    cache_write: 100_000.0,
+    output: 20_000.0,
+};
+/// How many counted lines of a repository one call of the second look is expected to serve.
+pub const AGENT_FINDER_LINES_PER_COMPARISON_CALL: usize = 10_000;
 /// The low end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_LOW_FACTOR: f64 = 0.6;
 /// The high end of the shown range, as a multiple of the expected figure.
@@ -1987,6 +2016,11 @@ pub struct AgentFinderEstimate {
     pub pieces: usize,
     /// 1 when the repository is cut into two or more pieces, else 0.
     pub joints_calls: usize,
+    /// The calls that look at the differences between an app and its server again, 0 while the
+    /// comparison is off ([`Self::with_comparison`]).
+    pub comparison_calls: usize,
+    /// What those calls cost, a part of `expected_usd`.
+    pub comparison_calls_usd: f64,
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
@@ -2029,11 +2063,37 @@ pub fn estimate_agent_finder(
         rows,
         pieces: pieces.len(),
         joints_calls,
+        comparison_calls: 0,
+        comparison_calls_usd: 0.0,
         expected_usd,
         low_usd: expected_usd * AGENT_FINDER_LOW_FACTOR,
         high_usd: expected_usd * AGENT_FINDER_HIGH_FACTOR,
         less_certain: pricing.less_certain(),
         default_prices: pricing.model.is_none(),
+    }
+}
+
+impl AgentFinderEstimate {
+    /// The same estimate for a run that also compares the app with its server (#1776): the longer
+    /// answers of the pieces, and the calls of the second look. Whether a repository calls a
+    /// server is not known before the run, so every repository is priced as if it did.
+    pub fn with_comparison(mut self, pricing: &AgentFinderPricing<'_>) -> Self {
+        if self.pieces == 0 {
+            return self;
+        }
+        let lines: usize = self.rows.iter().map(|r| r.lines).sum();
+        let lists = &AGENT_FINDER_COMPARISON_LISTS;
+        self.comparison_calls = lines
+            .div_ceil(AGENT_FINDER_LINES_PER_COMPARISON_CALL)
+            .max(1);
+        self.comparison_calls_usd =
+            self.comparison_calls as f64 * AGENT_FINDER_COMPARISON_CALL.usd(&pricing.prices);
+        self.expected_usd += lines as f64 / 1_000.0 * lists.per_1000_lines.usd(&pricing.prices)
+            + self.pieces as f64 * lists.per_piece.usd(&pricing.prices)
+            + self.comparison_calls_usd;
+        self.low_usd = self.expected_usd * AGENT_FINDER_LOW_FACTOR;
+        self.high_usd = self.expected_usd * AGENT_FINDER_HIGH_FACTOR;
+        self
     }
 }
 
@@ -2043,6 +2103,8 @@ pub fn sum_agent_finder(parts: &[AgentFinderEstimate]) -> AgentFinderEstimate {
         rows: parts.iter().flat_map(|p| p.rows.clone()).collect(),
         pieces: parts.iter().map(|p| p.pieces).sum(),
         joints_calls: parts.iter().map(|p| p.joints_calls).sum(),
+        comparison_calls: parts.iter().map(|p| p.comparison_calls).sum(),
+        comparison_calls_usd: parts.iter().map(|p| p.comparison_calls_usd).sum(),
         expected_usd: parts.iter().map(|p| p.expected_usd).sum(),
         low_usd: parts.iter().map(|p| p.low_usd).sum(),
         high_usd: parts.iter().map(|p| p.high_usd).sum(),

@@ -1,54 +1,71 @@
 id = "PYTHON-TYPE-HINTS-1"
-version = 2
-title = "Public functions carry type hints and a type checker runs in CI"
+version = 4
+title = "Type hints on public functions and a type checker are the team's choice, made step by step"
 domain = "python"
 layer = "language"
 enforcement = "mechanical"
-kind = "defect"
+kind = "decision"
 inspectable = true
+# Pure habit: PEP 484 keeps hints optional, even by convention. No option is a fault, so nothing
+# here is above low.
+max_severity = "low"
 default = true
-qualifies = "Enforced by a static type checker (mypy or pyright) configured at error severity in CI, with a coverage floor that fails when a public function signature is missing parameter or return annotations. Conformance holds when the type checker runs in CI in a strict-enough mode that an untyped public def fails the build; it fails when no type checker runs or it only warns."
 verification = "grounded"
-
-[decision]
-question = "Do public functions and methods carry type hints, checked by a static type checker in CI?"
-default = "annotate-and-check"
-why = "Python is gradually typed: annotations are optional at runtime, so an unchecked codebase silently accumulates wrong and missing types until a refactor or a None that should have been a value blows up far from its origin. Running a static type checker turns those latent mismatches into build failures at the point of the mistake, and the annotations themselves document each boundary's contract for both humans and the checker. Annotating without running a checker gives the documentation benefit but none of the enforcement, so the types drift out of sync with the code. Skipping annotations entirely keeps the source terser but forfeits every static guarantee and pushes type errors to runtime, often in production."
-
-[[option]]
-id = "annotate-and-check"
-label = "annotate public signatures and run a type checker in CI"
-directive = "Every public function and method declares parameter and return type hints, and a static type checker (mypy or pyright) runs in CI at error severity. New code must type-check clean; the checker's strictness floor only ratchets up. Internal helpers may omit annotations only where the checker can infer them, never to dodge a real type error."
-remediation = """
-Add parameter and return type hints to the public function or method that's missing them, and confirm a static type checker (mypy or pyright) runs in CI at error severity so a future regression is caught automatically. Verify by running the type checker locally and confirming it reports no errors on this function's signature and call sites.
-"""
-effort = "low"
-why = "A checked, annotated codebase turns type mismatches into build failures at their origin and keeps the annotations honest."
-
-[[option]]
-id = "annotate-without-checker"
-violates = true
-label = "annotate signatures but run no type checker"
-directive = "Type hints are written on public signatures for documentation, but no static type checker runs in CI to verify them."
-why = "Annotations that no checker verifies drift out of sync with the code as it changes, so they end up describing types the function no longer accepts or returns, and a reader who trusts them is actively misled. Nothing in CI catches the divergence."
-
-[[option]]
-id = "no-type-hints"
-violates = true
-label = "omit type hints and rely on runtime behavior"
-directive = "Functions are written without type annotations, and type correctness is verified only by tests and at runtime."
-why = "Without annotations a type error is discovered only when the offending line runs, which for an error path or a rarely taken branch usually means in production. No checker or editor can tell a caller what a function accepts, so the contract exists only inside the implementation."
+qualifies = "A habit and not a fault: public functions carry type hints and a type checker runs in CI. PEP 484 keeps hints optional, and mypy is made for adding them gradually. Code with some hints, with none or with no checker is correct. Coverage is by review of the code."
 
 [[sources]]
 url = "https://peps.python.org/pep-0484/"
-title = "PEP 484: Type Hints"
+title = "PEP 484: Type Hints: no desire to ever make type hints mandatory, even by convention"
 
 [[sources]]
-url = "https://docs.astral.sh/ruff/rules/missing-type-function-argument/"
-title = "Ruff ANN001: missing-type-function-argument"
+url = "https://raw.githubusercontent.com/python/mypy/master/docs/source/existing_code.rst"
+title = "mypy documentation: Using mypy with an existing codebase: start small, run it in CI and tighten gradually"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/body/"
+title = "FastAPI Tutorial: Request Body: the type of a parameter decides what a request may contain"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/unannotated-parameter/"
+title = "Ruff ANN001: unannotated-parameter"
 linter = "Ruff: ANN001"
 
 [[sources]]
-url = "https://docs.astral.sh/ruff/rules/missing-return-type-undocumented-public-function/"
-title = "Ruff ANN201: missing-return-type-undocumented-public-function"
+url = "https://docs.astral.sh/ruff/rules/missing-return-annotation-for-public-function/"
+title = "Ruff ANN201: missing-return-annotation-for-public-function"
 linter = "Ruff: ANN201"
+
+[decision]
+question = "Do public functions carry type hints, and does a type checker check them?"
+default = "annotate-and-check"
+why = "Type hints tell a reader what a function takes and returns, and a type checker finds calls that don't fit before the code runs. Python itself keeps them optional, and PEP 484 says that its authors never want to make them mandatory, even by convention. Teams that want them usually add them bit by bit."
+
+[[option]]
+id = "annotate-and-check"
+label = "Public functions carry type hints, and a type checker runs in CI"
+directive = "New public functions and methods get type hints for their parameters and their return value, and a type checker (mypy, pyright, basedpyright, ty, pyrefly or another one) runs in CI with a setup that the project can pass. This is a habit. Python keeps type hints optional, so code without them is not a fault, and neither is a missing type checker or a checker that only warns. These are all correct, also side by side in one project: functions with hints beside older ones without; no hints on test functions, `self` and `cls`, private helpers, scripts, migrations, admin classes or functions whose form the framework fixes; `Any` where the type is really open; a `# type: ignore` with a reason. At most a remark is due where a hint plainly contradicts the code, such as `-> User` on a function that returns `None` when nothing is found: readers and tools then trust something wrong. A FastAPI body without a type is covered by PYTHON-FASTAPI-PYDANTIC-MODELS-1. When it isn't clear whether a hint is wrong, nothing is reported."
+remediation = """
+Missing type hints break nothing, so there is nothing to repair. If the team wants them, add them
+step by step, starting with the functions that many others call. Hints are read at run time by
+FastAPI, Pydantic and dataclasses: a changed hint on an endpoint or a model changes which requests
+are accepted, so treat it like a change of behavior.
+
+Start a type checker with a setup that passes today: check only some folders or allow functions
+without hints. Tighten it later, folder by folder. A strict checker for the whole project at once
+would block each release until hundreds of old remarks are settled. Verify by running the checker
+and the tests on a branch before the checker may stop a merge.
+"""
+effort = "low"
+why = "Readers see what a function takes and returns, and the checker finds calls that don't fit before a release."
+
+[[option]]
+id = "annotate-without-checker"
+label = "Functions carry type hints, and no type checker runs in CI"
+directive = "Functions carry type hints for readers and editors. No type checker runs in CI."
+why = "A legitimate choice: hints help readers and editors without a checker too. They can get out of date unnoticed."
+
+[[option]]
+id = "no-type-hints"
+label = "Functions have no type hints"
+directive = "Functions are written without type hints, and tests check the behavior."
+why = "A legitimate choice that Python supports on purpose. It fits small apps and scripts best."

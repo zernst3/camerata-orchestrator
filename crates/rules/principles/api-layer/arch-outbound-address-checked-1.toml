@@ -1,0 +1,128 @@
+id = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+version = 3
+title = "The server opens an address from a user only after checking where it leads"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# A server that opens any address for anyone has no acceptable form, and the right ways differ by
+# library: `defect`.
+kind = "defect"
+security = true
+inspectable = true
+# It opens the internal network and can hand out cloud keys, so it is never below high and can be
+# critical. ARCH-BOUNDARY-VALIDATION-1 held this part before and rated it high.
+min_severity = "high"
+default = true
+cwe = ["CWE-918"]
+verification = "grounded"
+qualifies = "Applies to code on a server that opens an address which someone outside chose, now or earlier: a webhook target, a picture by address, a feed, a link preview or a page that is turned into a PDF. The fault is that nothing limits where the address may lead. Not a fault: a fixed host, a host that is compared with a list, a free address behind a check that refuses private addresses and redirects, an address that only the browser opens and one that an outside service fetches. When the check may be in code that isn't there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html"
+title = "OWASP Cheat Sheet Series: Server-Side Request Forgery Prevention: compare with a list of hosts, or refuse all addresses that aren't public, and follow no redirects"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html"
+title = "OWASP Cheat Sheet Series: Webhook Security: check the address that is really connected to, and disable redirects or check each one"
+
+[[sources]]
+url = "https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/"
+title = "OWASP Top 10:2025: A01 Broken Access Control, which includes server-side request forgery"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/918.html"
+title = "CWE-918: Server-Side Request Forgery (SSRF)"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/URL/URL"
+title = "MDN: URL() constructor: a base isn't used when the given address is absolute"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/Request/redirect"
+title = "MDN: Request: redirect: requests follow redirects unless error or manual is set"
+
+[[sources]]
+url = "https://docs.python.org/3/library/ipaddress.html"
+title = "Python documentation: ipaddress: is_global says whether an address can be reached publicly"
+
+[[sources]]
+url = "https://requests.readthedocs.io/en/latest/user/quickstart/"
+title = "Requests documentation: Quickstart: redirects are followed by default, and allow_redirects turns that off"
+
+[[sources]]
+url = "https://www.python-httpx.org/quickstart/"
+title = "HTTPX documentation: QuickStart: redirects aren't followed by default"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html"
+title = "Amazon EC2 documentation: Instance Metadata Service: version 2 asks for a session token with each request"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/components/image"
+title = "Next.js documentation: Image: remotePatterns allows pictures only from the hosts that are named"
+
+[decision]
+question = "When the server opens an address that a user gave it, can that address lead into your own network?"
+default = "an-outside-address-is-checked-before-the-call"
+why = "A server can reach places that a visitor can't: internal services, a database's admin page and the address at which cloud hosts hand out keys. When it opens any address it is given, for an avatar or a webhook, a visitor can use it as a door to them."
+
+[[option]]
+id = "an-outside-address-is-checked-before-the-call"
+label = "An address that a user gives is limited to known hosts or checked for private targets before the server opens it"
+directive = "Before the server opens an address that someone outside chose, it checks where that address leads. The fault is an address or its host part that comes from a request, an uploaded file or a record that a customer filled in earlier (a webhook target, a picture by address, a feed, a link preview) and that the server opens with nothing that limits it: `fetch(req.body.url)`, `requests.get(user.avatar_url)`, `page.goto(url)` or a customer's own HTML in a browser on the server, `https://${shop}/admin`. The caller then reaches internal services or a cloud host's keys (`169.254.169.254`). These don't close it: a check that the text is a URL (`z.url()`), `includes`, `startsWith` or `endsWith` on the address, a text put directly behind the host (`'https://api.example.com' + path`, where `@evil.example` can follow), `new URL(input, base)` without a look at the resulting host, a check made only when the address is saved, and redirects that are followed unchecked. Show where the address comes from and the call. One place is one problem, critical when it works without a login and high otherwise. These are correct and not a fault: a fixed host with a value from the request only in the path or the query; a host compared exactly with a list after `new URL()` or `urlparse()`; a subdomain of a fixed domain that is limited to letters, digits and hyphens; a free address when the code, a library such as `ssrf-req-filter` or a proxy refuses private and local addresses at each call, also after a redirect, and allows only `http` and `https` where the client can open more than web addresses (a browser on the server, `urllib`, curl); `next/image` with named hosts; an address that only the visitor's browser opens or that an outside service fetches (`image_url` for an AI provider); an address from the app's settings, its own staff or a provider's answer. That the name is looked up once more between the check and the call isn't reported. When the check may stand in code that you can't see, the answer is \"not determined\". An address to which the browser is sent belongs to SEC-NO-OPEN-REDIRECT-1, one that an AI model wrote to AI-APP-MODEL-OUTPUT-CHECKED-1 and an unchecked value behind a fixed host to ARCH-BOUNDARY-VALIDATION-1."
+remediation = """
+Decide for <path> whether the hosts are known. If they are, take the address apart with `new URL()`
+or `urlparse()`, compare the host exactly with a list and build the request from the entry in the
+list. If customers may name any address, such as their own webhook, put one function in front of all
+such calls. It allows only `https` (and `http` if you must), looks the name up, refuses it when any
+of its addresses isn't public and connects to exactly the address it checked, with the original name
+for the certificate. In Python `ipaddress.ip_address(ip).is_global` answers the question; in Node.js
+use a library made for this. Cover IPv6 and IPv4 addresses written as IPv6. Follow no redirects
+(`redirect: 'error'` for `fetch`, `maxRedirects: 0` for axios, `allow_redirects=False` for
+requests), or check each one the same way. Set a time limit and a limit on the size, send none of
+your own keys or cookies along and don't hand the raw answer back.
+
+Stored addresses need the check too. Before it goes live, run it over them without calling them and
+list those that it refuses. Tell those customers first, because their webhooks would stop, and
+delete nothing automatically. Where stored addresses may redirect, check each step for a while, note
+who relies on it and switch redirects off after that. On AWS, require version 2 of the instance
+metadata service as a second lock. If the call was open to outsiders, look in the logs for internal
+addresses, and make new cloud keys if some could have been read.
+
+Verify on a test copy: `http://127.0.0.1`, `http://169.254.169.254/`, `http://[::1]/`,
+`http://[::ffff:127.0.0.1]/`, a name that leads to a private address and a public page that
+redirects to one are all refused, and an ordinary address still works.
+"""
+effort = "medium"
+why = "The server only opens addresses that are meant to be reached from outside, so nobody can use it as a door."
+
+[[option]]
+id = "the-server-opens-any-address-it-is-given"
+violates = true
+label = "The server opens an address that a user gave it with no check of where it leads"
+directive = "Code on the server opens an address from a request or from a record that a customer filled in, and nothing limits the host or refuses private addresses."
+why = "Someone outside can make the server open internal services or the address at which the cloud host hands out keys, and may read the answer. To the internal network the call looks like one of your own."
+remediation = """
+Decide for <path> whether the hosts are known. If they are, take the address apart with `new URL()`
+or `urlparse()`, compare the host exactly with a list and build the request from the entry in the
+list. If customers may name any address, such as their own webhook, put one function in front of all
+such calls. It allows only `https` (and `http` if you must), looks the name up, refuses it when any
+of its addresses isn't public and connects to exactly the address it checked, with the original name
+for the certificate. In Python `ipaddress.ip_address(ip).is_global` answers the question; in Node.js
+use a library made for this. Cover IPv6 and IPv4 addresses written as IPv6. Follow no redirects
+(`redirect: 'error'` for `fetch`, `maxRedirects: 0` for axios, `allow_redirects=False` for
+requests), or check each one the same way. Set a time limit and a limit on the size, send none of
+your own keys or cookies along and don't hand the raw answer back.
+
+Stored addresses need the check too. Before it goes live, run it over them without calling them and
+list those that it refuses. Tell those customers first, because their webhooks would stop, and
+delete nothing automatically. Where stored addresses may redirect, check each step for a while, note
+who relies on it and switch redirects off after that. On AWS, require version 2 of the instance
+metadata service as a second lock. If the call was open to outsiders, look in the logs for internal
+addresses, and make new cloud keys if some could have been read.
+
+Verify on a test copy: `http://127.0.0.1`, `http://169.254.169.254/`, `http://[::1]/`,
+`http://[::ffff:127.0.0.1]/`, a name that leads to a private address and a public page that
+redirects to one are all refused, and an ordinary address still works.
+"""
+effort = "medium"

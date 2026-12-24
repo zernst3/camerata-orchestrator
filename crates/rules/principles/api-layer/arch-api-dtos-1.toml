@@ -1,53 +1,92 @@
 id = "ARCH-API-DTOS-1"
-version = 4
-title = "API wire types: dedicated DTOs, the domain types directly or one shared model"
+version = 8
+title = "The types of the API are chosen on purpose (separate request and response types, the app's own types or one shared model), and a request can't set internal fields"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
-kind = "decision"
+# Three equal ways and one named fault: a request body written into the record unfiltered.
+kind = "decision_with_floor"
+security = true
+min_severity = "medium"
 inspectable = true
 default = false
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: the predicate is 'controller/route-handler files must not import domain types' (which modules count as 'domain' and which as 'controller' is project-specific), so it requires a custom AST/static-analysis CI gate. A project-configured import-boundary rule (ESLint no-restricted-imports / import/no-restricted-paths with the project's domain and controller paths wired in, dependency-cruiser, a Rust module-visibility constraint or the stack equivalent). The off-the-shelf rule-ids exist but carry no DTO/domain semantics until the project configures the zones, so this is a custom check, not a citable off-the-shelf rule. Conformance holds when that custom gate runs in CI and a controller referencing a domain type fails the build; it fails when no rule blocks the import and a controller can return a domain type directly."
+qualifies = "Applies to code that reads request bodies and builds responses. Three ways are equal: separate request and response types, the app's own types used directly and one model shared by the wire and the app. Different ways side by side are fine where the endpoints have different callers. The fault is a request body that is written into a record as it came, so a caller can set a field that is meant to stay internal. Fields that a response shows but shouldn't are covered by ARCH-RESPONSE-FIELD-PROJECTION-1. Coverage is by review of the code."
 verification = "grounded"
 
 [[sources]]
 url = "https://martinfowler.com/eaaCatalog/dataTransferObject.html"
-title = "Martin Fowler: Patterns of Enterprise Application Architecture: Data Transfer Object"
+title = "Martin Fowler: Patterns of Enterprise Application Architecture: Data Transfer Object: an assembler transfers data between the DTO and the domain objects"
 
 [[sources]]
 url = "https://martinfowler.com/bliki/LocalDTO.html"
-title = "Martin Fowler: LocalDTO"
+title = "Martin Fowler: LocalDTO: where separate transfer objects aren't worth the cost of the mapping"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/API-Security/master/editions/2023/en/0xa3-broken-object-property-level-authorization.md"
+title = "OWASP API Security Top 10 2023: API3:2023 Broken Object Property Level Authorization: a user must not be able to change a sensitive property through the API"
 
 [decision]
-question = "What types cross the API boundary: dedicated DTOs mapped to and from domain types, the domain types directly, or a single model shared between the wire and the domain?"
-why = "The right answer follows from how independently the wire format and the internal model need to evolve, which in turn follows from who consumes the API, not from a presumed winner. Dedicated DTOs with a mapping layer keep the two free to change on their own schedules: the domain can be refactored without breaking clients, and external API requirements stay out of the domain core; the price is one tier of mapping code to write and maintain. Returning the domain types directly removes that tier entirely and is the lightest option, which fits an internal API whose only consumer ships alongside it, where a coordinated change is cheap and the mapping layer would be pure ceremony. A single shared model keeps exactly one type per concept across wire and domain, which is attractive in a small or monorepo codebase where the wire shape and the domain shape are genuinely the same thing and double-definition would be the larger cost. Choose by whether the API has consumers that evolve independently (favoring DTOs) or is an internal detail of one co-deployed app (favoring direct domain types or a shared model), and revisit when that changes."
+question = "What types cross the API boundary: separate request and response types, the app's own types or one model shared by both sides?"
+why = "The answer follows from who calls the API. Separate types let the wire format and the inner model change on their own schedules, which matters once callers update independently (public clients, mobile apps, other teams). They cost mapping code. Using the app's own types directly is the lightest way and fits an internal API whose only client ships with it. One shared model fits a small codebase or a monorepo where both shapes really are the same. None of the three is a fault. What is one in any of them is a request body that goes into the record unfiltered, because the caller then decides about fields such as a price or the status of an order."
 
 [[option]]
 id = "api-request-and-response-types-are-dtos-never-do"
-label = "endpoints use dedicated request/response DTOs mapped to and from domain types"
-directive = "Endpoints accept request DTOs and return response DTOs; the controller layer maps DTOs to and from domain types. The wire format and the internal model evolve independently. Enforce with a lint rule that blocks imports of domain types from controller files. Adding a field to a domain type does not silently change the API; renaming or restructuring a domain field does not break clients."
+label = "Endpoints use separate request and response types that are mapped to and from the app's own types"
+directive = "Endpoints take a request type and return a response type of their own, and the code maps them to and from the app's own types. The mapping may stand in the handler, in a mapper or in a service. A handler that maps has to import both types, so that import is correct. The wire format and the inner model can then change separately. The one fault here is a request body that is written into a record as it came (`update({ data: req.body })`, `Object.assign(user, body)`, `User(**payload)`), when the record has a field that the caller must not set, such as a price or the status of an order. These are correct and not a fault: a type that is inferred from a schema (Zod, Pydantic); a response built inline from named fields, with no class or type name of its own; an endpoint for the app's own front end that returns the app's own type; a schema or a list of allowed fields that drops everything else before the write; different ways for endpoints with different callers. When a schema, a database policy or a column permission that isn't in the code may refuse the internal fields, the answer is \"not determined\" and no fault is asserted. A request body that is written to a record unchecked is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Internal fields that a response shows are covered by the convention on response fields and not by this one. A role, a plan, a balance, an approval or an owner that a request can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
 remediation = """
-Add a dedicated request/response DTO for the endpoint and map it to and from the domain type inside the controller. Add a lint rule that blocks controller files from importing domain types directly, so the boundary stays enforced going forward. Verify by confirming the controller no longer references a domain type and the lint rule fails the build if it does.
+Add a request type and a response type for the endpoint at <path> that name exactly the fields the
+callers use today, and map them to and from the app's own type. A type alone removes nothing when the
+code runs, so copy the fields by name or use a schema that drops the others. Keep the field names, the types and
+the empty values of the current answer, so existing clients see no difference. Before you leave a
+field out of the answer or refuse one in the request, check who uses it. Move one endpoint at a time.
+Verify in a test environment that the answer is the same as before, field by field, and that an
+extra internal field in the request changes nothing.
 """
 effort = "medium"
-why = "Decouples the wire format from the domain model so each evolves on its own schedule: an internal refactor cannot break external consumers, and an external API requirement cannot leak into the domain core. The strongest fit when the API has consumers that upgrade independently (public clients, other teams, mobile apps); the cost is the mapping tier, which a lint-enforced import boundary keeps honest."
+why = "The inner model can be renamed or restructured without breaking a client. It fits an API whose callers update on their own schedule, at the price of the mapping code."
 
 [[option]]
 id = "endpoints-return-domain-types-directly-in-the-re"
-label = "endpoints return domain types directly, with no DTO layer"
-directive = "Endpoints return domain types directly in the response body and accept domain types in the request body, with no DTO layer in between."
+label = "Endpoints take and return the app's own types directly, with no separate request or response types"
+directive = "Endpoints take and return the app's own types, with no separate types in between. This fits an internal API whose only client ships with the server. The one fault here is a request body that is written into a record as it came (`update({ data: req.body })`, `Object.assign(user, body)`, `User(**payload)`), when the record has a field that the caller must not set, such as a price or the status of an order. These are correct and not a fault: an app type with no internal field; a schema or a list of allowed fields before the write; single endpoints with types of their own, for example for an outside partner or a webhook. When a schema, a database policy or a column permission that isn't in the code may refuse the internal fields, the answer is \"not determined\" and no fault is asserted. A request body that is written to a record unchecked is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Internal fields that a response shows are covered by the convention on response fields and not by this one. A role, a plan, a balance, an approval or an owner that a request can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
 remediation = """
-Remove the DTO mapping layer around the endpoint and have it accept and return the domain type directly. Confirm no other consumer of this endpoint depends on a wire shape that differs from the domain type before making the change. Verify by confirming the request/response body matches the domain type's fields with no separate DTO class in between.
+Leave the separate types where they are when an outside client, a mobile app or a partner calls the
+endpoint, or when they keep an internal field (a password hash, a role, an internal note) away from
+the caller. Only for an endpoint at <path> that nobody but the app's own front end calls, compare
+the separate type with the app's own type field by field. When both have the same fields and names,
+replace the separate type with the app's own type and keep a list of the fields a request may set and of the fields an answer names.
+Release the server and the front end together. Verify in a test environment that the answer has the
+same fields as before and no new one, and that an extra field in the request changes nothing.
 """
 effort = "medium"
-why = "The lightest option: no mapping tier to write or maintain, and one type per concept. The natural fit for an internal API whose only consumer ships alongside it, where the wire shape and the domain shape move together anyway and a coordinated change is free. Its trade-off is that the wire shape follows the internal model, so it stops fitting once the API gains consumers that must not be broken by an internal refactor."
+why = "There is no mapping code to write or maintain. It fits an internal API whose only client ships with it, where a change on both sides costs nothing."
 
 [[option]]
 id = "the-project-uses-a-single-shared-model-type-acro"
-label = "the project uses one shared model type across wire and domain"
-directive = "The project uses a single shared model type across both the wire format and the domain core, rather than maintaining separate DTOs and domain types."
+label = "One shared model type is used on the wire and inside the app"
+directive = "One model type per concept is shared by the wire format and the inside of the app, for example a schema package that the front end and the server of a monorepo both import. The one fault here is a request body that is written into a record as it came (`update({ data: req.body })`, `Object.assign(user, body)`, `User(**payload)`), when the record has a field that the caller must not set, such as a price or the status of an order. These are correct and not a fault: a type derived from the shared one that leaves fields out (`Pick`, `Omit`, `.omit()`, an exclude list); a schema or a list of allowed fields before the write; single endpoints with types of their own. When a schema, a database policy or a column permission that isn't in the code may refuse the internal fields, the answer is \"not determined\" and no fault is asserted. A request body that is written to a record unchecked is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Internal fields that a response shows are covered by the convention on response fields and not by this one. A role, a plan, a balance, an approval or an owner that a request can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
 remediation = """
-Consolidate the separate wire and domain types for this concept into one shared model type used on both sides. Delete the now-redundant DTO or domain type and update call sites to reference the single model. Verify by confirming only one type definition exists for this concept and it is used consistently across the wire and domain layers.
+Compare the two types for this concept at <path> field by field first. Merge them only when they
+mean the same thing and when no outside client depends on a shape that would change. Keep an
+internal field (a password hash, a role, an internal note) out of the shared model, or derive a type without it for requests and responses. The answer still names its fields, and a request sets only the fields that the caller may set. Move the call sites over, delete the type that is no longer
+used last and release the server and the front end together. Verify in a test environment that the
+answers have the same fields as before and that no internal field was added.
 """
 effort = "medium"
-why = "Keeps exactly one definition per concept, avoiding the double-definition and drift between a DTO and its domain twin. The fit for a small or monorepo codebase where the wire shape and the domain shape are genuinely the same thing and maintaining two would be the larger cost. The trade-off is coupling: API concerns sit in the domain core and release cadence is tied to client tolerance, which is acceptable while the API and its clients evolve together."
+why = "There is one definition per concept, so two copies can't drift apart. It fits a small codebase or a monorepo whose client and server change together."
+
+[[option]]
+id = "a-request-body-is-written-into-the-record-unfiltered"
+violates = true
+label = "A request body is written into a record as it came, so a caller can set internal fields"
+directive = "The code passes the request body whole into a create or an update of a record that has fields the caller must not set (a price, the status of an order), with no schema and no list of allowed fields in between."
+why = "A user can add a field to an ordinary request and change something that was never offered on the screen, such as a price or the status of their order. The app saves it like any other change, and nothing in the logs looks wrong."
+remediation = """
+At <path>, take only the fields that the caller may set from the request, with a schema that drops
+or refuses everything else or with a list of field names, and write only those. Set a price or a
+status only in the code whose task that is. First look at what existing clients send, because a schema that refuses unknown fields breaks a client
+that sends extra ones. Dropping them is the safer start. Check the stored records for values that
+nobody should have been able to set. Verify in a test environment that a request with an extra
+`price` or `status` field leaves the stored value as it was.
+"""
+effort = "low"

@@ -1,51 +1,105 @@
 id = "ARCH-TRUNK-SYNC-1"
-version = 4
-title = "Single-source trunk sync"
+version = 6
+title = "A fix made on a release branch also gets into the main branch"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+# Four equal ways for a fix to travel and one named fault: written steps by which it never comes back.
+kind = "decision_with_floor"
+max_severity = "medium"
 inspectable = true
 default = true
-# `policy`, not `grounded`: the git documentation only sets the direction of flow (fix on the oldest branch that needs it, then merge upwards); the once-after-ship merge cadence is this project's own policy.
+# `policy`, not `grounded`: the sources say that a fix has to be in both lines and name several ways
+# to get it there. The one merge after the release ships is this project's own habit.
 verification = "policy"
+qualifies = "Applies only to projects that keep a release branch or a hotfix branch. A project that ships from its main branch has nothing to do here. In which direction a fix travels and how often is a habit of the team, and all ways are equal. The one fault is a release script, a workflow or written release steps in the repository that make a fix on a release branch and leave it there for good. Branches and commits don't show in the files, so without such a file the answer is \"not determined\"."
 
 [[sources]]
-url = "https://git-scm.com/docs/gitworkflows"
-title = "Git documentation, gitworkflows: sets the direction of flow (fix on the oldest supported branch that needs it, then merge upwards); the once-after-ship cadence is this project's own policy"
+url = "https://learn.microsoft.com/en-us/azure/devops/repos/git/git-branching-guidance"
+title = "Microsoft: Adopt a Git branching strategy: fixes land in both the release branch and the main branch, made in either one first"
 
 [[sources]]
-url = "CONVENTIONS.md"
-title = "Project policy: fixes made on a release branch return to trunk in one merge after the release ships"
+url = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+title = "Microsoft: How Microsoft develops with DevOps: a fix that stays in the release branch means that the bug comes back with the next release"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/git/git/master/Documentation/gitworkflows.adoc"
+title = "Git documentation: gitworkflows: fix on the oldest supported branch and merge the branches upwards from time to time"
 
 [decision]
-question = "How do release-line fixes get back to trunk?"
+question = "How does a fix that is needed on a release branch also get into the main branch?"
 default = "one-merge-commit-after-the-release-ships"
-why = "Per-fix mirroring creates hidden divergence (a fix lands on release, the cherry-pick to main is forgotten, trunk silently lacks it). Continuously cherry-picking each fix to trunk depends on every cherry-pick happening in lockstep with the release-branch fix; one missed cherry-pick produces a silent divergence that surfaces months later when trunk fails to reproduce a fix that everyone assumed had landed. A trunk-only model with no release branches avoids the divergence entirely but loses the stabilization surface release branches provide, so any bug found late in the release cycle has to be fixed against an actively-moving trunk. This project's convention is a single post-ship merge synced from the release branch back to trunk, which is a reasonable choice for a project with a small number of concurrent release lines and infrequent hotfix pressure; it is a project-specific policy choice, not the only reasonable position. Projects that ship hotfixes often, or that maintain several release branches concurrently, more commonly invert the direction entirely and fix trunk first, then cherry-pick forward onto the release branch(es) that need it (see the fix-trunk-first option). This is the direction recommended by Microsoft's internal 'Release Flow' model and by Chromium's branch-and-merge workflow, precisely because it keeps trunk authoritative at all times rather than depending on a discrete end-of-release sync step to catch up."
+why = "A bug that is fixed only on the release branch comes back with the next release, because that one is built from main. Several ways prevent it. The team can fix main first and copy the fix to the release branch, copy each fix back as it lands or merge the release branch back once after the release. A team without release branches doesn't have the question at all. Published guides recommend different ones of these, so the choice is a habit and not a matter of right and wrong."
 
 [[option]]
 id = "one-merge-commit-after-the-release-ships"
-label = "one merge-commit after the release ships"
-directive = "Release-line fixes stay on the release branch until ship, then sync back to trunk in ONE merge-commit, not per-fix cherry-picks."
+label = "Fixes made on a release branch return to the main branch in one merge after the release ships"
+directive = "Fixes made on a release branch return to the main branch, in one merge after the release ships, one by one as they land, or because each fix is made on the main branch first. The direction and the moment are a habit of the team. The one fault is a release script, a workflow or written release steps that make a fix on a release or hotfix branch and leave it there for good, for example by deleting the branch after the deployment: the bug comes back with the next release. These are correct and not a fault: a project with no release branches; a fix made on main first and copied to the release branch; each fix copied back as it lands; a merge with several commits or a squashed one; a single exception in an urgent case; a change that belongs only to the release, such as a version number; a fix for an old version whose code main no longer has. Branches and commits don't show in the files. When no file in the repository describes how fixes travel, or a file is silent about the way back, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Keep release-line fixes on the release branch until that release ships, then sync them back to trunk in a single merge commit rather than cherry-picking each fix back individually as it lands. Verify by confirming trunk's history shows one consolidated sync commit per shipped release rather than a scattered trail of individual cherry-picks.
+Add the way back to the release steps or the script at <path>: after the release ships, merge the
+release branch into the main branch through a pull request, or copy each fix there with a pull request
+of its own, and delete the branch only after that.
+Look through the merge first and leave out what belongs only to the release, such as a version number
+or a setting. Then look at the fixes of past releases that may be missing in main. Compare the content
+and not the commit ids, because a copied commit has another id, and bring over what is missing through
+the normal review. Don't force-push and don't rewrite either branch. Verify by running the test for
+the fixed bug on the main branch.
 """
-why = "One end-of-release merge commit keeps the sync atomic and provides a clear moment at which trunk and the release line are known to be in sync."
+effort = "low"
+why = "There is one clear moment at which the main branch has everything that the release has. It fits a team with few release branches and few urgent fixes."
 
 [[option]]
 id = "continuous-cherry-pick"
-label = "continuous cherry-pick"
-directive = "each release-line fix is cherry-picked to trunk continuously as it lands on the release branch, with no end-of-release sync step"
-why = "Continuous cherry-picks depend on every cherry-pick happening in lockstep with the release-branch fix; one missed cherry-pick produces silent divergence that surfaces months later when trunk fails to reproduce a fix everyone assumed had landed."
+label = "Each fix made on a release branch is copied to the main branch as soon as it lands"
+directive = "Each fix made on a release branch is copied to the main branch as soon as it lands, by hand or by a workflow. This is a sound choice. The one fault is the same as for the other ways: a script, a workflow or written release steps that make a fix on a release branch and leave it there for good. When no file in the repository describes how fixes travel, the answer is \"not determined\"."
+remediation = """
+Open the pull request for the main branch together with the one for the release branch, by hand or by
+a workflow, and name the original commit in it. When the copy conflicts, solve it in that pull request
+and don't skip it. Keep a list of the fixes that are still missing in main, so none is forgotten.
+Verify by running the test for the fixed bug on the main branch.
+"""
+effort = "low"
+why = "The main branch gets each fix within hours. Every fix needs its own copy, so a list or a workflow should show the ones that are missing."
 
 [[option]]
 id = "trunk-only-no-release-branch"
-label = "trunk-only (no release branch)"
-directive = "the project has no release branches at all; trunk is the only line and every change ships from it"
-why = "Trunk-only avoids the divergence entirely but loses the stabilization surface release branches provide; any bug found late in the release cycle has to be fixed against an actively-moving trunk."
+label = "There are no release branches, and everything ships from the main branch"
+directive = "The project has no release branches, and everything ships from the main branch. Nothing has to be copied, and there is nothing to report. This is a sound and common choice for a web app."
+remediation = """
+Before you give up an existing release branch, bring every fix that is only there into the main branch
+through the normal review and ship it from there. Move the deployment to the main branch after that,
+at a quiet moment, and keep the old branch until the new way has worked for some releases. Verify in a
+test environment that the main branch holds the fixes of the last release.
+"""
+effort = "low"
+why = "A fix is made once and is there for good. It fits a web app that has only one version in use."
 
 [[option]]
 id = "fix-trunk-first-cherry-pick-to-release"
-label = "fix trunk first, then cherry-pick the fix onto the release branch"
-directive = "When a fix is needed for code that exists on both trunk and an active release branch, the fix is authored and merged to trunk first. It is then cherry-picked onto the release branch (or each active release branch that needs it). The release branch does not originate a fix that trunk lacks, except for the narrow case of a change specific to the release cut itself (e.g. release-only configuration) with no analog on trunk."
-why = "This is the direction of flow recommended by Microsoft's internal 'Release Flow' model and by Chromium's branch-and-merge workflow: trunk is always the ground truth, so a fix exists there before it exists anywhere else, and moving it onto a release branch is a small, well-understood mechanical cherry-pick. Because trunk had the fix first, there is never a question of whether the fix 'made it back'. The open question is only whether it was forward-ported to each release branch that needs it, which is a narrower, more visible surface to track than an end-of-release reconciliation, and it scales better when a project maintains several concurrent release branches or ships hotfixes frequently."
+label = "A fix is made on the main branch first and then copied to the release branches that need it"
+directive = "A fix is made on the main branch first and then copied to each release branch that needs it. This is a sound choice. These are correct and not a fault: an urgent fix that is made on the release branch first and brought to main afterwards; a change that belongs only to the release; a fix for an old version whose code main no longer has. The one fault is the same as for the other ways: a script, a workflow or written release steps that make a fix on a release branch and leave it there for good. When no file in the repository describes how fixes travel, the answer is \"not determined\"."
+remediation = """
+Make the fix on the main branch, review it there and copy the commit to each release branch that is
+still in use through a pull request, so the checks run on that branch too. Main may have moved on, so
+test the fix on the release branch by itself. For an urgent case where main can't take the fix yet,
+make it on the release branch and open the pull request for main on the same day. Verify by running the
+test for the fixed bug on both branches.
+"""
+effort = "low"
+why = "The main branch never lacks a fix that a release has. It fits a team with several release branches or frequent urgent fixes."
+
+[[option]]
+id = "release-fixes-stay-on-the-release-branch"
+violates = true
+label = "The release steps make a fix on a release branch and leave it there, so the main branch never gets it"
+directive = "A release script, a workflow or written release steps in the repository make a fix on a release or hotfix branch and end with no way back to the main branch, for example because the branch is deleted after the deployment. A file that says nothing about the way back doesn't count."
+why = "The next release is built from the main branch, which doesn't have the fix. The bug that customers reported comes back, often weeks later, and it looks like a new one."
+remediation = """
+Add the way back to the release steps or the script at <path>: after the release ships, merge the
+release branch into the main branch or copy the fix there through a pull request, and delete the
+branch only after that. Leave out what belongs only to the release, such as a version number. Then
+look at the fixes of past releases that may be missing in main and bring them over through the normal
+review. Don't force-push and don't rewrite either branch. Verify by running the test for the fixed bug
+on the main branch.
+"""
+effort = "low"

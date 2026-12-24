@@ -139,6 +139,10 @@ pub struct RunControls {
     /// long the deterministic checkers may spend highlighting one file. The default is the
     /// registry's, what a run with no project reads within.
     pub batch_highlight_budget: camerata_api_types::limits::BatchHighlightBudget,
+    /// Whether the agent finder lists the app's calls and the server's addresses and the two are
+    /// compared (#1776, [`crate::app_server`]). Off unless the operator's environment switches it
+    /// on ([`Self::from_env`]); a resumed run keeps what it started with.
+    pub compare_app_and_server: bool,
 }
 
 impl RunControls {
@@ -150,10 +154,19 @@ impl RunControls {
         )
     }
 
-    /// Defaults plus the environment's efficiency switches; no cap.
+    /// Whether this run compares the app with its server (#1776): switched on, and on the agent
+    /// finder, whose agents write the lists.
+    pub fn compares_app_and_server(&self) -> bool {
+        self.compare_app_and_server
+            && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent
+    }
+
+    /// Defaults plus the environment's switches; no cap.
     pub fn from_env() -> Self {
         Self {
             efficiency: EfficiencyConfig::from_env_or_default(),
+            compare_app_and_server: camerata_api_types::features::Feature::CompareAppAndServer
+                .on_in_environment(),
             ..Self::default()
         }
     }
@@ -681,6 +694,24 @@ mod tests {
             max_cost_usd: cap,
             ..RunControls::default()
         }
+    }
+
+    /// #1776: off without its own variable, and never on the engine finder.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn the_app_is_compared_with_its_server_only_when_switched_on() {
+        use crate::ai_audit::agent_finder::FinderChoice;
+        let name = camerata_api_types::features::Feature::CompareAppAndServer.env_var();
+        let _clear = camerata_test_env::EnvGuard::remove(&name);
+        assert!(!RunControls::from_env().compare_app_and_server);
+        assert!(!RunControls::default().compare_app_and_server);
+        let _on = camerata_test_env::EnvGuard::set(&name, "true");
+        let mut controls = RunControls::from_env();
+        assert!(controls.compare_app_and_server);
+        controls.finder = FinderChoice::Agent;
+        assert!(controls.compares_app_and_server());
+        controls.finder = FinderChoice::Engine;
+        assert!(!controls.compares_app_and_server());
     }
 
     #[test]

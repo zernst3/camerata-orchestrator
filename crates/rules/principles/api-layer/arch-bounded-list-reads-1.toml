@@ -1,12 +1,11 @@
 id = "ARCH-BOUNDED-LIST-READS-1"
-version = 5
-title = "Every list read that serves a request is bounded by a limit or a page, so no endpoint returns a whole growing table"
+version = 8
+title = "A list that grows with use is read with a limit or in pages"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-# One acceptable state (a bounded read) with a carve-out for collections that have a hard, small
-# upper bound. The carve-out is per call site, not a repository-wide alternative, so it lives in
-# the directive and in `qualifies` rather than in a second unflagged option: `defect`.
+# One acceptable state (a bounded read). The exceptions are per call site, not a repository-wide
+# alternative, so they stand in the directive and not in a second unflagged option: `defect`.
 kind = "defect"
 inspectable = true
 # Severity, transcribed from the work order: an unbounded read is a cost, memory and exposure
@@ -30,50 +29,78 @@ verification = "grounded"
 # and `tolist` Entity Framework, `objects.` the Django manager. Over-inclusion only costs
 # tokens; a missing marker would cost recall, so the list errs wide.
 applies_to = { contains_any = ["select", "findmany(", "findall(", ".find(", "getmany(", "objects.", ".all", "::all(", ".where(", ".get(", "->get(", "getdocs(", ".load", "findby", "toarray", "tolist"] }
-qualifies = "Applies to code that answers a request or runs on a schedule and reads a list of records from a database or data API: an HTTP route or API handler, a server action, a server component or page loader, a GraphQL resolver, a background job that loads rows into memory or a client component or hook that queries the data API directly (Supabase, Firestore, a REST list endpoint). The fault is a read of a collection that grows with use (orders, messages, users, events, audit rows, uploads) with no row limit and no pagination, so the size of the response and the memory and cost of the request grow with the table: a Supabase or PostgREST `.from(t).select(...)` with no `.limit()`, `.range()`, `.single()` or `.maybeSingle()`, a Prisma `findMany` with no `take`, a Sequelize or JPA `findAll` with no limit or Pageable, a Mongoose `find` with no `.limit()`, a Django queryset or SQLAlchemy query evaluated with `.all()` and no slice, an Entity Framework query materialized with `ToList` and no `Take`, a raw SQL `SELECT` with no `LIMIT` or `FETCH FIRST`. A filter alone does not bound a read when the filtered set itself grows (all orders of one customer, all messages in one channel). Not a fault: a read bounded by a limit, a page size, a cursor or a keyset condition; a read of a single row by its key; a bound applied where the query runs rather than at the call site (a Django REST Framework pagination class, Kaminari `.page(`, Spring `Pageable`, a project `paginate(query)` helper); an aggregate or count query; a read of a collection with a hard, small upper bound that does not grow with use (a country list, a fixed set of plans, a status table), which the code or a comment makes evident; an export or migration script that deliberately streams or batches the whole table. The paging shape itself (cursor or offset) is the separate decision ARCH-CURSOR-PAGINATION-1 records; this rule only requires that some bound exists. A platform-side cap such as a PostgREST `max_rows` setting or Supabase's default 1,000-row response cap is a backstop, not the bound: it silently truncates the list instead of paging it, so the read is still flagged. Coverage is the reviewed semantic read of the code; Camerata ships no deterministic check for this rule, because whether a collection has a hard upper bound is a judgment about the data that a syntax check cannot make without false alarms on lookup tables."
+qualifies = "Applies to code that reads a list of records from a database or data API to answer a request, build a page or run a job. The fault is a read with no limit and no pages of a collection that grows with use (orders, messages, users, events, uploads), also when it is filtered and the filtered part grows, such as all orders of one customer. Not a fault: a limit, a page or a cursor, also when it is set in the framework or where the query is built; a count or a sum in the database; a collection that stays small by nature, with or without a comment; the few rows of one parent; a read by a bounded list of ids; a job that reads in batches. Whether paging uses a cursor or an offset is the separate decision ARCH-CURSOR-PAGINATION-1. Coverage is by review of the code; there is no deterministic check, because whether a collection grows is a judgment about the data."
 
-# Source note: Names a missing maximum number of records returned in a single request as a cause of the weakness and recommends enforcing a limit on returned records per page.
 [[sources]]
 url = "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/"
 title = "OWASP API Security Top 10 2023: API4:2023 Unrestricted Resource Consumption"
 
-# Source note: The recognised weakness code for an operation whose resource use is not capped; the code this rule carries in `cwe`.
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/770.html"
 title = "CWE-770: Allocation of Resources Without Limits or Throttling"
 
-# Source note: Documents `.range(from, to)` as the paging call on a PostgREST select; `.limit()` is documented beside it.
 [[sources]]
 url = "https://supabase.com/docs/reference/javascript/range"
 title = "Supabase JavaScript reference: range (limit the query result to a range of rows)"
 
-# Source note: Documents `take` as the bound on `findMany` and both paging shapes.
 [[sources]]
 url = "https://www.prisma.io/docs/orm/prisma-client/queries/pagination"
 title = "Prisma docs: Pagination (offset pagination with skip and take, cursor-based pagination)"
 
+[[sources]]
+url = "https://www.django-rest-framework.org/api-guide/pagination/"
+title = "Django REST Framework: Pagination: set globally in the settings, applied by generic views and viewsets"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/queries-limit.html"
+title = "PostgreSQL documentation: LIMIT and OFFSET: without a unique order the rows of a page are unpredictable"
+
+[[sources]]
+url = "https://docs.postgrest.org/en/stable/references/configuration.html"
+title = "PostgREST documentation: Configuration: db-max-rows, a hard limit on the rows of a response"
+
 [decision]
-question = "Does every list read that serves a request carry a bound (a limit, a page or a cursor), or can a handler read a whole growing collection?"
+question = "Does every read of a list that grows with use carry a bound (a limit, a page or a cursor), or can one request read the whole collection?"
 default = "list-reads-are-bounded-by-a-limit-or-page"
-why = "A list read with no bound returns every row the query matches. While the table is small this is invisible: the page loads, the tests pass and the response is fast. As the table grows the same request reads, serializes and ships every row, so its memory, latency, database load and egress cost grow with the data until it times out or exhausts the process, and any caller can make the server do that work again with one request. The response also carries every matching record to the client, so data the page never shows still leaves the server. A limit or a page caps all of that at a size chosen in advance, and it is the shape the paging decision (cursor or offset) builds on. The one honest exception is a collection with a hard, small upper bound that cannot grow with use, such as a list of countries."
+why = "A list read with no bound returns every row the query matches. While the table is small nobody notices: the page loads, the tests pass and the answer is fast. As the table grows the same request reads, holds and sends every row, so its time, its memory and its cost grow with the data until it fails. A limit or a page keeps each request the same size. A collection that can't grow with use, such as a list of countries, needs no bound."
 
 [[option]]
 id = "list-reads-are-bounded-by-a-limit-or-page"
-label = "Every list read that serves a request is bounded by a row limit, a page or a cursor"
-directive = "Every database or data API read that returns a list to a request handler, server action, page loader, resolver, job or client component or hook that queries the data API directly carries an explicit bound: a row limit (`.limit(n)`, `take`, `LIMIT`), a page (`.range(from, to)`, offset and page size) or a cursor or keyset condition with a page size. The page size has a server-side maximum the caller cannot raise. A filter alone is not a bound when the filtered set can grow, such as all orders of one customer. The only lists read whole are collections with a hard, small upper bound that does not grow with use (a country list, a fixed set of plans), and the code says so. Whole-table exports and migrations stream or batch the rows instead of loading them into one response."
+label = "A list that grows with use is read with a limit or in pages"
+directive = "A read of a collection that grows with use (orders, messages, users, events, uploads) has a bound: a row limit (`.limit(n)`, `take`, `LIMIT`), a page or a cursor. The fault is such a read with none, in code that answers a request, builds a page or runs a job: every row is loaded, so time, memory and cost grow with the table until it fails. A filter alone is no bound when the filtered part grows too, such as all orders of one customer. A page size taken from the request with no maximum on the server is the same fault. These are correct and not a fault: a bound set where the query is built or in the framework's settings (a pagination class with a page size, in Django REST Framework for generic views and viewsets; a shared paginate helper; a `Pageable`); a fixed top list with a limit and no next page; one row read by its key; a count or a sum made by the database; a collection that stays small by nature (countries, plans, roles), with or without a comment that says so; the rows of one parent that stay few by nature (the lines of one order, the tags of one post, but not the comments of a post); a read of records by a bounded list of their own ids; the children of a bounded list of parents, such as the page just read or a DataLoader batch, when one parent has few by its nature (the lines of an order, but not the messages of a conversation) and all of them together stay far below the platform's cap on rows (1,000 on Supabase); a job, an export or a migration that reads in batches or as a stream. A row cap of the platform, such as PostgREST's `db-max-rows` (`max_rows` at Supabase), is no bound: it cuts the list off without saying so. When the code doesn't show whether a bound is set elsewhere or whether the collection grows, the answer is \"not determined\" and no fault is asserted. A read whose rows are only filtered, sorted, counted or added up in the code belongs to ARCH-FILTER-IN-DATABASE-1 and is not reported here."
 remediation = """
-Add an explicit bound to the list read at <path>: a row limit, or a page taken from the request (for example `.range(from, to)` on a Supabase select, `take` and `skip` or a cursor on a Prisma `findMany`, `LIMIT` and `OFFSET` or a keyset condition in SQL), with a server-side maximum page size the caller cannot exceed. Return what the client needs to request the next page (a next cursor or the total count). If the collection genuinely has a hard, small upper bound, state that bound in a comment beside the query instead. Verify by seeding more rows than the page size and confirming the endpoint returns at most one page and that the next page is reachable.
+When the code at <path> reads the rows only to count them or add them up, let the database do that
+(`COUNT`, `SUM`, a view or a database function) and don't add a limit, which would make the total
+wrong. When a job has to handle every row, read them in batches until none is left. Otherwise add
+a row limit or a page (for example `.range(from, to)` on a Supabase select, `take` with `skip` or a
+cursor on a Prisma `findMany`, `LIMIT` with a condition on the last row in SQL), with a maximum
+page size that the server sets. Sort a paged read by a unique order, such as the creation time and
+then the id, or pages skip and repeat rows. For a list in pages, return what the client needs to
+ask for the next one (a cursor or a total count) and change the callers that expect the whole list.
+A fixed top list, such as the five newest, needs only the limit. Verify by adding more rows than
+one page holds and confirming that one answer holds at most a page, that every row is reached once
+over all pages and that totals are still right.
 """
 effort = "low"
-why = "A bounded read keeps each request's memory, latency, database load and response size fixed however large the table becomes, and it ships only the rows the caller asked for."
+why = "A bounded read costs the same however large the table becomes."
 
 [[option]]
 id = "list-reads-return-the-whole-collection"
 violates = true
-label = "A request handler reads a whole growing collection with no limit and no pagination"
-directive = "List reads may return every row the query matches, relying on the table staying small, rather than carrying a limit, a page or a cursor."
-why = "A list read with no limit returns every matching row, so the request's memory, latency, database load and egress cost grow with the table until it times out or exhausts the process, and any caller can trigger that work repeatedly. Every matching record is also sent to the client, including rows the page never shows. The fault is invisible while the data is small and appears in production as the table grows."
+label = "A list that grows with use is read whole, with no limit and no pages"
+directive = "The code reads every row of a collection that grows with use, with no limit, no page and no cursor."
+why = "The request reads and sends every matching row, so it gets slower and costs more as the table grows until it times out or runs out of memory, and any caller can start that work again. It isn't seen while there is little data."
 remediation = """
-Add a row limit or pagination to the list read at <path>, with a server-side maximum page size, and return a next cursor or total count so the client can request further pages. Verify by seeding more rows than the page size and confirming the endpoint returns at most one page.
+When the code at <path> reads the rows only to count them or add them up, let the database do that
+(`COUNT`, `SUM`, a view or a database function) and don't add a limit, which would make the total
+wrong. When a job has to handle every row, read them in batches until none is left. Otherwise add
+a row limit or a page (for example `.range(from, to)` on a Supabase select, `take` with `skip` or a
+cursor on a Prisma `findMany`, `LIMIT` with a condition on the last row in SQL), with a maximum
+page size that the server sets. Sort a paged read by a unique order, such as the creation time and
+then the id, or pages skip and repeat rows. For a list in pages, return what the client needs to
+ask for the next one (a cursor or a total count) and change the callers that expect the whole list.
+A fixed top list, such as the five newest, needs only the limit. Verify by adding more rows than
+one page holds and confirming that one answer holds at most a page, that every row is reached once
+over all pages and that totals are still right.
 """
 effort = "low"

@@ -128,3 +128,71 @@ fn a_tagged_template_with_an_interpolation_is_also_reported() {
         vec![1]
     );
 }
+
+/// The placeholder in every kind of f-string that can hold it.
+fn f_strings(placeholder: &str) -> Vec<String> {
+    vec![
+        format!("q = f\"SELECT * FROM t WHERE id = {placeholder}\"\n"),
+        format!("q = f\"\"\"\nSELECT * FROM t\nWHERE id = {placeholder}\n\"\"\"\n"),
+        format!("q = rf'''\nSELECT * FROM t\nWHERE id = '{placeholder}'\n'''\n"),
+        format!("q = F'SELECT * FROM t WHERE id = {placeholder}'\n"),
+        format!("db.run(f\"UPDATE t SET a = '{{{{a,b}}}}', b = {placeholder}\")\n"),
+    ]
+}
+
+#[test]
+fn an_f_string_placeholder_with_more_than_a_name_fires() {
+    for placeholder in [
+        "{request.GET['id']}",
+        "{request.GET[\"id\"]}",
+        "{user.id}",
+        "{User._meta.db_table}",
+        "{int(n)}",
+        "{get(a, (b, c)).x[0]}",
+        "{name!r}",
+        "{name:>10}",
+        "{ name }",
+        "{user.id=}",
+    ] {
+        for text in f_strings(placeholder) {
+            assert_eq!(
+                content_match_lines_in_file("SEC-NO-RAW-SQL-CONCAT-1", "app/db.py", &text),
+                vec![1],
+                "{text}"
+            );
+        }
+        let gate = &f_strings(placeholder)[0];
+        assert!(arm_sec_no_raw_sql_concat_1("app/db.py", gate).is_err());
+    }
+    // Beside a placeholder of another kind.
+    let mixed = "q = f\"SELECT {', '.join(c)} FROM t WHERE a = {'x' + y} AND id = {user.id}\"\n";
+    assert_eq!(sql(mixed), vec![1]);
+}
+
+#[test]
+fn braces_that_are_no_placeholder_stay_quiet() {
+    for text in [
+        // Escaped braces in an f-string, also around what would be a placeholder.
+        "q = f\"SELECT * FROM t WHERE a = '{{a.b}}'\"\n",
+        "q = f\"SELECT * FROM t WHERE a = '{{a[0]}}'\"\n",
+        "q = f'SELECT * FROM t WHERE a = {{\"a\": 1}}'\n",
+        "q = f\"\"\"SELECT * FROM t WHERE a = '{{f(x)}}'\"\"\"\n",
+        // An array and JSON of PostgreSQL.
+        "q = \"SELECT * FROM t WHERE tags = '{a,b}'\"\n",
+        "q = 'SELECT * FROM t WHERE data = {\"a\": 1}'\n",
+        "q = \"\"\"SELECT * FROM t WHERE data @> '{\"a\": 1}'\"\"\"\n",
+        // No f in front, or an f that belongs to a word or to the text.
+        "q = \"SELECT * FROM t WHERE id = {user.id}\"\n",
+        "q = 'SELECT * FROM t WHERE id = {int(n)}'\n",
+        "q = '''SELECT * FROM t WHERE id = {name!r}'''\n",
+        "q = b\"SELECT * FROM t WHERE id = {user.id}\"\n",
+        "q = buf\"SELECT * FROM t WHERE id = {user.id}\"\n",
+        // An f-string without SQL, and SQL without a placeholder.
+        "log(f\"select {user.id} now\")\n",
+        "q = f\"SELECT * FROM t WHERE id = %s\"\nlog(f\"{user.id}\")\n",
+    ] {
+        let found = content_match_lines_in_file("SEC-NO-RAW-SQL-CONCAT-1", "app/db.py", text);
+        assert!(found.is_empty(), "{text}: {found:?}");
+        assert!(arm_sec_no_raw_sql_concat_1("app/db.py", text).is_ok());
+    }
+}

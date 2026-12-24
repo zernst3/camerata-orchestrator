@@ -101,6 +101,7 @@ fn report_with(findings: Vec<Finding>) -> ScanReport {
         patterns_across_services: Default::default(),
         system_map: None,
         architecture_review: None,
+        app_server: None,
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],
         stacks: Vec::new(),
@@ -300,7 +301,7 @@ async fn a_rule_that_declares_no_bound_is_untouched_live() {
         return;
     };
     // Taken from the corpus rather than hard-coded: a rule's bounds are authored data that
-    // moves (`SUPABASE-RLS-DISABLED-NOT-RESTORED-1` carries a floor now), so a pinned id would
+    // moves (`SUPABASE-RLS-ENABLED-1` carries a floor now), so a pinned id would
     // silently turn this control into a test of a different rule.
     let rule = corpus
         .iter()

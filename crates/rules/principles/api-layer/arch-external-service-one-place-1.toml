@@ -1,0 +1,73 @@
+id = "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1"
+version = 2
+title = "Each outside service is set up in one place that the rest of the code uses"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# Separate programs and separate rights need a setup of their own, so the correct form has
+# exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# It makes later changes slower and riskier, but nothing is broken today.
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "Applies to outside services that one program uses in several files. The fault is two or more clients of the same service and account whose settings differ for no visible reason, or requests written by hand in three or more files whose headers or handling of errors differ. Not a fault: one shared client, the same one-line setup with only the key, separate clients for the browser, the server and administration, separate programs, tests and scripts. When only some of the files are visible, or it isn't clear whether two clients lead to the same account, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://martinfowler.com/articles/gateway-pattern.html"
+title = "Martin Fowler: Gateway: one object through which all access to an outside system goes"
+
+[[sources]]
+url = "https://docs.stripe.com/sdks/set-version"
+title = "Stripe documentation: Set a Stripe API version: the version is set where the client is created, and otherwise the default of the library or the account counts"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/server-side/creating-a-client"
+title = "Supabase documentation: Creating a client: one client for the browser and one for the server, each in its own file"
+
+[decision]
+question = "When an outside service changes its address, its version or its key, how many files have to change?"
+default = "each-service-is-set-up-in-one-place"
+why = "Payment, email and AI services change their versions, addresses and limits. When each file sets the service up in its own way, a change reaches some of them and misses others. One payment path then has a time limit and tries again after a failure while another hangs. Nobody knows which is right."
+
+[[option]]
+id = "each-service-is-set-up-in-one-place"
+label = "Each outside service is set up in one place, and the rest of the code uses that"
+directive = "Within one program an outside service (payments, email, an AI model, storage, a partner's API) is set up in one place: one file makes the client or holds the function that sends the requests, with the address, the version, the time limit and what happens on failure. The fault has two forms. Two or more files of one program make clients of the same service and account with settings that differ, such as the version, the time limit, the number of retries or the region, and nothing shows why. Or three or more files write their requests by hand, with the address, the headers and the handling of errors repeated and not the same (`fetch('https://api.resend.com/emails', { headers: ... })` in four routes, of which one looks at the status). Name the files and what differs. One service is one problem, and it is low. These are correct and not a fault: one shared client or function that many files import, also when it is made anew for each request; two files that write their requests by hand; the same short line in several files with only the key, such as `new Stripe(process.env.STRIPE_SECRET_KEY)`, because nothing differs; separate clients for separate rights or places, such as the browser, server, proxy and admin clients of Supabase; a setting that differs on purpose at one place, when it is set on top of the shared client or its reason is written down; separate programs in one repository, such as a web app, a worker and edge functions that are deployed alone; two accounts or two models of one provider; tests, scripts and examples; a provider's library used with no wrapper of your own around it, as long as its clients don't differ in the first way. When you see only some of the files, or can't tell whether they belong to one program or whether two clients lead to the same account, the answer is \"not determined\". A database pool that a service opens beside the shared one belongs to ARCH-SERVICE-DI-1, one that is opened for each request to ARCH-DB-CONNECTION-REUSE-1, business rules written in several places to ARCH-SINGLE-SOURCE-LOGIC-1 and a failure that nobody looks at to ARCH-FAILED-CALL-HANDLED-1."
+remediation = """
+Write down for each file at <path> which version, address, time limit, number of retries and key it
+uses today. The differences are the risk, so decide for each whether it was meant. Make one module
+for the service that creates the client from the environment, and keep it out of code that reaches
+the browser when it holds a secret key. Give it the settings that the most important path uses now.
+Then move one file after another to it and release each step alone. Don't raise the version of the
+service in the same step, because the answers can change their form. Be careful with retries:
+turning them on for a charge or an order that has no key against repeats can carry it out twice.
+Keep a setting that a single place needs as an option of the call. When a file uses another account
+or key on purpose, leave it alone. Verify after each step in the provider's test mode that the moved
+path still works, and once with the service unreachable. At the end search the code for the
+service's address and its constructor: only the module should be left.
+"""
+effort = "medium"
+why = "A new version, address or time limit is changed once and holds everywhere."
+
+[[option]]
+id = "the-same-service-is-set-up-in-many-ways"
+violates = true
+label = "The same outside service is set up again in several files, each time a little differently"
+directive = "Two or more files of one program make their own client for the same service and account with a version or settings that differ for no visible reason, or three or more write their own requests with headers or handling of errors that differ."
+why = "A change of version, address or key reaches some files and misses others. One path then fails while the rest works, and it takes long to find out why."
+remediation = """
+Write down for each file at <path> which version, address, time limit, number of retries and key it
+uses today. The differences are the risk, so decide for each whether it was meant. Make one module
+for the service that creates the client from the environment, and keep it out of code that reaches
+the browser when it holds a secret key. Give it the settings that the most important path uses now.
+Then move one file after another to it and release each step alone. Don't raise the version of the
+service in the same step, because the answers can change their form. Be careful with retries:
+turning them on for a charge or an order that has no key against repeats can carry it out twice.
+Keep a setting that a single place needs as an option of the call. When a file uses another account
+or key on purpose, leave it alone. Verify after each step in the provider's test mode that the moved
+path still works, and once with the service unreachable. At the end search the code for the
+service's address and its constructor: only the module should be left.
+"""
+effort = "medium"

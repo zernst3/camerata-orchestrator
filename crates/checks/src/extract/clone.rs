@@ -36,7 +36,7 @@ mod cache;
 mod families;
 mod index;
 mod rust_tokens;
-mod skip;
+pub(crate) mod skip;
 mod ts_tokens;
 mod verify;
 

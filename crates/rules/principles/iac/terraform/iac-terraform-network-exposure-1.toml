@@ -1,87 +1,119 @@
 id = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
-version = 1
-title = "Network rules defined in Terraform never open administration or database ports to the whole internet"
+version = 4
+title = "Network rules defined in Terraform don't open administration, database or all ports to the whole internet"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 # Where this rule can apply, so the scan sends it only with Terraform files. The subject is a
 # resource block in Terraform configuration or a value in a Terraform variables file.
 applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.json"] }
-# Severity floor. An administration or database port reachable from every address is attacked
-# within minutes of creation, so a located finding is never rated below high.
-min_severity = "high"
+# Severity floor. Medium only covers an open rule in front of something the code shows to have no
+# public address. The directive says when a finding is high and when it is critical.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to inbound rules on security groups and firewalls declared in Terraform: AWS security groups and their rule resources, Google Cloud firewall rules and Azure network security rules. The ports in scope are remote administration (SSH on 22 and Remote Desktop on 3389) and database or cache ports (for example 3306, 5432, 1433, 1521, 27017 and 6379), plus any rule that opens every port. Public web ports 80 and 443 on a load balancer or web server are outside the rule. The source range can arrive through a variable, so a variable default or a variables file value of `0.0.0.0/0` counts when it feeds an in scope rule. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to inbound rules on AWS security groups, Google Cloud firewalls and Azure network security groups. The ports are SSH (22), Remote Desktop (3389) and database and cache ports (for example 3306, 5432, 1433, 1521, 27017 and 6379), alone or inside a range and rules for all ports. Web ports and other services made for the public are outside the rule. A range that arrives through a variable counts when the value is visible. A rule in front of something without a public address is medium. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html"
-title = "AWS Security Hub controls for Amazon EC2: EC2.19 (security groups should not allow unrestricted access to ports with high risk) with EC2.53 and EC2.54 (no ingress from 0.0.0.0/0 or ::/0 to remote server administration ports; these map to CIS AWS Foundations Benchmark v3.0.0 recommendations 5.2 and 5.3)"
+title = "AWS Security Hub controls for Amazon EC2: EC2.19 (security groups should not allow unrestricted access to ports with high risk), EC2.53 and EC2.54 (remote server administration ports)"
 
 [[sources]]
-url = "https://www.cisecurity.org/benchmark/amazon_web_services"
-title = "CIS Amazon Web Services Foundations Benchmark v3.0.0, recommendation 5.2: Ensure no security groups allow ingress from 0.0.0.0/0 to remote server administration ports"
+url = "https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html"
+title = "AWS Systems Manager User Guide: Session Manager (no open inbound ports)"
 
 [[sources]]
-url = "https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html"
-title = "Amazon VPC User Guide: Security group rules"
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/security_group.html.markdown"
+title = "Terraform AWS provider: aws_security_group (inline rules conflict with separate rule resources)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/compute_firewall.html.markdown"
+title = "Terraform Google provider: google_compute_firewall (direction and source ranges)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/r/network_security_rule.html.markdown"
+title = "Terraform Azure provider: azurerm_network_security_rule (source_address_prefix: a range, * or a tag such as Internet)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/284.html"
 title = "CWE-284: Improper Access Control"
 
 [decision]
-question = "Which source addresses can reach the administration and database ports this Terraform configuration opens?"
+question = "Which ports in this Terraform configuration can be reached from any address on the internet?"
 default = "admin-and-database-ports-restricted-to-known-sources"
 why = """
-The address range `0.0.0.0/0` means every IPv4 address and `::/0` means every IPv6 address. An
-inbound rule with either range on SSH, Remote Desktop or a database port puts that service in
-front of every scanner on the internet, which find new hosts within minutes and try stolen and
-default passwords against them continuously. The network rule is often the only thing between
-those attempts and the service, because a database or an administration login was built to be
-reached from inside a private network. Limiting the source to a known range, a bastion host, a
-VPN or another security group removes the exposure without changing how the team works.
+An open administration or database port lets everyone on the internet try to log in. The server
+then depends on every password and key being strong and every patch being on time. These ports
+serve a small and known group, so a rule that names that group costs little and takes away almost
+every attacker. A public web port is different: it's open on purpose, and the app behind it checks
+each request.
 """
 
 [[option]]
 id = "admin-and-database-ports-restricted-to-known-sources"
-label = "Inbound rules for administration and database ports name specific source ranges or security groups"
+label = "Administration and database ports admit only named networks or security groups, and no inbound rule opens all ports to everyone"
 directive = """
-No inbound rule declared in Terraform allows `0.0.0.0/0` or `::/0` to reach a remote
-administration port (SSH on 22, Remote Desktop on 3389), a database or cache port (for example
-3306, 5432, 1433, 1521, 27017 or 6379) or every port at once. This covers `ingress` blocks on
-`aws_security_group`, `aws_security_group_rule` and `aws_vpc_security_group_ingress_rule`
-resources, `source_ranges` on `google_compute_firewall` and `source_address_prefix` values of `*`
-or `Internet` on `azurerm_network_security_rule`. Administration access comes from a named office
-or VPN range, a bastion host or a session manager service. Databases accept connections only from
-the security groups or subnets of the applications that use them. Only public web ports on a load
-balancer or web server are open to every address.
+No inbound network rule in Terraform opens an administration port, a database or cache port or all
+ports to the whole internet. The fault is an allow rule for incoming traffic with the source
+`0.0.0.0/0`, `::/0` or on Azure `*` or `Internet`, that covers SSH (22), Remote Desktop
+(3389), a database or cache port such as 3306, 5432, 1433, 1521, 27017 or 6379, a range that
+includes one of them or all ports. Everyone can then try passwords and known holes against it. A
+bastion host whose SSH port is open to everyone is the same fault. It is critical when a database,
+a cache or all ports of something with a public address are open, and high when an administration
+port is open or the code doesn't show whether there is a public address. It is medium only when
+the code shows that nothing behind the rule has a public address.
+These are correct and not a fault: outgoing rules to `0.0.0.0/0`; the web ports 80 and 443;
+another port of a service that is meant for the public according to its name, description or
+comment, such as a VPN, DNS, mail, MQTT, TURN, a game server or a public SFTP or Git server on
+port 22; a source that is limited to private ranges, named addresses, a security group, a prefix
+list of the cloud provider or the range of Google's identity aware proxy; deny rules; the rules of
+a local or test network that isn't in the cloud.
+When the source or the port comes from a variable or a module and its value isn't visible, the
+answer is "not determined" and no fault is asserted.
 """
 remediation = """
-Replace the `0.0.0.0/0` or `::/0` source on the rule in `<path>` with the specific address range,
-security group or subnet that needs the access, or remove the rule and reach the host through a
-bastion, a VPN or a session manager service. If the range comes from a variable, change the
-default and every variables file that sets it. Verify by running `terraform plan` and confirming
-the rule no longer lists an open range, then confirm the port does not answer from an address
-outside the allowed range.
+Build the new way in before you close the old one. List who and what uses the port in `<path>`:
+people, the app, CI, reporting tools. For administration, set up a VPN, a bastion host limited to
+your own addresses or a session manager service, which needs no open inbound port. For a database,
+add a rule that names the security group of the app or its fixed addresses. Apply these additions
+first. As long as the open rule is there every connection works, so a test proves little: compare
+the addresses in the log of the server or database with the new rules. Then remove the rule for
+`0.0.0.0/0` or `::/0` in a quiet hour, keep one session open and be ready to put the rule back, so
+a mistake doesn't lock you out. Don't mix rules inside an `aws_security_group` block with separate
+rule resources on the same group, because Terraform then removes rules that are in use. Check that
+`terraform plan` changes only these rules and doesn't replace a server or a database. Verify that
+a connection to the port from an outside network fails and that the app and its jobs still work.
+If a database port was open, change its passwords and look through its log for unknown logins.
 """
-effort = "low"
-why = "Naming the source keeps administration and database services off the public internet, so a weak password or an unpatched service cannot be reached by an outside attacker."
+effort = "medium"
+why = "Ports limited to known sources can't be tried by the rest of the internet, so a weak password or a late patch isn't enough to get in."
 
 [[option]]
 id = "admin-or-database-ports-open-to-the-internet"
 violates = true
-label = "An inbound rule opens an administration port, a database port or every port to every internet address"
-directive = "An inbound security group or firewall rule allows `0.0.0.0/0` or `::/0` on every port or on a port used for remote administration, a database or a cache."
-remediation = """
-Replace the `0.0.0.0/0` or `::/0` source on the rule in `<path>` with the specific address range,
-security group or subnet that needs the access, or remove the rule and reach the host through a
-bastion, a VPN or a session manager service. Verify by running `terraform plan` and confirming the
-rule no longer lists an open range, then confirm the port does not answer from an address outside
-the allowed range.
+label = "An administration port, a database port or all ports admit inbound traffic from every address"
+directive = """
+An inbound allow rule admits `0.0.0.0/0`, `::/0` or any source on SSH, Remote Desktop, a database
+or cache port, a range that includes one of them or all ports, and the port doesn't belong to a
+service that is meant for the public.
 """
-effort = "low"
-why = "Every scanner on the internet can reach the service. Automated password guessing and exploit attempts begin within minutes of the rule being applied. One weak credential or one unpatched flaw then gives an outsider a login on the host or direct access to the data."
+remediation = """
+Build the new way in before you close the old one. List who and what uses the port in `<path>`:
+people, the app, CI, reporting tools. For administration, set up a VPN, a bastion host limited to
+your own addresses or a session manager service, which needs no open inbound port. For a database,
+add a rule that names the security group of the app or its fixed addresses. Apply these additions
+first. As long as the open rule is there every connection works, so a test proves little: compare
+the addresses in the log of the server or database with the new rules. Then remove the rule for
+`0.0.0.0/0` or `::/0` in a quiet hour, keep one session open and be ready to put the rule back, so
+a mistake doesn't lock you out. Don't mix rules inside an `aws_security_group` block with separate
+rule resources on the same group, because Terraform then removes rules that are in use. Check that
+`terraform plan` changes only these rules and doesn't replace a server or a database. Verify that
+a connection to the port from an outside network fails and that the app and its jobs still work.
+If a database port was open, change its passwords and look through its log for unknown logins.
+"""
+effort = "medium"
+why = "Everyone on the internet can try to log in or use a known hole, so one weak password or one late patch gives an outsider the server or the database."

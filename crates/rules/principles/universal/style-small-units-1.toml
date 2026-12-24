@@ -1,0 +1,68 @@
+id = "STYLE-SMALL-UNITS-1"
+version = 1
+title = "Functions and shared interfaces stay small enough to change safely"
+domain = "universal"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "A recommendation about code that people maintain by hand, and low at most, because nothing breaks for the customers. It points out a function of more than about 200 lines that does several jobs which could stand alone, a shared interface or base class that makes its users write methods they can't fill and a switch argument that selects between two jobs with nothing in common. All of it is one finding for the project with the worst places. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://martinfowler.com/bliki/FunctionLength.html"
+title = "Martin Fowler's site: Function Length: a part goes into a function of its own when it takes effort to see what it does, and the length itself isn't the point"
+
+[[sources]]
+url = "https://martinfowler.com/bliki/FlagArgument.html"
+title = "Martin Fowler's site: Flag Argument: separate functions say more clearly what the caller wants than a true or false argument"
+
+[[sources]]
+url = "https://eslint.org/docs/latest/rules/max-lines-per-function"
+title = "ESLint documentation: max-lines-per-function: large functions tend to do a lot of things and are hard to follow"
+
+[[sources]]
+url = "https://docs.python.org/3/builtins/exceptions.html"
+title = "Python documentation: Built-in Exceptions: NotImplementedError isn't meant for an operation that is not supported at all"
+
+[decision]
+question = "Can a developer change one step of the app without having to understand all the others?"
+default = "units-hold-one-job"
+why = "A function of several hundred lines that checks the input, computes a price, saves an order and sends an email can only be understood as a whole. Whoever changes the email has to read the price too and can break it. Customers don't see any of this, so it is never urgent. It is worth doing for the few places that are changed often, and best on the day when one of them has to change anyway."
+
+[[option]]
+id = "units-hold-one-job"
+label = "A function does one job, and an interface asks only for what each of its users can give"
+directive = "This is about how easily people can change the code, and a finding is low. Three things are pointed out, in code that people maintain by hand. First, a function of more than about 200 lines of code that does several jobs which could stand alone, such as checking the input, computing a price, saving and sending an email. Name the jobs. For a component the lines of its logic count and not its markup. Second, an interface or a base class whose users must write methods that they can't fill, so that at least two of them hold a method that only throws \"not implemented\", or that does nothing although the caller relies on it (an empty `close()`, `flush()` or `init()` of a class that has nothing to close or prepare is correct). Third, a true or false argument that selects between two jobs which share next to no code, such as `save(data, true)` that sends an email and saves nothing. Both conditions of a case have to be met: length alone isn't enough. All of it is one finding for the project, with at most the five worst places, and there is none when the only place is a single function of 200 to 250 lines. These are correct and not a fault: a function of any length that does one thing step by step, such as a parser, a long `switch`, a mapping of fields, a form or a page made mostly of markup; the function around a store, a router or a plugin that holds many small ones; a handler of 60 or 100 lines; tests, migrations, seeds, scripts, settings and generated or copied-in code; an abstract method that raises `NotImplementedError` in the base class, for the classes below it to fill; one stub in a fake for tests; a method that throws because this one case really isn't supported, in a single class; options that vary one job, such as `includeDeleted`, `dryRun` or `disabled`; a large interface that comes from a library. How many layers the code has, and whether a handler calls the database itself, is a free choice and not reported. When the whole function or the users of the interface can't be seen, the answer is \"not determined\" and no fault is asserted. A long file with several subjects is covered by SPIRIT-FILE-SIZE-1. When that reports the file, a function that makes up most of it isn't reported again."
+remediation = """
+Don't rebuild all of it at once. Take the place at <path> that changes most often and that has a
+real reason to change now. First write a test for what it does today, the important cases and one
+error included. Then move one job at a time into a function whose name says what it does, and run
+the test after each step. Keep the order of the steps, the transaction and the handling of errors as
+they are, because a moved line can end up outside a transaction or before a check. Divide an
+interface into the parts that its users really need. Replace a switch argument with two functions,
+and change the callers one after the other. Verify that the test still passes and that the answers
+of the app for the same input are the same as before.
+"""
+effort = "medium"
+why = "A developer can read, test and change one job without touching the others."
+
+[[option]]
+id = "units-hold-several-jobs"
+violates = true
+label = "Some functions do several separate jobs over hundreds of lines, or an interface asks for more than its users can give"
+directive = "A function of more than about 200 lines does several jobs that could stand alone, several classes fill an interface with methods that only throw, or a true or false argument selects between two unrelated jobs."
+remediation = """
+Don't rebuild all of it at once. Take the place at <path> that changes most often and that has a
+real reason to change now. First write a test for what it does today, the important cases and one
+error included. Then move one job at a time into a function whose name says what it does, and run
+the test after each step. Keep the order of the steps, the transaction and the handling of errors as
+they are, because a moved line can end up outside a transaction or before a check. Divide an
+interface into the parts that its users really need. Replace a switch argument with two functions,
+and change the callers one after the other. Verify that the test still passes and that the answers
+of the app for the same input are the same as before.
+"""
+effort = "medium"
+why = "Every change to one step means reading and testing all the others, so changes take longer and break things that nobody meant to touch."

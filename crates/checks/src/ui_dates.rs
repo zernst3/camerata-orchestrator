@@ -1,29 +1,42 @@
-//! `UtcDatesChecker`: LEXICAL (comment-aware, not a bare regex) detection of the universal
-//! `UI-UTC-DATES-1` rule — Pass 4a "Group A" (no AST, no new dependencies). See
-//! `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group A and
+//! `UtcDatesChecker`: the deterministic edge of `UI-UTC-DATES-1` ("times are shown in a time zone
+//! chosen on purpose, and a plain date is never moved to another day"). The rule text is
 //! `crates/rules/principles/ui/ui-utc-dates-1.toml`.
 //!
 //! # What this checks
 //!
-//! The rule's own `qualifies` names the exact forbidden call shapes: `toLocaleString(`,
-//! `toLocaleDateString(`, `Intl.DateTimeFormat(` without a resolved `timeZone` (the design
-//! table adds `toLocaleTimeString(` to the same family). A call to any of these in feature
-//! code should instead go through the project's single centralized date-rendering helper.
+//! Calls that format a date in the zone of the machine they run on: `toLocaleString`,
+//! `toLocaleDateString`, `toLocaleTimeString` and `Intl.DateTimeFormat` without a `timeZone`. Who
+//! formats, a shared helper or each screen, is a free choice, so the call alone is no fault. What
+//! decides is where it runs ([`place`]):
 //!
-//! # Why every finding here is `needs-review`, not a hard verdict
+//! - on a server: a [`ViolationGrade::Defect`], people see the server's clock;
+//! - only in the browser: correct, it uses the viewer's own clock;
+//! - not shown (a component that the server may render first, a library): held as
+//!   [`ViolationGrade::Review`], with the reason in the message.
 //!
-//! The production design (`.camerata/architecture.toml`'s `[helpers].date_helper`, §3 of the
-//! design doc) exempts the helper FILE ITSELF from this scan — otherwise the helper's own
-//! legitimate call to `Intl.DateTimeFormat` would self-flag. That config loader is
-//! explicitly OUT of scope for this pass (gated on Zach's D1 confirm). Without it, this
-//! checker cannot tell "a random feature file calling the platform API directly" from "the
-//! project's own date helper doing exactly its job" — so every finding is demoted to
-//! `needs-review` via the existing `[needs review: ...]` message-suffix convention
-//! (`ui_core::rules::split_needs_review`), the SAME mechanism the UI already renders for
-//! calibration-flagged findings. This requires no changes to `Finding`, the adapter, or the
-//! report/template/serializer.
+//! One shape is a defect wherever it runs: `new Date('2000-05-01')` is midnight UTC, and shown in
+//! a local zone it is the day before west of Greenwich. When only the name of the value says that
+//! it is a plain date (`new Date(user.birthday)`), the call is held for review.
+//!
+//! Not reported: a call that names its time zone; `toLocaleString` on anything that is not
+//! recognizably a date, because numbers have the same method;
+//! `Intl.DateTimeFormat().resolvedOptions()`, which only reads the viewer's zone; tests, stories
+//! and build output.
+
+pub(crate) mod place;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use tree_sitter::Node;
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
+use crate::clone_rules::split_words;
+use crate::dead_code_checker::manifests::Packages;
+use crate::extract::ecma_walk::{descendants, line, named_children, parse_path, text, unquote};
+use crate::extract::paths::is_test_path;
+use place::Place;
 
 pub const RULE_UI_UTC_DATES: &str = "UI-UTC-DATES-1";
 
@@ -31,19 +44,51 @@ const RULE_IDS: &[&str] = &[RULE_UI_UTC_DATES];
 
 const INTEREST_GLOBS: &[&str] = &["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx"];
 
-/// The forbidden call-shape substrings, per the rule TOML + the design table. Order doesn't
-/// matter; a line is flagged on the FIRST one it contains (one violation per line is enough
-/// to surface it for review).
-const FORBIDDEN_CALLS: &[&str] = &[
-    "toLocaleString(",
-    "toLocaleDateString(",
-    "toLocaleTimeString(",
-    "Intl.DateTimeFormat(",
+/// The methods that format a date in the machine's zone unless told otherwise.
+const LOCALE_METHODS: &[&str] = &["toLocaleString", "toLocaleDateString", "toLocaleTimeString"];
+
+const INTL: &str = "Intl.DateTimeFormat";
+
+/// Options that only a date takes: they tell a date from a number in `toLocaleString`.
+const DATE_OPTIONS: &[&str] = &[
+    "dateStyle",
+    "timeStyle",
+    "weekday",
+    "era",
+    "year",
+    "month",
+    "day",
+    "hour",
+    "minute",
+    "second",
+    "hour12",
+    "timeZoneName",
 ];
 
-/// Path fragments that mark generated/vendor/build output this checker should never scan —
-/// findings there are noise, not actionable feature code. Not expressed as a NEGATIVE glob
-/// (the seam's `interest_globs` has no exclusion syntax), so filtered here instead.
+/// Words in a name that say that the value is a date.
+const DATE_WORDS: &[&str] = &[
+    "date",
+    "time",
+    "timestamp",
+    "at",
+    "day",
+    "now",
+    "deadline",
+    "created",
+    "updated",
+    "expires",
+    "expiry",
+    "birthday",
+    "dob",
+    "d",
+    "dt",
+    "ts",
+];
+
+/// Words in a name that say that the value is a day without a time.
+const PLAIN_DATE_WORDS: &[&str] = &["birthday", "birthdate", "birth", "dob", "due", "holiday"];
+
+/// Path fragments that mark vendor and build output.
 const SKIP_PATH_FRAGMENTS: &[&str] = &["node_modules/", "/dist/", "/build/", "/.next/", ".min.js"];
 
 pub struct UtcDatesChecker;
@@ -58,260 +103,312 @@ impl ArchChecker for UtcDatesChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
+        let packages = Packages::load(repo.files);
         repo.files
             .iter()
-            .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
-            .filter(|(path, _)| !SKIP_PATH_FRAGMENTS.iter().any(|frag| path.contains(frag)))
-            .flat_map(|(path, content)| violations_in_file(path, content))
+            .filter(|(path, content)| may_format_a_date(path, content))
+            .flat_map(|(path, content)| violations_in_file(path, content, &packages))
             .collect()
+    }
+
+    /// The manifests above each file that formats a date: they say whether the package has a
+    /// server.
+    fn extra_interest_paths(&self, files: &[(String, String)]) -> Vec<String> {
+        let mut wanted: Vec<String> = files
+            .iter()
+            .filter(|(path, content)| may_format_a_date(path, content))
+            .flat_map(|(path, _)| {
+                std::iter::once("")
+                    .chain(path.match_indices('/').map(|(at, _)| &path[..=at]))
+                    .map(|folder| format!("{folder}package.json"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        wanted
     }
 }
 
-/// Scan one file's lines for a forbidden call OUTSIDE a `//` line comment or a `/* ... */`
-/// block comment. Deliberately does not attempt string-literal awareness (a call name
-/// appearing inside a string is a vanishingly rare false-positive shape compared to the
-/// comment case, and string-literal tracking without a real lexer risks worse mistakes on
-/// escaped quotes) — this mirrors the discipline `architectural::strip_line_comment` already
-/// established for the handler-no-db proof checker, extended with block-comment tracking.
-fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
-    let mut violations = Vec::new();
-    let mut in_block_comment = false;
+fn may_format_a_date(path: &str, content: &str) -> bool {
+    crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path)
+        && !SKIP_PATH_FRAGMENTS.iter().any(|frag| path.contains(frag))
+        && !is_test_path(path)
+        && !path.contains(".stories.")
+        && (content.contains("toLocale") || content.contains(INTL))
+}
 
-    for (idx, raw_line) in content.lines().enumerate() {
-        let line_no = idx + 1;
-        let (code, next_in_block) = strip_comments(raw_line, in_block_comment);
-        in_block_comment = next_in_block;
+/// Why a call is reported.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    /// A day written as a literal is read as midnight UTC.
+    PlainDate,
+    /// The call runs on a server.
+    Server,
+    /// The name says that the value is a day without a time.
+    MaybePlainDate,
+    /// The options are not seen, so they may name a zone.
+    UnseenOptions,
+    /// Nothing shows where the call runs.
+    UnknownPlace,
+}
 
-        for call in FORBIDDEN_CALLS {
-            if let Some(rel) = code.find(call) {
-                let col_context = &code[rel..];
-                violations.push(ArchViolation {
-                    grade: ViolationGrade::Defect,
-                    rule_id: RULE_UI_UTC_DATES.to_string(),
-                    file: path.to_string(),
-                    line: line_no,
-                    object: Some((*call).trim_end_matches('(').to_string()),
-                    severity: SEVERITY_MEDIUM,
-                    message: format!(
-                        "Direct call to `{}` in feature code — dates should render through this project's \
-                         single centralized date-rendering helper (store UTC, render in the viewer's local \
-                         timezone), not via inline platform locale formatting, so a future timezone/locale \
-                         policy change is one edit instead of many (UI-UTC-DATES-1). [needs review: no \
-                         .camerata/architecture.toml `[helpers].date_helper` is configured yet, so this \
-                         checker cannot tell this call site apart from the project's own date helper doing \
-                         its job — confirm this file is feature code, not the helper itself, before treating \
-                         it as a violation]",
-                        call.trim_end_matches('(')
-                    ),
-                });
-                let _ = col_context; // reserved: column-level detail not surfaced today
-                break; // one violation per line is enough to flag it
+fn violations_in_file(path: &str, source: &str, packages: &Packages) -> Vec<ArchViolation> {
+    let Some(tree) = parse_path(path, source) else {
+        return Vec::new();
+    };
+    let file_place = place::of_file(path, source, &tree, packages);
+    // One finding for each line; a certain one wins.
+    let mut lines: BTreeMap<usize, ArchViolation> = BTreeMap::new();
+    for node in descendants(tree.root_node()) {
+        let Some(call) = DateCall::read(node, source) else {
+            continue;
+        };
+        let place = place::of_call(node, source, file_place);
+        let Some(reason) = call.reason(place, source) else {
+            continue;
+        };
+        let found = violation(path, line(node), &call.name, reason);
+        match lines.get(&found.line) {
+            Some(kept) if kept.grade == ViolationGrade::Defect => {}
+            Some(_) if found.grade != ViolationGrade::Defect => {}
+            _ => {
+                lines.insert(found.line, found);
             }
         }
     }
-
-    violations
+    lines.into_values().collect()
 }
 
-/// Strip a trailing `//` line comment and any `/* ... */` block-comment span from `line`,
-/// tracking whether the line ENDS still inside an unterminated block comment (carried by the
-/// caller as `in_block_comment` for the next line). Never panics on malformed input (an
-/// unterminated `/*` with no matching `*/` anywhere in the file just suppresses the rest of
-/// the file from scanning — a false negative, never a false positive or a crash).
-fn strip_comments(line: &str, mut in_block_comment: bool) -> (String, bool) {
-    // Operate over `char`s (not bytes) so a multi-byte UTF-8 character in the line (a
-    // non-ASCII string literal, an emoji in a comment, ...) can never land us on a
-    // non-char-boundary byte index — the panic risk a raw-byte/`str` slice mix would carry.
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if in_block_comment {
-            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                in_block_comment = false;
-                i += 2;
+/// One call that formats a date with no time zone in sight.
+struct DateCall<'t> {
+    name: String,
+    /// What a locale method is called on.
+    receiver: Option<Node<'t>>,
+    options_unseen: bool,
+}
+
+impl<'t> DateCall<'t> {
+    fn read(node: Node<'t>, source: &str) -> Option<Self> {
+        if !matches!(node.kind(), "call_expression" | "new_expression") {
+            return None;
+        }
+        let callee = node
+            .child_by_field_name("function")
+            .or_else(|| node.child_by_field_name("constructor"))?;
+        let args = node
+            .child_by_field_name("arguments")
+            .map(named_children)
+            .unwrap_or_default();
+        let options = Options::read(args.get(1).copied(), source);
+        if options.names_a_zone {
+            return None;
+        }
+        if text(callee, source) == INTL {
+            let only_reads = node
+                .parent()
+                .is_some_and(|p| text(p, source).ends_with(".resolvedOptions"));
+            return (!only_reads).then(|| Self {
+                name: INTL.to_string(),
+                receiver: None,
+                options_unseen: options.unseen,
+            });
+        }
+        if callee.kind() != "member_expression" {
+            return None;
+        }
+        let name = text(callee.child_by_field_name("property")?, source);
+        let receiver = callee.child_by_field_name("object")?;
+        if !LOCALE_METHODS.contains(&name)
+            || (name == "toLocaleString" && !options.of_a_date && !is_a_date(receiver, source))
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.to_string(),
+            receiver: Some(receiver),
+            options_unseen: options.unseen,
+        })
+    }
+
+    fn reason(&self, place: Place, source: &str) -> Option<Reason> {
+        // The single argument of `new Date(..)`.
+        let read_from = self.receiver.and_then(|r| new_date_argument(r, source));
+        if read_from.is_some_and(|a| a.kind() == "string" && is_plain_date(text(a, source))) {
+            return Some(if self.options_unseen {
+                Reason::UnseenOptions
             } else {
-                i += 1;
+                Reason::PlainDate
+            });
+        }
+        match place {
+            Place::Server if self.options_unseen => Some(Reason::UnseenOptions),
+            Place::Server => Some(Reason::Server),
+            _ if read_from.is_some_and(|a| is_named_like_a_plain_date(a, source)) => {
+                Some(Reason::MaybePlainDate)
             }
-            continue;
+            Place::Browser => None,
+            Place::Unknown if self.options_unseen => Some(Reason::UnseenOptions),
+            Place::Unknown => Some(Reason::UnknownPlace),
         }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
-            break; // rest of the line is a line comment
-        }
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            in_block_comment = true;
-            i += 2;
-            continue;
-        }
-        out.push(chars[i]);
-        i += 1;
     }
-    (out, in_block_comment)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// What the options object of a call says.
+#[derive(Default)]
+struct Options {
+    names_a_zone: bool,
+    of_a_date: bool,
+    /// The options come from a name, a call or a spread.
+    unseen: bool,
+}
 
-    fn view<'a>(files: &'a [(String, String)]) -> RepoView<'a> {
-        RepoView {
-            spec: "test/repo",
-            files,
-            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+impl Options {
+    fn read(options: Option<Node<'_>>, source: &str) -> Self {
+        let mut read = Self::default();
+        let Some(options) = options else {
+            return read;
+        };
+        if options.kind() != "object" {
+            read.unseen = true;
+            return read;
         }
-    }
-
-    fn files(pairs: Vec<(&str, &str)>) -> Vec<(String, String)> {
-        pairs
-            .into_iter()
-            .map(|(p, c)| (p.to_string(), c.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn flags_to_locale_string_and_marks_needs_review() {
-        let f = files(vec![(
-            "src/components/OrderRow.tsx",
-            "const label = order.createdAt.toLocaleString();\n",
-        )]);
-        let vs = UtcDatesChecker.check(&view(&f));
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].rule_id, RULE_UI_UTC_DATES);
-        assert_eq!(vs[0].line, 1);
-        assert!(vs[0].message.contains("[needs review"), "{}", vs[0].message);
-    }
-
-    #[test]
-    fn flags_intl_datetimeformat() {
-        let f = files(vec![(
-            "src/lib/foo.ts",
-            "new Intl.DateTimeFormat('en-US').format(d);\n",
-        )]);
-        let vs = UtcDatesChecker.check(&view(&f));
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert!(vs[0].object.as_deref() == Some("Intl.DateTimeFormat"));
-    }
-
-    #[test]
-    fn flags_to_locale_date_and_time_string_variants() {
-        let f = files(vec![
-            ("a.ts", "x.toLocaleDateString();\n"),
-            ("b.ts", "x.toLocaleTimeString();\n"),
-        ]);
-        assert_eq!(UtcDatesChecker.check(&view(&f)).len(), 2);
-    }
-
-    #[test]
-    fn clean_file_with_no_forbidden_calls_is_untouched() {
-        let f = files(vec![(
-            "src/lib/dates.ts",
-            "export function formatDate(d: Date) { return d.toISOString(); }\n",
-        )]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_line_comment_occurrence() {
-        let f = files(vec![(
-            "a.ts",
-            "// x.toLocaleString() is banned here\nconst y = 1;\n",
-        )]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_block_comment_occurrence_single_line() {
-        let f = files(vec![(
-            "a.ts",
-            "/* x.toLocaleString() banned */\nconst y = 1;\n",
-        )]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_multi_line_block_comment_occurrence() {
-        let f = files(vec![(
-            "a.ts",
-            "/*\n * do not call x.toLocaleString() here\n */\nconst y = 1;\n",
-        )]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    #[test]
-    fn flags_a_real_call_on_the_line_immediately_after_a_closed_block_comment() {
-        let f = files(vec![("a.ts", "/* header */ x.toLocaleString();\n")]);
-        let vs = UtcDatesChecker.check(&view(&f));
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn non_ui_extension_is_not_scoped_in() {
-        let f = files(vec![("app.py", "x.toLocaleString()\n")]);
-        assert!(!crate::arch_checker::checker_applies(&UtcDatesChecker, &f));
-    }
-
-    #[test]
-    fn vendor_and_build_output_paths_are_skipped() {
-        let f = files(vec![
-            ("node_modules/pkg/index.js", "x.toLocaleString();\n"),
-            ("apps/ui/dist/bundle.js", "x.toLocaleString();\n"),
-            ("apps/ui/.next/static/chunk.js", "x.toLocaleString();\n"),
-        ]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    #[test]
-    fn empty_file_does_not_panic() {
-        let f = files(vec![("a.ts", "")]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    #[test]
-    fn unterminated_block_comment_does_not_panic_and_suppresses_rest_of_file() {
-        // Malformed input: `/*` with no matching `*/` anywhere. Must not panic; the false
-        // negative (missing the real call after it) is the accepted failure mode.
-        let f = files(vec![("a.ts", "/* unterminated\nx.toLocaleString();\n")]);
-        let vs = UtcDatesChecker.check(&view(&f));
-        assert!(
-            vs.is_empty(),
-            "unterminated block comment suppresses the rest of the file: {vs:#?}"
-        );
-    }
-
-    #[test]
-    fn non_utf8_safe_binary_like_content_does_not_panic() {
-        // A file whose "content" is unusual bytes-as-lossy-string; must not panic (RepoView
-        // carries String, so real invalid UTF-8 never reaches here, but stress it anyway).
-        let f = files(vec![(
-            "a.ts",
-            "\u{FFFD}\u{FFFD} weird content, no forbidden calls\n",
-        )]);
-        assert!(UtcDatesChecker.check(&view(&f)).is_empty());
-    }
-
-    /// The scan gates each checker on its interest globs: if they stopped matching, the checker
-    /// would silently never run on any repo.
-    #[test]
-    fn the_checker_applies_to_every_js_family_file_only() {
-        for path in ["a.ts", "a.tsx", "a.js", "a.jsx"] {
-            let f = files(vec![(path, "x\n")]);
-            assert!(
-                crate::arch_checker::checker_applies(&UtcDatesChecker, &f),
-                "{path}"
-            );
+        for member in named_children(options) {
+            let key = match member.kind() {
+                "pair" => member.child_by_field_name("key"),
+                "shorthand_property_identifier" => Some(member),
+                "spread_element" => {
+                    read.unseen = true;
+                    None
+                }
+                _ => None,
+            };
+            let key = key.map_or("", |k| unquote(text(k, source)));
+            read.names_a_zone |= key == "timeZone";
+            read.of_a_date |= DATE_OPTIONS.contains(&key);
         }
-        let f = files(vec![("a.py", "x\n")]);
-        assert!(!crate::arch_checker::checker_applies(&UtcDatesChecker, &f));
+        read
     }
+}
 
-    #[test]
-    fn a_lone_slash_or_star_does_not_start_a_comment() {
-        // A division `/` and a multiplication `*` are not comment openers; the call after
-        // them on the same line must still be flagged.
-        let f = files(vec![
-            ("a.ts", "const avg = total / n; x.toLocaleString();\n"),
-            ("b.ts", "const area = w *h; x.toLocaleString();\n"),
-        ]);
-        assert_eq!(UtcDatesChecker.check(&view(&f)).len(), 2);
+/// The argument of `new Date(x)` when it has exactly one.
+fn new_date_argument<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let node = unwrapped(node);
+    if node.kind() != "new_expression"
+        || text(node.child_by_field_name("constructor")?, source) != "Date"
+    {
+        return None;
+    }
+    match named_children(node.child_by_field_name("arguments")?)[..] {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
+fn unwrapped(mut node: Node<'_>) -> Node<'_> {
+    while matches!(
+        node.kind(),
+        "parenthesized_expression" | "non_null_expression" | "as_expression"
+    ) {
+        let Some(inner) = node.named_child(0) else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+/// `'2000-05-01'`: the form that `new Date` reads as midnight UTC.
+fn is_plain_date(literal: &str) -> bool {
+    let value = unquote(literal);
+    value.len() == 10
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+}
+
+/// The words of the last name in a chain: `created`, `at` for `order.createdAt`.
+fn last_name_words(node: Node<'_>, source: &str) -> Vec<String> {
+    let node = unwrapped(node);
+    let name = match node.kind() {
+        "identifier" => Some(node),
+        "member_expression" => node.child_by_field_name("property"),
+        _ => None,
+    };
+    name.map(|n| split_words(text(n, source)))
+        .unwrap_or_default()
+}
+
+fn is_a_date(receiver: Node<'_>, source: &str) -> bool {
+    let node = unwrapped(receiver);
+    let made_here = node.kind() == "new_expression"
+        && node
+            .child_by_field_name("constructor")
+            .is_some_and(|c| text(c, source) == "Date");
+    made_here
+        || last_name_words(node, source)
+            .iter()
+            .any(|w| DATE_WORDS.contains(&w.as_str()))
+}
+
+fn is_named_like_a_plain_date(value: Node<'_>, source: &str) -> bool {
+    last_name_words(value, source)
+        .iter()
+        .any(|w| PLAIN_DATE_WORDS.contains(&w.as_str()))
+}
+
+fn violation(path: &str, line: usize, call: &str, reason: Reason) -> ArchViolation {
+    let (grade, message) = match reason {
+        Reason::PlainDate => (
+            ViolationGrade::Defect,
+            format!(
+                "`{call}` shows a plain date that `new Date` reads as midnight UTC, so everyone \
+                 west of Greenwich sees the day before. Show the date as it is stored, or format \
+                 it with `timeZone: 'UTC'`."
+            ),
+        ),
+        Reason::Server => (
+            ViolationGrade::Defect,
+            format!(
+                "`{call}` runs on the server and names no time zone, so people see the time on \
+                 the server's clock. Name the zone with the `timeZone` option, or format the time \
+                 in the browser after the page has loaded."
+            ),
+        ),
+        Reason::MaybePlainDate => (
+            ViolationGrade::Review,
+            format!(
+                "`{call}` formats a value whose name says that it is a day without a time. If it \
+                 is stored as a date, `new Date` reads it as midnight UTC, and everyone west of \
+                 Greenwich sees the day before. [needs review: the code here does not show what \
+                 the value holds; a value with a time is correct]"
+            ),
+        ),
+        Reason::UnseenOptions => (
+            ViolationGrade::Review,
+            format!(
+                "`{call}` names no time zone here, so it may show the clock of the machine it \
+                 runs on. [needs review: its options come from elsewhere and may name the zone]"
+            ),
+        ),
+        Reason::UnknownPlace => (
+            ViolationGrade::Review,
+            format!(
+                "`{call}` names no time zone. Where the server runs it, people see the server's \
+                 clock; name the zone, or format the time in the browser after the page has \
+                 loaded. [needs review: the code here does not show whether it runs on the \
+                 server; in code that runs only in the browser it is correct]"
+            ),
+        ),
+    };
+    ArchViolation {
+        grade,
+        rule_id: RULE_UI_UTC_DATES.to_string(),
+        file: path.to_string(),
+        line,
+        object: Some(call.to_string()),
+        severity: SEVERITY_MEDIUM,
+        message,
     }
 }

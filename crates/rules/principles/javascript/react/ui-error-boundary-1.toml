@@ -1,0 +1,86 @@
+id = "UI-ERROR-BOUNDARY-1"
+version = 1
+title = "An error while drawing one part of a React app doesn't leave the person with a blank page"
+domain = "javascript:react"
+layer = "universal"
+enforcement = "structured"
+# One boundary at the root is enough for many apps and small widgets need none, so the correct
+# form has exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# The app is unusable until a reload, but no data is lost or exposed.
+max_severity = "medium"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"] }
+qualifies = "Applies to apps that use React in the browser, Next.js and React Router included. The fault is an app in which nothing catches an error that is thrown while components are drawn; it is one problem for the app. Not a fault: one boundary or error page at the root, a boundary in a shared package, a component library, an email template and a site with no code that runs in the browser. When the file that starts the app isn't in the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://react.dev/reference/react/Component"
+title = "React documentation: Component: an error thrown while rendering makes React remove its UI from the screen unless an error boundary catches it"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/error-handling"
+title = "Next.js documentation: Error Handling: error.js files catch unexpected errors below them, and errors in event handlers aren't caught"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/error"
+title = "Next.js documentation: error.js: doesn't cover the layout of its own segment, global-error.js covers the root layout and retry draws the part again"
+
+[[sources]]
+url = "https://reactrouter.com/how-to/error-boundary"
+title = "React Router documentation: Error Boundaries: every app should have at least one at the root"
+
+[[sources]]
+url = "https://tanstack.com/router/latest/docs/guide/data-loading"
+title = "TanStack Router documentation: Data Loading: errorComponent is drawn when an error occurs while a route loads or renders"
+
+[decision]
+question = "What does a person see when one part of the page breaks while it is being drawn?"
+default = "drawing-errors-are-caught-and-explained"
+why = "A single unexpected value, such as a missing name, can make one part of a page fail. React then removes the whole app from the screen, unless the code catches the error. The person sees a white page with no explanation and no way back, and most of them leave."
+
+[[option]]
+id = "drawing-errors-are-caught-and-explained"
+label = "An error while drawing is caught, and the person sees a message and a way to go on"
+directive = "A React app catches errors that are thrown while its components are drawn and shows a message with a way to go on. React removes its whole UI from the screen when nothing catches such an error. The fault is an app in which nothing does: no class component with `getDerivedStateFromError` or `componentDidCatch`, no `ErrorBoundary` from a library such as `react-error-boundary` or Sentry, no `error.tsx` or `global-error.tsx` in the Next.js App Router, no `_error` page and no boundary in `_app` in the Pages Router, no `ErrorBoundary` or `errorElement` on a route in React Router and no `errorComponent` or `defaultErrorComponent` in TanStack Router. Place the finding at the file that starts the app (`main.tsx`, `app/layout.tsx`, `root.tsx`). One app is one problem, medium when the screen goes blank and low when a page that is built into the framework replaces the app, as in Next.js. These are correct and not a fault: one boundary at the root, also when no other part has one; an `error.tsx` at the top of `app` without a `global-error.tsx`, when the root layout only holds simple markup; a boundary in a shared layout or in a package that the app imports; a boundary that only shows a short message and a link; a component library, a single widget in another page, an email template or a site with no code that runs in the browser; an app in Vue, Angular, Svelte or another framework. A `try`/`catch` around JSX, `onUncaughtError` and a boundary that no route uses don't keep the app on the screen, so they are no protection. When the file that starts the app isn't in the code, the answer is \"not determined\". A request that fails in a click handler or an effect belongs to JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 and whether anyone is told about the error to ARCH-ERROR-REPORTING-1."
+remediation = """
+Add one boundary at the root first, at <path>. In the Next.js App Router add `app/error.tsx`, which
+has to be a Client Component, and `app/global-error.tsx` with its own `<html>` and `<body>` for
+errors in the root layout. In React Router export an `ErrorBoundary` from the root route or set
+`errorElement`, and in TanStack Router set `defaultErrorComponent` on the router. In any other React
+app wrap the app in the `ErrorBoundary` of `react-error-boundary` or a small class of your own. Say
+in plain words that something went wrong and offer to try again and a link to the start page. Don't
+show the text of the error or its stack, because it can hold internal details. Send the error to
+your error service from the boundary, because a caught error may otherwise reach nobody. Then add
+boundaries around parts that can fail alone, such as a chart, so that the rest of the page stays
+usable. A form that was half filled in is lost when its part is replaced, so put the boundary around
+the risky part and not around the form. Verify in a production build: make a component throw on
+purpose, confirm that the message appears and that both ways out work and remove the test error
+again.
+"""
+effort = "low"
+why = "When one part breaks, the person reads what happened and can try again or go back."
+
+[[option]]
+id = "a-drawing-error-blanks-the-app"
+violates = true
+label = "Nothing catches an error while drawing, so one broken part takes the whole app off the screen"
+directive = "The React app has no error boundary, no error page and no error element on any route."
+why = "One missing value in one component takes the whole page away. The person sees a blank screen without a message and loses what they were doing."
+remediation = """
+Add one boundary at the root first, at <path>. In the Next.js App Router add `app/error.tsx`, which
+has to be a Client Component, and `app/global-error.tsx` with its own `<html>` and `<body>` for
+errors in the root layout. In React Router export an `ErrorBoundary` from the root route or set
+`errorElement`, and in TanStack Router set `defaultErrorComponent` on the router. In any other React
+app wrap the app in the `ErrorBoundary` of `react-error-boundary` or a small class of your own. Say
+in plain words that something went wrong and offer to try again and a link to the start page. Don't
+show the text of the error or its stack, because it can hold internal details. Send the error to
+your error service from the boundary, because a caught error may otherwise reach nobody. Then add
+boundaries around parts that can fail alone, such as a chart, so that the rest of the page stays
+usable. A form that was half filled in is lost when its part is replaced, so put the boundary around
+the risky part and not around the form. Verify in a production build: make a component throw on
+purpose, confirm that the message appears and that both ways out work and remove the test error
+again.
+"""
+effort = "low"

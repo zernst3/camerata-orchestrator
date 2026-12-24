@@ -1,36 +1,50 @@
 id = "JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1"
-version = 4
-title = "React component style: function components with hooks, or class components"
+version = 6
+title = "New React components are written in one style: as functions with hooks or as classes"
 domain = "javascript:react"
 layer = "framework"
 enforcement = "structured"
 kind = "decision"
 inspectable = true
 default = false
+qualifies = "Applies to the project's own React components. Both styles work and are supported, so this is a matter of habit and no fault. Older class components beside new function components are normal, and so is an error boundary written as a class. Worth a note is only that new components for the same kind of work are written now in one style and now in the other. Coverage is by review of the code."
 verification = "grounded"
 
 [[sources]]
 url = "https://react.dev/reference/react/Component"
-title = "React docs: Component (class): 'We recommend defining components as functions instead of classes'"
+title = "React docs: Component: class components are still supported but not recommended in new code, and error boundaries and getSnapshotBeforeUpdate have no direct function equivalent yet"
 
 [decision]
-question = "What style does the project use to write React components: function components with hooks, or class components?"
-why = "Both are supported ways to write React components, and the right one follows from the React version and codebase the project targets rather than from a presumed winner. Function components with hooks are the shape React's documentation, tooling and newer APIs are built around: state and effect logic lives inline and reusable logic extracts into custom hooks, which makes them the natural fit for new code on modern React. Class components organize a component into lifecycle methods and this.state, a maintained form that remains the established shape for codebases already built on it and the required form for the few APIs that still need a class (notably error boundaries, until an official hook equivalent ships); a wholesale conversion of an existing class-based codebase is a large migration for little immediate gain. The one cost worth avoiding is mixing both idioms arbitrarily for the same concerns within a codebase, since hook logic and lifecycle logic do not transfer between them. Choose by the React version and the existing structure, and keep the codebase on one idiom."
+question = "In which style are the project's React components written: as functions with hooks or as classes?"
+why = "React supports both and recommends functions for new code. Its newer interfaces are hooks, which work only in functions, and shared logic goes into a hook of its own. Class components that work today keep working, so rewriting them all brings users nothing and can bring new bugs. A codebase that was built on classes can stay on them. One style for new components makes the code easier to read and is a habit, not a matter of right and wrong."
 
 [[option]]
 id = "components-are-functions-using-hooks-not-classes"
-label = "write components as functions using hooks"
-directive = "Components are written as functions that use hooks for state and lifecycle. The one structural exception is an error boundary, which currently requires a class; it is isolated as a small, single-purpose wrapper rather than becoming a pattern that pulls other logic back into class form."
+label = "New components are written as functions with hooks"
+directive = "New components are written as functions, with hooks for state and effects. React recommends this for new code. These are correct and not a fault: an error boundary written as a class, or one from a package; a class that uses `getSnapshotBeforeUpdate`, which has no hook; older class components that still work beside newer functions; a function wrapped in `memo` or `forwardRef`; a class that isn't a component; classes in a package or in generated code. This is a habit and not a fault, because both styles work. Worth a note is only that new components for the same kind of work are written now as functions and now as classes. The files often don't show which component is new. Then the answer is \"not determined\"."
 remediation = """
-Convert the class component to a function component using hooks for state and lifecycle (useState, useEffect and the rest), keeping only a genuinely required error boundary as a small, isolated class. Verify by confirming the component's state and lifecycle behavior are unchanged after the conversion and no this.state or lifecycle method remains outside the error boundary.
+Write new components as functions. Leave a class component that works as it is, and convert the one at
+<path> only when you change it anyway. Convert one component at a time and write tests for its behavior
+first. An effect doesn't run at the same moments as the lifecycle methods, and a timer or a listener in
+an effect can hold an old value, so list its dependencies and clean up after it. Check who holds a `ref`
+to the class or extends it, because both stop working with a function. Keep an error boundary as a
+class. Verify in a test environment that the component behaves as before when it appears, when its props
+change and when it goes away.
 """
-why = "Keeps a component's state and effect logic inline and lets reusable logic be lifted into custom hooks, and it is the shape React's tooling and newer APIs are built around, so a reviewer reads every component the same way. The strongest fit for new code on modern React; the one form it still cannot express is an error boundary, which remains a small class wrapper until an official hook equivalent ships."
+effort = "medium"
+why = "State and effects stand next to the markup that uses them, and shared logic goes into a hook. It is the style that React recommends for new code."
 
 [[option]]
 id = "class-components-are-written-alongside-function"
-label = "write components as classes with lifecycle methods"
-directive = "Components are written as classes that extend React.Component, holding state in this.state and reacting to changes through lifecycle methods (componentDidMount, componentDidUpdate, componentWillUnmount). The codebase stays on this idiom consistently rather than mixing it with hook-based components for the same concerns."
+label = "Components are written as classes with lifecycle methods"
+directive = "Components are written as classes that extend `React.Component`, with their state in `this.state` and their effects in lifecycle methods. This fits a codebase that was built this way, and React still supports it. These are correct and not a fault: small function components that only show something; function components where a package needs hooks; new parts of the app that are written as functions from now on. This is a habit and not a fault, because both styles work. Worth a note is only that new components for the same kind of work are written now as functions and now as classes. The files often don't show which component is new. Then the answer is \"not determined\"."
 remediation = """
-Convert the function component to a class component extending React.Component, moving state into this.state and lifecycle logic into componentDidMount/componentDidUpdate/componentWillUnmount as appropriate. Verify by confirming the component's behavior is unchanged and consistently uses the class-based idiom rather than mixing it with hooks.
+Keep the class components as they are, and don't turn a working function component into a class: hooks
+don't work in classes, and React doesn't recommend classes for new code. Agree on the style for new
+components. When a new component at <path> is to match the classes around it, clean up in
+`componentWillUnmount` everything that `componentDidMount` starts, and handle changed props in
+`componentDidUpdate`. Verify in a test environment that the component behaves as intended when it
+appears, when its props change and when it goes away.
 """
-why = "Organizes a component into lifecycle methods and this.state, the established shape for codebases already built on classes and the required form for the APIs that still need a class (such as error boundaries). The fit for an existing class-based codebase where the structure is settled and a wholesale conversion to hooks would be a large migration for little immediate gain; its trade-off is that reusable stateful logic cannot be packaged as a custom hook, so sharing it across components takes heavier patterns (HOCs, render props)."
+effort = "low"
+why = "The code stays in the style it was built in, with no large rewrite. Logic that uses hooks can't be shared with these components directly."

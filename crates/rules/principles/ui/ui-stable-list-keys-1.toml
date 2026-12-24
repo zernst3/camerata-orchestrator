@@ -1,0 +1,81 @@
+id = "UI-STABLE-LIST-KEYS-1"
+version = 3
+title = "A list that can change ties each row to its own record"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to lists in React, Vue, Angular and Svelte whose rows can be added, removed, filtered or sorted. The fault is a row that is tied to its position, to a value that changes or to nothing, when the row holds something that must stay with its record, such as typed text or an open panel. In React rows that only show text count too, at low. A fixed list, a list that only grows at its end and an id that is made once are not a fault. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://react.dev/learn/rendering-lists"
+title = "React documentation: Rendering Lists: a key comes from the data, an index leads to confusing bugs and a key made during render loses what was typed"
+
+[[sources]]
+url = "https://vuejs.org/guide/essentials/list.html"
+title = "Vue documentation: List Rendering: a unique key lets Vue follow each row, and without one it reuses elements in place"
+
+[[sources]]
+url = "https://angular.dev/api/core/@for"
+title = "Angular documentation: @for: the track expression ties a row to its item, and $index is meant for lists that stay as they are"
+
+[[sources]]
+url = "https://angular.dev/errors/NG0956"
+title = "Angular documentation: NG0956: tracking by the object itself builds the whole list anew when the objects are new, and the state of the rows is lost"
+
+[[sources]]
+url = "https://angular.dev/guide/templates/control-flow"
+title = "Angular documentation: Control flow: track a property that identifies each item, such as id or uuid"
+
+[[sources]]
+url = "https://svelte.dev/docs/svelte/each"
+title = "Svelte documentation: each: with a key Svelte moves the rows, and without one it adds or removes at the end and updates the rows in between"
+
+[[sources]]
+url = "https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md"
+title = "eslint-plugin-react no-array-index-key rule"
+linter = "react: no-array-index-key"
+
+[decision]
+question = "When a row is removed or the list is sorted, does what the person typed stay with the right record?"
+default = "changing-lists-use-keys-from-the-data"
+why = "The framework has to know which row on the screen belongs to which record. If it only knows \"the third row\", then after the second row is deleted the third record gets what was typed for another one. The person sees a quantity or a note beside the wrong product and may save it. An id from the data removes the doubt."
+
+[[option]]
+id = "changing-lists-use-keys-from-the-data"
+label = "In a list that can change, each row has a key that comes from its own record"
+directive = "A list whose rows can be added, removed, filtered or sorted ties each row to its record by a value from the data. The fault is a row that is tied to its position, to a value that changes or to nothing: `key={index}`, a key that contains the index, `key={Math.random()}`, a name that is edited in the row or no key in React, `:key=\"i\"` or a `v-for` with no `:key` in Vue, `track $index` in Angular, an `{#each rows as row}` with no key in Svelte. The framework then gives the row at that position to another record, so typed text, a checked box, an open panel or the state of a child component stands beside the wrong one. A key made while drawing builds all rows anew each time, and typed text is lost. In Angular `track row`, or `*ngFor` without `trackBy`, does the same when the objects are loaded anew. As long as the code keeps the same objects, these two are correct. It is medium when the row holds a component with state of its own, or an input that isn't bound to its record and whose text is saved. It is low otherwise, also when the input takes its value from the record (`value={row.name}` with `onChange`, `v-model=\"row.name\"`), because then the right text is shown and only the focus can be wrong. One list is one problem. In React a list that can change and whose rows only show text is low too when its key is the index, is made while drawing or is missing, and all such lists together are one problem for the project. These are correct and not a fault: an id, a slug, a name or another value that is unique in the list and stays the same for that row, which a name that is edited in the row doesn't; an id that is made once when the item is created, by a counter or `crypto.randomUUID()`; the id that a form library gives its rows; the index in a list whose order never changes, such as placeholders, the stars of a rating, a fixed menu, tabs, table headings or the lines of a fixed text; the index in a list that only grows at its end, such as a chat; `track row` with plain strings or numbers that are unique; in Vue, Angular and Svelte rows that only show text or numbers and hold no input, no component with state and no animation, with or without a key; `v-for` over a number (`v-for=\"n in 5\"`). When the code doesn't show whether the list can change, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Give each row at <path> a key from its record: `key={item.id}` in React, `:key="item.id"` in Vue,
+`track item.id` in Angular. When the records have no id yet, such as new rows that aren't saved,
+make one once when the row is created (`crypto.randomUUID()` or a counter) and keep it with the row.
+Don't use a name or an email that can occur twice or is edited in the row, and don't make the key in the markup, because it
+would be new each time. When two saved records share the same id, find out why first. A new key
+makes the framework build the rows anew once, which harms nothing. Verify: type something in the
+last row, delete the first one, sort the list, and confirm that the text stays beside its record and
+is saved for it.
+"""
+effort = "low"
+why = "A row that is tied to its record keeps what belongs to it, wherever the record moves in the list."
+
+[[option]]
+id = "changing-lists-are-tied-to-the-position"
+violates = true
+label = "A list that can change ties its rows to their position, to a value made while drawing or to nothing"
+directive = "A list whose rows can be added, removed, filtered or sorted uses the index, a value that changes, such as one made while drawing, or no key."
+remediation = """
+Give each row at <path> a key from its record: `key={item.id}` in React, `:key="item.id"` in Vue,
+`track item.id` in Angular. When the records have no id yet, such as new rows that aren't saved,
+make one once when the row is created (`crypto.randomUUID()` or a counter) and keep it with the row.
+Don't use a name or an email that can occur twice or is edited in the row, and don't make the key in the markup, because it
+would be new each time. When two saved records share the same id, find out why first. A new key
+makes the framework build the rows anew once, which harms nothing. Verify: type something in the
+last row, delete the first one, sort the list, and confirm that the text stays beside its record and
+is saved for it.
+"""
+effort = "low"
+why = "After a row is deleted or the list is sorted, what a person typed stands beside another record and can be saved for it. Nothing shows an error."

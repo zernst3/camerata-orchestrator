@@ -232,7 +232,7 @@ fn a_convention_rule_at_low_and_a_security_rule_at_high_are_not() {
 fn a_defect_of_a_rule_that_is_not_a_security_rule_is_not_a_convention_doubt() {
     for severity in ["medium", "high", "critical"] {
         let mut money = clean();
-        money.rule_id = "SQL-MONEY-FLOAT-1".to_string();
+        money.rule_id = "ARCH-EXACT-DECIMALS-1".to_string();
         money.category = Some("data-integrity".to_string());
         money.kind = Some(FindingKind::Defect);
         money.severity = severity.to_string();

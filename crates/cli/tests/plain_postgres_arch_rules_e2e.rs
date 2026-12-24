@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! C3-3: proves `SUPABASE-FUNC-SEARCH-PATH-1` and `SUPABASE-RLS-DISABLED-NOT-RESTORED-1` are
+//! C3-3: proves `SUPABASE-FUNC-SEARCH-PATH-1` and `SUPABASE-RLS-ENABLED-1` are
 //! actually ARMED and actually FIRE for a plain-Postgres repo (no `supabase/` layout at all)
 //! through the REAL selection path — not a unit test that hand-constructs a `SelectedRule` or
 //! calls `propose_corpus_rules` in isolation.
@@ -28,7 +28,7 @@ use camerata::inspect_cmd::{run_inspect_with_key_presence, InspectArgs};
 use camerata_server::llm::ProjectBackend;
 
 const RULE_SEARCH_PATH: &str = "SUPABASE-FUNC-SEARCH-PATH-1";
-const RULE_RLS_DISABLED_NOT_RESTORED: &str = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1";
+const RULE_RLS_DISABLED_NOT_RESTORED: &str = "SUPABASE-RLS-ENABLED-1";
 
 fn stage_git_repo(dest: &Path, files: &[(&str, &str)]) {
     for (path, content) in files {
@@ -113,7 +113,7 @@ async fn plain_postgres_repo_selects_both_rules_via_the_real_curated_selection()
     );
     assert!(
         selected_ids.contains(&RULE_RLS_DISABLED_NOT_RESTORED),
-        "SUPABASE-RLS-DISABLED-NOT-RESTORED-1 must be auto-selected for a plain-Postgres repo \
+        "SUPABASE-RLS-ENABLED-1 must be auto-selected for a plain-Postgres repo \
          (via extra_domains=[\"sql\"]): selected ids were {selected_ids:?}"
     );
 }
@@ -192,10 +192,7 @@ async fn plain_postgres_repo_fires_both_rules_through_camerata_inspect_end_to_en
 
     for (rule_id, label) in [
         (RULE_SEARCH_PATH, "SUPABASE-FUNC-SEARCH-PATH-1"),
-        (
-            RULE_RLS_DISABLED_NOT_RESTORED,
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-        ),
+        (RULE_RLS_DISABLED_NOT_RESTORED, "SUPABASE-RLS-ENABLED-1"),
     ] {
         assert!(
             findings_json.contains(rule_id),

@@ -562,7 +562,9 @@ fn rule_ids_cell(row: &FindingRow) -> Cell {
     Cell::wrap(rule_id_list(row).join(", "))
 }
 
-fn also_found_cell(row: &FindingRow, places: Vec<String>) -> String {
+/// The other places of `row`, then the notes that name a place without counting it: the same key
+/// flagged elsewhere, and last the place a row at `here` was compared with (#1776).
+fn also_found_cell(row: &FindingRow, here: &[&FindingRow], places: Vec<String>) -> String {
     let listed = places
         .into_iter()
         .skip(usize::from(!row.path.is_empty()))
@@ -574,6 +576,15 @@ fn also_found_cell(row: &FindingRow, places: Vec<String>) -> String {
             cell.push('\n');
         }
         cell.push_str(&row.same_credential_note);
+    }
+    for line in distinct(
+        here.iter()
+            .filter_map(|r| r.compared_with.as_ref().map(|c| c.text())),
+    ) {
+        if !cell.is_empty() {
+            cell.push('\n');
+        }
+        cell.push_str(&line);
     }
     cell
 }
@@ -694,7 +705,7 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         .put(v::H_PLACES, Cell::Num(row.site_count as f64))
         .put(
             v::H_ALSO_FOUND_AT,
-            Cell::wrap(also_found_cell(row, site_locations(row))),
+            Cell::wrap(also_found_cell(row, &[row], site_locations(row))),
         )
         .put(v::H_SEVERITY_NOTE, Cell::wrap(&row.severity_adjustments))
         .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
@@ -889,8 +900,10 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     // Everywhere a rule of this row was found, and the same list by name.
     let places = place_list(members.iter().map(|r| &r.places), Listed::Found);
     let named = super::place_labels(members, &places);
-    c.put(v::H_PLACES, Cell::Num(places.len() as f64))
-        .put(v::H_ALSO_FOUND_AT, Cell::wrap(also_found_cell(rep, named)));
+    c.put(v::H_PLACES, Cell::Num(places.len() as f64)).put(
+        v::H_ALSO_FOUND_AT,
+        Cell::wrap(also_found_cell(rep, members, named)),
+    );
     // #488: every framework item a rule at the place relates to, as the Rules cell lists every
     // rule there.
     c.put(

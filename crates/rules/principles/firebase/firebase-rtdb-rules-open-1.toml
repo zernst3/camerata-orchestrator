@@ -1,10 +1,11 @@
 id = "FIREBASE-RTDB-RULES-OPEN-1"
-version = 2
-title = "No Realtime Database node is unconditionally readable or writable, and no child rule is shadowed by a broader grant"
+version = 4
+title = "No Realtime Database node lets everyone write, open reads stand only on nodes meant to be public and no child rule tries to take back what a parent gives"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "critical"
@@ -25,22 +26,66 @@ title = "Understand Firebase Realtime Database Security Rules"
 url = "https://firebase.google.com/docs/database/security/rules-conditions"
 title = "Realtime Database: Use conditions in rules"
 
+[[sources]]
+url = "https://firebase.google.com/docs/database/security/core-syntax"
+title = "Learn the core syntax of the Realtime Database Security Rules language: grants cascade, rules are not filters"
+
+[[sources]]
+url = "https://firebase.google.com/docs/rules/manage-deploy"
+title = "Manage and deploy Firebase Security Rules: a deploy from the command line overwrites the rules in the console"
+
 [decision]
-question = "Is any Realtime Database node open to anyone, or shadowed by a broader grant?"
+question = "Does any Realtime Database node let everyone write or read private data, or try to take back what its parent gives?"
 default = "no-realtime-database-node-is-unconditionally-readable-or-writable"
-why = "Realtime Database rules cascade: a read or write grant at a parent applies to every child, and a child rule can only add access. A true grant therefore opens the whole subtree to anyone who holds the database URL, and a child that says false does nothing. Firebase's guide calls this improperly inherited rules."
+why = "Realtime Database rules cascade: a read or write grant at a parent applies to every child, and a child rule can only add access. A true grant therefore opens the whole subtree to anyone who holds the database address, and a child that says false does nothing. Firebase's guide calls this improperly inherited rules. The same guide opens the read of nodes that are public on purpose."
 
 [[option]]
 id = "no-realtime-database-node-is-unconditionally-readable-or-writable"
-label = "No Realtime Database node is unconditionally readable or writable"
-directive = "Realtime Database rules name who may read and write each node, scoped under the signed in user's own node (for example $uid with auth.uid === $uid). No parent grants access that a child is meant to take back, because a child can only add access, never remove it."
-remediation = "On `<path>`, replace `true` with a condition that names the caller (for example `auth != null && auth.uid === $uid`) and scope each user's data under a `$uid` node. Remove grants on a parent that a child rule is meant to override, since a child can only add access. Deploy and confirm in the emulator that an unauthenticated request is rejected."
-effort = "low"
-why = "Scoping access to the caller's own node keeps the cascade working for the project instead of against it."
+label = "Realtime Database rules let nobody write unconditionally, and an open read stands only on nodes that are meant to be public"
+directive = "Every Realtime Database rule that gives access names who may use it: the owner of the node (`auth.uid === $uid`), a member or a role. The fault is `.write: true` on any node, `.read: true` at the root or on a node whose data isn't meant for everyone, or a child rule that is meant to take back what a parent gives. A grant on a parent covers every child, so a `.read: false` or a stricter condition beneath it has no effect. An open write at the root is critical and on a named node high. An open read at the root is high. These are correct and not a fault: `.read: true` on a node that is meant to be public (a catalog, scores, public profiles), beside private nodes that have rules of their own, when the write is limited to an owner or a role or refused; a check by membership or role in another node (`root.child('members').child($room).child(auth.uid).exists()`); a condition on the data or on the query; a child that gives more than its parent; `.validate: true` and `.indexOn`, which give no access; a rule on a named child beside a rule on a `$` variable at the same level, where the named one decides; no rule at all, which refuses; a rules file that serves only the emulator or the tests and isn't deployed. When neither the name of a node, its data nor the code that writes it shows whether an open read is meant, the answer is \"not determined\". A rule whose only condition is a signed in caller is covered by the convention on signed in only access and not by this one, and a rule that is open only until a date by the one on test mode."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. If the node at `<path>` is meant to
+be public, keep `.read: true` on that node alone and limit only `.write`. Otherwise replace `true`
+with a condition that names the caller. A node for each user takes
+`auth != null && auth.uid === $uid` for `.read` and `.write`. For records with an owner field,
+don't move the data: use `auth != null && data.child('ownerId').val() === auth.uid` for `.read`,
+and for `.write` check the stored owner when `data.exists()` and the new one when
+`newData.exists()`. Always keep `auth != null` there, because a missing owner and a missing sign in
+are both null and would match. When a parent gives access that a child takes back, remove the grant
+from the parent and first give each child that still needs access a rule of its own, because all
+children lose it at once. A read of a whole list needs a rule on the list itself, so change the
+app's list reads before you deploy: read each user's own node, or query by owner with a rule that
+checks `query.orderByChild` and `query.equalTo`, and add an index for that field. Add missing
+owners first, after a backup. Verify in the emulator that a request with no sign in and a second
+user are refused and that the first user can still read, list, change and delete their own data,
+then deploy.
+"""
+effort = "medium"
+why = "Access that is given on the node that needs it, and to a named caller, isn't passed on to data beneath it by accident."
 
 [[option]]
 id = "a-realtime-database-node-is-open"
 violates = true
-label = "A Realtime Database node is readable or writable by anyone"
-directive = "Set read or write to true on a node, or rely on a child rule to take back access a parent grants."
-why = "Anyone who holds the database URL can read or overwrite the data under the node with no sign in, and a child rule that denies access has no effect because rules at a child path can only grant more access, never less."
+label = "A Realtime Database node can be written by everyone or shows data that isn't public, or a child rule is meant to refuse what its parent gives"
+directive = "A node gives everyone write access, gives everyone read access to data that isn't meant to be public, or relies on a child rule to take back what a parent gives."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. If the node at `<path>` is meant to
+be public, keep `.read: true` on that node alone and limit only `.write`. Otherwise replace `true`
+with a condition that names the caller. A node for each user takes
+`auth != null && auth.uid === $uid` for `.read` and `.write`. For records with an owner field,
+don't move the data: use `auth != null && data.child('ownerId').val() === auth.uid` for `.read`,
+and for `.write` check the stored owner when `data.exists()` and the new one when
+`newData.exists()`. Always keep `auth != null` there, because a missing owner and a missing sign in
+are both null and would match. When a parent gives access that a child takes back, remove the grant
+from the parent and first give each child that still needs access a rule of its own, because all
+children lose it at once. A read of a whole list needs a rule on the list itself, so change the
+app's list reads before you deploy: read each user's own node, or query by owner with a rule that
+checks `query.orderByChild` and `query.equalTo`, and add an index for that field. Add missing
+owners first, after a backup. Verify in the emulator that a request with no sign in and a second
+user are refused and that the first user can still read, list, change and delete their own data,
+then deploy.
+"""
+effort = "medium"
+why = "Data under the node is open to people it isn't meant for. Where a rule is always true, anyone who knows the database address can use it with no sign in. Where a child rule says no beneath a parent that says yes, it has no effect, because rules at a child path can only give more access and never less."

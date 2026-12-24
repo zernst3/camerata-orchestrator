@@ -16,6 +16,8 @@ use crate::extract::ecma::{self, EcmaDialect};
 use crate::extract::paths::is_test_path;
 use crate::extract::{imports, lang_for_path, SourceLang};
 
+use super::policy_use;
+
 /// HTTP request handler or callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HandlerKind {
@@ -441,7 +443,7 @@ fn with_helpers(body: &str, decls: &HashMap<String, Node<'_>>, source: &str) -> 
 
 // ── textual checks on a handler's body ──────────────────────────────────────────────────────
 
-fn is_ident_char(c: char) -> bool {
+pub(super) fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
 }
 
@@ -455,11 +457,302 @@ fn contains_token(hay: &str, needle: &str) -> bool {
     })
 }
 
-/// Server-side verification of a caller: an ID token, a session cookie, an App Check token.
+/// Server-side verification of the user behind a request: an ID token, a session cookie, or a
+/// `verifyToken(` that is not App Check's (another identity provider's check of its own token).
 pub(crate) fn verifies_caller(text: &str) -> bool {
-    ["verifyIdToken(", "verifySessionCookie(", "verifyToken("]
+    ["verifyIdToken(", "verifySessionCookie("]
         .iter()
         .any(|t| text.contains(t))
+        || verify_token_calls(text).any(|app_check| !app_check)
+}
+
+/// Server-side verification of an App Check token. It shows that the request comes from the app
+/// and does not say which user sent it, so it never counts as [`verifies_caller`].
+pub(crate) fn verifies_app_check(text: &str) -> bool {
+    verify_token_calls(text).any(|app_check| app_check)
+}
+
+/// Every `verifyToken(` call in `text`: true when its receiver is App Check
+/// (`getAppCheck().verifyToken(`, `admin.appCheck().verifyToken(`, `appCheck.verifyToken(`,
+/// the same split over two lines, or reached through a variable assigned from `getAppCheck()`
+/// or `appCheck()`).
+fn verify_token_calls(text: &str) -> impl Iterator<Item = bool> + '_ {
+    text.match_indices("verifyToken(")
+        .map(move |(at, _)| receiver_is_app_check(text, at))
+}
+
+/// Whether the `verifyToken(` at `at` reads an App Check token. Walks the receiver back to the
+/// statement boundary, skipping white space so a `getAppCheck()` split over two lines still
+/// counts, and resolves a plain `name.verifyToken(` when `name` is assigned from `getAppCheck()`
+/// or `appCheck()` in the same text.
+fn receiver_is_app_check(text: &str, at: usize) -> bool {
+    let mut receiver: Vec<char> = text[..at]
+        .chars()
+        .rev()
+        .take(400)
+        .take_while(|c| {
+            is_ident_char(*c) || c.is_whitespace() || matches!(c, '.' | '(' | ')' | '?')
+        })
+        .collect();
+    receiver.reverse();
+    let receiver: String = receiver.into_iter().collect();
+    if receiver.to_ascii_lowercase().contains("appcheck") {
+        return true;
+    }
+    // A plain `name.verifyToken(`: resolve `name` to its assignment.
+    let Some(before_dot) = receiver.trim_end().strip_suffix('.') else {
+        return false;
+    };
+    let name: String = before_dot
+        .chars()
+        .rev()
+        .take_while(|c| is_ident_char(*c))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    !name.is_empty() && assigned_from_app_check(text, &name)
+}
+
+/// Whether `name` is assigned from `getAppCheck()` or `appCheck()` (as a whole word) anywhere in
+/// `text`: `const name = getAppCheck()`, `name = admin.appCheck()`, with an optional `await`.
+fn assigned_from_app_check(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        if text[..at].chars().last().is_some_and(is_ident_char) {
+            return false;
+        }
+        let after = &text[at + name.len()..];
+        if after.chars().next().is_some_and(is_ident_char) {
+            return false;
+        }
+        // `const name: AppCheck = ...`: the type stands between the name and the `=`.
+        let after = after.trim_start();
+        let after = match after.strip_prefix(':') {
+            Some(typed) => typed.trim_start_matches(|c: char| {
+                is_ident_char(c) || c.is_whitespace() || matches!(c, '.' | '|')
+            }),
+            None => after,
+        };
+        let Some(rest) = after.strip_prefix('=') else {
+            return false;
+        };
+        if rest.starts_with(['=', '>']) {
+            return false; // `==`, `===` or `=>`, not an assignment
+        }
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix("await").map_or(rest, str::trim_start);
+        let Some(paren) = rest.find('(') else {
+            return false;
+        };
+        let factory: String = rest[..paren]
+            .chars()
+            .rev()
+            .take_while(|c| is_ident_char(*c))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        factory == "getAppCheck" || factory == "appCheck"
+    })
+}
+
+/// What the `authPolicy` option of a callable asks before the handler runs. Firebase has deprecated
+/// the option and still runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthPolicy {
+    /// No such option, or a callback whose whole body is `true`: everyone gets in.
+    Open,
+    /// `isSignedIn()` or a callback that only asks whether `auth` is there: any signed in user
+    /// gets in, so it does not decide whose record the handler may touch.
+    SignedIn,
+    /// A claim, a comparison with the input, or a callback defined elsewhere.
+    Decides,
+}
+
+/// Read the `authPolicy` option out of the text of a callable's options object.
+pub(crate) fn auth_policy(options: Option<&str>) -> AuthPolicy {
+    let options = options.unwrap_or_default();
+    for (at, name) in options.match_indices("authPolicy") {
+        let whole_word = options[..at]
+            .chars()
+            .last()
+            .is_none_or(|c| !is_ident_char(c));
+        let rest = options[at + name.len()..].trim_start();
+        if !whole_word || rest.starts_with(is_ident_char) {
+            continue;
+        }
+        if let Some(value) = rest.strip_prefix(':') {
+            return policy_of(option_value(value));
+        }
+        // A method written in place (`authPolicy(auth) { ... }`): read it like any other
+        // in-place callback.
+        if rest.starts_with('(') {
+            return match callback_parts(rest) {
+                Some((params, body)) => classify_callback(&params, &body),
+                None => AuthPolicy::Decides,
+            };
+        }
+        // Object shorthand (`{ authPolicy }`): the function is defined where this does not look.
+        if rest.starts_with([',', '}']) {
+            return AuthPolicy::Decides;
+        }
+    }
+    AuthPolicy::Open
+}
+
+/// The text of one option's value: up to the comma or bracket that ends it.
+fn option_value(text: &str) -> &str {
+    let mut depth = 0usize;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return &text[..i],
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => return &text[..i],
+            _ => {}
+        }
+    }
+    text
+}
+
+/// Classify an `authPolicy` value. `isSignedIn()` is a sign-in gate; an in-place callback (arrow,
+/// `function` expression or method body) is classified by [`classify_callback`]; anything else is
+/// a name defined elsewhere, which this does not read, so [`AuthPolicy::Decides`].
+fn policy_of(value: &str) -> AuthPolicy {
+    let value = value.trim();
+    if value
+        .trim_start_matches("async")
+        .trim_start()
+        .starts_with("isSignedIn(")
+    {
+        return AuthPolicy::SignedIn;
+    }
+    match callback_parts(value) {
+        Some((params, body)) => classify_callback(&params, &body),
+        None => AuthPolicy::Decides,
+    }
+}
+
+/// Split an in-place callback into its parameter list and body text. Handles an arrow
+/// (`(a, b) => body`), a `function` expression (`function (a) { body }`) and a method written in
+/// place (`(a) { body }`). Returns `None` for anything that is not an in-place callback, such as a
+/// bare name or a call like `hasClaim("admin")`.
+fn callback_parts(value: &str) -> Option<(String, String)> {
+    let value = value
+        .trim()
+        .strip_prefix("async")
+        .map_or(value.trim(), str::trim_start);
+    // `function [name] (params) { body }`
+    if let Some(rest) = value.strip_prefix("function") {
+        let rest = rest.trim_start();
+        // optional function name before the parameter list
+        let rest = &rest[rest
+            .find('(')
+            .filter(|&i| rest[..i].chars().all(is_ident_char))?..];
+        let (params, after) = balanced(rest, '(', ')')?;
+        let (body, _) = balanced(after_return_type(after), '{', '}')?;
+        return Some((params, body));
+    }
+    // Arrow: `params => body` (params may or may not be parenthesised).
+    if let Some((params, body)) = split_arrow(value) {
+        return Some((params, body.to_string()));
+    }
+    // Method written in place: `(params) { body }`.
+    if value.starts_with('(') {
+        let (params, after) = balanced(value, '(', ')')?;
+        let (body, _) = balanced(after_return_type(after), '{', '}')?;
+        return Some((params, body));
+    }
+    None
+}
+
+/// The text behind a parameter list without the return type (`: boolean`), so that it starts at the
+/// body.
+fn after_return_type(after: &str) -> &str {
+    let after = after.trim_start();
+    match after.strip_prefix(':') {
+        Some(typed) => typed.find('{').map_or("", |body| &typed[body..]),
+        None => after,
+    }
+}
+
+/// Split an arrow function (`(a, b): type => body` or `a => body`) into its parameters and its body.
+/// `None` when the value is no arrow function.
+fn split_arrow(value: &str) -> Option<(String, &str)> {
+    if value.starts_with('(') {
+        let (params, after) = balanced(value, '(', ')')?;
+        let (return_type, body) = after.split_once("=>")?;
+        let return_type = return_type.trim();
+        let is_type = return_type.starts_with(':') && !return_type.contains('{');
+        return (return_type.is_empty() || is_type).then(|| (params, body.trim()));
+    }
+    let (param, body) = value.split_once("=>")?;
+    let param = param.trim();
+    (!param.is_empty() && param.chars().all(is_ident_char))
+        .then(|| (param.to_string(), body.trim()))
+}
+
+/// The substring between the first `open` and its matching `close`, and the text after the
+/// `close`. `open` must be the first non-space character.
+pub(super) fn balanced(text: &str, open: char, close: char) -> Option<(String, &str)> {
+    let text = text.trim_start();
+    let mut chars = text.char_indices();
+    let (start, first) = chars.next()?;
+    if first != open {
+        return None;
+    }
+    let mut depth = 1i32;
+    for (i, c) in chars {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some((
+                    text[start + open.len_utf8()..i].to_string(),
+                    &text[i + close.len_utf8()..],
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Classify an in-place callback by what its body does. It decides when it reads a claim
+/// (`.token`, or a destructured `token` off the first parameter), when it uses the input (its
+/// second parameter) and when [`policy_use::decides_by`] finds that it decides by the caller: a
+/// comparison with a fixed id, a lookup in a list or a call to another function. A log line is no
+/// decision. Otherwise it is [`AuthPolicy::SignedIn`] when it looks at its first parameter and
+/// [`AuthPolicy::Open`] when it does not.
+fn classify_callback(params: &str, body: &str) -> AuthPolicy {
+    let mut params = policy_use::split_top(params, ',').into_iter();
+    let first = policy_use::without_type(params.next().unwrap_or_default());
+    let caller = policy_use::bound_names(first);
+    let input = policy_use::bound_names(params.next().unwrap_or_default());
+    let deciding = policy_use::without_logging(body);
+    let is_pattern = first.starts_with(['{', '[']);
+    if deciding.contains(".token")
+        || (is_pattern && contains_word(first, "token"))
+        || input.iter().any(|name| contains_word(&deciding, name))
+        || policy_use::decides_by(&caller, &deciding)
+    {
+        return AuthPolicy::Decides;
+    }
+    // A pattern fails for a caller who is not there, so it lets in signed in users only.
+    if is_pattern || caller.iter().any(|name| contains_word(body, name)) {
+        AuthPolicy::SignedIn
+    } else {
+        AuthPolicy::Open
+    }
+}
+
+/// Whether `word` appears in `text` as a whole identifier (not as part of a longer one).
+fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().last();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char)
+    })
 }
 
 /// Admin SDK receivers a write call can be reached through.

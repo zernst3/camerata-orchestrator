@@ -1,10 +1,11 @@
 id = "FIREBASE-ADMIN-SDK-CLIENT-1"
-version = 3
-title = "The Firebase Admin SDK is imported only by server code, never by code that ships to a browser"
+version = 6
+title = "The Firebase Admin SDK never ships to a browser"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-200", "CWE-798"]
 max_severity = "high"
@@ -18,19 +19,29 @@ url = "https://firebase.google.com/docs/admin/setup"
 title = "Add the Firebase Admin SDK to your server"
 
 [[sources]]
-url = "https://firebase.google.com/docs/projects/api-keys"
-title = "Learn about using and managing API keys for Firebase"
+url = "https://nextjs.org/docs/pages/api-reference/functions/get-server-side-props"
+title = "Next.js documentation: getServerSideProps: imports used only there are not bundled for the client"
 
 [decision]
 question = "Is the Admin SDK imported by any code that ships to a browser?"
 default = "admin-sdk-stays-in-server-code"
-why = "The Admin SDK is for privileged server environments and is initialized with a service account that has full access to the project. Code that ships to a browser is public, so an Admin SDK import there either fails to build or ships the credentials. Firebase's setup guide asks for extremely high security awareness around the service account key."
+why = "The Admin SDK is for privileged server environments and is initialized with a service account that has full access to the project. Code that ships to a browser is public, so an Admin SDK import there either fails to build or ships the credentials. Firebase's setup guide warns against exported service account keys and says that a leaked one lets anyone sign tokens for any user of the project."
 
 [[option]]
 id = "admin-sdk-stays-in-server-code"
-label = "The Admin SDK is imported only by server code"
-directive = "The firebase-admin package is imported only by code that runs on a server, such as Cloud Functions or a backend API. Code that ships to a browser calls a function or an endpoint for privileged work instead of importing the Admin SDK."
-remediation = "Remove the `firebase-admin` import from the browser code and call a Cloud Function or your own server endpoint for privileged work instead; if the file is really server code, move it out of the browser bundle. If a build ever shipped the service account credentials, rotate the key, then rebuild and confirm the bundle no longer contains the Admin SDK."
+label = "The Admin SDK is imported only by code that runs outside the browser"
+directive = "The `firebase-admin` package runs only outside the browser, in Cloud Functions, a server, a script or a test. The fault is an import of it, or of one of its parts, in code that is built for the browser: the Admin SDK ignores the security rules, and the service account that it needs there gives whoever reads the build full access to the project. Browser code calls a function or an endpoint for privileged work instead. These are correct and not a fault: `import type` and other imports of types only, which are removed when the code is built; server code in the same package as browser code, such as route handlers, server actions, server components, loaders and middleware on a server; an import at the top of a Next.js page file that only `getServerSideProps`, `getStaticProps` or `getStaticPaths` uses, because Next.js removes it from the browser build; a browser file that calls a server action whose own file imports the Admin SDK; seed scripts, command line tools, tests and build configuration; the client SDK (`firebase/app`, `firebase/auth`), whose configuration with its API key is public by design. When the code doesn't show whether a file is built for the browser, the answer is \"not determined\"."
+remediation = """
+Move the privileged work in `<path>` to a Cloud Function or a server endpoint that checks who is
+calling, release it, change the browser code to call it and remove the `firebase-admin` import. If
+only types are needed, use `import type`. If the file is server code that a browser file imports by
+mistake, split the shared part from it. Then search the built browser files for `private_key` and
+for the service account's address. If a published build ever held them, treat the key as leaked the
+same day: give the server Application Default Credentials or a new key first, because it stops
+working without one, then delete the leaked key and check the project's users, admins and service
+accounts for any that you don't know. Verify by building the app and confirming that the browser
+files hold neither the Admin SDK nor a key and that the moved work still runs in a test project.
+"""
 effort = "medium"
 why = "Privileged credentials stay on the server, where the client cannot read them."
 
@@ -38,5 +49,17 @@ why = "Privileged credentials stay on the server, where the client cannot read t
 id = "admin-sdk-imported-by-browser-code"
 violates = true
 label = "The Admin SDK is imported by code that ships to a browser"
-directive = "Import the Admin SDK in code that is bundled for the browser."
-why = "The Admin SDK is for privileged server environments. In a browser bundle it either fails to build or ships the service account credentials it is initialized with, which let anyone act as the project with full access."
+directive = "Code that is built for the browser imports `firebase-admin` for use at run time."
+remediation = """
+Move the privileged work in `<path>` to a Cloud Function or a server endpoint that checks who is
+calling, release it, change the browser code to call it and remove the `firebase-admin` import. If
+only types are needed, use `import type`. If the file is server code that a browser file imports by
+mistake, split the shared part from it. Then search the built browser files for `private_key` and
+for the service account's address. If a published build ever held them, treat the key as leaked the
+same day: give the server Application Default Credentials or a new key first, because it stops
+working without one, then delete the leaked key and check the project's users, admins and service
+accounts for any that you don't know. Verify by building the app and confirming that the browser
+files hold neither the Admin SDK nor a key and that the moved work still runs in a test project.
+"""
+effort = "medium"
+why = "In a browser build the Admin SDK either fails or ships the service account credentials it needs. Anyone who reads them has full access to the project's data, past all security rules, and can sign in as any user."

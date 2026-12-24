@@ -53,6 +53,7 @@ pub(crate) fn new_run(repo_dir: &std::path::Path) -> Arc<RunStore> {
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
+            compare_app_and_server: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey {
             audit_model: "claude-a".to_string(),

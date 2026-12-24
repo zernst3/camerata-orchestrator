@@ -63,6 +63,7 @@ pub mod judge;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use camerata_rules::rule_names::{is_invented_id, names_no_library_rule, unmarked_rule_id};
 use camerata_rules::RuleSet;
 use serde::{Deserialize, Serialize};
 
@@ -86,10 +87,6 @@ pub const MIN_MATCH_WORDS: usize = 2;
 /// The most library rules shown to the judge for one invented id.
 pub const SHORTLIST_SIZE: usize = 8;
 
-/// `AI-` ids the engine writes itself. They are not names a model made up, so they are never
-/// fitted and never listed as rule candidates.
-const ENGINE_MADE_IDS: &[&str] = &["AI-OPEN-QUESTION"];
-
 /// Words that say which way a rule points, not what it is about. A library id states the rule
 /// (`NO-RAW-SQL`); an invented id names the problem (`RAW-SQL`). They are left out of the subject
 /// on both sides; whether the two sides' polarity can mean the same is `polarity_agrees`.
@@ -103,22 +100,6 @@ const STOP_WORDS: &[&str] = &[
     "A", "AN", "THE", "OF", "IN", "ON", "TO", "FOR", "AND", "OR", "IS", "ARE", "BE", "WITH", "BY",
     "AT", "FROM", "THAT", "THIS", "IT", "ITS", "AS", "AI",
 ];
-
-/// Library rules whose ids start with `AI-` (#742 round 1). They are rules of the library, raised
-/// by a checker, never names a model made up: a run that never asks the judge (no AI review, or
-/// one the compliance gate blocks) must not be held for them, and the judge must never refile
-/// their rows. Each is the checker's own constant; `no_rule_of_the_shipped_library_reads_as_made_up`
-/// fails on the next library rule with an `AI-` id that is not listed here.
-const LIBRARY_AI_IDS: &[&str] =
-    &[camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS];
-
-/// Whether `rule_id` is a name a model made up: an `AI-` id that is neither the engine's own nor a
-/// rule of the library.
-pub fn is_invented_id(rule_id: &str) -> bool {
-    rule_id.starts_with("AI-")
-        && !ENGINE_MADE_IDS.contains(&rule_id)
-        && !LIBRARY_AI_IDS.contains(&rule_id)
-}
 
 /// The library rule this row's invented id fits, when a fit is recorded on it.
 pub fn fitted_rule(f: &Finding) -> Option<&str> {

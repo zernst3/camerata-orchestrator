@@ -36,25 +36,24 @@ async fn the_function_rules_say_when_a_schema_is_closed_and_what_one_project_is(
     }
 }
 
+/// The weakness is missing authorization. No text names a chapter of OWASP ASVS that is about
+/// something else: in version 5 chapter V4 is about APIs and V8 is about authorization.
 #[tokio::test]
-async fn the_write_rule_cites_the_authorization_chapter_of_asvs_5() {
+async fn the_write_rule_cites_missing_authorization_and_no_wrong_chapter() {
     let rule = rule(PRIVILEGED).await;
-    let source = rule
-        .sources
-        .iter()
-        .find(|s| s.title.contains("ASVS"))
-        .expect("ASVS is cited");
-    assert_eq!(
-        source.url,
-        "https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md"
-    );
     assert!(
-        source.title.contains("V8 Authorization"),
-        "{}",
-        source.title
+        rule.sources.iter().any(
+            |s| s.url == "https://cwe.mitre.org/data/definitions/862.html"
+                && s.title.contains("Missing Authorization")
+        ),
+        "{:?}",
+        rule.sources
     );
+    for source in rule.sources.iter().filter(|s| s.title.contains("ASVS")) {
+        assert!(source.title.contains("V8 Authorization"), "{source:?}");
+    }
     let why = rule.decision_why.clone().unwrap_or_default();
-    assert!(why.contains("8.3.1"), "{why}");
+    assert!(why.contains("CWE-862"), "{why}");
     assert!(!why.contains("(V4)"), "{why}");
 }
 
@@ -67,13 +66,26 @@ async fn the_dynamic_sql_rule_leaves_out_the_types_that_cannot_carry_sql() {
         "{qualifies}"
     );
     let directive = &rule.options[0].directive;
-    assert!(
-        directive
-            .contains("Once such a value is cast\nto text and changed, it counts as text again."),
-        "{directive}"
-    );
+    for said in [
+        "a value whose type can't carry SQL, such as a number, boolean, uuid, date or `regclass`",
+        "One unquoted value from outside in the same string is still a fault",
+    ] {
+        assert!(directive.contains(said), "missing: {said}\n{directive}");
+    }
     assert!(rule
         .sources
         .iter()
         .any(|s| s.url == "https://www.postgresql.org/docs/current/datatype-oid.html"));
+}
+
+/// `regclass` is written with quotes where a name needs them. After a cast to text and a change,
+/// such as `upper(p_table::text)`, that protection is gone.
+#[tokio::test]
+async fn a_safe_value_that_is_cast_to_text_and_changed_counts_as_text_again() {
+    let rule = rule(FUNCTION_RULES[0]).await;
+    let directive = &rule.options[0].directive;
+    assert!(
+        directive.contains("cast to text and changed"),
+        "{directive}"
+    );
 }

@@ -513,7 +513,7 @@ pub(crate) async fn collect_integration_waivers(
                     .to_string_lossy()
                     .to_string();
                 for w in crate::suppression::parse_inline_waivers(&rel, &content) {
-                    if !w.rule_id.starts_with("INTEGRATION-") {
+                    if !camerata_rules::rule_names::is_integration_gate_id(&w.rule_id) {
                         continue;
                     }
                     // Scope the waiver to the endpoint on the annotated line, if we can

@@ -1,10 +1,11 @@
 id = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
-version = 5
-title = "Use NestJS modules and dependency injection to organize and inject services"
+version = 6
+title = "A service that NestJS manages is injected and not created a second time by hand"
 domain = "javascript:nest"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "default_with_exceptions"
+max_severity = "medium"
 inspectable = true
 # Deviation-ceiling escape hatch, INHERITED from ARCH-SERVICE-DI-1: severity must describe the
 # PROBLEM, not which rule happened to fire. Without this, a repo on this stack caps the identical
@@ -12,34 +13,55 @@ inspectable = true
 # This rule mirrors ARCH-SERVICE-DI-1 because it re-litigates the same question: dependencies
 # arrive through the framework's module/provider DI container rather than being constructed or
 # looked up inline.
-deviation_ceiling = "high"
+deviation_ceiling = "medium"
 default = true
 verification = "grounded"
 
 [[sources]]
 url = "https://docs.nestjs.com/modules"
-title = "NestJS Docs: Modules: providers and dependency injection"
+title = "NestJS documentation: Modules: modules and their providers are shared as one instance by default"
 
 [[sources]]
 url = "https://docs.nestjs.com/providers"
-title = "NestJS Docs: Providers: @Injectable and constructor injection"
+title = "NestJS documentation: Providers: constructor injection, values, classes and factories as providers and manual instantiation"
+
+[[sources]]
+url = "https://docs.nestjs.com/fundamentals/testing"
+title = "NestJS documentation: Testing: isolated tests create the classes by hand"
 
 [decision]
 question = "How are NestJS services and their dependencies wired together and constructed?"
 default = "modules-providers-di"
-why = "NestJS is built on dependency injection (DI). A service is a class decorated with @Injectable(). A module bundles services, controllers, and imports from other modules and declares them as providers. The NestJS DI container instantiates services and injects them into constructors (or via @Inject decorators). When a service depends on another service, you declare the dependency in the constructor, and the DI container wires them together automatically. If services are instantiated manually or created as singletons outside the DI container, the application loses composability and testability. Manual service creation makes it hard to swap implementations for testing (e.g., a real database service in production, a mock service in tests). The rule is: all services are providers in a module, and dependencies are injected via constructor or @Inject. Services are never instantiated manually or assigned to static properties."
+why = "NestJS creates each provider once, gives it what it depends on, starts it and stops it. When code creates the same service again with `new`, there are two of them. The second one has its own connections and its own memory, and NestJS neither starts nor stops it. For a plain helper without state that makes no difference, and in a test it is a normal way to work."
 
 [[option]]
 id = "modules-providers-di"
-label = "Use NestJS modules and dependency injection"
-directive = "Services are decorated with @Injectable() and declared as providers in a module. Controllers and services receive dependencies via constructor injection. The NestJS DI container manages instantiation and injection. Testing uses NestJS's Test.createTestingModule() to configure a DI container for the test."
+label = "Services are providers in a module and arrive through the constructor"
+directive = "Services are providers in a module, and the classes that need them get them through the constructor or @Inject. The fault is a service that NestJS already manages and that application code creates again with `new`, when that makes a difference: the class holds a connection, a cache, a timer or other state, or it relies on onModuleInit, or its dependencies are left out or filled with placeholders. The finding names the difference, such as a second pool of connections or a cache that is never filled. These are correct and not a fault: providers with useValue, useFactory or useExisting and `new` inside such a factory; `new` for a client of an outside service in the constructor of the one service that wraps it, such as a payment or mail client; `new Logger(...)`; a service that extends a database client; pipes, guards, interceptors and filters passed as objects, such as `new ValidationPipe()` or `useGlobalGuards(new RolesGuard())` when they need nothing injected; ModuleRef; plain helper functions, value objects, entities, DTOs, errors and other classes without state; static methods without state; scripts that start the app with NestFactory.createApplicationContext or that build what they need by hand; tests that create a class with `new` and pass fakes, and tests with Test.createTestingModule. Whether classes are marked and grouped into modules in a certain way is a matter of style and isn't reported. When you can't see whether the class is a provider or holds state, the answer is \"not determined\". Where ARCH-DB-CONNECTION-REUSE-1 or ARCH-SERVICE-DI-1 already names the place, it is one problem and isn't reported twice."
 remediation = """
-Decorate the manually-instantiated service with @Injectable(), declare it as a provider in its module and have consumers receive it via constructor injection instead of calling `new` or reading a static property. Verify by confirming the service can be resolved from the module's testing setup (Test.createTestingModule) rather than being constructed directly.
+Take the service at <path> through the constructor instead of creating it with `new`. Make sure that the
+module which declares it exports it and that the module which needs it imports that module. Don't add
+the class to the providers of a second module, because that creates a second instance again. If two
+services then need each other, move the shared part into a third one. Remember what changes: code that
+had its own copy now shares state and connections with the rest of the app, and onModuleInit runs.
+Missing wiring shows when the app starts, so start it on a test copy before you deploy. Verify there
+that the app starts, that the feature works and that the number of database connections doesn't grow
+with the number of requests.
 """
-why = "DI makes services composable, testable and easy to wire together."
+effort = "medium"
+why = "One instance is shared, started and stopped by the framework, and a test can replace it."
 
 [[option]]
 id = "manual-service-instantiation"
-label = "Instantiate services manually"
-directive = "Services are created manually (new ServiceClass()) or stored in static properties, and dependencies are wired explicitly in the code."
-why = "Manually instantiating services or wiring them as static singletons outside the NestJS DI container means the DI system cannot inject their dependencies, cannot provide different implementations for testing, and cannot manage their lifecycle. A service instantiated with new cannot be easily swapped for a mock in a test module, so unit tests must either use real implementations with all their dependencies or patch the module's internal state directly."
+violates = true
+label = "Code creates a service a second time with new although NestJS already manages it"
+directive = "Application code creates a service with `new` although NestJS already provides it, and the second copy has its own connections, cache or timer, misses its start step or runs without some of its dependencies."
+why = "There are now two copies of the service. The second one opens its own connections, doesn't see what the first one has stored and isn't started or stopped by the framework. That leads to too many connections, to old data in one part of the app and to calls on something that was never set up."
+remediation = """
+Take the service at <path> through the constructor instead of creating it with `new`. Export it from the
+module that declares it and import that module where it is needed. Don't add the class to the
+providers of a second module, because that creates a second instance again. Start the app on a test
+copy before you deploy, because missing wiring shows at the start. Verify there that the feature
+works and that the number of database connections doesn't grow with the number of requests.
+"""
+effort = "medium"

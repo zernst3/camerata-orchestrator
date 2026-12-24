@@ -180,6 +180,9 @@ pub struct CandidateFacts {
     pub agree: bool,
     /// Where the copies differ from the first copy, deduplicated per differing pair of texts.
     pub disagreements: Vec<NamedDisagreement>,
+    /// Why the rule text calls the copies correct, when the paths show it (the end of "correct
+    /// because .."). Set for a decision only, whose findings are then held for review.
+    pub correct_reason: Option<&'static str>,
     pub rule: RuleFacts,
 }
 

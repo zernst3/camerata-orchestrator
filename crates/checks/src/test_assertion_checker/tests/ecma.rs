@@ -13,7 +13,7 @@ import { render } from '@testing-library/react';
 import { total } from '../src/orders';
 
 it('is empty', () => {});
-test('clicks without crashing', () => {
+test('clicks the button', () => {
   render(<App />);
   fireEvent.click(screen.queryByText('go'));
 });
@@ -23,7 +23,7 @@ test('computes a total', async function () {
 ";
     assert_eq!(
         one(src),
-        vec!["is empty", "clicks without crashing", "computes a total"]
+        vec!["is empty", "clicks the button", "computes a total"]
     );
 }
 

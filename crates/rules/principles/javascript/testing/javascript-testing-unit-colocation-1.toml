@@ -1,42 +1,59 @@
 id = "JAVASCRIPT-TESTING-UNIT-COLOCATION-1"
-version = 4
-title = "Unit test files live next to the source file they test, named <module>.test.ts"
+version = 6
+title = "Unit test files of one project are placed and named in one way"
 domain = "javascript:testing"
 layer = "language"
-enforcement = "mechanical"
+# Was `mechanical`. No tool checks where a test file is, and at that tier every project that keeps its
+# tests in a separate folder would be measured against the default option alone.
+enforcement = "structured"
+# Pure habit: no place for a test file is a fault, so no option is marked.
 kind = "decision"
 inspectable = true
+# Only a mix can be reported, and a mix costs a little searching and nothing else.
+deviation_ceiling = "low"
 default = true
-qualifies = "Enforced by Jest's default testMatch glob (**/__tests__/**/*.?([mc])[jt]s?(x) and **/?(*.)+(spec|test).?([mc])[jt]s?(x)) and Vitest's default include pattern (**/*.{test,spec}.?(c|m)[jt]s?(x)). Both frameworks discover co-located *.test.ts files without any configuration change. Conformance holds when test files follow the <source>.test.ts (or .spec.ts) naming pattern in the same directory as the source; it fails when tests live only in a remote top-level tests/ or __tests__/ tree that is disconnected from the source files."
+qualifies = "Applies to unit test files in JavaScript and TypeScript. Next to the source or in a separate folder, `.test` or `.spec`: Jest and Vitest find both without settings, and Vitest says that either approach works. Only a mix within one project is worth a note. Integration and end-to-end tests aren't part of this rule."
 verification = "grounded"
 
 [[sources]]
+url = "https://vitest.dev/guide/learn/testing-in-practice"
+title = "Vitest: Testing in Practice (next to the source or in a separate directory: either approach works, consistency is important)"
+
+[[sources]]
 url = "https://jestjs.io/docs/configuration#testmatch-arraystring"
-title = "Jest configuration: testMatch"
-linter = "jest: testMatch default glob"
+title = "Jest: Configuring Jest: testMatch"
 
 [[sources]]
 url = "https://vitest.dev/config/include"
-title = "Vitest configuration: include default pattern"
-linter = "vitest: include default glob"
+title = "Vitest: include"
+
+[[sources]]
+url = "https://nextjs.org/docs/pages/api-reference/config/next-config-js/pageExtensions"
+title = "Next.js: pageExtensions (test files in the pages directory need this setting)"
 
 [decision]
-question = "Where do unit test files live, and how are they named?"
+question = "Where are the unit test files, and how are they named?"
 default = "unit-test-files-live-next-to-source-named-test-ts"
-why = "Co-locating a test file with its source module eliminates the navigation cost of finding the matching test: the test is always the file whose name is <source>.test.ts, one directory entry away. When tests live in a remote __tests__/ or tests/ tree, every rename or move of a source file requires a parallel rename elsewhere, and the reader must mentally map between two tree shapes. Co-location also makes coverage gaps visible at a glance: a source file with no sibling .test.ts is obviously untested. Both Jest (via testMatch) and Vitest (via include) discover co-located *.test.ts files in their default configuration without any additional setup."
+why = "A test next to its source is easy to find and moves along with it. A separate folder keeps the source folder free of tests. Jest and Vitest find both without settings, and Vitest's guide says that either approach works and that consistency across the project is what counts. So neither is a fault, and one way in the whole project saves searching."
 
 [[option]]
 id = "unit-test-files-live-next-to-source-named-test-ts"
-label = "Unit test files live next to the source file they test, named <module>.test.ts"
-directive = "Unit test files are placed in the same directory as the module under test and named <module>.test.ts (or .test.tsx for components). The file tests/foo.test.ts lives at src/foo.test.ts, not at tests/foo.test.ts. A parallel __tests__/ subdirectory within a feature directory is acceptable when the feature owns many test utilities, but the rule of thumb is: test file next to source file."
+label = "Unit test files are next to the source file they test"
+directive = "A unit test file is in the same folder as the module it tests, or in a `__tests__` folder beside it, and carries its name: `format.test.ts`, `format.spec.ts`, `Button.test.jsx` and other endings of JavaScript and TypeScript. No place and no ending is a fault. Only a mix is worth a note, and a low one: in the same package some unit tests are next to the source and others in a separate folder, or some are named `.test` and others `.spec`, with no reason to see. These are no mix: integration and end-to-end tests elsewhere or with another ending, such as `.spec.ts` for Playwright and `.test.ts` for unit tests; packages of one repository that each have their own way; several test files for one module; tests of Next.js pages outside the `pages/` folder, because Next.js turns files in there into pages; a source file without a test. When only a part of the test files is visible, the answer is \"not determined\"."
 remediation = """
-Move the test file out of the parallel tests/ or __tests__/ tree and place it next to the source file it tests, named after that module with a .test.ts suffix (or .test.tsx for components). Verify by confirming the test file's directory matches its source file's directory exactly.
+Nothing is broken, so do this only when it saves the team time. Choose the way that most test files
+already follow and move or rename the others. After moving a file, correct its relative imports
+and the relative paths in `jest.mock` or `vi.mock`, and move its `.snap` file along. Check that the
+build and a published package leave out test files that are now in the source folder. Don't put
+tests into the `pages/` folder of a Next.js app that hasn't set `pageExtensions`, because each file
+there becomes a page. Verify that the test run finds as many tests as before and that the build
+contains no test files.
 """
-effort = "medium"
-why = "Co-location makes navigation trivial, keeps renames synchronized, and makes coverage gaps visible without tooling."
+effort = "low"
+why = "The test is easy to find, and it moves along when the module moves."
 
 [[option]]
 id = "unit-test-files-live-in-remote-tests-tree"
-label = "Unit test files live in a top-level tests/ or __tests__/ tree that mirrors the source tree"
-directive = "All test files are placed in a parallel tests/ directory that mirrors the src/ directory structure (e.g. tests/services/user.test.ts for src/services/user.ts). No test files appear next to source files."
-why = "A top-level tests/ tree that mirrors src/ keeps the source directory free of test files, which some teams prefer when publishing packages or when tooling that processes src/ should not encounter test files. The cost is that every rename or move of a source file requires a parallel rename in the remote tree, the mapping between a source file and its test file requires mental translation, and a source file without a test is not visually obvious without a tool-assisted coverage report."
+label = "Unit test files are in a separate tests folder"
+directive = "Unit tests are in a folder of their own, such as `tests/`, `test/` or `__tests__/` at the root of the project or of a package. It may repeat the folders of the source or be flat."
+why = "A legitimate choice: the source folder holds only code that ships, and Jest and Vitest find the tests just the same."

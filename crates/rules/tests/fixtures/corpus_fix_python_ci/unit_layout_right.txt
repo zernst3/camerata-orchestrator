@@ -1,0 +1,7 @@
+pyproject.toml
+src/shop/__init__.py
+src/shop/orders.py
+src/shop/prices.py
+tests/conftest.py
+tests/test_orders.py
+tests/test_prices.py

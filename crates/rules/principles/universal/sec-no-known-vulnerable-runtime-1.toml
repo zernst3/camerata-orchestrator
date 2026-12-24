@@ -1,10 +1,11 @@
 id = "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1"
-version = 4
+version = 7
 title = "The runtime version the code declares has no publicly known vulnerabilities"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = false
 cwe = ["CWE-1395"]
 default = true
@@ -12,8 +13,8 @@ verification = "grounded"
 qualifies = "Deterministic, from declared versions only. A runtime (Node.js, Python, PHP, Ruby, Go, Java, .NET or nginx) declared with a full version number, such as a Docker tag like node:18.17.0 or an exact line in a version file, is looked up by CPE name in the NVD CVE API. One finding is raised per runtime version, rated by its highest CVSS score, and raised to critical when any of its CVEs is on the CISA Known Exploited Vulnerabilities list. In a Dockerfile only the image the final stage is built on counts, because an earlier build stage never ships. A runtime declared as a release line without a patch release (node:18) or as a range or a moving tag is not looked up, because a vulnerability is fixed in a specific patch release, and the report lists it under Coverage. What a repository declares is not proof of what runs in production. If the NVD cannot be reached the report says so under Coverage and makes no claim either way."
 
 [[sources]]
-url = "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
-title = "OWASP Top 10 2021, A06: Vulnerable and Outdated Components"
+url = "https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/"
+title = "OWASP Top 10 2025, A03: Software Supply Chain Failures (covers unsupported and out of date software, runtime environments included)"
 
 [[sources]]
 url = "https://nvd.nist.gov/developers/vulnerabilities"
@@ -43,7 +44,7 @@ lockfile but not the runtime they run on, so the runtime needs its own check.
 [[option]]
 id = "patched-runtime-releases"
 label = "Declared runtime versions are current patch releases with no known open vulnerabilities"
-directive = "The runtime version the repository declares (a Docker base image tag or a version file) is a patch release with no publicly known vulnerability that a newer patch release in the same line fixes. Runtime patch releases are taken as they ship, and a declared version is moved forward when the NVD lists a vulnerability against it."
+directive = "The runtime version the repository declares (a Docker base image tag or a version file) is a patch release with no publicly known vulnerability that a newer patch release in the same line fixes. Runtime patch releases are taken as they ship, and a declared version is moved forward when the NVD lists a vulnerability against it. A release line without a patch number (`node:20`), a range or a moving tag is not a fault: it is not looked up and is listed as not checked. The vulnerabilities of a version are taken from the NVD and never from memory. When they can't be looked up, the answer is \"not determined\"."
 remediation = """
 Upgrade <runtime> to the latest patch release of its line, or to a supported release line, and update `<path>` and every other place the version is declared (the Dockerfile, the version file and the CI configuration). Rebuild the images and run the test suite. Verify by running the inspection again: the version no longer appears under this rule.
 """

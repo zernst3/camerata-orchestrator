@@ -54,8 +54,8 @@
 //! closed: structural cases first (a tool preview, a reviewer's own row), then a row the model
 //! wrote (a stored `produced_tier` of `semantic`, or an agent-finder row), then the dependency and
 //! runtime rule ids, then the tier the ledger records for the rule. Anything else is
-//! model-written. Confidence is never read. The model-row birth mark (`model_written`, #546), an
-//! `AI-` rule id and an agent row count in the second step, so this and the scan's evidence check
+//! model-written. Confidence is never read. The model-row birth mark (`model_written`, #546), a
+//! made-up `AI-` id and an agent row count in the second step, so this and the scan's evidence check
 //! (#546) read a row the same way. A row the scan already marked is not marked again: one rule,
 //! one hold, released by the same decision.
 
@@ -262,7 +262,8 @@ fn deterministic_rules(sealed: &SealedReport) -> BTreeSet<String> {
 fn model_marked(f: &Finding) -> bool {
     f.captures
         .contains_key(crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE)
-        || f.rule_id.starts_with("AI-")
+        // A library rule may be named `AI-` too: who checks it is the ledger's word.
+        || crate::rule_fit::names_no_library_rule(&f.rule_id)
         || crate::possible_false_positive::is_agent_row(f)
         || f.captures
             .get(crate::onboard::PRODUCED_TIER_CAPTURE)

@@ -165,7 +165,14 @@ impl PieceAgent for Reviewer {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        ScriptedAgent::new(self.script(room))
+        let mut script = self.script(room);
+        if brief.contains("app-server-1.json") {
+            script.push(ScriptStep::Write {
+                path: "_camerata/out/app-server-1.json".to_string(),
+                text: "[]".to_string(),
+            });
+        }
+        ScriptedAgent::new(script)
             .with_stop(self.stop.clone())
             .with_usage(TurnUsage {
                 input_tokens: 5_000,
@@ -300,7 +307,22 @@ async fn run_agent(
     client_engagement: bool,
     tweak: impl FnOnce(&mut InspectArgs),
 ) -> Run {
+    run_agent_beside(&[], agent, client_engagement, tweak).await
+}
+
+/// The same, with more files (path and text) in the repository.
+async fn run_agent_beside(
+    more_files: &[(&str, &str)],
+    agent: Arc<dyn PieceAgent>,
+    client_engagement: bool,
+    tweak: impl FnOnce(&mut InspectArgs),
+) -> Run {
     let repo = tempfile::tempdir().unwrap();
+    for (path, text) in more_files {
+        let path = repo.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
     stage_fixture(repo.path());
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("inspect.zip");
@@ -769,4 +791,137 @@ fn a_corrupt_rule_file_stops_every_agent_run_before_any_spend() {
             assert!(!run.export.exists());
         }
     })
+}
+
+/// A value of one run (an id, a time, a folder, a duration): the same key holds another one in
+/// the next run.
+fn drop_what_every_run_has_anew(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| {
+                let of_the_run = [
+                    "_at",
+                    "_ms",
+                    "_secs",
+                    "_id",
+                    "duration",
+                    "elapsed",
+                    "sha",
+                    "fingerprint",
+                ];
+                !of_the_run.iter().any(|end| key.ends_with(end))
+            });
+            map.values_mut().for_each(drop_what_every_run_has_anew);
+        }
+        Value::Array(list) => list.iter_mut().for_each(drop_what_every_run_has_anew),
+        _ => {}
+    }
+}
+
+fn drop_key(value: &mut Value, gone: &str) {
+    match value {
+        Value::Object(map) => {
+            map.remove(gone);
+            map.values_mut().for_each(|v| drop_key(v, gone));
+        }
+        Value::Array(list) => list.iter_mut().for_each(|v| drop_key(v, gone)),
+        _ => {}
+    }
+}
+
+/// #1776: a whole saved inspection. Switched off, nothing of the comparison is in it and it loads
+/// and saves to the same bytes. Switched on, the comparison is all that is added, and a file that
+/// no agent was shown is a gap in the list.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_comparison_adds_its_own_block_to_a_saved_inspection_and_nothing_else() {
+    use camerata_server::onboard::ScanReport;
+    on_a_big_stack(async {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+        let made = [("src/made.js", "// @generated\napp.get('/made', list);\n")];
+        let mut saved = Vec::new();
+        for on in ["false", "true"] {
+            let state = tempfile::tempdir().unwrap();
+            let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+            let _flag =
+                camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_COMPARE_APP_AND_SERVER", on);
+            let agent = Arc::new(Reviewer::new(vec![real_problem()]));
+            drop(run_agent_beside(&made, agent, false, |_| {}).await);
+            let mut reports: Vec<PathBuf> = walk(state.path());
+            reports.retain(|p| p.to_string_lossy().ends_with("report.json"));
+            assert_eq!(reports.len(), 1, "{reports:?}");
+            saved.push(std::fs::read_to_string(&reports[0]).unwrap());
+        }
+        let [off, on] = &saved[..] else { panic!() };
+
+        assert!(!off.contains("app_server"));
+        let read: ScanReport = serde_json::from_str(off).unwrap();
+        assert!(!read.findings.is_empty(), "a full inspection");
+        assert!(
+            serde_json::to_string(&read).unwrap() == *off,
+            "byte for byte"
+        );
+
+        let read: ScanReport = serde_json::from_str(on).unwrap();
+        let lists = read.app_server.as_ref().expect("the lists were asked for");
+        let (_, lists) = lists.repos.first_key_value().unwrap();
+        let gaps: Vec<&str> = (lists.read().unwrap().gaps.iter())
+            .map(|g| g.reason.as_str())
+            .collect();
+        assert_eq!(
+            gaps,
+            ["1 file was not listed: they say that they are generated"]
+        );
+
+        let plain = |text: &str| {
+            let report: ScanReport = serde_json::from_str(text).unwrap();
+            // The folder of each run has a name of its own.
+            let text = text.replace(&report.repos[0], "acme-web");
+            let mut value: Value = serde_json::from_str(&text).unwrap();
+            drop_key(&mut value, "app_server");
+            drop_key(&mut value, "app_server_open");
+            // Hashed with a random key of the run.
+            drop_key(&mut value, "key_values");
+            drop_what_every_run_has_anew(&mut value);
+            value
+        };
+        let mut differ = Vec::new();
+        differences(&plain(off), &plain(on), "", &mut differ);
+        assert_eq!(differ, Vec::<String>::new());
+    })
+}
+
+/// The keys at which two saved values differ, with both values.
+fn differences(a: &Value, b: &Value, at: &str, out: &mut Vec<String>) {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for key in x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))) {
+                let of = |map: &serde_json::Map<String, Value>| map.get(key).cloned();
+                match (of(x), of(y)) {
+                    (Some(p), Some(q)) => differences(&p, &q, &format!("{at}.{key}"), out),
+                    (p, q) => out.push(format!("{at}.{key}: {p:?} {q:?}")),
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (n, (p, q)) in x.iter().zip(y).enumerate() {
+                differences(p, q, &format!("{at}[{n}]"), out);
+            }
+        }
+        _ if a != b => out.push(format!("{at}: {a} {b}")),
+        _ => {}
+    }
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }

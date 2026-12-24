@@ -1,6 +1,6 @@
 id = "UI-QUERY-LIBRARY-1"
-version = 5
-title = "All UI data fetches go through a query library, never ad-hoc fetch and store"
+version = 8
+title = "Browser code loads server data in one agreed way, such as a query library, and shows everywhere that it is loading or has failed"
 domain = "ui"
 layer = "universal"
 enforcement = "structured"
@@ -8,47 +8,90 @@ kind = "decision"
 inspectable = true
 default = false
 verification = "grounded"
+qualifies = "Applies to data that is loaded from the server by code in the browser and shown there. Which way a project takes is its choice, and each one here can be right. Two things are worth a remark: the same kind of data loaded in different ways without a reason, and loading or failure that some components show and others of the same kind leave out. Data loaded on the server, single actions such as a sign-out or a download and live updates over a socket are outside. An old answer that overwrites a newer one in an effect belongs to the convention on effect cleanup. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://tanstack.com/query/latest/docs/framework/react/overview"
-title = "TanStack Query: Overview (de-duplication, caching, stale-while-revalidate and invalidation as the query library's job)"
+title = "TanStack Query: Overview: caching, one request for several readers and updating data that is out of date"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/fetching-data"
+title = "Next.js documentation: Fetching Data: in Server Components, and in Client Components with React's `use` or a library such as SWR or React Query"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/reactjs/react.dev/main/src/content/learn/you-might-not-need-an-effect.md"
+title = "React documentation: You Might Not Need an Effect: fetching in an effect needs a cleanup that ignores old answers"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/guides/ssr.md"
+title = "TanStack Query: Server Rendering: a query client at the root of a file shares its cache between users"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/guides/queries.md"
+title = "TanStack Query documentation: Queries: check for loading, then for an error, then show the data"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/suspense"
+title = "TanStack Query documentation: Suspense: useSuspenseQuery hands loading and errors to Suspense and the error boundary"
 
 [decision]
-question = "How does the UI fetch, cache and invalidate server data?"
-why = "Modern query libraries solve a list of problems that components otherwise re-solve inconsistently per call site: stale data, double-fired requests, no revalidation policy, manual invalidation after every mutation, no shared cache across components reading the same key. Adopting one is mostly a default-acceptance move; declining it means re-implementing the same machinery worse, in each consumer. The library is also where SSR or hydration behavior gets configured once, rather than at every call site. Ad-hoc fetch-and-store at each call site has no de-dup, no shared cache between components reading the same data, manual invalidation everywhere, and subtle bugs around effect dependencies and race conditions on remounts. A global store with imperative loaders works for slow-moving data but every component that reads must subscribe explicitly, and invalidation and refetch policy bolt on awkwardly and are easy to get wrong. Server-side rendering only with no client cache is acceptable for fully-static or fully-streamed UIs but falls over the moment a single interaction needs to re-read a value."
+question = "How does code in the browser load data from the server, keep it up to date and show that it is loading or has failed?"
+why = "Data from the server gets old, several components ask for the same thing and a change has to show up everywhere. A query library solves this in one place. A small app with a few requests can do without it, and an app that loads its data on the server may need nothing in the browser at all. What costs time is a mix without a reason, because a change made in one place then doesn't show in another. The same goes for loading and failure: an empty list that really is a failed request misleads whoever looks at it."
 
 [[option]]
 id = "all-ui-data-fetches-go-through-a-query-library-never-ad-hoc-fetch-and-store"
-label = "All UI data fetches go through a query library, never ad-hoc fetch and store"
-directive = "Read paths in components go through a query library (TanStack Query, SWR, dioxus-query, Vue Query or equivalent for the framework). Mutations explicitly invalidate the cache keys they affect. Ad-hoc fetch-and-store inside each component (manual useState plus useEffect plus fetch) is forbidden. The query library owns request de-duplication, response caching, stale-while-revalidate behavior, refetch on focus or reconnect and the single point of invalidation."
+label = "Data that browser code loads and shows goes through a query library"
+directive = "Components that load server data from the browser and show it do so through one query library, and a change to the data updates or invalidates what it affects. Any library for this counts: TanStack Query, SWR, RTK Query, Apollo Client, urql, Relay, tRPC with its React hooks, Vue Query, Nuxt `useFetch`, React Router loaders and `useFetcher`. What stands out is the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others: a change then shows in one place and not in the other. It also stands out when some components show that their data is loading or couldn't be loaded and others of the same kind show nothing, so that a failed request looks like an empty list. One shared component, a `Suspense` boundary or an error boundary for all of them is the simplest way (they see only what the library hands them, as with `useSuspenseQuery` in TanStack Query), and each component on its own is right too. Where ARCH-FAILED-CALL-HANDLED-1 or JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 is in your list, a failure that the code never reads belongs there alone, and what counts here is the sign of loading and a failure that is read and not shown. These are correct and outside of this: data loaded on the server, such as in a Server Component or a route loader, and passed to the browser, also as a promise that is read with `use`; a server action followed by `revalidatePath` or `router.refresh()`; a single action such as a sign-out, a download, an upload, a form that is sent or an analytics event; a live connection such as a Supabase channel, a Firestore listener or a stream of an AI answer; the session of the sign-in library; a request inside the query function itself; a second library for another kind of data, such as GraphQL next to REST; a small extra that stays away when its request fails, such as a counter in the menu; older data that stays on the screen while it is loaded again. A project with no query library that loads its data by hand in one consistent way has chosen another way and has no fault in that. When it can't be seen where a component gets its data, the answer is \"not determined\"."
 remediation = """
-Replace the ad-hoc useState/useEffect/fetch cycle (or global store with imperative loaders, or SSR-only reliance) with a call through the project's query library (TanStack Query, SWR, dioxus-query, Vue Query or the framework equivalent) and have the corresponding mutation explicitly invalidate the cache keys it affects. Verify by confirming the same query key is de-duplicated across components requesting it and a mutation triggers an automatic refetch instead of a manual reload.
+Move the request at <path> into a hook of the query library that the project uses, with every
+value the request depends on in its key. Let each change to the data invalidate the keys it
+affects. Mind three things in a live app. The library loads data again by itself, for example when
+the user comes back to the window, so copy loaded data into a form only once or typed text is
+lost. On the server, create the query client for each request and not once for the whole file, or
+one user can see another one's data. At sign-out, clear the cache so that the next person on the
+same computer doesn't see it. Show loading and failure through one shared component, with a way to try again,
+and never as an empty list. Move one page at a time. Verify in a test environment that two
+components with the same key send one request, that a change shows without a reload and that
+nothing of the first user is left after signing in as a second one.
 """
-why = "Modern query libraries solve a list of problems that components otherwise re-solve inconsistently per call site: stale data, double-fired requests, no revalidation policy, manual invalidation after every mutation, no shared cache across components reading the same key."
+why = "Loading, repeating and updating are solved in one place, and several components share one request. It is one more library to learn and keep up to date."
 
 [[option]]
 id = "each-component-manages-its-own-fetch-and-store-c"
-label = "Each component manages its own fetch cycle"
-directive = "each component manages its own fetch-and-store cycle (useState, useEffect, fetch, manual error handling) with no shared cache, no de-duplication and no library-provided invalidation"
+label = "Each component loads its own data by hand"
+directive = "Each component loads the data it shows with its own request and keeps it in its own state. It shows that it is loading, handles an error and ignores an answer that belongs to an older request."
 remediation = """
-Move the fetch cycle currently going through the shared query library back into this component's own useState/useEffect/fetch handling, with its own loading and error state, so this component's fetch is independent of the shared cache. Verify by confirming this component no longer imports or depends on the query library's hooks for this fetch.
+Load the data at <path> in the component or in one shared hook. Check whether the answer was
+successful (`response.ok` with `fetch`), and show a state for loading and one for an error. When
+the request depends on a value that changes, let the cleanup of the effect ignore or cancel the
+older request. After a change, load again what is affected. Verify in a test environment with a
+slow connection by changing the value quickly and confirming that the last one is shown.
 """
-why = "Ad-hoc fetch-and-store has no de-dup, no shared cache between components reading the same data, manual invalidation everywhere, and subtle bugs around effect dependencies and race conditions on remounts."
+why = "A legitimate choice for a small app with a few requests that don't share data. Every component repeats the same work, and two components that show the same data can differ."
 
 [[option]]
 id = "data-lives-in-a-global-store-with-imperative-loa"
-label = "Global store with imperative loaders"
-directive = "data lives in a global store with imperative loaders that components call to populate the store, with no library-provided cache, revalidation or per-key invalidation"
+label = "Data is loaded into one global store that the components read"
+directive = "Functions load data from the server into one global store, and the components read it there. The store is loaded again after a change."
 remediation = """
-Move the data fetch out of the query library and into a global store with an imperative loader function components call to populate it, removing reliance on library-provided caching, revalidation or per-key invalidation. Verify by confirming the data is read from the global store and populated by an explicit loader call rather than a query-library hook.
+Load the data at <path> with a function of the store, and let the components read it from there.
+Load it again after each change to it. On the server, create the store for each request, or one
+user can see another one's data. Empty it at sign-out. Verify in a test environment that a change
+shows in every component and that nothing of the first user is left after signing in as a second
+one.
 """
-why = "A global store with imperative loaders works for slow-moving data but requires every component that reads to subscribe explicitly, and invalidation and refetch policy bolt on awkwardly and are easy to get wrong."
+why = "A legitimate choice for data that changes rarely and is used in many places, or where the project has a store already. When data is loaded again has to be decided by hand."
 
 [[option]]
 id = "the-ui-relies-on-server-side-rendering-for-all-d"
-label = "Rely on SSR with no client-side cache"
-directive = "the UI relies on server-side rendering for all data and maintains no client-side cache, so any value that needs to update after the initial render triggers a full re-render or a separate ad-hoc fetch"
+label = "Data is loaded on the server, and the browser keeps no copy of its own"
+directive = "Pages load their data on the server. After a change, the server renders the affected part again. The browser keeps no cache of its own."
 remediation = """
-Remove the client-side query library call and rely on server-side rendering to supply this data, refetching the whole page (or issuing a separate ad-hoc fetch) when the value needs to update after the initial render. Verify by confirming this data has no client-side cache entry and updates require a full re-render or a distinct fetch.
+Load the data at <path> on the server, with the same check of the user's rights as the request had
+before, and pass on only the fields that the page shows, because everything passed to the browser
+can be read there. After a change, have the page rendered again, in Next.js with `revalidatePath`
+or `router.refresh()`. Remove the old route only when no other caller uses it, such as a mobile
+app or a browser that still has the old page open. Verify in a test environment that a change
+shows without a manual reload and that a second user sees only their own data.
 """
-why = "SSR-only is acceptable for fully-static or fully-streamed UIs but falls over the moment a single interaction needs to re-read a value without a full page render."
+why = "A legitimate choice, and the usual one with Server Components. There is less code in the browser. Parts that change many times a minute need something in addition."

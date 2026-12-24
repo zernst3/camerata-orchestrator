@@ -811,7 +811,7 @@ pub async fn audit_repo(
             .collect();
         if !not_applicable.is_empty() {
             for f in verified.iter_mut() {
-                let bare = f.rule_id.trim_start_matches("AI-").to_ascii_uppercase();
+                let bare = crate::rule_fit::unmarked_rule_id(&f.rule_id).to_ascii_uppercase();
                 if not_applicable.contains(&bare) && !crate::engine_discard::is_discarded(f) {
                     crate::engine_discard::mark(f, crate::engine_discard::RULE_NOT_APPLICABLE);
                     dropped_not_applicable += 1;
@@ -831,7 +831,7 @@ pub async fn audit_repo(
             .collect();
         if !no_convention.is_empty() {
             for f in verified.iter_mut() {
-                let bare = f.rule_id.trim_start_matches("AI-").to_ascii_uppercase();
+                let bare = crate::rule_fit::unmarked_rule_id(&f.rule_id).to_ascii_uppercase();
                 if no_convention.contains(&bare) && !crate::engine_discard::is_discarded(f) {
                     crate::engine_discard::mark(f, crate::engine_discard::NO_CONVENTION);
                     dropped_no_convention += 1;

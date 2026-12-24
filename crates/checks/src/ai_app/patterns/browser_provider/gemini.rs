@@ -39,10 +39,14 @@
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
 //!
-//! - Browser code, a key: a Defect at the constructor's first line. When the key reads a
+//! - Browser code, a key: a Defect at the constructor's first line. A key that comes from outside
+//!   the file ([`super::key_origin`]: a prop, a typed-in value, a server's response) is held for a
+//!   person, since a visitor's own key and an ephemeral token are correct. When the key reads a
 //!   public-prefixed variable the finding points to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`
 //!   instead of repeating it, as the switch's finding does.
 //! - Browser code, options the file does not show: `NotAssessed` at the constructor, saying so.
+//! - A client written out whole that points at the app's own server with a stand-in key: held for
+//!   a person, with a message that says the rule text calls it correct.
 //! - Server code (an edge function too), or inside a `pages/` file's server data function:
 //!   nothing.
 //! - A file whose runtime is not determined, a key or options not shown: `NotAssessed` at the
@@ -56,9 +60,11 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use super::key_origin::{comes_from_outside, has_only_known_options, keyless_client_of_own_server};
+use super::shapes::trimmed;
 use super::{
-    key_reads_public_env, not_assessed, option_values, server_data_bodies, value_end, violation,
-    with_bindings, RULE_PUBLIC_ENV_PREFIX,
+    held, key_reads_public_env, not_assessed, option_values, own_server_message,
+    server_data_bodies, value_end, violation, with_bindings, RULE_PUBLIC_ENV_PREFIX,
 };
 use crate::ai_app::inventory::Runtime;
 use crate::ai_app::patterns::code::{word_boundary, CodeView};
@@ -93,6 +99,8 @@ enum Key {
     Absent,
     /// The options come from code this file does not show.
     NotShown,
+    /// A stand-in for a key, in a client of the app's own server.
+    StandIn,
 }
 
 /// One Gemini client construction.
@@ -101,6 +109,8 @@ struct Client {
     line: usize,
     class: &'static str,
     key: Key,
+    /// Nothing beside the key that is read may hold another one.
+    is_written_whole: bool,
 }
 
 /// The rows for the Gemini clients in a file, given where it runs (`None`: not determined, for
@@ -124,7 +134,18 @@ pub(super) fn rows(
         let row = match (&client.key, browser) {
             (Key::Shown(values), true) => {
                 let public = values.iter().any(|v| key_reads_public_env(view, v.clone()));
-                violation(view.path, client.line, defect_message(client.class, public))
+                if client.is_written_whole && comes_from_outside(view, values) {
+                    held(view.path, client.line, key_not_traced_message(client.class))
+                } else {
+                    violation(view.path, client.line, defect_message(client.class, public))
+                }
+            }
+            (Key::StandIn, _) => {
+                let what = format!(
+                    "A Gemini SDK client (`{}`) is built with a key.",
+                    client.class
+                );
+                held(view.path, client.line, own_server_message(&what))
             }
             (Key::NotShown, true) => not_assessed(
                 view.path,
@@ -176,8 +197,16 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         let open = code.len() - after.len();
         let close = view.closing_paren(open).unwrap_or(code.len() - 1);
         let args = open..close + 1;
+        let options = trimmed(view, first_argument(view, &args));
+        let is_written_whole =
+            class != GENAI_CLIENT || has_only_known_options(view, options.clone());
         let key = if unbound {
             Key::NotShown
+        } else if class == GENAI_CLIENT && keyless_client_of_own_server(view, options) {
+            match options_key(view, args) {
+                Key::Absent => Key::Absent,
+                _ => Key::StandIn,
+            }
         } else if class == GENAI_CLIENT {
             options_key(view, args)
         } else {
@@ -187,6 +216,7 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
             line: view.line_of(at),
             class,
             key,
+            is_written_whole,
         });
     }
     out
@@ -281,7 +311,7 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
 /// `{` is its last code character (so no lookup, member or operator follows it), and every entry
 /// is `key: value` or a shorthand name, with no spread, computed key, getter, setter, method or
 /// `__proto__` (which would read a name the file does not show).
-fn is_plain_object(view: &CodeView<'_>, range: Range<usize>) -> bool {
+pub(super) fn is_plain_object(view: &CodeView<'_>, range: Range<usize>) -> bool {
     let code = view.code.as_str();
     let text = code[range.clone()].trim().trim_end_matches(';').trim_end();
     if !text.starts_with('{') || !text.ends_with('}') || text.contains("...") {
@@ -687,6 +717,16 @@ fn defect_message(class: &str, public_key: bool) -> String {
         ));
     }
     text
+}
+
+fn key_not_traced_message(class: &str) -> String {
+    format!(
+        "A Gemini SDK client (`{class}`) is built with a key in code that runs in the browser, \
+         and this file does not show whose key it is. {} If it is the app's own key, every \
+         visitor can read it: move the model call behind the app's own server endpoint, rotate \
+         any key that shipped and re-run the inspection.",
+        super::WHOSE_KEY
+    )
 }
 
 fn options_not_shown_message(class: &str) -> String {

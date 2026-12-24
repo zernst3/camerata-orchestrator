@@ -1,76 +1,71 @@
 id = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
-version = 3
-title = "Privileged roles and actions must require a verified MFA factor (aal2), not just a password-only session (aal1)"
+version = 8
+title = "Where the app offers a second factor, admin and payment actions ask for it"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
-# Severity floor. Rationale: a privileged action reachable by any password-only session means a
-# stolen or phished password reaches role grants, financial operations and admin routes exactly
-# as if MFA had never been built — CWE-308 on the highest-value actions in the system. High.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Whether a given role or action is 'privileged' enough to warrant requiring aal2, and whether the policies/handlers that gate it actually check the JWT's aal claim, is a semantic judgment over the schema and handler code, not a pattern match, so this rule routes to prose: the privileged-looking table/policy/handler (admin actions, role grants, destructive or financial operations, anything already identified as privileged by SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 or SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1's evidence) is fed to Claude with the question: does an aal2 check gate this, or does any authenticated (aal1, password-only) session reach it? Conformance holds when privileged actions check `(auth.jwt()->>'aal') = 'aal2'` (in an RLS policy) or the client-side `getAuthenticatorAssuranceLevel()` equivalent (in a server-side handler) before proceeding; it fails when a privileged action is reachable by any authenticated session regardless of whether MFA was ever enrolled or verified."
+qualifies = "Applies to apps that use the second factor (MFA) of Supabase. The fault is an admin or payment action that a session with only the password can reach, although the app lets people set up a second factor. Not a fault: a check of `aal2` in a restrictive policy or on the server, a check only for users who have set up a factor, and an app that offers no second factor. When admins sign in through a company login, or the check isn't visible, the answer is \"not determined\". Coverage is by review of the code."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/auth-mfa"
-title = "Supabase docs: Multi-Factor Authentication: aal claim (aal1 = password-only, aal2 = password + verified factor), checked via auth.jwt()->>'aal' in RLS or getAuthenticatorAssuranceLevel() server-side"
+title = "Supabase documentation: Multi-Factor Authentication: adding it to the UI gives no more security until the app enforces it; three ways to enforce it with restrictive policies"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/auth-mfa-getauthenticatorassurancelevel"
+title = "Supabase JavaScript reference: getAuthenticatorAssuranceLevel: takes an access token on a server; without one it uses the current session"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/308.html"
-title = "CWE-308: Use of Single-Factor Authentication"
+title = "CWE-308: Use of Single-factor Authentication"
 
 [decision]
-question = "Do privileged roles/actions require a verified second factor (aal2) rather than being reachable by any password-only (aal1) authenticated session?"
+question = "Is a stolen password enough to do what only an admin may do?"
 default = "require-aal2-on-privileged-actions"
-why = """
-Supabase's MFA implementation issues an Authenticator Assurance Level claim in every session's JWT: `aal1` for a
-plain password (or OAuth) sign-in, `aal2` once the user has also verified an enrolled MFA factor. The claim is directly checkable (`auth.jwt()->>'aal'` inside an RLS policy, or `getAuthenticatorAssuranceLevel()` client/server side), which means requiring MFA for a sensitive action is a matter of adding one predicate, not building new
-infrastructure. The gap this rule targets is a project that supports MFA enrollment (so the feature exists and some
-users have turned it on) but never actually requires `aal2` anywhere: every privileged action (granting roles,
-touching another user's financial data, anything an admin-only dashboard route performs) remains reachable by any
-authenticated session regardless of whether that session ever verified a second factor. This is CWE-308 (Use of
-Single-Factor Authentication) applied specifically to the HIGH-VALUE subset of actions where it matters most,
-rather than to authentication in general.
-
-MFA enforcement is inherently a per-project judgment call about WHICH roles/actions count as privileged enough to
-warrant it: a note-taking app's own-content edits do not need the same bar as a role-grant or a financial transfer.
-That judgment, and confirming the enforcement actually checks `aal`, is not something a regex can resolve; it
-requires reading the policy/handler for the action already flagged as privileged by a neighboring rule
-(SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1's SECURITY DEFINER functions, SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1's
-service-role handlers) and asking whether an aal2 check gates it.
-"""
+why = "A second factor, such as a code from a phone, protects an account whose password was stolen. Setting it up isn't enough: Supabase logs people in after the password and only notes in the token how far they got, `aal1` for the password and `aal2` after the second step. Some code has to look at that note. When none does, an admin has a second factor, and whoever has the password still gets everything."
 
 [[option]]
 id = "require-aal2-on-privileged-actions"
-label = "Privileged actions require a verified second factor (aal2), not merely an authenticated session"
-directive = """
-Every action this project treats as privileged (admin-only routes, role and permission grants,
-SECURITY DEFINER functions performing cross-tenant or financial operations, service-role-backed
-handlers) is gated on a verified second factor before it proceeds: `(select auth.jwt()->>'aal') =
-'aal2'` in the RLS policy, or the `getAuthenticatorAssuranceLevel()` equivalent in a server-side
-handler. A password-only session carries `aal1` and does not reach these actions, whether or not
-that user has ever enrolled an MFA factor. Which actions count as privileged is this project's
-judgment (own-content edits in a notes app do not need the bar a role grant does) but the bar,
-once set, is enforced by an `aal` check and not by enrollment being available.
-"""
+label = "Admin and payment actions refuse a session that hasn't passed the second step"
+directive = "When an app lets people set up a second factor in Supabase (`mfa.enroll()`, a page for it), actions with much power check that the session has passed it. The fault is an action such as giving out roles, managing other users, changing payments or deleting an organization that a session with only the password (`aal1`) can carry out, because neither a policy nor the server looks at `aal`. The finding names the action. A check in the browser alone doesn't count, and neither does `getAuthenticatorAssuranceLevel()` without a token on the server, because it reads the cookie without checking it. `nextLevel` only says that a factor is set up; `currentLevel` counts. These are correct and not a fault: a restrictive policy with `(select auth.jwt()->>'aal') = 'aal2'`; a check on the server of the `aal` claim from `getClaims()` or from `getAuthenticatorAssuranceLevel(jwt)` with the request's token; a check that asks for `aal2` only from users who have set up a factor, which Supabase describes as one of three ways; a check of `auth.jwt()->>'aal'` inside the database function that does the action; one check in a middleware that all these actions pass; ordinary actions of users on their own data with no such check, but not a change of where money is paid to, of the sign-in address, of the second factor itself, of a key or of the user's own role; a handler that only a machine can call, when it checks a signature or a secret that no person types; an app that offers no second factor at all, which is a choice of the product. When admins sign in through Google or a company login, their second step happens there and the token still says `aal1`. Then, and when the check could be in code that isn't there, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a restrictive policy or server-side check requiring `(select auth.jwt()->>'aal') = 'aal2'` before `<action>`
-proceeds, and ensure accounts that hold the privileged role are prompted to enroll an MFA factor (Supabase's MFA
-enrollment flow) rather than only optionally supporting it. Where a user has not enrolled a factor, redirect them to
-enrollment rather than silently denying, per Supabase's own documented UX pattern, instead of either silently
-allowing the aal1 session through or hard-locking a legitimate admin out with no path forward. Verify by confirming
-an aal1 (password-only) session can no longer perform `<action>` while an aal2 session (post-MFA-verification)
-still can.
+Decide first for whom `<action>` needs the second factor: for all admins, or for everyone who has
+set one up. Then check that each admin who will be asked for it has a second factor and a
+way back when the phone is lost, or the change locks them out. Have a second admin or
+access to the Supabase dashboard ready on the day of the change.
+
+In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. That condition refuses everyone without a second factor. If you chose to ask only people who have set one up, use the condition from Supabase's page "Enforce only for users that have opted-in", which looks in `auth.mfa_factors` and asks for `aal2` only from users with a verified factor. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
+changed. A handler with a secret key passes by all policies, so it needs the check in the code.
+
+Send a user who hasn't done the second step to the page for it, in place of an error. Verify in a test project: an ordinary user without a second factor can do everything as before, an admin who has a second factor is refused with only the password and sent to that page, and gets
+through after the second step. An admin without a second factor is led to set one up if you ask it
+of all admins, and gets through as before if you ask only people who have one.
 """
 effort = "medium"
-why = "Supabase exposes the aal claim specifically so sensitive actions can require a verified second factor with a single predicate; a project that supports MFA enrollment but never actually checks aal anywhere has built the feature without using it for the actions it would matter most for."
+why = "The second factor then protects what it was set up for, also when the password is known."
 
 [[option]]
 id = "treat-mfa-enrollment-as-sufficient-without-enforcement"
 violates = true
-label = "MFA enrollment is offered but no privileged action checks aal, so a password-only session reaches all of them"
-directive = "Users may enroll an MFA factor, but no policy or handler checks the session's `aal` claim, so an enrolled user's unverified (aal1) session reaches every privileged action exactly as a verified (aal2) one does."
-why = "Rejected: an MFA factor that is enrolled but never REQUIRED provides no protection against the scenario MFA exists to defend: a password-only session (stolen password, successful phishing) still reaches every privileged action exactly as if MFA did not exist, because nothing ever checks whether the second factor was actually verified for this session. Enrollment without enforcement is security theater for the specific threat model MFA is meant to close."
+label = "People can set up a second factor, and nothing asks for it"
+directive = "The app lets people set up a second factor, and an admin or payment action accepts a session that has only passed the password."
+remediation = """
+Decide first for whom `<action>` needs the second factor: for all admins, or for everyone who has
+set one up. Then check that each admin who will be asked for it has a second factor and a
+way back when the phone is lost, or the change locks them out. Have a second admin or
+access to the Supabase dashboard ready on the day of the change.
+
+In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. That condition refuses everyone without a second factor. If you chose to ask only people who have set one up, use the condition from Supabase's page "Enforce only for users that have opted-in", which looks in `auth.mfa_factors` and asks for `aal2` only from users with a verified factor. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
+changed. A handler with a secret key passes by all policies, so it needs the check in the code.
+
+Send a user who hasn't done the second step to the page for it, in place of an error. Verify in a test project: an ordinary user without a second factor can do everything as before, an admin who has a second factor is refused with only the password and sent to that page, and gets
+through after the second step. An admin without a second factor is led to set one up if you ask it
+of all admins, and gets through as before if you ask only people who have one.
+"""
+effort = "medium"
+why = "Whoever has an admin's password can do everything the admin can. The admin believes that the second factor protects the account."

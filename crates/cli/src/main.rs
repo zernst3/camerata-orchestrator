@@ -443,6 +443,47 @@ enum Command {
         internal: bool,
     },
 
+    /// The operator's own test, by hand only and paid: inspect a small case that has one planted
+    /// fault with one rule selected, and say whether the AI finds the fault and nothing else.
+    /// Prints the estimate for everything first and refuses without `--max-cost-usd`. Never an
+    /// inspection: nothing it does is listed, exported or resumed as one. Exit 0 every repetition
+    /// passed, 1 one failed, 2 refused or not judged. See `docs/TECHNICAL.md`, "Proving one rule".
+    ProveRule {
+        /// The rules to prove, by id. With `--status`, none means every rule with a case.
+        #[arg(value_name = "RULE-ID", required_unless_present = "status")]
+        rules: Vec<String>,
+        /// How often each rule is tried. Three passed repetitions in a row prove it.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        runs: usize,
+        /// The control run: replace the rule's text by one about something else and expect that
+        /// nothing is filed under the rule. A fault seen under another name is only mentioned.
+        #[arg(long)]
+        control: bool,
+        /// Print what the kept results say, without any call, and exit.
+        #[arg(long, conflicts_with_all = ["runs", "control", "max_cost_usd", "finder_model"])]
+        status: bool,
+        /// The folder of the cases (default: this repository's).
+        #[arg(long, value_name = "DIR")]
+        cases: Option<PathBuf>,
+        /// `api` (default) or `cli`, as for `inspect`.
+        #[arg(long, default_value = "api", value_parser = parse_backend)]
+        backend: ProjectBackend,
+        /// Model override for the finder, as for `inspect`.
+        #[arg(long = "finder-model", value_name = "MODEL")]
+        finder_model: Option<String>,
+        /// REQUIRED for a run. The spend limit in US dollars for all inspections together. Refused
+        /// when the estimate is above it.
+        #[arg(long = "max-cost-usd", value_name = "USD")]
+        max_cost_usd: Option<f64>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Not a client engagement, as for `inspect`. Without this flag the `cli` backend and any
+        /// model that is not Anthropic's are refused.
+        #[arg(long)]
+        internal: bool,
+    },
+
     /// W6 / I2: the PRE-FLIGHT INTEGRITY GATE. Evaluate a scan ledger written by
     /// `camerata inspect` and exit non-zero if anything that should have run did not —
     /// run this BEFORE paying for a graded sweep. Exit 0 pass, 1 fail, 2 the gate
@@ -719,6 +760,29 @@ enum RunAction {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two or more finished inspections of the same code with the same rules, for example
+    /// one through the Claude Code subscription and one through the API. Shows for each pair which
+    /// problems both runs found, which moved and which only one found, by rule, severity and tier.
+    /// Makes no model call and changes no run. Refused with the reason when the runs read another
+    /// commit, used another rule library or other rules, when one did not finish and when one is
+    /// given twice. Other settings, for example another model or backend, are allowed and shown.
+    /// Exit code: 0 compared, 1 the deterministic checks differ between two runs of one build,
+    /// 2 could not compare, or the runs of `--baseline` are none.
+    Compare {
+        /// The runs: each a state folder, a run folder, a `report.json`, a package with its saved
+        /// run beside it, or a saved run's id.
+        #[arg(value_name = "RUN", required_unless_present = "baseline")]
+        runs: Vec<String>,
+        /// Two or more runs with equal settings, given after the other RUNs. Every run then stands
+        /// in one table, each row measured against all baseline runs but one: how many of their
+        /// problems it lacks, rates on the other side of critical and high, or holds, with the
+        /// critical and high ones by name. This is a count, not a verdict.
+        #[arg(long, num_args = 2.., value_names = ["A", "B"])]
+        baseline: Vec<String>,
+        /// Print the result as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
     /// library rule fits, each with its name, how many findings carry it, their repositories, one
     /// line from the findings and whether it was judged. Below them, the names that were fitted
@@ -956,6 +1020,15 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Command::Run {
+            action:
+                Some(RunAction::Compare {
+                    runs,
+                    baseline,
+                    json,
+                }),
+            ..
+        } => std::process::exit(camerata::run_compare::run(runs, baseline, json)),
+        Command::Run {
             action: Some(RunAction::Outside { json }),
             ..
         } => match camerata_server::client_source::outside_runs::list_outside_runs_here().await {
@@ -1187,6 +1260,36 @@ async fn main() -> anyhow::Result<()> {
                 client_engagement: !internal,
             })
             .await
+        }
+        Command::ProveRule {
+            rules,
+            runs,
+            control,
+            status,
+            cases,
+            backend,
+            finder_model,
+            max_cost_usd,
+            json,
+            internal,
+        } => {
+            use camerata::prove_rule::{run, run_status, ProveArgs};
+            let code = if status {
+                Box::pin(run_status(rules, cases, json)).await
+            } else {
+                let args = ProveArgs {
+                    rules,
+                    cases,
+                    runs,
+                    control,
+                    backend,
+                    finder_model,
+                    max_cost_usd,
+                    client_engagement: !internal,
+                };
+                Box::pin(run(args, json)).await
+            };
+            std::process::exit(code);
         }
         Command::IntegrityGate { ledger, profile } => {
             run_integrity_gate_cmd(IntegrityGateArgs { ledger, profile })
@@ -1802,6 +1905,41 @@ mod cli_parse_tests {
     fn stories_and_uows_take_no_args() {
         assert!(Cli::try_parse_from(["camerata", "stories"]).is_ok());
         assert!(Cli::try_parse_from(["camerata", "uows"]).is_ok());
+    }
+
+    /// `camerata run compare`: runs, or a baseline of two or more with others.
+    #[test]
+    fn run_compare_takes_runs_and_a_baseline() {
+        let parse = |rest: &[&str]| {
+            let mut words = vec!["camerata", "run", "compare"];
+            words.extend(rest);
+            match Cli::try_parse_from(words).map(|cli| cli.command) {
+                Ok(Command::Run {
+                    action:
+                        Some(RunAction::Compare {
+                            runs,
+                            baseline,
+                            json,
+                        }),
+                    ..
+                }) => Some((runs.join(" "), baseline.join(" "), json)),
+                Ok(other) => panic!("another command: {other:?}"),
+                Err(_) => None,
+            }
+        };
+        let said =
+            |runs: &str, baseline: &str, json| Some((runs.to_string(), baseline.to_string(), json));
+        assert_eq!(parse(&["a", "b", "--json"]), said("a b", "", true));
+        assert_eq!(
+            parse(&["d", "--baseline", "a", "b", "c"]),
+            said("d", "a b c", false)
+        );
+        assert_eq!(parse(&["--baseline", "a"]), None);
+        assert_eq!(
+            parse(&["c", "--baseline", "a", "b", "--margin", "10"]),
+            None
+        );
+        assert_eq!(parse(&[]), None);
     }
 
     /// `camerata run import --run <id>` parses into the import, with an optional `--project`;
@@ -2531,6 +2669,40 @@ mod cli_parse_tests {
             }
             other => panic!("expected Command::Inspect, got a different variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn prove_rule_parses_and_status_stands_alone() {
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "prove-rule",
+            "ACME-ONE-1",
+            "ACME-TWO-1",
+            "--runs",
+            "3",
+            "--max-cost-usd",
+            "8",
+        ])
+        .expect("must parse");
+        match cli.command {
+            Command::ProveRule {
+                rules,
+                runs,
+                control,
+                status,
+                internal,
+                max_cost_usd,
+                ..
+            } => {
+                assert_eq!(rules, ["ACME-ONE-1", "ACME-TWO-1"]);
+                assert_eq!((runs, max_cost_usd), (3, Some(8.0)));
+                assert!(!control && !status && !internal);
+            }
+            other => panic!("expected Command::ProveRule, got {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["camerata", "prove-rule"]).is_err());
+        assert!(Cli::try_parse_from(["camerata", "prove-rule", "--status"]).is_ok());
+        assert!(Cli::try_parse_from(["camerata", "prove-rule", "--status", "--control"]).is_err());
     }
 
     #[test]

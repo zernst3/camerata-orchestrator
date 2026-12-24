@@ -10,10 +10,13 @@
 //! import graph, per this rule's own `qualifies` text: "the boundary is 'direct database/query
 //! CALLS ... are forbidden outside the repository layer' ... a call-site-and-layer predicate,
 //! not an import predicate." For every file that classifies into a declared `[layers]` entry
-//! NOT in `[db].allowed_in`, every `receiver.method(...)` call site whose receiver's last
-//! dotted/`::` segment exactly matches a `[db].handles` marker is a violation — UNLESS the
-//! file's layer is in `[db].tx_flow_control_in` AND the call itself is a `.transaction(...)`
-//! invocation (the rule's own carve-out: "transaction flow control belongs in services").
+//! NOT in `[db].allowed_in`, a `receiver.method(...)` call site whose receiver's last
+//! dotted/`::` segment exactly matches a `[db].handles` marker is a violation. Not judged are
+//! the calls and files the rule's text calls correct ([`crate::database_calls`]): the end of a
+//! transaction, realtime, a health check, migrations, seeds, scripts, tests and browser code.
+//! Opening a transaction is quiet in a layer listed in `[db].tx_flow_control_in`. Elsewhere it is
+//! held for a person: it is correct when the transaction is only handed to the layer, and this
+//! checker does not follow the handle that the transaction gives out.
 //!
 //! # Why this exemption is FINER-GRAINED than the import facet's
 //!
@@ -32,12 +35,11 @@
 //! `ARCH-STRICT-LAYERING-1` is answered by BOTH this checker (call facet) and
 //! `ImportBoundaryChecker` (import facet) — `arch_checker::all_checkers()` runs every
 //! registered checker and unions their findings, so two checkers legitimately sharing one rule
-//! id is not a conflict (unlike `ARCH-HANDLER-NO-DB-1`, which this pass supersedes down to
-//! exactly one owner — that rule's own history is different, see `handler_no_db_checker`'s
-//! module doc). The `config_unsatisfied_for` PER-CHECKER gate means `checker_rule_ids_for_repo`
+//! id is not a conflict. A third one, `HandlerNoDbChecker`, looks at request handlers and answers the
+//! same rule since ARCH-HANDLER-NO-DB-1 was merged into it. The `config_unsatisfied_for` PER-CHECKER gate means `checker_rule_ids_for_repo`
 //! excludes `ARCH-STRICT-LAYERING-1` from the LLM-advisory prompt as soon as EITHER checker is
 //! satisfied for a repo — the same "config presence, not per-facet" coarsening
-//! `ImportBoundaryChecker` already documents for `ARCH-API-DTOS-1`.
+//! `ImportBoundaryChecker` already has.
 //!
 //! # False-negative safeguards
 //!
@@ -48,8 +50,11 @@
 
 use std::collections::HashSet;
 
-use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
+use crate::arch_checker::{
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
+};
 use crate::architecture_config::architecture_config_from_files;
+use crate::database_calls::{is_outside_the_layers, may_touch_tables, opens_a_transaction};
 use crate::extract;
 use crate::import_boundary_checker::RULE_STRICT_LAYERING;
 
@@ -64,11 +69,6 @@ const INTEREST_GLOBS: &[&str] = &[
     "**/*.py",
     crate::architecture_config::ARCHITECTURE_CONFIG_PATH,
 ];
-
-/// The method name this checker recognizes as "transaction flow control" (the rule's own
-/// `db.transaction(...)` shape) — an exact, case-insensitive method-name match, not a
-/// substring search, so a hypothetical `transactional_query` method never spuriously qualifies.
-const TRANSACTION_METHOD: &str = "transaction";
 
 pub struct StrictLayeringCallChecker;
 
@@ -100,48 +100,62 @@ impl ArchChecker for StrictLayeringCallChecker {
             let Ok(Some(layer)) = cfg.layer_for_path(path) else {
                 continue; // unclassified or LayerConflict -> never judged
             };
-            if allowed.contains(layer) {
-                continue; // this layer legitimately holds a DB handle
+            if allowed.contains(layer) || is_outside_the_layers(path, content) {
+                continue; // this layer legitimately holds a DB handle, or the file is in none
             }
             let Some(lang) = extract::lang_for_path(path) else {
                 continue;
             };
-            let exempt_tx_layer = tx_layers.contains(layer);
+            let lines: Vec<&str> = content.lines().collect();
 
             for call in extract::method_calls(lang, content) {
                 let Some(marker) = matching_marker(&call.receiver, &markers) else {
                     continue;
                 };
-                if exempt_tx_layer && call.method.eq_ignore_ascii_case(TRANSACTION_METHOD) {
-                    // The rule's own carve-out: THIS specific call orchestrates a transaction,
-                    // which is what "transaction flow control belongs in services" permits —
-                    // any OTHER db-handle call in the same file is still judged normally.
+                let code = lines.get(call.line.saturating_sub(1)).copied();
+                let is_transaction = opens_a_transaction(&call);
+                if !may_touch_tables(&call, code.unwrap_or_default())
+                    || (is_transaction && tx_layers.contains(layer))
+                {
                     continue;
                 }
+                let call_text = format!(
+                    "\"{path}\" (layer \"{layer}\") calls `{}.{}(...)`",
+                    call.receiver, call.method
+                );
+                let message = if is_transaction {
+                    format!(
+                        "{call_text} and so opens a transaction outside the layers that \
+                         `.camerata/architecture.toml` lists for it. That is correct when the \
+                         transaction is only handed to the layer that owns the database calls. \
+                         Check whether the code inside it reads or writes tables itself \
+                         (ARCH-STRICT-LAYERING-1)"
+                    )
+                } else {
+                    format!(
+                        "{call_text} directly, a `[db].handles` marker (\"{marker}\"). By \
+                         `.camerata/architecture.toml`, direct database calls are only allowed in \
+                         layer(s): {}, so this one goes around that layer and misses what it does \
+                         for all the others (ARCH-STRICT-LAYERING-1)",
+                        allowed_join(&allowed)
+                    )
+                };
                 out.push(ArchViolation {
-                    grade: ViolationGrade::Defect,
+                    grade: if is_transaction {
+                        ViolationGrade::Review
+                    } else {
+                        ViolationGrade::Defect
+                    },
                     rule_id: RULE_STRICT_LAYERING.to_string(),
                     file: path.clone(),
                     line: call.line,
                     object: Some(format!("{}.{}", call.receiver, call.method)),
-                    severity: SEVERITY_HIGH,
-                    message: format!(
-                        "\"{path}\" (layer \"{layer}\") calls `{}.{}(...)` directly — a `[db].handles` \
-                         marker (\"{marker}\") — direct database-handle calls are only allowed in \
-                         layer(s): {} (ARCH-STRICT-LAYERING-1, call-site facet; the import facet is a \
-                         separate check){}",
-                        call.receiver,
-                        call.method,
-                        allowed_join(&allowed),
-                        if exempt_tx_layer {
-                            format!(
-                                " — note: \"{layer}\" is exempted for `.{TRANSACTION_METHOD}(...)` calls \
-                                 only, per `[db].tx_flow_control_in`; this call is a DIFFERENT method"
-                            )
-                        } else {
-                            String::new()
-                        }
-                    ),
+                    severity: if is_transaction {
+                        SEVERITY_MEDIUM
+                    } else {
+                        SEVERITY_HIGH
+                    },
+                    message,
                 });
             }
         }
@@ -181,6 +195,9 @@ fn matching_marker(receiver: &str, markers: &[String]) -> Option<String> {
         .to_ascii_lowercase();
     markers.iter().find(|m| m.as_str() == last).cloned()
 }
+
+#[cfg(test)]
+mod correct_code_tests;
 
 #[cfg(test)]
 mod tests {
@@ -231,7 +248,7 @@ tx_flow_control_in = ["services"]
     fn handler_calling_db_directly_is_flagged_rust() {
         let f = with_config(vec![(
             "src/routes/orders.rs",
-            "async fn list(db: &Db) -> Result<()> {\n    db.query(\"select 1\").await\n}\n",
+            "async fn list(db: &Db) -> Result<()> {\n    db.query(\"select * from orders\").await\n}\n",
         )]);
         let vs = StrictLayeringCallChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -246,7 +263,7 @@ tx_flow_control_in = ["services"]
     fn handler_calling_db_directly_is_flagged_ts() {
         let f = with_config(vec![(
             "src/routes/orders.ts",
-            "export function list(db: Db) {\n  return db.query('select 1');\n}\n",
+            "export function list(db: Db) {\n  return db.query('select * from orders');\n}\n",
         )]);
         let vs = StrictLayeringCallChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -259,7 +276,7 @@ tx_flow_control_in = ["services"]
     fn repository_calling_db_directly_is_clean() {
         let f = with_config(vec![(
             "src/repositories/orders_repo.rs",
-            "async fn fetch(db: &Db) -> Result<()> {\n    db.query(\"select 1\").await\n}\n",
+            "async fn fetch(db: &Db) -> Result<()> {\n    db.query(\"select * from orders\").await\n}\n",
         )]);
         assert!(StrictLayeringCallChecker.check(&view(&f)).is_empty());
     }
@@ -283,7 +300,7 @@ tx_flow_control_in = ["services"]
         // directly (NOT `.transaction(...)`) must still be flagged at the call site.
         let f = with_config(vec![(
             "src/services/order_service.rs",
-            "async fn place(db: &Db) -> Result<()> {\n    db.query(\"select 1\").await\n}\n",
+            "async fn place(db: &Db) -> Result<()> {\n    db.query(\"select * from orders\").await\n}\n",
         )]);
         let vs = StrictLayeringCallChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -391,14 +408,14 @@ allowed_in = []
     // ── registry wiring ────────────────────────────────────────────────────────
 
     #[test]
-    fn checker_is_registered_and_shares_the_rule_id_with_import_boundary_checker() {
+    fn checker_is_registered_and_shares_the_rule_id_with_two_others() {
         let owners: usize = crate::arch_checker::all_checkers()
             .iter()
             .filter(|c| c.rule_ids().contains(&RULE_STRICT_LAYERING))
             .count();
         assert_eq!(
-            owners, 2,
-            "ARCH-STRICT-LAYERING-1 must be answered by exactly two checkers (import facet + call facet)"
+            owners, 3,
+            "ARCH-STRICT-LAYERING-1 is answered by the import, the call and the handler check"
         );
     }
 }

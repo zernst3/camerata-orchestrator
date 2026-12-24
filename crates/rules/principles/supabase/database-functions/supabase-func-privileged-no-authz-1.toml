@@ -1,6 +1,6 @@
 id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
-version = 8
-title = "A SECURITY DEFINER function that writes data and can be called by anon/public/authenticated must check caller identity/role/ownership before writing"
+version = 12
+title = "A SECURITY DEFINER function that outsiders can call changes data only after checking what the caller may do"
 domain = "supabase:database-functions"
 # General Postgres/PostgREST, not just Supabase: a SECURITY DEFINER function that performs a write
 # and is reachable by a broad role with no caller-identity check is exploitable in any Postgres
@@ -14,6 +14,7 @@ extra_domains = ["sql"]
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in
@@ -25,14 +26,14 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (the DEFINER clause, the write, the authorization check (and any helper function it calls) and the GRANT EXECUTE are all routine statements); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_routines" }
-# Severity floor. Rationale: a mutating SECURITY DEFINER function reachable by a broad role with
-# no identity check is a privilege-escalation primitive — the RLS that would gate the write is
-# bypassed by the DEFINER privileges, and nothing inside the function replaces it (CWE-862). High,
-# and deliberately no ceiling: a privileged write with no authorization at all can warrant more.
+# Severity floor. The fault is a change to other people's data or to rights and balances that anyone
+# who can call the function can make (CWE-862). Row Level Security doesn't stop it, because the
+# function runs with its owner's rights. High, with no ceiling. Functions made for visitors, such as
+# a contact form, are no fault and need no lower floor.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-splitter-aware check over CREATE FUNCTION/PROCEDURE bodies: a function declared SECURITY DEFINER, whose body contains a standalone INSERT/UPDATE/DELETE/TRUNCATE/MERGE statement, that anon, public or authenticated can call, and whose body contains none of the recognized authorization-predicate idioms (auth.uid()/auth.jwt()/auth.role()/a JWT-claims read, a role-or-ownership-check function CALL or a shared-secret/signature comparison) is flagged. PostgreSQL grants EXECUTE to every role on a new function, so no GRANT is needed. It counts as closed only when `public`, `anon` and `authenticated` have each lost the right. The CREATE, GRANT, REVOKE, ALTER DEFAULT PRIVILEGES, DROP and ALTER FUNCTION statements of all SQL files of one Supabase project are replayed in order and the last one wins. Two projects in one repository don't share their rights. A default revoke limited to one schema leaves the global default in force. Some Supabase projects also grant EXECUTE to anon and authenticated by name on every new function in the schema public, which no migration shows, so after a revoke from public alone the finding says it can't tell. A function in a schema that the list in `supabase/config.toml` leaves out is not reachable and a trigger function can't be called at all. Without such a list a grant by name still counts in every schema and the finding says that the exposed schemas are unknown. The default right counts in the schema public alone then. Outside a Supabase or PostgREST project only a named GRANT to one of the three roles counts. A comparison with current_user or session_user is not a check on the caller. The match-set has a documented, bounded false-negative surface: a predicate's mere presence is accepted as evidence of gating, without verifying it actually guards the write. Conformance holds when every mutating SECURITY DEFINER function that a broad role can call checks the caller's identity, role or ownership (or a shared-secret/signature) before writing."
+qualifies = "Applies to SECURITY DEFINER functions that change data. The fault is one that `anon` or `authenticated` can call and that changes data for anyone who asks, or with a check that a visitor passes because `auth.uid()` is null. The check may stand in the write itself, before it or in a function it calls. Trigger functions, functions made for visitors that do one narrow thing and functions that outsiders can't call are no fault. A pattern check covers one shape of this; the rest is by review of the code. The pattern check: a function declared SECURITY DEFINER, whose body contains a standalone INSERT/UPDATE/DELETE/TRUNCATE/MERGE statement, that anon, public or authenticated can call, and whose body contains none of the recognized authorization-predicate idioms (auth.uid()/auth.jwt()/auth.role()/a JWT-claims read, a role-or-ownership-check function CALL or a shared-secret/signature comparison) is flagged. PostgreSQL grants EXECUTE to every role on a new function, so no GRANT is needed. It counts as closed only when `public`, `anon` and `authenticated` have each lost the right. The CREATE, GRANT, REVOKE, ALTER DEFAULT PRIVILEGES, DROP and ALTER FUNCTION statements of all SQL files of one Supabase project are replayed in order and the last one wins. Two projects in one repository don't share their rights. A default revoke limited to one schema leaves the global default in force. Some Supabase projects also grant EXECUTE to anon and authenticated by name on every new function in the schema public, which no migration shows, so after a revoke from public alone the finding says it can't tell. A function in a schema that the list in `supabase/config.toml` leaves out is not reachable and a trigger function can't be called at all. Without such a list a grant by name still counts in every schema and the finding says that the exposed schemas are unknown. The default right counts in the schema public alone then. Outside a Supabase or PostgREST project only a named GRANT to one of the three roles counts. A comparison with current_user or session_user is not a check on the caller. The match-set has a documented, bounded false-negative surface: a predicate's mere presence is accepted as evidence of gating, without verifying it actually guards the write."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/862.html"
@@ -43,91 +44,91 @@ url = "https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md
 title = "OWASP ASVS 5.0.0: V8 Authorization, 8.3.1: authorization rules are enforced at a trusted service layer and not by controls an untrusted consumer could manipulate, such as client-side JavaScript"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/database/functions#security-definer-vs-invoker"
-title = "Supabase docs: Database Functions: SECURITY DEFINER runs with the privileges of the user that created it, bypassing the caller's own row-level security"
+url = "https://supabase.com/docs/guides/database/functions"
+title = "Supabase docs: Database Functions: a security definer function runs with its creator's privileges, and any role can call it by default"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/database-advisors?lint=0028_anon_security_definer_function_executable"
+title = "Supabase Database Linter: 0028_anon_security_definer_function_executable: a contact form or an anonymous vote is meant to be callable"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/managing-user-data"
+title = "Supabase docs: User Management: the sign-up trigger function is security definer and only inserts the new profile"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/api/securing-your-api"
-title = "Supabase docs: Securing your API: which roles may call a new function by default and how to revoke it"
+title = "Supabase docs: Securing your API: which roles may call a new function by default, how to revoke it and what a pre-request function does"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+title = "Supabase docs: Row Level Security: auth.uid() returns null for a request without a user"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/functions-comparison.html"
+title = "PostgreSQL documentation: Comparison Functions and Operators: a comparison with null yields null, IS DISTINCT FROM doesn't"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/plpgsql-control-structures.html"
+title = "PostgreSQL documentation: PL/pgSQL Control Structures: a condition that evaluates to null counts as not true"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createfunction.html"
+title = "PostgreSQL documentation: CREATE FUNCTION: a replaced function keeps its permissions, all other properties are set anew"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/functions-info.html"
-title = "PostgreSQL docs: session information functions: current_user changes while a SECURITY DEFINER function runs"
+title = "PostgreSQL documentation: System Information Functions: current_user changes while a SECURITY DEFINER function runs"
 
 [decision]
-question = "Must a SECURITY DEFINER function that writes data and can be called by anon/public/authenticated check the caller's identity, role or ownership (or a shared secret) before writing?"
+question = "Does every SECURITY DEFINER function that anon or authenticated can call, and that changes data, check what the caller may do?"
 default = "require-authz-predicate-in-privileged-mutating-functions"
-why = """
-Supabase's own documentation is explicit about the mechanism this rule targets: a SECURITY
-DEFINER function "runs with its creator's privileges", which means it executes with elevated privileges regardless of who calls it and regardless of row-level security policies
-that would otherwise constrain the caller directly. That is precisely the shape CWE-862 (Missing
-Authorization) describes: a privileged operation performed without a server-side check that the
-requester is entitled to perform it. PostgreSQL lets every role call a new function until the right
-is revoked from `public`, and Supabase's documentation says so of its own projects: "Any role can
-call it by default, including anon". Some projects also grant it to `anon` and `authenticated` by
-name, so a revoke from `public` alone does not close the function. Unless each of the three has lost
-the right, any caller reaches it over the PostgREST RPC endpoint.
-A mutating SECURITY DEFINER function with no identity/role/ownership
-check inside its own body is therefore a privilege-escalation primitive: the row-level security
-policies that would normally gate a write never run (the DEFINER's privileges bypass them), and
-nothing inside the function substitutes for that missing gate.
-
-A UI/client-side check is never a substitute for this: OWASP ASVS 5.0 (V8 Authorization, 8.3.1)
-requires that authorization rules be enforced at a trusted service layer and not by client-side
-code, and PostgREST's RPC endpoint reaches the function directly regardless of what any UI
-does or does not render.
-
-Three shapes are deliberately treated as satisfying this requirement because they are genuine
-server-side authorization controls, even though only the first is a classic "role or ownership"
-check: a session/JWT identity read (`auth.uid()`, `auth.jwt()` or a
-`request.jwt` claims read) compared against an owner/role column; a call to a role/ownership/
-permission-check function (`has_role(...)`, `is_owner(...)`, `check_permission(...)`); or a
-caller-supplied shared secret/signature compared against a stored or configured value (a webhook-
-style compensating control, where the secret itself, never visible to the UI, is what authorizes the call). A function gated by any of these is not the defect this rule targets.
-
-A comparison with `current_user` is not one of them. PostgreSQL changes `current_user` while a
-SECURITY DEFINER function runs, so there it is the owner of the function and never the caller.
-"""
+why = "A SECURITY DEFINER function runs with its owner's rights, and on Supabase the usual owner bypasses Row Level Security. The function's own text is then the only place that decides who may change what (CWE-862). PostgreSQL lets every role call a new function and Supabase offers it as an API endpoint. A check counts wherever it stands. Inside the write is the best place, because nothing can change between the check and the write. `current_user` is no check, because it names the function's owner here."
 
 [[option]]
 id = "require-authz-predicate-in-privileged-mutating-functions"
-label = "A SECURITY DEFINER function that writes, and that a broad role can call, checks the caller before writing"
-directive = """
-A SECURITY DEFINER function executes with its creator's privileges whoever calls it, so the Row
-Level Security policies that would gate a write never run. PostgreSQL lets every role call a new
-function, so without a revoke from `public`, `anon` and `authenticated` it is reachable straight
-from the PostgREST RPC endpoint. When such a function performs an INSERT, UPDATE, DELETE, TRUNCATE
-or MERGE, its own body carries the authorization check, as the first statement, before the write.
-Three shapes satisfy that, all genuine server-side controls: a session or JWT identity read
-(`auth.uid()`, `auth.jwt()` or a `request.jwt` claims read) compared against an owner or role
-column; a call to a role, ownership or permission-check function; or a caller-supplied shared
-secret or signature compared against a stored value, as a webhook-style control where the secret
-itself is what authorizes. `current_user` is the owner of the function here and never identifies the
-caller. Where no end-user role should be able to invoke the function at all, the right to call it is
-revoked from all three roles instead and the function is called only from a trusted server-side path.
-
-A check in the UI is not one of these. Access-control decisions are enforced on the server, and the
-RPC endpoint reaches the function regardless of what any interface renders.
-"""
+label = "A SECURITY DEFINER function that outsiders can call and that changes data checks what the caller may do"
+directive = "A SECURITY DEFINER function runs with its owner's rights. On Supabase the usual owner is `postgres`, which bypasses Row Level Security. If the code shows a different owner, check which policies apply to it and whether they hold back what the caller may not have. An ordinary owner without `BYPASSRLS` is subject to the policies of a table it owns only with `FORCE ROW LEVEL SECURITY`. The fault is a SECURITY DEFINER function that `anon` or `authenticated` can call and that inserts, updates or deletes for anyone who asks: it changes a row picked by a parameter, takes the owner of a new row from a parameter or sets a role, a plan or a balance and nothing checks the caller. A check that a visitor passes is the same fault: `auth.uid()` is null without a signed-in user and a role that isn't found is null too, so `if v_owner <> auth.uid() then raise` and `if v_role <> 'admin' then raise` don't stop them. `current_user` is the function's owner here and is no check. These are correct and not a fault: the check inside the write (`update ... where id = p_id and author_id = (select auth.uid())`); a new row whose owner is `auth.uid()`; a check before the write that also refuses a null; a call to a function that checks a role, membership or permission; a secret or signature that is compared with a stored value, such as an invitation code; a trigger function (`returns trigger` or `returns event_trigger`), such as `handle_new_user()`, because it can't be called directly; a function made for visitors that does one narrow thing, such as a contact form, a waitlist, an anonymous vote or a view counter; a function that the API runs before each request; a function that outsiders can't call, because `execute` is revoked from `public`, `anon` and `authenticated` or because it is in a schema that the API doesn't expose. PostgreSQL lets every role call a new function, so in an API-exposed schema a function counts as reachable until `execute` is revoked from `public`, `anon` and `authenticated`. After a revoke from `public` alone the answer is \"not determined\", because older Supabase projects also give the right to both other roles by name. In an app without Supabase or another API on top of the database, only the app's own server can call the function and this isn't a fault. Hiding a button in the app is no check, because the function can be called directly. A function whose change is allowed but that returns private rows of other people belongs to SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1. When both the change and the rows are wrong, report one problem here that names both, with the higher severity."
 remediation = """
-For `<function-name>`, add a server-side authorization check as the FIRST statement in the function
-body, before any write: compare `auth.uid()` (or a custom JWT claim read via
-`current_setting('request.jwt.claims', true)`) against the row's owner/tenant column and `raise
-exception` on mismatch, or call a role-check helper (e.g. `has_role(auth.uid(), 'admin')`) and
-`raise exception` when it returns false. If the function is not meant to be callable by any
-end-user role at all, instead run `revoke execute on function <function-name> from public, anon,
-authenticated;` and invoke it only from a trusted server-side context: a revoke from `public` alone
-can leave the other two their own grants. A UI-only disable/hide of the triggering button is never
-sufficient: the function is still reachable directly via the PostgREST RPC endpoint regardless of
-what the UI renders. Verify by confirming a direct RPC call from a caller who does not own/is not
-entitled to the target row is rejected before any row is written.
+First find out who calls `<function-name>`: pages, server code, triggers or scheduled jobs. If only
+server code calls it, run `grant execute on function <function-name>(<argument-types>) to
+service_role;` and then `revoke execute on function <function-name>(<argument-types>) from public,
+anon, authenticated;`. Without the grant the server can lose the right too. If users call it, put
+the check into the write itself, in a new migration with `create or replace function` and the same
+parameters: `where id = p_id and owner_id = (select auth.uid())` for an update or delete,
+`auth.uid()` as the owner for an insert. For a job that only some roles may do, start with `if not
+exists (select 1 from public.user_roles where user_id = (select auth.uid()) and role = 'admin') then
+raise exception 'not allowed'; end if;`, which refuses a visitor as well. A comparison with `<>`
+doesn't, because `auth.uid()` is null for them; use `is distinct from`. Repeat `security definer`
+and `set search_path` in the new version, because a replace drops the settings it doesn't name. A
+call with the secret key has no `auth.uid()` and would change nothing, so give server code a
+function of its own. If you change the parameters, PostgreSQL keeps the old version next to the new
+one: drop the old one as soon as all callers have moved. Verify on a test copy that a visitor and a
+signed-in user without the right can't change a row and that the owner still can.
 """
 effort = "medium"
-why = "Postgres already has the primitives this fix needs (auth.uid(), a role-check function or REVOKE). The fix is adding one guard clause (or revoking the right to call it), not introducing new infrastructure. A check on current_user is no substitute: here it is the owner of the function."
+why = "A condition on the caller inside the write can't be skipped, and two requests at the same time can't get between the check and the change."
 
 [[option]]
 id = "privileged-mutating-function-without-authz-check"
 violates = true
-label = "A SECURITY DEFINER function that any caller can reach writes with no identity, role or ownership check"
-directive = "A SECURITY DEFINER function whose body performs an INSERT/UPDATE/DELETE/TRUNCATE, and that anon, public or authenticated can call, checks nothing about the caller before writing: no identity, no role, no ownership, no validated secret."
-why = "Rejected: the DEFINER's privileges bypass RLS, so nothing else gates the write, and the PostgREST RPC endpoint reaches the function directly regardless of what the UI exposes."
+label = "A SECURITY DEFINER function that outsiders can call changes data without checking what the caller may do"
+directive = "A SECURITY DEFINER function that `anon` or `authenticated` can call changes rows picked by a parameter, takes the owner from a parameter or sets rights or balances, with no check of identity, role, membership or a secret, or with a check that a visitor without a user id passes."
+why = "Anyone who can call the function can change or delete other people's data or give themselves rights. The access policies on the tables don't stop it, because the function runs with its owner's rights."
+remediation = """
+First find out who calls `<function-name>`: pages, server code, triggers or scheduled jobs. If only
+server code calls it, run `grant execute on function <function-name>(<argument-types>) to
+service_role;` and then `revoke execute on function <function-name>(<argument-types>) from public,
+anon, authenticated;`. Without the grant the server can lose the right too. If users call it, put
+the check into the write itself, in a new migration with `create or replace function` and the same
+parameters: `where id = p_id and owner_id = (select auth.uid())` for an update or delete,
+`auth.uid()` as the owner for an insert. For a job that only some roles may do, start with `if not
+exists (select 1 from public.user_roles where user_id = (select auth.uid()) and role = 'admin') then
+raise exception 'not allowed'; end if;`, which refuses a visitor as well. A comparison with `<>`
+doesn't, because `auth.uid()` is null for them; use `is distinct from`. Repeat `security definer`
+and `set search_path` in the new version, because a replace drops the settings it doesn't name. A
+call with the secret key has no `auth.uid()` and would change nothing, so give server code a
+function of its own. If you change the parameters, PostgreSQL keeps the old version next to the new
+one: drop the old one as soon as all callers have moved. Verify on a test copy that a visitor and a
+signed-in user without the right can't change a row and that the owner still can.
+"""
+effort = "medium"

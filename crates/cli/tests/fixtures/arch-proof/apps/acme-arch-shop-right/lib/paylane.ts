@@ -13,6 +13,7 @@ export class PaylaneError extends Error {
 }
 
 type Charge = { id: string; status: "pending" | "succeeded" | "failed" };
+type Payment = { id: string; status: string; reference: string; amount: number; currency: string };
 type PaymentMethod = { id: string; brand: string; last4: string };
 
 async function request<T>(
@@ -73,6 +74,10 @@ export const paylane = {
       { method: "GET" }
     );
     return data[0] ?? null;
+  },
+  // A payment the customer made on Paylane's own page.
+  getPayment(id: string) {
+    return request<Payment>(`/payments/${encodeURIComponent(id)}`, { method: "GET" });
   },
   async listPaymentMethods(email: string) {
     const { data } = await request<{ data: PaymentMethod[] }>(

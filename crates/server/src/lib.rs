@@ -41,6 +41,7 @@ pub mod add_by_url;
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
+pub mod app_server;
 pub mod arm;
 pub mod auto_fire;
 pub mod body_limit;
@@ -133,6 +134,7 @@ mod native_units;
 pub mod network_wait;
 pub mod notify;
 pub mod onboard;
+mod one_speaker;
 pub mod operator_stop;
 /// `POST /api/orchestrator/message` — the architect-orchestrator's first
 /// functional turn (real LLM + real governed execution seam). See the module doc.
@@ -270,6 +272,7 @@ pub mod usage_ledger;
 /// funnels through `vcs_choke` so a project's configured process rules are actually enforced
 /// (HARD-BLOCK on violation), not merely configurable via the bypass endpoint.
 pub mod vcs_choke;
+pub(crate) mod version_defaults;
 pub mod vuln_intel;
 pub mod warm_schedule;
 pub mod workflow_gen;
@@ -3103,6 +3106,14 @@ pub(crate) async fn start_audit_job(
         .as_ref()
         .map(project_chosen_options)
         .unwrap_or_default();
+    // A saved choice the rule library changed under is said on the run, never used in silence.
+    if let Some(library) = corpus.as_ref() {
+        notes.extend(crate::onboard::audit::saved_choice_notes(
+            library,
+            selected.iter().map(|r| r.id.as_str()),
+            &chosen_options,
+        ));
+    }
 
     let jobs = state.jobs.clone();
     let transcripts = state.transcripts.clone();
@@ -3418,6 +3429,10 @@ pub(crate) async fn start_audit_job(
                         // So does the agent finder's rule index (#787): the stored pieces are
                         // checked the way they were answered.
                         if let Some(notice) = store.hold_finder_rule_index(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
+                        // So does the comparison of the app with its server (#1776).
+                        if let Some(notice) = store.hold_compare_app_and_server(&mut run_controls) {
                             store.add_note(&notice);
                         }
                         // The clone judge stays on the model the run started with, whatever the
@@ -3909,6 +3924,14 @@ pub(crate) async fn start_audit_job(
                 &mut report.findings,
                 corpus.as_ref(),
             );
+
+            // What comparing the app with its server left open (#1776), only when the run made the
+            // lists.
+            for line in crate::app_server::stage::note_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
 
             // ── Stage 2, the group reviewer: the architect's first reader of each rule ──
             // Runs on the final row set, so it sees every row the earlier passes added. Its

@@ -10,15 +10,17 @@ use super::conventions::Conventions;
 use super::dynamic::dynamic_roots;
 use super::emit::{self, DeadFile};
 use super::exclusions::{
-    has_generated_marker, has_keep_marker, is_config_shaped, is_declaration_file,
-    is_generated_path, is_test_file,
+    defines_a_database_table, has_generated_marker, has_keep_marker, is_config_shaped,
+    is_copied_component, is_declaration_file, is_generated_path, is_test_file, is_test_support,
+    says_how_it_is_used,
 };
 use super::manifests::{manifest_roots, ManifestDirs, Packages};
 use super::mentions::{is_always_mentioned, key_of, MentionIndex};
 use super::rust_pass::RustPlan;
 use super::{family_of, Family};
 
-/// Whether a file with this path and text is NEVER reported (`G1` to `G3`, `G11`, `G12`).
+/// Whether a file with this path and text is NEVER reported (`G1` to `G3`, `G11`, `G12`, and the
+/// correct cases the rule's text adds).
 fn is_excluded(path: &str, content: &str) -> bool {
     is_test_file(path)
         || is_declaration_file(path)
@@ -26,6 +28,10 @@ fn is_excluded(path: &str, content: &str) -> bool {
         || is_generated_path(path)
         || has_generated_marker(content)
         || has_keep_marker(content)
+        || is_test_support(path)
+        || is_copied_component(path)
+        || defines_a_database_table(content)
+        || says_how_it_is_used(content)
 }
 
 /// A script that runs by itself: a shebang line, or a Python `__main__` guard.
@@ -33,7 +39,24 @@ fn is_executable(content: &str, family: Family) -> bool {
     if content.starts_with("#!") {
         return true;
     }
-    family == Family::Python && has_main_guard(content)
+    family == Family::Python && (has_main_guard(content) || declares_a_worker_task(content))
+}
+
+/// A decorator that registers a background task (`@shared_task`, `@app.task`, `@dramatiq.actor`):
+/// a worker discovers the module, so no import shows it.
+fn declares_a_worker_task(content: &str) -> bool {
+    content.lines().any(|line| {
+        line.strip_prefix('@').is_some_and(|decorator| {
+            let name = decorator.split('(').next().unwrap_or("").trim();
+            let last = name.rsplit('.').next().unwrap_or(name);
+            last == "actor" || last == "task" || last.ends_with("_task")
+        })
+    })
+}
+
+/// Streamlit shows every module in a `pages` folder by its place.
+fn is_streamlit_page(path: &str, content: &str) -> bool {
+    path.split('/').rev().nth(1) == Some("pages") && content.contains("import streamlit")
 }
 
 fn has_main_guard(content: &str) -> bool {
@@ -114,6 +137,7 @@ pub(super) fn analyze(files: &[(String, String)]) -> Vec<crate::arch_checker::Ar
             || manifest.contains(path)
             || dynamic.contains(path)
             || conventions.is_convention_path(path, family)
+            || (family == Family::Python && is_streamlit_page(path, content))
             || in_manifest_package
         {
             roots.insert(path.clone());

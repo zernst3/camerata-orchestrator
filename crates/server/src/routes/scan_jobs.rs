@@ -150,12 +150,12 @@ pub(crate) fn semgrep_floor_category(semgrep_rule_id: &str) -> Option<&'static s
 /// the class of gap a benchmark scoring near-zero on planted mechanical defects exposed.
 ///
 /// One ambiguity: `jest/no-conditional-expect` is cited by TWO corpus rules
-/// (`JAVASCRIPT-TESTING-AAA-STRUCTURE-1` and `JAVASCRIPT-TESTING-DETERMINISTIC-1`). This
-/// table grounds that one raw id to `JAVASCRIPT-TESTING-DETERMINISTIC-1` only — its
+/// (`TESTING-ARRANGE-ACT-ASSERT-1` and `TESTING-DETERMINISTIC-1`). This
+/// table grounds that one raw id to `TESTING-DETERMINISTIC-1` only — its
 /// authored rationale is specifically about a conditional assert undermining a test's
 /// deterministic pass/fail behavior, the tighter semantic fit — rather than crediting
 /// both (which would double-count a single tool finding across two ledger rows).
-/// `JAVASCRIPT-TESTING-AAA-STRUCTURE-1` is NOT "no detector" as a result: `tool_for_linter`
+/// `TESTING-ARRANGE-ACT-ASSERT-1` is NOT "no detector" as a result: `tool_for_linter`
 /// still recognizes its `jest: no-conditional-expect` source and routes it to Eslint for
 /// the scan-preview pass and the `detector_channel`/ledger "has a detector" check; this
 /// table just isn't the one that credits ITS corpus id when the raw finding arrives.
@@ -175,10 +175,10 @@ pub(crate) fn eslint_floor_category(eslint_rule_id: &str) -> Option<&'static str
             Some("JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1")
         }
         "jest/no-conditional-expect" | "jest/expect-expect" | "jest/no-done-callback" => {
-            Some("JAVASCRIPT-TESTING-DETERMINISTIC-1")
+            Some("TESTING-DETERMINISTIC-1")
         }
         "jest/prefer-spy-on" => Some("JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"),
-        "jest/no-identical-title" | "jest/valid-title" => Some("JAVASCRIPT-TESTING-NAMING-1"),
+        "jest/no-identical-title" | "jest/valid-title" => Some("TESTING-AS-DOCUMENTATION-1"),
         "jest/no-disabled-tests" | "jest/no-focused-tests" => {
             Some("JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1")
         }
@@ -196,19 +196,6 @@ pub(crate) fn eslint_floor_category(eslint_rule_id: &str) -> Option<&'static str
 pub(crate) fn external_tool_floor_category(tool_rule_id: &str) -> Option<&'static str> {
     semgrep_floor_category(tool_rule_id).or_else(|| eslint_floor_category(tool_rule_id))
 }
-
-/// Rule-id prefix for the OBSERVABILITY/under-logging convention class (a swallowed error
-/// logged nowhere, inconsistent unstructured logging alongside an adopted structured
-/// logger, missing correlation/request id propagation — the three corpus rules under
-/// `crates/rules/principles/universal/arch-observability-*.toml`). Every rule in this
-/// class shares this prefix BY CONVENTION — deliberately a prefix check rather than a
-/// hand-maintained id list (the shape `semgrep_floor_category`/`eslint_floor_category`
-/// use for EXTERNAL tool ids, which we do not control and so must enumerate): these are
-/// OUR OWN authored corpus ids, so a shared naming convention we commit to at authoring
-/// time is sufficient, scales to a future fourth rule in the same class with zero code
-/// changes here, and is exercised directly by `observability_convention_class_matches_
-/// only_its_own_prefix` in this module's test suite below.
-pub(crate) const OBSERVABILITY_CONVENTION_RULE_PREFIX: &str = "ARCH-OBSERVABILITY-";
 
 /// Whether `rule_id` belongs to the owner-mandated, SEVERITY-CAPPED-AT-LOW observability
 /// convention class — the single source of truth both halves of that structural cap read
@@ -231,7 +218,7 @@ pub(crate) const OBSERVABILITY_CONVENTION_RULE_PREFIX: &str = "ARCH-OBSERVABILIT
 /// classification that decides how a SEMANTIC finding's severity and bucket get rendered
 /// once the model (or the deterministic floor, in principle) has already produced one.
 pub(crate) fn is_observability_convention_class(rule_id: &str) -> bool {
-    rule_id.starts_with(OBSERVABILITY_CONVENTION_RULE_PREFIX)
+    camerata_rules::rule_names::is_observability_rule(rule_id)
 }
 
 /// W24 — rules about TEST COVERAGE, identified by rule id rather than by prose.
@@ -249,11 +236,7 @@ pub(crate) fn is_observability_convention_class(rule_id: &str) -> bool {
 /// floor matched substrings and raised anything containing "urls" because it also contains
 /// "rls".
 pub(crate) fn is_test_coverage_class(rule_id: &str) -> bool {
-    // Segment-anchored, so `TESTING-` matches as a word and a hypothetical
-    // `SEC-NO-ATTESTING-TOKEN-1` does not.
-    rule_id
-        .split('-')
-        .any(|seg| seg.eq_ignore_ascii_case("TESTING"))
+    camerata_rules::rule_names::is_about_tests(rule_id)
 }
 
 /// Map ANY finding's rule id (floor OR any preview tool) to a normalized security
@@ -567,6 +550,7 @@ pub(crate) fn dedup_scan_previews_with(
                 // The collapsed tool row keeps its own rule, tool, key and line (A1).
                 existing[idx].flagged_by.push(flagged_by_of(&preview));
                 merged.apply(&mut existing[idx]);
+                crate::scan_tools::settle_open_question(&mut existing[idx], &preview);
                 crate::follow_reviewers::fold_source_doubt(&mut existing[idx], &preview);
                 // drop the preview finding (continue to next)
             } else {
@@ -587,6 +571,7 @@ pub(crate) fn dedup_scan_previews_with(
                     .append(&mut existing[idx].flagged_by);
                 new_canonical.flagged_by.push(flagged_by_of(&existing[idx]));
                 merged.apply(&mut new_canonical);
+                crate::scan_tools::settle_open_question(&mut new_canonical, &existing[idx]);
                 crate::follow_reviewers::fold_source_doubt(&mut new_canonical, &existing[idx]);
                 existing[idx] = new_canonical;
                 // promoted to existing; don't push to out
@@ -1701,7 +1686,7 @@ pub(crate) fn run_belongs_to_project(
             .any(|set| set.id == project_id && set.holds_all_repos_of(record)),
         // A repeatability pass is no inspection (#907): no project lists or resumes it. The
         // project's "Delete source" still reaches its sessions through the checkouts it covers.
-        (RunOrigin::Repeatability, _) => false,
+        (RunOrigin::Repeatability | RunOrigin::RuleProof, _) => false,
     }
 }
 

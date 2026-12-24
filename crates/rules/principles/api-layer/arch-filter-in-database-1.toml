@@ -1,0 +1,104 @@
+id = "ARCH-FILTER-IN-DATABASE-1"
+version = 1
+title = "The database filters, sorts, counts and adds up the rows of a growing table"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# Work on rows in the code is right for small lists and for rules that the database can't express,
+# so the correct form has exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# Slowness and a wrong figure on a page are medium at most; only a wrong total that decides what
+# someone pays is high.
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that reads rows of a table that grows with use. The fault is rows that are loaded only to be filtered, sorted, counted or added up in the code, a filter that comes after a page or a limit was read and a total made from a read that a platform cuts off. Not a fault: small fixed lists, rows that the page shows anyway, rules that the database can't express, data from elsewhere and jobs that read in batches. When the code doesn't show whether the table grows or whether the rows are used elsewhere, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/topics/db/optimization/"
+title = "Django documentation: Database access optimization: do database work in the database rather than in Python"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/local-development/cli/config"
+title = "Supabase documentation: CLI config: api.max_rows limits the rows returned from a table, a view or a function and is 1,000 by default"
+
+[[sources]]
+url = "https://docs.postgrest.org/en/stable/references/configuration.html"
+title = "PostgREST documentation: Configuration: db-max-rows is a hard limit on the rows that a request returns"
+
+[[sources]]
+url = "https://docs.postgrest.org/en/stable/references/api/aggregate_functions.html"
+title = "PostgREST documentation: Aggregate Functions: sum, count, avg, max and min, disabled by default"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/supabase-js/master/packages/core/postgrest-js/src/PostgrestQueryBuilder.ts"
+title = "Supabase JavaScript library: select: the count option counts rows in the database, and with head no rows are returned"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/v7/prisma-client/queries/aggregation-grouping-summarizing"
+title = "Prisma documentation: Aggregation, grouping and summarizing: aggregate, groupBy and count run in the database"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/tutorial-agg.html"
+title = "PostgreSQL documentation: Aggregate Functions: one result computed from many rows"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createview.html"
+title = "PostgreSQL documentation: CREATE VIEW: with security_invoker the rights and row policies of the person who asks apply"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL documentation: CREATE INDEX: CONCURRENTLY builds an index without blocking writes"
+
+[decision]
+question = "Who filters, counts and adds up the rows of a table that grows: the database or the code?"
+default = "the-database-filters-and-adds-up"
+why = "A page that loads every order to show one total is fast with a hundred orders and slow with a hundred thousand. It also costs more with each new customer. Some platforms return only the first 1,000 rows without an error, so a total made in the code is then simply wrong and nobody notices."
+
+[[option]]
+id = "the-database-filters-and-adds-up"
+label = "The database filters, sorts, counts and adds up the rows of growing tables"
+directive = "Filtering, sorting, counting and adding up the rows of a table that grows with use (orders, messages, users, events) is done by the database. The fault is code that loads such rows and then only filters, sorts, counts or adds them up (`(await prisma.order.findMany()).filter(o => o.status === 'open')`, `data.reduce((sum, o) => sum + o.total, 0)`, `len(Order.objects.all())`), where the query could give the same answer. It is the same fault when the filter comes after a page or a limit was read, because matching rows on later pages are missing, and when a total or a count is made from a read that a platform cuts off without saying so (1,000 rows by default on Supabase), because the figure is then wrong. One query is one problem, high only when a wrong total decides what someone pays or is paid, medium when a figure or a list can be wrong or a busy request loads the whole table and low otherwise. These are correct and not a fault: a list that stays small by nature (countries, plans, the lines of one order, the members of one small team); rows that the same page shows anyway and that are complete, also when the code counts or groups them or a search box filters them; a rule that the database can't express, such as a comparison of encrypted values, a text search in Firestore or a score from a model, on rows that a condition has already narrowed down; data from an outside service or a file; a job, an export or a report that reads in batches or as a stream; `len()` of a Django queryset whose rows are used as well; a small second step in the code after a query that already filters. When the code doesn't show whether the table grows, whether the rows are used elsewhere or what the called function loads, the answer is \"not determined\". Such a read is reported only here. A list that is shown or returned with no limit belongs to ARCH-BOUNDED-LIST-READS-1 and one query for each item of a list to SQL-DB-NPLUSONE-1."
+remediation = """
+At <path> move the condition, the order, the count or the sum into the query: `where`, `orderBy`,
+`count` and `aggregate` in Prisma, `filter()`, `count()` and `aggregate(Sum(...))` in Django,
+`.eq()`, `.order()` and `select('*', { count: 'exact', head: true })` with Supabase. Sums are
+switched off by default in PostgREST, which Supabase's API is built on. Use a database function or a
+view for them that runs with the rights of the caller (`security invoker` for a function,
+`security_invoker = true` for a view), so that the row policies still apply and nobody sees another
+customer's total. Keep each condition on the user or the team that the old code had. Look at the
+cases where the two ways can differ before you switch: empty values, upper and lower case, time
+zones, rounding of money and the order of equal rows. Let both ways run side by side on a copy of
+the data and compare the results. When the old figure was cut off at 1,000 rows, the new one is
+higher, so tell whoever uses it before the release. If invoices or payouts were made from it, list
+them for a person to check and correct nothing automatically. If the query is slow, add an index for
+the condition, in PostgreSQL with `create index concurrently` so that customers can go on writing.
+Verify in a test database with more than 1,000 matching rows that the list and the figure are right.
+"""
+effort = "medium"
+why = "The database returns only the rows or the figure that the page needs, so the answer is right and stays fast as the table grows."
+
+[[option]]
+id = "the-code-loads-the-rows-and-works-on-them"
+violates = true
+label = "The code loads the rows of a growing table and filters, sorts, counts or adds them up itself"
+directive = "Code reads the rows of a table that grows with use and then only filters, sorts, counts or adds them up, where the query could have done it."
+why = "Every request loads more rows than the last month's, so the page gets slower and dearer until it fails. Where the platform cuts the rows off, the total or the list is wrong and no error says so."
+remediation = """
+At <path> move the condition, the order, the count or the sum into the query: `where`, `orderBy`,
+`count` and `aggregate` in Prisma, `filter()`, `count()` and `aggregate(Sum(...))` in Django,
+`.eq()`, `.order()` and `select('*', { count: 'exact', head: true })` with Supabase. Sums are
+switched off by default in PostgREST, which Supabase's API is built on. Use a database function or a
+view for them that runs with the rights of the caller (`security invoker` for a function,
+`security_invoker = true` for a view), so that the row policies still apply and nobody sees another
+customer's total. Keep each condition on the user or the team that the old code had. Look at the
+cases where the two ways can differ before you switch: empty values, upper and lower case, time
+zones, rounding of money and the order of equal rows. Let both ways run side by side on a copy of
+the data and compare the results. When the old figure was cut off at 1,000 rows, the new one is
+higher, so tell whoever uses it before the release. If invoices or payouts were made from it, list
+them for a person to check and correct nothing automatically. If the query is slow, add an index for
+the condition, in PostgreSQL with `create index concurrently` so that customers can go on writing.
+Verify in a test database with more than 1,000 matching rows that the list and the figure are right.
+"""
+effort = "medium"

@@ -4,6 +4,7 @@ mod auth_only;
 mod checker;
 mod edges;
 mod functions;
+mod hostile_limits;
 mod limits;
 mod open;
 mod parse;
@@ -11,6 +12,9 @@ mod project_rules;
 mod provenance;
 mod recursive_wildcard;
 mod rtdb;
+mod rule_text_edges;
+mod rule_text_grants;
+mod rule_text_project;
 mod storage;
 mod test_mode;
 
@@ -116,4 +120,22 @@ pub(crate) fn of<'a>(all: &'a [ArchViolation], rule: &str) -> Vec<&'a ArchViolat
     all.iter()
         .filter(|v| v.rule_id == rule && v.grade != ViolationGrade::NotAssessed)
         .collect()
+}
+
+/// `quiet`, `held` (a reviewer sees why the rule's text calls it correct), `review` or the severity
+/// of the defect, for the only finding of `rule`.
+pub(crate) fn said(all: &[ArchViolation], rule: &str) -> &'static str {
+    let found = of(all, rule);
+    assert!(found.len() < 2, "{found:#?}");
+    match found.first() {
+        None => "quiet",
+        Some(v) if v.grade == ViolationGrade::Defect => v.severity,
+        Some(v)
+            if v.message
+                .contains("The rule text calls this correct because") =>
+        {
+            "held"
+        }
+        Some(_) => "review",
+    }
 }

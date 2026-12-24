@@ -7,6 +7,7 @@ use clap::Parser;
 use serde_json::json;
 
 use super::cli::*;
+use super::judge::Bar;
 use super::key::{Severity, SeverityRange};
 use super::tests_key::{good_apps, GOOD};
 
@@ -134,6 +135,140 @@ fn three_good_runs_pass_and_one_bad_run_does_not() {
         "{}",
         done.text
     );
+}
+
+/// The bar of one run that also asks for every app of the keys.
+fn every_app() -> Bar {
+    Bar {
+        every_app: true,
+        ..Bar::from(1)
+    }
+}
+
+/// [`fixture`] and a second app `acme-y` with a key of its own.
+fn two_apps(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (apps, keys) = fixture(dir);
+    let files = [("src/a.ts", "await saveFirst(order)\n")];
+    super::tests_key::app(&apps, "acme-y", &files);
+    let files = [("src/a.ts", "await saveBoth(order)\n")];
+    super::tests_key::app(&apps, "acme-y-right", &files);
+    let key = r#"
+app = "acme-y"
+twin = "acme-y-right"
+
+[[rule]]
+id = "ARCH-EXAMPLE-1"
+story = 1664
+severity = ["medium", "high"]
+
+[[case]]
+id = "stock-apart"
+rule = "ARCH-EXAMPLE-1"
+expect = "finding"
+shape = "plain"
+note = "Two writes, no transaction."
+places = [{ file = "src/a.ts", marker = "await saveFirst(" }]
+twin = [{ file = "src/a.ts", marker = "await saveBoth(" }]
+"#;
+    std::fs::write(keys.join("acme-y.toml"), key).unwrap();
+    (apps, keys)
+}
+
+fn row_in(repo: &str, path: &str, line: usize, rule: &str) -> serde_json::Value {
+    json!({ "repo": format!("acme/{repo}"), "path": path, "line": line,
+            "rule_id": rule, "severity": "high", "kind": "defect" })
+}
+
+/// Rows of a run of `acme-y` that finds its case, and its twin when `twin`.
+fn rows_y(twin: bool) -> serde_json::Value {
+    let mut rows = vec![row_in("acme-y", "src/a.ts", 1, "ARCH-EXAMPLE-1")];
+    if twin {
+        rows.push(row_in("acme-y-right", "src/a.ts", 1, "SEC-ONE-1"));
+    }
+    json!(rows)
+}
+
+#[test]
+fn with_every_app_asked_for_an_app_without_a_run_fails_the_compare() {
+    let dir = tempfile::tempdir().unwrap();
+    let (apps, keys) = two_apps(dir.path());
+    let x = findings(dir.path(), "x.json", planted_rows());
+    let set = rule_set(&[]);
+    let runs = vec![x.clone()];
+    let without = compare(&runs, &keys, &apps, &set, 1, 3).unwrap();
+    assert!(without.all_pass, "{}", without.text);
+    assert_eq!(without.json["every_app"], json!(false));
+
+    let with = compare(&runs, &keys, &apps, &set, every_app(), 3).unwrap();
+    assert!(!with.all_pass, "{}", with.text);
+    assert!(
+        with.text
+            .contains("every app is asked for: no run inspected acme-y together with its twin\n"),
+        "{}",
+        with.text
+    );
+    assert_eq!(with.json["every_app"], json!(true));
+    assert_eq!(
+        with.json["not_complete"],
+        json!(["no run inspected acme-y together with its twin"])
+    );
+
+    let y = findings(dir.path(), "y.json", rows_y(true));
+    let both = compare(&[x, y], &keys, &apps, &set, every_app(), 3).unwrap();
+    assert!(both.all_pass, "{}", both.text);
+    assert_eq!(both.json["not_complete"], json!([]));
+}
+
+#[test]
+fn with_every_app_asked_for_an_app_without_its_twin_fails_the_compare() {
+    let dir = tempfile::tempdir().unwrap();
+    let (apps, keys) = two_apps(dir.path());
+    let x = findings(dir.path(), "x.json", planted_rows());
+    let y = findings(dir.path(), "y.json", rows_y(true));
+    // One more run of acme-y that left its twin out, beside the whole one.
+    let half = findings(dir.path(), "half.json", rows_y(false));
+    let set = rule_set(&[]);
+    let runs = vec![x, y, half];
+    let without = compare(&runs, &keys, &apps, &set, 1, 3).unwrap();
+    assert!(without.all_pass, "{}", without.text);
+    let with = compare(&runs, &keys, &apps, &set, every_app(), 3).unwrap();
+    assert!(!with.all_pass, "{}", with.text);
+    assert!(
+        with.text
+            .contains("inspected acme-y without acme-y-right\n")
+            && with.text.contains("every app is asked for: run-3 ("),
+        "{}",
+        with.text
+    );
+    // The twin without its app proves as little as the app without its twin.
+    let only_twin = findings(
+        dir.path(),
+        "twin.json",
+        json!([row_in("acme-y-right", "src/a.ts", 1, "SEC-ONE-1")]),
+    );
+    let runs = vec![runs[0].clone(), runs[1].clone(), only_twin];
+    let with = compare(&runs, &keys, &apps, &set, every_app(), 3).unwrap();
+    assert!(!with.all_pass, "{}", with.text);
+    assert!(
+        with.text
+            .contains("inspected acme-y-right without acme-y\n"),
+        "{}",
+        with.text
+    );
+}
+
+#[test]
+fn the_command_line_asks_for_every_app_only_when_told_to() {
+    for (args, asked) in [
+        (vec!["x", "compare", "a.zip"], false),
+        (vec!["x", "compare", "a.zip", "--every-app"], true),
+    ] {
+        let probe = Probe::try_parse_from(args).unwrap();
+        let ArchProofCommand::Compare { every_app, .. } = probe.command else {
+            panic!("compare")
+        };
+        assert_eq!(every_app, asked);
+    }
 }
 
 #[test]

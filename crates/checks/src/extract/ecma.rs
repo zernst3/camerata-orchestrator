@@ -1104,6 +1104,7 @@ fn literal_ctx(pos: Pos, source: &str) -> LiteralCtx {
     apply_key_context(pos, source, &mut ctx);
     ctx.type_position = in_type_position(pos);
     ctx.arithmetic = in_arithmetic_position(pos, source);
+    ctx.compared = is_compared(pos, source);
     module_const_of(pos, source).apply(&mut ctx);
     ctx
 }
@@ -1273,6 +1274,18 @@ fn in_type_position(pos: Pos) -> bool {
         cur = p.parent();
     }
     false
+}
+
+/// Whether the literal is an operand of `==`, `===`, `!=` or `!==`, or the value of a `case`.
+fn is_compared(pos: Pos, source: &str) -> bool {
+    pos.parent().is_some_and(|p| match p.node.kind() {
+        "binary_expression" => p
+            .node
+            .child_by_field_name("operator")
+            .is_some_and(|op| matches!(text(op, source), "==" | "===" | "!=" | "!==")),
+        "switch_case" => is_field_of(p.node, "value", pos.node),
+        _ => false,
+    })
 }
 
 fn in_arithmetic_position(pos: Pos, source: &str) -> bool {

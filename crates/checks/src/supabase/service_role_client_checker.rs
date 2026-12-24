@@ -26,14 +26,20 @@
 //! prompt for that prong, while its own findings stay deterministic facts
 //! ([`ArchChecker::defects_need_review`] is `false`).
 //!
+//! The demo key of the local stack in a test file and the address of a role at Amazon (`arn:aws:iam:`)
+//! are held for a reviewer. Which files read the name says nothing: Nuxt and SvelteKit send such
+//! variables to the browser under another name or as a whole, and a route can send one out.
+//!
 //! A finding never carries the key. Its `object` (the finding's snippet) is the variable name,
 //! and the message names the file, line and variable, never the value.
 
 use camerata_secrets::{detect_shapes, SecretShape};
 
+use super::caller_check::held;
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL,
 };
+use crate::extract::paths::is_test_path;
 
 pub const RULE_SERVICE_ROLE_CLIENT: &str = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1";
 
@@ -114,6 +120,14 @@ const OTHER_SECRET_WORDS: &[&str] = &[
     "ZOOM",
 ];
 
+/// Parts of the keys that every local Supabase stack uses and its documentation prints: claims and
+/// signature of the legacy `service_role` key, and the start of the new secret key.
+const DEMO_KEYS: &[&str] = &[
+    "eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.\
+     EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU",
+    "sb_secret_N7UND0UgjKTVK-",
+];
+
 /// The shapes `camerata-secrets` knows for the service-role / secret Supabase key.
 const SECRET_SHAPES: &[SecretShape] = &[
     SecretShape::SupabaseSecretKey,
@@ -158,7 +172,8 @@ impl ArchChecker for SupabaseServiceRoleClientChecker {
                     check_config_line(line)
                 };
                 if let Some(hit) = hit {
-                    out.push(violation(path, index + 1, &hit));
+                    let correct = hit.correct_because(path, line, is_env);
+                    out.push(violation(path, index + 1, &hit, correct));
                 }
             }
         }
@@ -175,6 +190,26 @@ struct Hit {
     name: String,
     /// What in the NAME marks the key, or `None` when only the VALUE has the key shape.
     marker: Option<&'static str>,
+}
+
+impl Hit {
+    /// Why the rule's text calls the line correct, `None` when it does not.
+    fn correct_because(&self, path: &str, line: &str, is_env: bool) -> Option<&'static str> {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        let in_tests = is_env && (file.starts_with(".env.test") || is_test_path(path));
+        let value = line.split_once('=').map_or("", |(_, value)| value);
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        let demo = |part: &&str| {
+            value.starts_with(*part) || (value.starts_with("eyJ") && value.ends_with(*part))
+        };
+        if in_tests && DEMO_KEYS.iter().any(demo) {
+            return Some(
+                "this is the well-known demo key of the local Supabase stack in a test file",
+            );
+        }
+        (is_env && value.starts_with("arn:aws:iam:"))
+            .then_some("the value is the address of a role at Amazon and no key")
+    }
 }
 
 /// What the variable ships. Each is closed in another way, so each has its own advice.
@@ -242,27 +277,39 @@ impl Key {
     }
 }
 
-fn violation(path: &str, line: usize, hit: &Hit) -> ArchViolation {
+/// `correct`: why the text calls it correct.
+fn violation(path: &str, line: usize, hit: &Hit, correct: Option<&str>) -> ArchViolation {
     let why = match hit.marker {
-        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so the build inlines the value into the shipped JavaScript"),
-        None => "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes the build inline it into the shipped JavaScript".to_string(),
+        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so a build inlines the value into the JavaScript of every browser file that reads it"),
+        None => "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes a build inline it into the JavaScript of every browser file that reads it".to_string(),
     };
+    let mut message = format!(
+        "`{}` ({path}:{line}) puts {} behind a client-bundled variable: {why}.",
+        hit.name,
+        hit.key.name(),
+    );
+    if let Some(why) = correct {
+        message = format!("{} {message}", held(why));
+    }
+    message.push_str(&format!(
+        " {} {} Remove the client prefix and keep the value in a server-only variable used from a \
+         server route or Edge Function.",
+        hit.key.effect(),
+        hit.key.fix()
+    ));
+    message.push_str(" The anon / publishable key is the one designed to ship in the browser.");
     ArchViolation {
-        grade: ViolationGrade::Defect,
+        grade: if correct.is_some() {
+            ViolationGrade::Review
+        } else {
+            ViolationGrade::Defect
+        },
         rule_id: RULE_SERVICE_ROLE_CLIENT.to_string(),
         file: path.to_string(),
         line,
         object: Some(hit.name.clone()),
         severity: SEVERITY_CRITICAL,
-        message: format!(
-            "`{}` ({path}:{line}) puts {} behind a client-bundled variable: {why}. {} {} \
-             Remove the client prefix and keep the value in a server-only variable used from a server route or Edge Function. \
-             The anon / publishable key is the one designed to ship in the browser.",
-            hit.name,
-            hit.key.name(),
-            hit.key.effect(),
-            hit.key.fix(),
-        ),
+        message,
     }
 }
 

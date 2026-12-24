@@ -426,8 +426,9 @@ fn typescript_eslint_rules() -> HashSet<&'static str> {
 
 // ─── eslint-plugin-react-hooks ───────────────────────────────────────────────
 // Source: https://www.npmjs.com/package/eslint-plugin-react-hooks
-// The plugin ships exactly two rules (without the react-hooks/ prefix — the
-// tool key identifies the namespace).
+// The two rules Camerata runs (without the react-hooks/ prefix: the tool key identifies the
+// namespace). From version 6 the plugin ships the React Compiler's rules too. They are left out on
+// purpose (#1639): a corpus rule that names one fails here until the owner turns it on.
 fn react_hooks_rules() -> HashSet<&'static str> {
     [
         "rules-of-hooks",  // Enforce Rules of Hooks

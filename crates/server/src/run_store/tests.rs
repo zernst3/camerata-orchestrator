@@ -121,6 +121,7 @@ fn models() -> ModelsRecord {
         finder_model: String::new(),
         scan_exclusions: Vec::new(),
         finder_rule_index: false,
+        compare_app_and_server: false,
     }
 }
 
@@ -4469,3 +4470,46 @@ mod raw_model_input;
 /// #907: a pass of `camerata repeatability` is a saved run of its own origin, never resumed.
 #[path = "tests/repeatability_origin.rs"]
 mod repeatability_origin;
+
+/// #1776: the run keeps comparing the app with its server, or not, as it started.
+#[test]
+fn a_resume_keeps_the_comparison_of_app_and_server_the_run_started_with() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    let controls = |finder, on| crate::cost_cap::RunControls {
+        finder,
+        compare_app_and_server: on,
+        ..Default::default()
+    };
+    let started =
+        |finder, on| ModelsRecord::from_picks(None, None, &controls(finder, on), "api", "parallel");
+    for (recorded, now) in [(true, false), (false, true)] {
+        let mut c = controls(FinderChoice::Agent, now);
+        let note = started(FinderChoice::Agent, recorded).hold_compare_app_and_server(&mut c);
+        assert_eq!(c.compare_app_and_server, recorded);
+        let word = if recorded { "stays on" } else { "stays off" };
+        assert!(note.is_some_and(|n| n.contains(word)), "{recorded}");
+    }
+    let mut same = controls(FinderChoice::Agent, true);
+    let note = started(FinderChoice::Agent, true).hold_compare_app_and_server(&mut same);
+    assert_eq!(note, None);
+    // The engine finder writes no list, so such a run never compares and nothing is said.
+    let engine = started(FinderChoice::Engine, true);
+    assert!(!engine.compare_app_and_server);
+    let mut c = controls(FinderChoice::Engine, true);
+    assert_eq!(engine.hold_compare_app_and_server(&mut c), None);
+}
+
+/// #1776: with the switch off a saved run says nothing about it, and an older one reads as off.
+#[test]
+fn the_comparison_is_written_into_a_run_only_when_it_is_on() {
+    let off = serde_json::to_value(models()).unwrap();
+    assert!(off.get("compare_app_and_server").is_none(), "{off}");
+    let back: ModelsRecord = serde_json::from_value(off).unwrap();
+    assert!(!back.compare_app_and_server);
+    let on = ModelsRecord {
+        compare_app_and_server: true,
+        ..models()
+    };
+    let saved = serde_json::to_value(&on).unwrap();
+    assert_eq!(saved["compare_app_and_server"], true);
+}

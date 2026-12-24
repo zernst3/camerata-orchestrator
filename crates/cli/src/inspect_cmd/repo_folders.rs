@@ -126,7 +126,7 @@ pub(super) fn resolved_folders_of_run(
 
 /// Refuse, by name, a saved run that is a pass of `camerata repeatability` (#939). Such a run
 /// (`RunOrigin::Repeatability`, #907) is a measurement with no report and saved no inspection
-/// arguments, so `flag` (`--resume`, `--rerun-deterministic` or `--recheck-saved`) has nothing to
+/// arguments (nor did an inspection of `camerata prove-rule`), so `flag` (`--resume`, `--rerun-deterministic` or `--recheck-saved`) has nothing to
 /// carry on. The sentence says what it is and what to run instead, before the saved arguments are
 /// read: without it the user read only that the run "did not save the arguments it was started
 /// with". Called beside the cockpit origin check of each of the three.
@@ -135,7 +135,16 @@ pub(super) fn refuse_repeatability_pass(
     origin: camerata_server::run_store::RunOrigin,
     flag: &str,
 ) -> Result<(), InspectError> {
-    if origin != camerata_server::run_store::RunOrigin::Repeatability {
+    use camerata_server::run_store::RunOrigin;
+    if origin == RunOrigin::RuleProof {
+        return Err(InspectError::Failed(format!(
+            "run {run_id} is an inspection of `camerata prove-rule`: it proves one rule on a small \
+             made-up case and writes no report, so `camerata inspect {flag}` has nothing to carry \
+             on. To try the rule again, run `camerata prove-rule` again. `camerata run \
+             delete-source --run {run_id}` removes its Claude Code sessions"
+        )));
+    }
+    if origin != RunOrigin::Repeatability {
         return Ok(());
     }
     Err(InspectError::Failed(format!(

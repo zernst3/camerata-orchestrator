@@ -31,6 +31,8 @@ struct Frameworks {
     vercel: bool,
     /// `wrangler.toml` or `firebase.json`: `functions/` is loaded by the platform.
     cloud_functions: bool,
+    /// The [`FRAMEWORK_DIRS`] of the package's dependencies.
+    dirs: Vec<&'static str>,
 }
 
 /// Next.js `app/` files that carry meaning; any other file there is ordinary code.
@@ -51,6 +53,35 @@ const NEXT_APP_CONVENTIONS: &[&str] = &[
     "icon",
     "apple-icon",
     "manifest",
+    "forbidden",
+    "unauthorized",
+    "global-not-found",
+];
+
+/// Folders a framework reads by itself, by the dependency that brings it. Relative to the package.
+const FRAMEWORK_DIRS: &[(&str, &[&str])] = &[
+    (
+        "@fastify/autoload",
+        &["plugins/", "routes/", "src/plugins/", "src/routes/"],
+    ),
+    ("@trigger.dev/sdk", &["trigger/", "src/trigger/"]),
+    (
+        "@strapi/strapi",
+        &["src/api/", "src/extensions/", "src/components/"],
+    ),
+    ("@solidjs/start", &["src/routes/"]),
+    (
+        "@medusajs/medusa",
+        &[
+            "src/api/",
+            "src/subscribers/",
+            "src/jobs/",
+            "src/workflows/",
+            "src/loaders/",
+            "src/links/",
+            "src/admin/",
+        ],
+    ),
 ];
 
 /// Nuxt directories whose files are auto-imported or auto-registered.
@@ -99,7 +130,16 @@ const TOOL_DIRS: &[&str] = &[
 /// (`src/migrations/`, `database/seeders/`, `contracts/deploy/`): TypeORM, Knex, Adonis,
 /// Sequelize, hardhat-deploy and their kin. The corpus rule promises migrations are never
 /// reported, so this is not limited to the first folder under the package like [`TOOL_DIRS`].
-const ANY_DEPTH_TOOL_DIRS: &[&str] = &["migrations", "seeders", "seeds", "deploy"];
+/// Scripts and examples are run or read by hand wherever their folder is.
+const ANY_DEPTH_TOOL_DIRS: &[&str] = &[
+    "migrations",
+    "seeders",
+    "seeds",
+    "deploy",
+    "scripts",
+    "examples",
+    "example",
+];
 
 /// `G6`: Python modules loaded by name by their framework or tool.
 const PYTHON_BASENAMES: &[&str] = &[
@@ -219,6 +259,11 @@ impl<'a> Conventions<'a> {
                 }),
                 vercel: has(&dir, &|n| n == "vercel.json"),
                 cloud_functions: has(&dir, &|n| n == "wrangler.toml" || n == "firebase.json"),
+                dirs: FRAMEWORK_DIRS
+                    .iter()
+                    .filter(|(dependency, _)| dep(&|k| k == *dependency))
+                    .flat_map(|(_, dirs)| dirs.iter().copied())
+                    .collect(),
             };
             frameworks.insert(dir, fw);
         }
@@ -320,6 +365,9 @@ impl<'a> Conventions<'a> {
         if fw.ember && under("app/") {
             return true;
         }
+        if fw.dirs.iter().any(|d| under(d)) {
+            return true;
+        }
         if fw.vercel && under("api/") {
             return true;
         }
@@ -342,10 +390,14 @@ impl<'a> Conventions<'a> {
 }
 
 fn in_any_depth_tool_dir(path: &str) -> bool {
-    path.split('/')
+    let segments: Vec<&str> = path.split('/').collect();
+    segments
+        .iter()
         .rev()
         .skip(1)
-        .any(|seg| ANY_DEPTH_TOOL_DIRS.contains(&seg))
+        .any(|seg| ANY_DEPTH_TOOL_DIRS.contains(seg))
+        // Supabase deploys every folder here, in whichever folder of the repository it is.
+        || segments.windows(2).any(|w| w == ["supabase", "functions"])
 }
 
 fn python_loads(path: &str) -> bool {

@@ -235,6 +235,7 @@ impl PieceAgent for ByPiece {
 }
 
 mod activity;
+mod app_server_lists;
 mod checklist_outcomes;
 mod checkpoint;
 mod choice_rules;
@@ -243,6 +244,7 @@ mod convention_model;
 mod conventions;
 mod counted_basis;
 mod coverage;
+mod data_kept_together;
 mod downstream;
 mod injection_backstop;
 mod join_follow_ups;
@@ -250,15 +252,18 @@ mod joints;
 mod ledger;
 mod metering;
 mod missing_file;
+mod more_than_one_server;
 mod no_convention;
 mod one_piece;
 mod one_row;
+mod outside_services;
 mod resume;
 mod rule_index;
 mod setup;
 mod severity;
 mod switch;
 mod vocabulary;
+mod waiting_rules;
 
 pub(super) fn kinds_of(rows: &[crate::onboard::Finding], rule: &str) -> Vec<&'static str> {
     rows.iter()

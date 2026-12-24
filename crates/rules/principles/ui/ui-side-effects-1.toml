@@ -1,0 +1,98 @@
+id = "UI-SIDE-EFFECTS-1"
+version = 2
+title = "Drawing a component starts nothing, and what a component starts ends with it"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that runs while a component is drawn. The fault is a request, a timer, a subscription, a tracking call or a write to storage that starts there, or in a function that React runs while it draws: the function in `useMemo`, a state updater or the reducer of `useReducer`. In Vue, Angular and other frameworks it is also a timer, a listener or a connection that a component starts and nothing stops. Data loading in a server component, event handlers, effects, data libraries and code that runs once for each component in Vue or Angular are not a fault. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://react.dev/reference/rules/components-and-hooks-must-be-pure"
+title = "React documentation: Components and Hooks must be pure: side effects run outside of render, because React may render several times"
+
+[[sources]]
+url = "https://react.dev/learn/synchronizing-with-effects"
+title = "React documentation: Synchronizing with Effects: rendering code only calculates, and an effect connects to other systems"
+
+[[sources]]
+url = "https://react.dev/reference/react/useState"
+title = "React documentation: useState: the updater and initializer functions must be pure"
+
+[[sources]]
+url = "https://react.dev/reference/react/useReducer"
+title = "React documentation: useReducer: the reducer must be pure"
+
+[[sources]]
+url = "https://react.dev/reference/react/StrictMode"
+title = "React documentation: StrictMode: components run one more time in development to show impure code"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/fetching-data"
+title = "Next.js documentation: Fetching Data: a server component loads its data itself"
+
+[[sources]]
+url = "https://vuejs.org/api/sfc-script-setup.html"
+title = "Vue documentation: script setup: the code runs once for each instance of the component"
+
+[[sources]]
+url = "https://vuejs.org/api/composition-api-lifecycle.html"
+title = "Vue documentation: Composition API, Lifecycle Hooks: onUnmounted is the place to clean up timers, listeners and server connections"
+
+[[sources]]
+url = "https://angular.dev/guide/components/lifecycle"
+title = "Angular documentation: Component Lifecycle: ngOnDestroy and DestroyRef run clean-up code just before a component is destroyed"
+
+[decision]
+question = "Does showing a component on the screen only draw it, or does it also send or start something each time?"
+default = "drawing-starts-nothing-and-started-work-ends"
+why = "React draws a component again whenever something changes, often many times a second. Code that sends a request or counts a visit while drawing does so each time. A page that seems to work then sends hundreds of requests, runs up the bill of a paid service or counts one visitor ten times. If the answer changes the component, it never stops. The right place is the click that causes it, or an effect that runs after drawing. What a component starts there also has to end when the person leaves the page."
+
+[[option]]
+id = "drawing-starts-nothing-and-started-work-ends"
+label = "Drawing a component only computes what is shown, and a timer, a listener or a connection that it starts elsewhere is stopped when it goes"
+directive = "While a component is drawn it only computes what is shown. In React the fault is work that reaches outside the component and starts while the body of a client component or a hook runs, also behind an `if`: `fetch('/api/visit', { method: 'POST' })`, `setInterval(...)`, `socket.connect()`, `supabase.channel(...).subscribe()`, `analytics.track('view')`, `localStorage.setItem(...)`, `toast.error(...)`, `router.push('/login')`, `document.title = ...`. It is the same fault inside a function that React may run again while it draws: the function in `useMemo`, the initial value function or an updater of `useState` (`setItems(prev => { save(prev); return prev })`) and the reducer of `useReducer`. React draws again on every change, so such work can start again and again. It is medium when it writes, pays, tracks, opens a connection or can go on without end, and low for something that does no harm when repeated, such as the title of the page. In a framework other than React, such as Vue or Angular, a second fault belongs here: a component, or a composable that it calls, starts a repeating timer, a listener on `window` or `document`, a realtime channel or a connection. Nothing stops it when the component goes, so each visit adds another one. That is medium when it sends requests or changes data and low otherwise. One component is one problem. These are correct and not a fault: `onUnmounted`, `onBeforeUnmount`, `ngOnDestroy`, `DestroyRef` or a helper such as `useEventListener` that stops what was started; an async server component that loads its data with `await` in its body, also from the database; a handler such as `onClick` or `onSubmit`, also one that is defined in the body; `useEffect` and `useLayoutEffect`; `useQuery`, `useSWR` and other data libraries; `use(promise)` with a promise that comes from a prop, a server component or a cache (one that is made in the body, such as `use(fetch(...))`, starts again at each drawing and is the fault); a lazy first value that only reads or makes an object that starts nothing, such as `useState(() => localStorage.getItem('theme'))` or `useState(() => new QueryClient())`; `redirect()` and `notFound()` of Next.js; `useRef` that is filled once with an object that starts nothing; `setState` during drawing behind a condition that soon ends it, such as `if (id !== lastId) setLastId(id)`; reading the clock or a random number; `console.log`; code at module level that runs once when the file loads; the top level of `<script setup>` in Vue and the constructor or a field of an Angular component, which run once for each component, unless they leave such work running; a timer or a listener in the root component, which lives as long as the app. When the code doesn't show what a called function does, or whether the component runs on the server, the answer is \"not determined\" and no fault is asserted. An effect in React that isn't stopped is covered by JAVASCRIPT-REACT-EFFECT-CLEANUP-1, a `.subscribe()` on an Observable in Angular that nothing ends by JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 (the `.subscribe()` of a Supabase channel stays here), timers and connections on the server or outside components by ARCH-RESOURCE-LIFECYCLE-1, a Redux reducer that starts work by JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1, a computed property in Vue that starts work by JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1 and a component that changes its props, its state or a shared list in place by ARCH-NO-SURPRISE-MUTATION-1. None of these is reported here."
+remediation = """
+Decide at <path> what causes the work. If it is an action of the person, such as a click or sending
+a form, move it into the handler of that action. If the component has to be connected to something
+while it is on the screen, move it into an effect with the right dependencies and a cleanup that
+stops it. If it loads data, load it in a server component or with the data library that the project
+already uses. Then change reducers and updater functions so that they only return the new state, and
+start the work where the action is dispatched. Before you move a call that writes, count or pays,
+check that the server treats a repeat as one, because in development React runs an effect a second
+time to show a missing cleanup. Look for damage from the old code too, such as visits counted
+several times. In Vue stop a timer, a listener or a connection in `onUnmounted`, in Angular in
+`ngOnDestroy` or through `DestroyRef`. Verify in the browser's network panel: open the page, type in
+a field and change a filter, and confirm that each request goes out once and only when it should.
+Count in a production build, because in development React runs each effect one extra time.
+Then leave the page and confirm that nothing goes on.
+"""
+effort = "low"
+why = "A component that only draws can be drawn as often as needed, each request goes out once for its reason and nothing goes on for a page that was left."
+
+[[option]]
+id = "drawing-starts-work-or-started-work-never-ends"
+violates = true
+label = "A component starts a request, a timer or tracking while it is drawn, or outside React starts work that nothing stops"
+directive = "The body of a client component, a hook, a function in useMemo, a state updater or a reducer sends a request, starts a timer, opens a connection, tracks something or writes to storage, or a component in another framework starts a timer, a listener or a connection that nothing stops."
+remediation = """
+Decide at <path> what causes the work. If it is an action of the person, such as a click or sending
+a form, move it into the handler of that action. If the component has to be connected to something
+while it is on the screen, move it into an effect with the right dependencies and a cleanup that
+stops it. If it loads data, load it in a server component or with the data library that the project
+already uses. Then change reducers and updater functions so that they only return the new state, and
+start the work where the action is dispatched. Before you move a call that writes, count or pays,
+check that the server treats a repeat as one, because in development React runs an effect a second
+time to show a missing cleanup. Look for damage from the old code too, such as visits counted
+several times. In Vue stop a timer, a listener or a connection in `onUnmounted`, in Angular in
+`ngOnDestroy` or through `DestroyRef`. Verify in the browser's network panel: open the page, type in
+a field and change a filter, and confirm that each request goes out once and only when it should.
+Count in a production build, because in development React runs each effect one extra time.
+Then leave the page and confirm that nothing goes on.
+"""
+effort = "low"
+why = "Each change on the page sends the request again. The app gets slow, a paid service is called hundreds of times or one visitor is counted ten times. A timer that is never stopped goes on for every page that was visited."

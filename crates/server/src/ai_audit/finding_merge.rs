@@ -37,106 +37,6 @@ pub(crate) enum FindingClass {
     Hygiene,
 }
 
-/// Rule-id tokens that mark a finding as `FindingClass::Security` for merge-primacy purposes:
-/// secrets/credentials, RLS/access policy, authn/authz, injection (SQL/XSS/SSRF/deserialization/
-/// RCE), transport security (TLS/CORS), resource exposure, open redirect, weak crypto/
-/// randomness, and CSRF concerns — exactly the families
-/// the codebase-inspection hardening notes P1 names as Security. This is a
-/// CONTENT scan over the rule id's hyphen-delimited WORDS ([`security_token_matches`]), not a
-/// prefix rule: `SEC-*`/`SUPABASE-*` deterministic floor rules match via their own prefix
-/// shortcut below (belt-and-suspenders — every current one also matches a token), but so do
-/// `ARCH-*`/`AI-*` ids that happen to encode a security concern (`ARCH-NO-SECRETS-IN-URL-1`,
-/// `ARCH-FETCH-THEN-AUTHORIZE-1`, an invented `AI-CORS-...` finding) — the corpus does NOT
-/// reserve security naming to one prefix family, so prefix-only matching would misclassify real
-/// cases in both directions.
-///
-/// Word-boundary matched (not raw substring), on purpose: a naive `rule_id.contains(token)` scan
-/// was cross-checked against every rule id in `crates/rules/principles/**` and produced real
-/// false positives — `"RCE"` (meant for remote-code-execution) matched inside `"RESOURCE"` and
-/// `"INTERCEPTORS"` (`ARCH-RESOURCE-LIFECYCLE-1`, a subprocess/temp-file cleanup rule;
-/// `JAVA-RESOURCE-MANAGEMENT-1`, a try-with-resources rule; two interceptor-pattern rules), none
-/// of which are security. `security_token_matches` requires a token to match a WHOLE
-/// hyphen-delimited word (or be a prefix of one, so `"DESERIAL"` still matches
-/// `"DESERIALIZATION"`), which eliminates that whole class of accidental substring hits while
-/// keeping every genuine match (`"RLS"` as its own word in `SUPABASE-RLS-ENABLED-1`, `"AUTH"` as
-/// a prefix of `"AUTHORIZE"`/`"AUTHZ"`).
-///
-/// Two more corpus-verified removals from an earlier draft of this list, kept out for the same
-/// reason: bare `"INJECT"` — every CURRENT corpus id containing an "inject"-rooted word
-/// (`CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1`, `JAVA-SPRING-CONSTRUCTOR-INJECTION-1`,
-/// `JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1`) is a DEPENDENCY-injection pattern rule, not
-/// an injection-VULNERABILITY rule; real SQL-injection rules are already caught via `"SQL"`.
-/// Bare `"SESSION"` — the one hit (`PYTHON-FASTAPI-DI-SESSION-1`) is a DATABASE-session
-/// lifecycle rule, not an authentication session; real auth-session rules are already caught via
-/// `"AUTH"` (`SUPABASE-AUTH-GETSESSION-SERVER-1`). Both words are common enough in non-security
-/// naming that keeping them would re-introduce the fail-safe-direction violation this whole
-/// section exists to prevent: a Hygiene finding mislabeled Security can still beat a GENUINE
-/// Security finding it clusters with, via the severity/confidence/specificity tiebreaks, since
-/// both would tie at `class_rank` — so a wrong Security label is not harmless.
-///
-/// Deliberately excludes the bare word "BYPASS": the corpus's OWN `categorize_rule_id`
-/// authorization bucket treats bare "BYPASS" as an authz signal, which over-fires on a purely
-/// architectural finding like "the handler bypasses the repository layer" (no auth concept at
-/// all). Every genuine auth-bypass rule name already carries a more specific token this list
-/// covers directly (`AUTH`, `RBAC`, `ACCESS-CONTROL`, `SERVICE-ROLE`, `PERMISSION`), so dropping
-/// the bare word loses no real coverage while removing that false-positive source from the
-/// rule-id scan. `finding_class` still consults `category`, so a finding whose `category` was
-/// explicitly backfilled to `"authorization"` via that same bare-"BYPASS" heuristic can still be
-/// classified Security through that path — a known, narrow residual imprecision inherited from
-/// `categorize_rule_id`, not from this list; flagged for review rather than silently accepted.
-#[rustfmt::skip]
-pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
-    // Secrets / credentials
-    "SECRET", "CREDENTIAL", "PASSWORD", "API-KEY", "APIKEY", "PRIVATE-KEY", "HARDCODED",
-    // RLS / access policy
-    "RLS", "ROW-LEVEL", "POLICY", "SEARCH-PATH",
-    // Authn / authz
-    "AUTH", "RBAC", "PERMISSION", "ACCESS-CONTROL", "SERVICE-ROLE", "LOGIN", "JWT", "CSRF",
-    // Injection. Deliberately NOT bare "SQL": that matched every SQL-adjacent rule regardless
-    // of topic (indexing, N+1, connection pooling, migrations-checked-in, `SQLX` itself via
-    // prefix matching), none of which are injection concerns. The specific SQL-injection
-    // shapes the corpus actually uses are "raw SQL" / "string SQL" / "parameterized" (its
-    // ABSENCE is the vulnerability) — each is its own token below, plus explicit
-    // "*-INJECTION" compounds for command/code/SQL injection so a future/invented id like
-    // `AI-SQL-INJECTION` still matches without bare "INJECT" reintroducing the
-    // dependency-injection false positive documented above.
-    "RAW-SQL", "STRING-SQL", "PARAMETERIZED", "SQL-INJECTION", "COMMAND-INJECTION",
-    "CODE-INJECTION", "XSS", "SSRF", "DESERIAL", "RCE",
-    // Transport security / resource exposure
-    "TLS", "SSL", "HTTPS", "CERT", "CORS", "EXPOSE", "EXPOSURE", "EXPOSED", "PUBLIC-BUCKET",
-    // Redirect / crypto / tokens
-    "REDIRECT", "CRYPTO", "RANDOM", "NONCE", "TOKEN",
-    // Object-level access, path handling and privilege (H5): ids the model invents for these
-    // classes ("AI-IDOR-INVOICES", "AI-PATH-TRAVERSAL-DOWNLOAD") carry none of the tokens above.
-    "IDOR", "TRAVERSAL", "MASS-ASSIGNMENT", "UNAUTHENTICATED", "PRIVILEGE",
-    // Explicit "security" naming (CI security-scan rules, security-headers/method-security
-    // rules) — a rule that names itself "security" in its own id is Security almost by
-    // definition, and this token catches `CICD-*-SECURITY-SCAN-1`,
-    // `JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1`, `JAVA-SPRING-METHOD-SECURITY-1`, none of which
-    // any other token above reaches.
-    "SECURITY",
-];
-
-/// True when `token` matches one of `id`'s hyphen-delimited WORDS — either exactly, or as a
-/// prefix of that word (so a fragment like `"DESERIAL"` still matches the word
-/// `"DESERIALIZATION"`). A single-word token (`"AUTH"`) is checked against each word of `id`; a
-/// token that is ITSELF hyphenated (`"API-KEY"`, `"PRIVATE-KEY"`) is checked against every
-/// CONSECUTIVE run of `id`'s words of the same length, so `"PRIVATE-KEY"` matches
-/// `SEC-NO-PRIVATE-KEY-1`'s `["PRIVATE", "KEY"]` run without matching `"PRIVATE"` or `"KEY"`
-/// alone elsewhere. Deliberately NOT a raw substring scan — see `SECURITY_RULE_TOKENS`'s doc
-/// comment for the false positives (`"RCE"` inside `"RESOURCE"`) that motivated this.
-pub(super) fn security_token_matches(id_words: &[&str], token: &str) -> bool {
-    let token_words: Vec<&str> = token.split('-').collect();
-    if token_words.len() == 1 {
-        let t = token_words[0];
-        id_words.iter().any(|w| w.starts_with(t))
-    } else {
-        id_words
-            .windows(token_words.len())
-            .any(|window| window == token_words.as_slice())
-    }
-}
-
 /// Semantic categories (the closed taxonomy backfilled by `categorize_rule_id` — see
 /// `KNOWN_CATEGORIES`) that are themselves Security families. Consulted as a SECOND signal
 /// (after the rule-id token scan) so a finding classified by calibration's `category` field
@@ -157,30 +57,13 @@ pub(super) fn category_is_security(category: &str) -> bool {
 }
 
 /// Classify a finding as Security or Hygiene for merge-primacy purposes (design point 1). Layered,
-/// most-specific signal first: (1) the `SEC-*`/`SUPABASE-*` prefix families — every rule in
-/// either family is security-scoped by the corpus's own domain convention (verified against the
-/// full corpus: all 8 `SEC-*` and all 17 `SUPABASE-*` ids are security), so this is a cheap,
-/// maintenance-free net that also future-proofs a new rule added to either family without an
-/// obviously security-sounding word in its id; (2) a security-sounding rule id
-/// (`SECURITY_RULE_TOKENS`, word-boundary matched — see its doc comment), which is what carries
-/// `ARCH-*`/`AI-*` ids that happen to encode a security concern; (3) an already-assigned security
-/// category; (4) Hygiene by default — an unclassified or genuinely structural/style/testing/
-/// process finding never wins primacy over a KNOWN security finding it happens to cluster with,
-/// which is the fail-safe direction (never silently promote noise to Security; a real security
-/// finding is caught by (1)-(3) instead). Kept in this ONE function, with the rationale above,
-/// per the design's "keep the classification in one place" requirement — every merge-primacy
-/// call site derives class through this function, never by re-deriving its own notion of "is
-/// this security".
+/// most specific signal first: (1) its rule, [`rule_id_is_security`]; (2) an already assigned
+/// security category; (3) Hygiene by default. An unclassified finding, or one on structure, style,
+/// testing or process, never leads over a KNOWN security finding at its place, and noise is never
+/// promoted to Security without a word. Every place that ranks findings against each other asks
+/// this function and has no notion of its own of what security is.
 pub(crate) fn finding_class(f: &Finding) -> FindingClass {
-    let id = f.rule_id.to_ascii_uppercase();
-    if id.starts_with("SEC-") || id.starts_with("SUPABASE-") {
-        return FindingClass::Security;
-    }
-    let id_words: Vec<&str> = id.split('-').collect();
-    if SECURITY_RULE_TOKENS
-        .iter()
-        .any(|t| security_token_matches(&id_words, t))
-    {
+    if rule_id_is_security(&f.rule_id) {
         return FindingClass::Security;
     }
     if f.category.as_deref().is_some_and(category_is_security) {
@@ -189,13 +72,19 @@ pub(crate) fn finding_class(f: &Finding) -> FindingClass {
     FindingClass::Hygiene
 }
 
+/// Whether the rule of this id is about security. A rule of the library says so in its file
+/// (`security = true`); a name with no rule file behind it is judged by its words.
+pub(crate) fn rule_id_is_security(rule_id: &str) -> bool {
+    camerata_rules::rule_names::is_security(rule_id)
+}
+
 /// Whether `f` is a row of a corpus rule that is a convention and not a security concern: a rule
 /// id the corpus names (not an invented `AI-` one, whose message is its whole account of what it
 /// found) that is neither a security rule nor categorised as a security family. A row of such a
 /// rule is never raised to critical by a verdict and never carries a security escalation reason:
 /// a defect near it is a row of its own rule.
 pub(crate) fn is_convention_rule_row(f: &Finding) -> bool {
-    !f.rule_id.starts_with("AI-") && finding_class(f) == FindingClass::Hygiene
+    !crate::rule_fit::names_no_library_rule(&f.rule_id) && finding_class(f) == FindingClass::Hygiene
 }
 
 /// Rank for `finding_class`: Security strictly outranks Hygiene.
@@ -557,7 +446,7 @@ pub(super) fn mark_discarded_invented_rows(
     for f in findings.iter_mut() {
         // A12 item 2: a row the reviewer put back is never marked again.
         if crate::engine_discard::is_discarded(f)
-            || !f.rule_id.starts_with("AI-")
+            || !crate::rule_fit::names_no_library_rule(&f.rule_id)
             || restored.covers(f)
         {
             continue;
@@ -700,8 +589,8 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 /// also-matches-never-crosses-category invariant this module's merge predicate enforces, without
 /// duplicating the taxonomy.
 ///
-/// WORD-BOUNDARY matched (`security_token_matches`, the same helper/approach `finding_class`'s
-/// `SECURITY_RULE_TOKENS` uses — see that const's doc comment), not raw substring, for the exact
+/// WORD-BOUNDARY matched (`rule_names::has_token`, the same helper/approach `finding_class`'s
+/// `rule_names::is_security` uses for a made-up name), not raw substring, for the exact
 /// reason that fix exists: cross-checked against every real rule id in
 /// `crates/rules/principles/**`, a naive `id.contains(token)` scan produced real false positives
 /// here too. The one that prompted this fix: bare `"ARCH"` matched inside `"SEARCH"` (from
@@ -713,7 +602,7 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 /// injection); bare `"INJECT"` matched dependency-injection pattern rules
 /// (`JAVA-SPRING-CONSTRUCTOR-INJECTION-1`, `JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1`, not
 /// injection vulnerabilities — replaced with the same explicit `*-INJECTION`/`*-SQL` compounds
-/// `SECURITY_RULE_TOKENS` uses); bare `"SESSION"` matched `PYTHON-FASTAPI-DI-SESSION-1`, a
+/// `rule_names` uses); bare `"SESSION"` matched `PYTHON-FASTAPI-DI-SESSION-1`, a
 /// database-session lifecycle rule, not an authentication session (dropped; the real case is
 /// already caught via `"GETSESSION"`). One new compound was added rather than dropping coverage:
 /// `"GRAMMAR-INJECTION"`, so `SEC-NO-QUERY-GRAMMAR-INJECTION-1` (D3's query-grammar-injection
@@ -728,7 +617,7 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
     let id = rule_id.to_ascii_uppercase();
     let words: Vec<&str> = id.split('-').collect();
-    let has = |token: &str| security_token_matches(&words, token);
+    let has = |token: &str| camerata_rules::rule_names::has_token(&words, token);
     let cat = if has("RLS") || has("POLICY") || has("ROW-LEVEL") {
         "rls-policy"
     } else if has("TLS") || has("SSL") || has("HTTPS") || has("CERT") {
@@ -775,6 +664,8 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
         || has("RBAC")
         || has("PERMISSION")
         || has("ACCESS-CONTROL")
+        // Which folder a Next.js page sits in decides whether the guard of a layout covers it.
+        || has("ROUTE-PLACEMENT")
     {
         "authorization"
     } else if has("VALIDAT") || has("SANITIZE") || has("INPUT") {
@@ -805,7 +696,6 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
         || has("MONOLITH")
         || has("MIDDLEWARE")
         || has("REPO-PER")
-        || has("ROUTE-PLACEMENT")
         || has("QUERY-LIBRARY")
         || has("VERSIONING")
     {
@@ -819,9 +709,9 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
 /// The origin tier of a finding, for the semantic merge's primary ordering and its
 /// "both-deterministic-never-merge" guard. Deterministic = produced by the floor / native
 /// checkers / preview tools (exact by construction); AI findings are the model's, split into
-/// `adopted` (mapped to a real corpus rule id) and `invented` (`AI-` prefix). Signal: the AI
-/// pipeline is the only producer that sets `confidence` (calibration) or an `AI-` rule id;
-/// floor/checker/preview findings carry neither.
+/// `adopted` (mapped to a real corpus rule id) and `invented` (an `AI-` id the library has no rule
+/// for). Signal: the AI pipeline is the only producer that sets `confidence` (calibration) or a
+/// made-up rule id; floor/checker/preview findings carry neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
     Deterministic,
@@ -841,7 +731,7 @@ pub(super) fn is_adapter_held_row(f: &Finding) -> bool {
 }
 
 pub(crate) fn finding_origin(f: &Finding) -> Origin {
-    if f.rule_id.starts_with("AI-") {
+    if crate::rule_fit::names_no_library_rule(&f.rule_id) {
         Origin::InventedAi
     } else if is_adapter_held_row(f) {
         // A review-graded row from a deterministic architectural checker carries

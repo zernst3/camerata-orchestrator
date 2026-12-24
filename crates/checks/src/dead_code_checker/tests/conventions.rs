@@ -282,10 +282,10 @@ fn tool_folders_are_relative_to_the_nearest_package() {
     let f = files(vec![
         ("packages/ui/package.json", r#"{"private":true}"#),
         ("packages/ui/scripts/build_ui.ts", "export {};\n"),
-        // `scripts` nested deeper than the package root is ordinary code.
-        ("packages/ui/src/scripts/stranded.ts", "export {};\n"),
+        // `tools` nested deeper than the package root is ordinary code.
+        ("packages/ui/src/tools/stranded.ts", "export {};\n"),
     ]);
-    assert_flags_only(&f, "packages/ui/src/scripts/stranded.ts");
+    assert_flags_only(&f, "packages/ui/src/tools/stranded.ts");
 }
 
 #[test]

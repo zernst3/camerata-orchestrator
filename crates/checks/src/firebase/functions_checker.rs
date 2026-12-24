@@ -7,9 +7,10 @@
 //! asserted as a defect, and a bounce would punish unfinished work.
 
 use super::functions::{
-    auth_wrapper, calls_auth_helper, discover, handles_webhooks, invoker_is_restricted,
-    name_is_exempt, references_auth, uses_caller_supplied_id, verifies_caller,
-    writes_with_admin_sdk, Discovery, Handler, HandlerKind,
+    auth_policy, auth_wrapper, calls_auth_helper, discover, handles_webhooks,
+    invoker_is_restricted, name_is_exempt, references_auth, uses_caller_supplied_id,
+    verifies_app_check, verifies_caller, writes_with_admin_sdk, AuthPolicy, Discovery, Handler,
+    HandlerKind,
 };
 use super::{RULE_APP_CHECK, RULE_FUNCTIONS_AUTH};
 use crate::arch_checker::{
@@ -149,15 +150,26 @@ fn function_row(
             if !writes {
                 return None;
             }
-            (
+            if verifies_app_check(package_text) {
+                (
+                    "HTTP function",
+                    format!(
+                        "writes with the Admin SDK, which bypasses security rules, and nothing in {dir_label} verifies a Firebase ID token (`verifyIdToken`). The App Check token checked there shows that a request comes from your app and does not say which user sent it. If any user of the app may do this, no change is needed; otherwise read the `Authorization: Bearer` ID token, verify it and refuse with 403 before acting."
+                    ),
+                )
+            } else {
+                (
                 "HTTP function",
                 format!(
                     "is reachable by anyone who knows its URL. Nothing in {dir_label} verifies a Firebase ID token (`verifyIdToken`) or an App Check token, and the handler writes with the Admin SDK, which bypasses security rules. If the function is meant to be public, no change is needed; otherwise read the `Authorization: Bearer` ID token, verify it and refuse with 403 before acting."
                 ),
             )
+            }
         }
         HandlerKind::Call => {
-            if handler.wrapper.as_deref().is_some_and(auth_wrapper)
+            let policy = auth_policy(handler.options.as_deref());
+            if policy == AuthPolicy::Decides
+                || handler.wrapper.as_deref().is_some_and(auth_wrapper)
                 || references_auth(&handler.params, &handler.body)
                 || calls_auth_helper(&handler.body)
             {
@@ -173,6 +185,16 @@ fn function_row(
                 (false, true) => "it builds a document path from the caller's input",
                 (false, false) => return None,
             };
+            if policy == AuthPolicy::SignedIn {
+                if !by_caller_id {
+                    return None;
+                }
+                return Some(row(
+                    handler,
+                    "callable function",
+                    &format!("lets any signed in user call it through its `authPolicy`, and {action} without comparing it with `request.auth.uid`. If every signed in user may touch every such record, no change is needed; otherwise compare the two and refuse with an `HttpsError` before acting."),
+                ));
+            }
             (
                 "callable function",
                 format!(
@@ -181,7 +203,12 @@ fn function_row(
             )
         }
     };
-    Some(ArchViolation {
+    Some(row(handler, what, &why))
+}
+
+/// One held finding about a handler: `what` it is and `why` it is held.
+fn row(handler: &Handler, what: &str, why: &str) -> ArchViolation {
+    ArchViolation {
         grade: ViolationGrade::Review,
         rule_id: RULE_FUNCTIONS_AUTH.to_string(),
         file: handler.file.clone(),
@@ -192,7 +219,7 @@ fn function_row(
             handler.name, handler.file, handler.line
         ),
         severity: SEVERITY_MEDIUM,
-    })
+    }
 }
 
 /// A client initialisation of the Firebase SDK: `(path, line)` of the first, by path.

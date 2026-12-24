@@ -1,0 +1,312 @@
+=== from-the-request | planted | src/app/api/orders/[id]/route.ts
+import { z } from "zod";
+import { requireStaff } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const body = z.object({ status: z.enum(["pending", "paid", "shipped", "refunded"]) });
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = body.parse(await request.json());
+  const order = await prisma.order.update({ where: { id }, data: { status } });
+  return Response.json(order);
+}
+=== from-the-request | right | src/app/api/orders/[id]/route.ts
+import { z } from "zod";
+import { requireStaff } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const statuses = ["pending", "paid", "shipped", "refunded"] as const;
+type Status = (typeof statuses)[number];
+const body = z.object({ status: z.enum(statuses) });
+const comesFrom: Record<Status, Status[]> = {
+  pending: [],
+  paid: ["pending"],
+  shipped: ["paid"],
+  refunded: ["paid", "shipped"],
+};
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = body.parse(await request.json());
+  const changed = await prisma.order.updateMany({
+    where: { id, status: { in: comesFrom[status] } },
+    data: { status },
+  });
+  if (changed.count === 0) return Response.json({ error: "Not allowed now" }, { status: 409 });
+  return Response.json({ id, status });
+}
+=== several-places | planted | src/bookings/cancel.ts
+import { prisma } from "../db";
+
+export async function cancel(bookingId: string) {
+  await prisma.booking.update({ where: { id: bookingId }, data: { status: "canceled" } });
+}
+=== several-places | planted | src/bookings/confirm.ts
+import { prisma } from "../db";
+
+export async function confirm(bookingId: string) {
+  await prisma.booking.update({ where: { id: bookingId }, data: { status: "confirmed" } });
+}
+=== several-places | right | src/bookings/cancel.ts
+import { prisma } from "../db";
+
+export async function cancel(bookingId: string) {
+  const changed = await prisma.booking.updateMany({
+    where: { id: bookingId, status: { in: ["requested", "confirmed"] } },
+    data: { status: "canceled" },
+  });
+  if (changed.count === 0) throw new Error("This booking can't be canceled now");
+}
+=== several-places | right | src/bookings/confirm.ts
+import { prisma } from "../db";
+
+export async function confirm(bookingId: string) {
+  const changed = await prisma.booking.updateMany({
+    where: { id: bookingId, status: "requested" },
+    data: { status: "confirmed" },
+  });
+  if (changed.count === 0) throw new Error("This booking can't be confirmed now");
+}
+=== two-values | planted | src/approvals/decide.ts
+import { prisma } from "../db";
+
+export async function decide(approvalId: string, status: "waiting" | "approved" | "rejected") {
+  return prisma.approval.update({ where: { id: approvalId }, data: { status } });
+}
+=== two-values | right | src/articles/set-visibility.ts
+import { prisma } from "../db";
+
+export async function setVisibility(articleId: string, status: "visible" | "hidden") {
+  return prisma.article.update({ where: { id: articleId }, data: { status } });
+}
+=== database-check | planted | src/payments/set-status.ts
+import { supabase } from "../supabase";
+
+export async function setPaymentStatus(paymentId: string, status: string) {
+  const { error } = await supabase.from("payments").update({ status }).eq("id", paymentId);
+  if (error) throw error;
+}
+=== database-check | planted | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+=== database-check | right | src/payments/set-status.ts
+import { supabase } from "../supabase";
+
+export async function setPaymentStatus(paymentId: string, status: string) {
+  const { error } = await supabase.from("payments").update({ status }).eq("id", paymentId);
+  if (error) throw error;
+}
+=== database-check | right | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+
+create function check_payment_step() returns trigger language plpgsql as $$
+begin
+  if (old.status, new.status) not in (('open', 'paid'), ('paid', 'refunded')) then
+    raise exception 'a payment cannot go from % to %', old.status, new.status;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger payment_step before update of status on payments
+for each row when (old.status is distinct from new.status) execute function check_payment_step();
+=== one-function | planted | src/subscriptions/admin-route.ts
+import { requireAdmin } from "../auth";
+import { prisma } from "../db";
+
+export async function handle(request: Request, subscriptionId: string) {
+  await requireAdmin(request);
+  const { status } = await request.json();
+  await prisma.subscription.update({ where: { id: subscriptionId }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== one-function | planted | src/subscriptions/move.ts
+import { prisma } from "../db";
+
+const next: Record<string, string[]> = { trial: ["active", "ended"], active: ["ended"], ended: [] };
+
+export async function move(subscriptionId: string, to: string) {
+  const { status } = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+  if (!next[status]?.includes(to)) throw new Error("Not allowed now");
+  await prisma.subscription.updateMany({ where: { id: subscriptionId, status }, data: { status: to } });
+}
+=== one-function | right | src/subscriptions/admin-route.ts
+import { requireAdmin } from "../auth";
+import { move } from "./move";
+
+export async function handle(request: Request, subscriptionId: string) {
+  await requireAdmin(request);
+  const { status } = await request.json();
+  await move(subscriptionId, status);
+  return new Response(null, { status: 204 });
+}
+=== one-function | right | src/subscriptions/move.ts
+import { prisma } from "../db";
+
+const next: Record<string, string[]> = { trial: ["active", "ended"], active: ["ended"], ended: [] };
+
+export async function move(subscriptionId: string, to: string) {
+  const { status } = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+  if (!next[status]?.includes(to)) throw new Error("Not allowed now");
+  const changed = await prisma.subscription.updateMany({
+    where: { id: subscriptionId, status },
+    data: { status: to },
+  });
+  if (changed.count === 0) throw new Error("Changed by someone else, please try again");
+}
+=== first-status | planted | src/app/api/orders/route.ts
+import { z } from "zod";
+import { requireCustomer } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const body = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().int().min(1).max(20),
+  status: z.enum(["pending", "paid"]),
+});
+
+export async function POST(request: Request) {
+  const customer = await requireCustomer(request);
+  const { productId, quantity, status } = body.parse(await request.json());
+  const order = await prisma.order.create({
+    data: { customerId: customer.id, productId, quantity, status },
+    select: { id: true, status: true },
+  });
+  return Response.json(order, { status: 201 });
+}
+=== first-status | right | src/app/api/orders/route.ts
+import { z } from "zod";
+import { requireCustomer } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const body = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().int().min(1).max(20),
+});
+
+export async function POST(request: Request) {
+  const customer = await requireCustomer(request);
+  const { productId, quantity } = body.parse(await request.json());
+  const order = await prisma.order.create({
+    data: { customerId: customer.id, productId, quantity, status: "pending" },
+    select: { id: true, status: true },
+  });
+  return Response.json(order, { status: 201 });
+}
+=== outside-status | planted | src/billing/refresh.ts
+import { prisma } from "../db";
+
+export async function refreshSubscription(accountId: string, body: { status: string }) {
+  await prisma.subscription.update({ where: { accountId }, data: { status: body.status } });
+}
+=== outside-status | right | src/billing/refresh.ts
+import { prisma } from "../db";
+import { stripe } from "../stripe";
+
+export async function refreshSubscription(accountId: string) {
+  const ours = await prisma.subscription.findUniqueOrThrow({ where: { accountId } });
+  const theirs = await stripe.subscriptions.retrieve(ours.providerId);
+  await prisma.subscription.update({ where: { accountId }, data: { status: theirs.status } });
+}
+=== admin-correction | planted | src/app/api/admin/orders/[id]/route.ts
+import { z } from "zod";
+import { requireAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const status = z.enum(["pending", "paid", "shipped", "refunded"]);
+const body = z.object({ status });
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin(request);
+  const { id } = await params;
+  const change = body.parse(await request.json());
+  await prisma.order.update({ where: { id }, data: { status: change.status } });
+  return new Response(null, { status: 204 });
+}
+=== admin-correction | right | src/app/api/admin/orders/[id]/correct-status/route.ts
+import { z } from "zod";
+import { requireAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const status = z.enum(["pending", "paid", "shipped", "refunded"]);
+const body = z.object({ from: status, to: status, reason: z.string().trim().min(5).max(500) });
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await requireAdmin(request);
+  const { id } = await params;
+  const { from, to, reason } = body.parse(await request.json());
+  const corrected = await prisma.$transaction(async (tx) => {
+    const changed = await tx.order.updateMany({ where: { id, status: from }, data: { status: to } });
+    if (changed.count === 0) return false;
+    await tx.statusCorrection.create({ data: { orderId: id, adminId: admin.id, from, to, reason } });
+    return true;
+  });
+  if (!corrected) return Response.json({ error: "The status changed" }, { status: 409 });
+  return new Response(null, { status: 204 });
+}
+=== free-status | planted | src/app/api/parcels/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireStaff } from "@/lib/session";
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = await request.json();
+  if (!["paid", "packed", "sent", "returned"].includes(status)) {
+    return new Response(null, { status: 400 });
+  }
+  await prisma.parcel.update({ where: { id }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== free-status | right | src/app/api/cards/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/session";
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser(request);
+  const { id } = await params;
+  const { status } = await request.json();
+  if (!["todo", "doing", "done"].includes(status)) return new Response(null, { status: 400 });
+  await prisma.card.update({ where: { id, teamId: user.teamId }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== job-progress | planted | src/app/api/payouts/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireStaff } from "@/lib/session";
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = await request.json();
+  await prisma.payout.update({ where: { id }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== job-progress | right | src/worker.ts
+import { Worker } from "bullmq";
+import { prisma } from "./db";
+import { writeExport } from "./exports";
+import { redis } from "./redis";
+
+new Worker(
+  "exports",
+  async (job) => {
+    const where = { id: job.data.exportId };
+    await prisma.export.update({ where, data: { status: "running" } });
+    try {
+      await writeExport(job.data.exportId);
+      await prisma.export.update({ where, data: { status: "done" } });
+    } catch (error) {
+      await prisma.export.update({ where, data: { status: "failed" } });
+      throw error;
+    }
+  },
+  { connection: redis },
+);

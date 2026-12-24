@@ -33,7 +33,6 @@ use camerata_server::report_export::{self, DispositionWire, ReportOptions};
 
 const RULE_RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
 const RULE_RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
 
 /// The migration file + line the fixture's `CREATE TABLE public.profiles` statement sits at
 /// — the last (and only) statement establishing its RLS state, since RLS is never enabled
@@ -98,18 +97,14 @@ fn typst_on_path() -> bool {
 }
 
 fn selected_rls_rules() -> Vec<SelectedRule> {
-    [
-        RULE_RLS_ENABLED,
-        RULE_RLS_NO_POLICY,
-        RULE_RLS_POLICY_DISABLED,
-    ]
-    .into_iter()
-    .map(|id| SelectedRule {
-        id: id.to_string(),
-        directive: format!("architectural-executor e2e: {id}"),
-        repos: Vec::new(), // project-level: applies to every scanned repo
-    })
-    .collect()
+    [RULE_RLS_ENABLED, RULE_RLS_NO_POLICY]
+        .into_iter()
+        .map(|id| SelectedRule {
+            id: id.to_string(),
+            directive: format!("architectural-executor e2e: {id}"),
+            repos: Vec::new(), // project-level: applies to every scanned repo
+        })
+        .collect()
 }
 
 /// Run the real scan entry point over the fixture, deterministic-only. Shared by both
@@ -158,15 +153,11 @@ async fn deterministic_scan_finds_the_planted_rls_hole() {
 
     // ═══ Exactly the ONE planted finding: `profiles` has no RLS. No finding for `orders` ═══
     // (clean: RLS enabled + a real policy) — proves the checker isn't just flagging every
-    // table it sees, and no NO-POLICY/POLICY-DISABLED false positive fires either.
+    // table it sees, and no NO-POLICY false positive fires either.
     let rls_findings: Vec<&onboard::Finding> = report
         .findings
         .iter()
-        .filter(|f| {
-            f.rule_id == RULE_RLS_ENABLED
-                || f.rule_id == RULE_RLS_NO_POLICY
-                || f.rule_id == RULE_RLS_POLICY_DISABLED
-        })
+        .filter(|f| f.rule_id == RULE_RLS_ENABLED || f.rule_id == RULE_RLS_NO_POLICY)
         .collect();
     assert_eq!(
         rls_findings.len(),

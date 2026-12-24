@@ -112,17 +112,20 @@ fn fixes(
         .collect()
 }
 
-/// Words of the fix the library's default option of `rule` has.
+/// Words of the fix the default option of `rule` has in these tests.
 fn default_fix(corpus: &RuleSet, rule: &str) -> &'static str {
     let words = if rule == OTHER {
-        "add a server-side authorization check as the FIRST statement in the function body"
+        "Add a server-side authorization check as the FIRST statement in the function body"
     } else {
         "insert a row into an append-only audit-log table"
     };
     let rule = corpus.get_by_id(rule).unwrap();
     let text = rule.resolved_option(None).unwrap().remediation.as_deref();
     let text = text.unwrap().split_whitespace().collect::<Vec<_>>();
-    assert!(text.join(" ").contains(words), "the library's text changed");
+    assert!(
+        text.join(" ").contains(words),
+        "the text of the tests changed"
+    );
     words
 }
 

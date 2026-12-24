@@ -48,6 +48,7 @@ use camerata_api_types::uow::{
     validate_branch_name, validate_repo_name, AuditedCommit, FindingsSource, RetestEvidence,
     SourceFinding, UowSource,
 };
+use camerata_rules::rule_names::carries_made_up_mark;
 use camerata_worktracker::{CanonicalStory, FeatureStatus};
 use serde::{Deserialize, Serialize};
 
@@ -956,20 +957,25 @@ fn ai_review_incomplete(report: &ScanReport) -> bool {
 }
 
 /// Whether `rule_id` is judged by the AI review (the semantic tier), so a clean report from a
-/// retest whose AI review did not finish says nothing about it.
+/// retest whose AI review did not finish says nothing about it. The ledger decides for a rule of
+/// the library, also for one whose id starts with `AI-`. An `AI-` id the ledger does not name
+/// counts as judged by the review, so nothing reads as resolved that was not looked at.
 fn is_semantic(report: &ScanReport, rule_id: &str) -> bool {
-    rule_id.starts_with("AI-")
-        || report
-            .ledger
-            .rule(rule_id)
-            .is_some_and(|e| e.tier == RuleTier::Semantic)
+    if crate::rule_fit::names_no_library_rule(rule_id) {
+        return true;
+    }
+    match report.ledger.rule(rule_id) {
+        Some(entry) => entry.tier == RuleTier::Semantic,
+        None => carries_made_up_mark(rule_id),
+    }
 }
 
 /// The retest's verdict on each of `source`'s findings.
 ///
 /// A finding is present when the retest report has one in the same repository and file for the
 /// same rule with the same fingerprint, whatever line it moved to; a row that demoted the rule
-/// into `also_matches` at that file counts too. One that is absent from its file but reported
+/// into `also_matches` at that file counts too. A rule that was merged since the finding was made
+/// counts as the rule that covers it now. One that is absent from its file but reported
 /// under the same rule and fingerprint in another file is still present, moved: a rename is not a
 /// fix. A finding in a repository the retest did not cover is neither resolved nor open. When
 /// the retest's AI review did not finish, an absent semantic-tier finding is not rechecked
@@ -991,7 +997,9 @@ pub(crate) fn retest_verdict(
             .push(f);
     }
     let matches_rule = |f: &Finding, sf: &SourceFinding| {
-        (f.rule_id == sf.rule_id || f.also_matches.contains(&sf.rule_id))
+        std::iter::once(&f.rule_id)
+            .chain(&f.also_matches)
+            .any(|id| camerata_rules::merged_ids::same_rule(id, &sf.rule_id))
             && fingerprint(&sf.rule_id, &f.snippet) == sf.fingerprint
     };
     // A report row at a path the unit itself records for the same finding is that finding's, not
@@ -1371,6 +1379,30 @@ mod tests {
         assert_eq!((v.resolved.len(), v.still_open.len()), (1, 0));
     }
 
+    /// A finding made before two rules were merged is still there when the retest reports it under
+    /// the rule that covers it now, as the row's own rule or as one merged into the row.
+    #[test]
+    fn retest_verdict_knows_a_finding_whose_rule_was_merged_since() {
+        let old = "PYTHON-PARAMETERIZED-SQL-1";
+        let own = sf(old, "src/a.py", 4, "db.execute(f\"{x}\")");
+        let demoted = sf(old, "src/b.py", 9, "db.execute(f\"{y}\")");
+        let src = source_with(vec![own.clone(), demoted.clone()], &[old]);
+        let mut row = finding("AI-1", "src/b.py", 9, "db.execute(f\"{y}\")");
+        row.also_matches = vec!["SEC-NO-RAW-SQL-CONCAT-1".to_string()];
+        let report = report_with(vec![
+            finding(
+                "SEC-NO-RAW-SQL-CONCAT-1",
+                "src/a.py",
+                4,
+                "db.execute(f\"{x}\")",
+            ),
+            row,
+        ]);
+        let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
+        assert!(v.resolved.is_empty(), "{:?}", v.resolved);
+        assert_eq!(v.still_open, vec![own.fingerprint, demoted.fingerprint]);
+    }
+
     #[test]
     fn retest_verdict_sees_a_demoted_rule_in_also_matches_as_present() {
         let secondary = sf("B-2", "src/a.rs", 4, "shared line");
@@ -1564,6 +1596,20 @@ mod tests {
         unit.stage = UowStage::AwaitingQa;
         let cover = existing_coverage(&[unit], AFTER_RETEST);
         assert!(cover.contains_key(&coverage_key(&a)));
+    }
+
+    /// A retest that a checker answered clears the checker's rule, also when the rule's id starts
+    /// with `AI-` and the AI review didn't finish. A rule that the ledger doesn't name stays open.
+    #[test]
+    fn library_ai_rule_of_a_checker_is_resolved_without_the_ai_review() {
+        let checked = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1";
+        let mut report = report_with(Vec::new());
+        report
+            .ledger
+            .record_rule("", checked, RuleTier::Deterministic, true, None, 1, 0);
+        assert!(!is_semantic(&report, checked));
+        assert!(is_semantic(&report, "AI-APP-SEARCH-SCOPED-1"));
+        assert!(is_semantic(&report, "AI-RETRY-STORM"));
     }
 
     #[test]

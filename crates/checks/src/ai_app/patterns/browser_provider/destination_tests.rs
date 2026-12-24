@@ -31,9 +31,9 @@ export const ask = (Authorization: string) =>\n\
 #[test]
 fn a_nested_url_or_base_url_key_in_an_axios_config_is_not_the_destination() {
     for config in [
-        "{ url: \"/api/chat\", data: { url: \"https://api.openai.com/v1/chat\" }, headers: { Authorization: k } }",
-        "{ url: \"/api/chat\", data: { upstream: { baseURL: \"https://api.groq.com/openai/v1\" } }, headers: { Authorization: k } }",
-        "{ baseURL: \"/api\", params: [{ \"url\": \"https://api.mistral.ai/v1\" }], headers: { Authorization: k } }",
+        "{ url: \"/api/chat\", data: { url: \"https://api.openai.com/v1/chat\" }, headers: { Authorization: \"acme-demo-key\" } }",
+        "{ url: \"/api/chat\", data: { upstream: { baseURL: \"https://api.groq.com/openai/v1\" } }, headers: { Authorization: \"acme-demo-key\" } }",
+        "{ baseURL: \"/api\", params: [{ \"url\": \"https://api.mistral.ai/v1\" }], headers: { Authorization: \"acme-demo-key\" } }",
     ] {
         let inline = format!("\"use client\";\nexport const ask = () => axios({config});\n");
         let v = one(PATH, &inline);
@@ -52,7 +52,7 @@ fn a_bound_payload_with_a_url_key_sent_as_the_body_is_not_the_destination() {
     let src = "\"use client\";\n\
 const payload = { url: \"https://api.openai.com/v1/chat/completions\" };\n\
 export const ask = (k: string) =>\n\
-  fetch(\"/api/proxy\", { method: \"POST\", headers: { Authorization: k }, body: JSON.stringify(payload) });\n";
+  fetch(\"/api/proxy\", { method: \"POST\", headers: { Authorization: \"acme-demo-key\" }, body: JSON.stringify(payload) });\n";
     let v = one(PATH, src);
     assert!(v.is_empty(), "{v:?}");
 }
@@ -64,37 +64,37 @@ fn a_top_level_url_or_base_url_key_is_still_the_destination() {
     let cases = [
         // Inline options, the key on a later line than the call.
         (
-            "export const ask = () => axios({\n  url: \"https://api.openai.com/v1/chat/completions\",\n  headers: { Authorization: k },\n});\n",
+            "export const ask = () => axios({\n  url: \"https://api.openai.com/v1/chat/completions\",\n  headers: { Authorization: \"acme-demo-key\" },\n});\n",
             3,
         ),
         // Options passed by name.
         (
-            "const request = { baseURL: \"https://api.groq.com/openai/v1\", headers: { Authorization: k } };\nexport const ask = () => axios(request);\n",
+            "const request = { baseURL: \"https://api.groq.com/openai/v1\", headers: { Authorization: \"acme-demo-key\" } };\nexport const ask = () => axios(request);\n",
             2,
         ),
         // The second argument of an axios method.
         (
-            "export const ask = () => axios.post(\"/v1/chat\", body, { baseURL: \"https://api.mistral.ai\", headers: { Authorization: k } });\n",
+            "export const ask = () => axios.post(\"/v1/chat\", body, { baseURL: \"https://api.mistral.ai\", headers: { Authorization: \"acme-demo-key\" } });\n",
             2,
         ),
         // A quoted key.
         (
-            "export const ask = () => axios({ \"url\": \"https://api.openai.com/v1/responses\", headers: { Authorization: k } });\n",
+            "export const ask = () => axios({ \"url\": \"https://api.openai.com/v1/responses\", headers: { Authorization: \"acme-demo-key\" } });\n",
             2,
         ),
         // A typed options object.
         (
-            "export const ask = () => axios({ url: \"https://api.openai.com/v1/responses\", headers: { Authorization: k } } as AxiosRequestConfig);\n",
+            "export const ask = () => axios({ url: \"https://api.openai.com/v1/responses\", headers: { Authorization: \"acme-demo-key\" } } as AxiosRequestConfig);\n",
             2,
         ),
         // Defaults spread into the options object.
         (
-            "const acmeDefaults = { baseURL: \"https://api.groq.com/openai/v1\" };\nexport const api = axios.create({ ...acmeDefaults, headers: { Authorization: k } });\n",
+            "const acmeDefaults = { baseURL: \"https://api.groq.com/openai/v1\" };\nexport const api = axios.create({ ...acmeDefaults, headers: { Authorization: \"acme-demo-key\" } });\n",
             2,
         ),
         // The value bound one step away.
         (
-            "const ACME_BASE = \"https://api.groq.com/openai/v1\";\nexport const api = axios.create({ baseURL: ACME_BASE, headers: { Authorization: k } });\n",
+            "const ACME_BASE = \"https://api.groq.com/openai/v1\";\nexport const api = axios.create({ baseURL: ACME_BASE, headers: { Authorization: \"acme-demo-key\" } });\n",
             2,
         ),
     ];
@@ -113,7 +113,7 @@ fn a_top_level_url_or_base_url_key_is_still_the_destination() {
 fn a_spread_nested_in_the_body_is_not_the_destination() {
     let src = "\"use client\";\n\
 const upstream = { url: \"https://api.openai.com/v1/chat/completions\" };\n\
-export const ask = () => axios({ url: \"/api/chat\", data: { ...upstream }, headers: { Authorization: k } });\n";
+export const ask = () => axios({ url: \"/api/chat\", data: { ...upstream }, headers: { Authorization: \"acme-demo-key\" } });\n";
     let v = one(PATH, src);
     assert!(v.is_empty(), "{v:?}");
 }
@@ -152,7 +152,7 @@ fn a_key_is_top_level_only_directly_inside_its_object() {
 fn bound_options_that_open_on_the_next_line_are_read() {
     let src = "\"use client\";\n\
 const request =\n    \
-{ url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: k } };\n\
+{ url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: \"acme-demo-key\" } };\n\
 export const ask = () => axios(request);\n";
     let v = one(PATH, src);
     assert_eq!(v.len(), 1, "{v:?}");
@@ -166,7 +166,7 @@ fn a_spread_name_with_an_underscore_or_a_dollar_is_followed() {
         let src = format!(
             "\"use client\";\n\
 const {name} = {{ baseURL: \"https://api.groq.com/openai/v1\" }};\n\
-export const api = axios.create({{ ...{name}, headers: {{ Authorization: k }} }});\n"
+export const api = axios.create({{ ...{name}, headers: {{ Authorization: \"acme-demo-key\" }} }});\n"
         );
         let v = one(PATH, &src);
         assert_eq!(v.len(), 1, "{name}: {v:?}");
@@ -185,7 +185,7 @@ fn a_bound_options_object_passed_with_a_cast_is_still_read() {
     ] {
         let src = format!(
             "\"use client\";\n\
-const request = {{ url: \"https://api.openai.com/v1/chat/completions\", headers: {{ Authorization: k }} }};\n\
+const request = {{ url: \"https://api.openai.com/v1/chat/completions\", headers: {{ Authorization: \"acme-demo-key\" }} }};\n\
 export const ask = () => axios({arg});\n"
         );
         let v = one(PATH, &src);
@@ -223,7 +223,7 @@ fn only_a_bare_or_cast_identifier_names_a_binding() {
 // ── Bound options through parentheses, casts, fallbacks, choices and merges (#1001) ─────────
 
 /// A bound options object whose top-level `url` names a model host, on line 2.
-const BOUND_REQUEST: &str = "const request = { url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: k } };\n";
+const BOUND_REQUEST: &str = "const request = { url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: \"acme-demo-key\" } };\n";
 
 /// One Defect at `line` for each argument shape.
 #[track_caller]
@@ -299,7 +299,7 @@ fn a_bound_options_object_in_a_fallback_is_read() {
         PATH,
         "\"use client\";\n\
 export const MODEL_HOST = \"https://api.openai.com/v1\";\n\
-const fallback = { baseURL: \"/api\", headers: { Authorization: k } };\n\
+const fallback = { baseURL: \"/api\", headers: { Authorization: \"acme-demo-key\" } };\n\
 export const ask = (override: AxiosRequestConfig) => axios(override ?? fallback);\n",
     );
 }
@@ -307,7 +307,8 @@ export const ask = (override: AxiosRequestConfig) => axios(override ?? fallback)
 /// Either branch of a ternary may be the options.
 #[test]
 fn a_bound_options_object_in_a_ternary_is_read() {
-    let local = "const local = { url: \"/api/chat\", headers: { Authorization: k } };\n";
+    let local =
+        "const local = { url: \"/api/chat\", headers: { Authorization: \"acme-demo-key\" } };\n";
     defect_for_each(
         PATH,
         &format!("{BOUND_REQUEST}{local}"),
@@ -331,7 +332,7 @@ export const ask = (flag: boolean) => axios(flag ? local : buildRequest());\n"
 /// `Object.assign` merges every source into the options: each source the file shows is read.
 #[test]
 fn a_bound_options_object_merged_with_object_assign_is_read() {
-    let base = "const base = { baseURL: \"https://api.groq.com/openai/v1\", headers: { Authorization: k } };\n";
+    let base = "const base = { baseURL: \"https://api.groq.com/openai/v1\", headers: { Authorization: \"acme-demo-key\" } };\n";
     for call in [
         "axios(Object.assign({}, base, { timeout: 5 }))",
         "axios.create(Object.assign({}, base))",
@@ -347,7 +348,7 @@ fn a_bound_options_object_merged_with_object_assign_is_read() {
         PATH,
         "\"use client\";\n\
 export const MODEL_HOST = \"https://api.openai.com/v1\";\n\
-export const api = () => axios(Object.assign({}, loadDefaults(), { headers: { Authorization: k } }));\n",
+export const api = () => axios(Object.assign({}, loadDefaults(), { headers: { Authorization: \"acme-demo-key\" } }));\n",
     );
 }
 
@@ -361,7 +362,7 @@ export const ask = (o: AxiosRequestConfig) => axios(o ?? { url: \"/api/chat\" })
     assert!(one(PATH, no_auth).is_empty());
     let server = "import \"server-only\";\n\
 export const MODEL_HOST = \"https://api.openai.com/v1\";\n\
-export const ask = (o: AxiosRequestConfig) => axios(o ?? { headers: { Authorization: k } });\n";
+export const ask = (o: AxiosRequestConfig) => axios(o ?? { headers: { Authorization: \"acme-demo-key\" } });\n";
     assert!(one("web/src/server/chat.ts", server).is_empty());
 }
 
@@ -371,9 +372,9 @@ export const ask = (o: AxiosRequestConfig) => axios(o ?? { headers: { Authorizat
 #[test]
 fn an_unshown_body_or_url_is_not_unshown_options() {
     for call in [
-        "axios.post(\"/api/chat\", data ?? {}, { headers: { Authorization: k } })",
-        "axios.put(\"/api/chat\", flag ? a : b, { headers: { Authorization: k } })",
-        "fetch(base ?? \"/api/chat\", { headers: { Authorization: k } })",
+        "axios.post(\"/api/chat\", data ?? {}, { headers: { Authorization: \"acme-demo-key\" } })",
+        "axios.put(\"/api/chat\", flag ? a : b, { headers: { Authorization: \"acme-demo-key\" } })",
+        "fetch(base ?? \"/api/chat\", { headers: { Authorization: \"acme-demo-key\" } })",
     ] {
         let src = format!(
             "\"use client\";\n\
@@ -386,7 +387,7 @@ export const ask = (data: unknown, flag: boolean, a: unknown, b: unknown, base: 
     // The options argument of the same methods still can.
     let src = "\"use client\";\n\
 export const MODEL_HOST = \"https://api.openai.com/v1\";\n\
-const local = { headers: { Authorization: k } };\n\
+const local = { headers: { Authorization: \"acme-demo-key\" } };\n\
 export const ask = (o: AxiosRequestConfig) => axios.post(\"/v1/chat\", {}, o ?? local);\n";
     not_assessed_at_call(PATH, src);
 }
@@ -397,9 +398,9 @@ export const ask = (o: AxiosRequestConfig) => axios.post(\"/v1/chat\", {}, o ?? 
 #[test]
 fn a_fetch_init_the_file_does_not_show_in_full_is_not_a_row() {
     for call in [
-        "fetch(\"/api/chat\", init ?? { headers: { Authorization: k } })",
-        "fetch(url, Object.assign({}, init, { headers: { Authorization: k } }))",
-        "fetch(\"/api/chat\", flag ? init : { headers: { Authorization: k } })",
+        "fetch(\"/api/chat\", init ?? { headers: { Authorization: \"acme-demo-key\" } })",
+        "fetch(url, Object.assign({}, init, { headers: { Authorization: \"acme-demo-key\" } }))",
+        "fetch(\"/api/chat\", flag ? init : { headers: { Authorization: \"acme-demo-key\" } })",
     ] {
         let src = format!(
             "\"use client\";\n\
@@ -417,7 +418,7 @@ export const save = (url: string, flag: boolean, init?: RequestInit) => {call};\
 fn a_fetch_to_a_model_host_with_an_unshown_init_is_still_a_defect() {
     let src = "\"use client\";\n\
 export const ask = (init?: RequestInit) =>\n  \
-fetch(\"https://api.openai.com/v1/chat/completions\", init ?? { headers: { Authorization: k } });\n";
+fetch(\"https://api.openai.com/v1/chat/completions\", init ?? { headers: { Authorization: \"acme-demo-key\" } });\n";
     let v = one(PATH, src);
     assert_eq!(v.len(), 1, "{v:?}");
     assert_eq!(v[0].grade, ViolationGrade::Defect);

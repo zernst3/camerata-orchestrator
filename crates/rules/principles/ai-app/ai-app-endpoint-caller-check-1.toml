@@ -1,0 +1,99 @@
+id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+version = 4
+title = "An address that starts a paid AI call knows who is calling and limits how much each caller may use"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+cwe = ["CWE-306", "CWE-770"]
+# Medium at least: the bill has no upper limit. High as soon as a stranger can reach the address, with or without a free account.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to every address of the app that people outside can reach and that starts a paid call to an AI model on the app's account. The problem is a missing check of the caller or a missing limit for each caller. Where an access rule already reports the missing check, only the missing limit is reported here. A limit in a gateway counts when the code shows it. A limit that is only mentioned and can't be seen is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM06 Unbounded Consumption: limits for each user, a cost ceiling and limits on the steps and time of an agent"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/306.html"
+title = "CWE-306: Missing Authentication for Critical Functionality, which includes functions that use a significant amount of resources"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/770.html"
+title = "CWE-770: Allocation of Resources Without Limits or Throttling"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/safety-best-practices"
+title = "OpenAI: Safety best practices, where users generally register and log in and a person reviews outputs"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/rate-limits"
+title = "OpenAI: Rate limits, with the advice to set a usage limit for individual users"
+
+[[sources]]
+url = "https://ai-sdk.dev/docs/advanced/rate-limiting"
+title = "AI SDK: Rate Limiting, with an example that counts requests in a shared store"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/auth-headers"
+title = "Supabase: Edge Function authorization headers, where the built-in check alone doesn't identify a user"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/auth"
+title = "Supabase: Securing Edge Functions"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/examples/rate-limiting"
+title = "Supabase: Rate limiting Edge Functions with a shared store"
+
+[[sources]]
+url = "https://developers.cloudflare.com/ai-gateway/features/policies/"
+title = "Cloudflare AI Gateway: Policies, with a cap on spending for each user"
+
+[[sources]]
+url = "https://docs.litellm.ai/docs/proxy/customers"
+title = "LiteLLM: Customer management, with a budget for each end user whose id is sent with the call"
+
+[decision]
+question = "Can a stranger, or one customer, make the app pay for as many AI calls as they like?"
+default = "model-endpoints-check-the-caller"
+why = "Each AI call costs you money. If the address behind an AI feature answers everyone, a stranger can use it as a free AI service and you get the bill. The same happens with one customer when nothing counts their calls."
+
+[[option]]
+id = "model-endpoints-check-the-caller"
+label = "Each address that starts a paid AI call checks the caller and applies a limit for each caller"
+directive = "Before a paid AI call the server checks who is calling and whether that caller has used up a limit. The fault is a route, a server action, an edge function or a socket handler that outsiders can reach and that calls a model on the app's account with no check of the caller or no limit for each caller. A Supabase function that relies on `verify_jwt` alone, a token that is never verified and a user id from the request body are no check. A cap on one answer or on the whole app's spending and a button that pauses are no such limit. One address is one problem, named with both parts when both are missing. No limit anywhere for known callers is one for the whole app. Severity is high when anyone can reach the address or sign up, and medium when only invited people can. These are correct and not a fault: a verified session or token together with a count for each user, team or network address, a balance of credits or a plan allowance; a public demo with such a count; a gateway with a limit for each user in the repository, when the call carries the user's id or key; a job that outsiders can't start; a webhook that verifies its sender; a page behind the team's own sign-in; a visitor's own key; a model on the app's machines. When a middleware, gateway or firewall is named and its settings can't be seen, the answer is \"not determined\" and no fault is asserted. A missing check in a Supabase function with `verify_jwt = false`, in a handler that does private work with Supabase's secret key, in a NestJS route or at an address that also returns or changes private data belongs to SUPABASE-AUTH-EDGE-JWT-1, SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1, JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1, ARCH-SERVER-AUTHZ-1 or another access rule where that rule is in your list, and only the missing limit there is reported here. A plan limit that only the page checks belongs to ARCH-SERVER-ENFORCED-RULES-1, a count that two requests pass at once to ARCH-ATOMIC-UPDATE-1, one in the memory of an instance to ARCH-INSTANCE-STATE-1 and a provider key in the browser to AI-APP-NO-BROWSER-PROVIDER-CALLS-1."
+remediation = """
+At `<path>`, close the gap in this order.
+1. Find out who calls this address today: the web app, older mobile versions, partners, your own jobs. Give your own jobs a secret or a separate entry point.
+2. Where a sign-in is needed and the check of the caller is missing, first release a page that sends the session with the request. Then refuse requests without a verified session with status 401, before the model is called. Pages that are still open from before need one reload, so show a message that asks for it. If older mobile versions send no session, limit them for each network address until few people use them. A public demo without a sign-in skips this step.
+3. Add a count for each user, or for each network address where visitors have no account. Keep it in a shared store such as Redis or the database. Raise the count and compare it in one step before the call, so that two requests at once can't both pass the last free place.
+4. Log for a few days who would have been stopped. Set the limit above your busiest honest customer. Then refuse with status 429 and a clear message.
+5. Set a spending alert at the provider as a second line. A hard cap there stops the feature for everybody.
+Verify: where a sign-in is needed, a request with no session gets 401. On a public demo, a visitor within the limit gets an answer and one over it gets 429. Neither refusal starts a model call. With the limit set to 2 for a test account, three requests sent at the same moment give two answers and one 429. A second account still gets answers.
+"""
+effort = "medium"
+why = "A stranger is turned away before anything is paid, and one customer can only use up their own share."
+
+[[option]]
+id = "a-model-endpoint-checks-no-caller"
+violates = true
+label = "An address starts paid AI calls for callers nobody checks or without a limit for each caller"
+directive = "An address that people outside can reach calls a paid AI model without checking who is calling, or checks the caller and never limits how much that caller may use."
+why = "Anyone who finds this address, or any single customer, can send it requests all day. You pay for every one of them, and the first sign is the bill or an AI feature that stops for all customers because the account's limit is used up."
+remediation = """
+At `<path>`, close the gap in this order.
+1. Find out who calls this address today: the web app, older mobile versions, partners, your own jobs. Give your own jobs a secret or a separate entry point.
+2. Where a sign-in is needed and the check of the caller is missing, first release a page that sends the session with the request. Then refuse requests without a verified session with status 401, before the model is called. Pages that are still open from before need one reload, so show a message that asks for it. If older mobile versions send no session, limit them for each network address until few people use them. A public demo without a sign-in skips this step.
+3. Add a count for each user, or for each network address where visitors have no account. Keep it in a shared store such as Redis or the database. Raise the count and compare it in one step before the call, so that two requests at once can't both pass the last free place.
+4. Log for a few days who would have been stopped. Set the limit above your busiest honest customer. Then refuse with status 429 and a clear message.
+5. Set a spending alert at the provider as a second line. A hard cap there stops the feature for everybody.
+Verify: where a sign-in is needed, a request with no session gets 401. On a public demo, a visitor within the limit gets an answer and one over it gets 429. Neither refusal starts a model call. With the limit set to 2 for a test account, three requests sent at the same moment give two answers and one 429. A second account still gets answers.
+"""
+effort = "medium"

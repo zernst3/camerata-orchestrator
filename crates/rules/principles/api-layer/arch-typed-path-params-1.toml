@@ -1,44 +1,84 @@
 id = "ARCH-TYPED-PATH-PARAMS-1"
-version = 2
-title = "Path and query parameters are extracted into typed values at the framework boundary"
+version = 4
+title = "A path or query parameter is checked before it is used as a number, a date or a fixed choice"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+# The marked fault is a wrong or failed answer to a read. A value that is stored, sent on or decides
+# about a right or an amount belongs to ARCH-BOUNDARY-VALIDATION-1, which has no maximum.
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to parameters from the path and the query string that the code uses as a number, a date or one of a fixed set of choices. Where the check stands doesn't matter: in the framework, in a schema or in the handler. An id, a slug or a search text used as text needs none. Values that are stored, sent on or decide about a right or an amount belong to ARCH-BOUNDARY-VALIDATION-1. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/path-params/"
-title = "FastAPI: Path Parameters (typed extraction and validation at the framework boundary; medium authority: grounds the mechanism, not this project's specific naming)"
+title = "FastAPI documentation: Path Parameters: a declared type gives parsing and validation before the function runs"
 
 [[sources]]
-url = "https://docs.rs/axum/latest/axum/extract/struct.Path.html"
-title = "axum: extract::Path (deserializes and rejects malformed path captures before the handler runs)"
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes"
+title = "Next.js documentation: Dynamic Segments: params are typed as string, string[] or undefined, because users can enter any URL"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/page"
+title = "Next.js documentation: page.js: a search parameter can be a string, a list of strings or undefined"
+
+[[sources]]
+url = "https://expressjs.com/en/5x/api/request/"
+title = "Express 5 documentation: Request: req.query is based on user input and should be validated before it is trusted"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/colinhacks/zod/main/packages/docs/content/basics.mdx"
+title = "Zod documentation: Basic usage: safeParse returns the checked data or an error"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pallets/werkzeug/main/src/werkzeug/datastructures/structures.py"
+title = "Werkzeug source: MultiDict.get, used for request.args in Flask: returns the default when the type can't convert the value"
 
 [decision]
-question = "How are route path and query parameters turned into values the handler uses?"
+question = "Where are path and query parameters converted and checked?"
 default = "typed-extraction"
-why = "A path parameter arrives as text. If each handler parses that text itself, the parsing and its error handling are duplicated across every route, and a handler that forgets to validate operates on a malformed value. Extracting parameters into typed values at the framework boundary, with a parse failure producing a uniform error response before the handler runs, means the handler receives values it can trust and the parse-error path is written once. Parsing inside each handler is flexible but scatters the same logic and invites inconsistent error shapes. Passing raw strings deep into the application defers the failure to wherever the value is finally used, far from the request. This rule is a specific instance of the broader `arch-boundary-validation-1` principle (validate every request at the boundary; downstream code trusts only validated values), scoped specifically to path and query parameters rather than the full request (body, headers, etc.)."
+why = "A path or query parameter arrives as text that anybody can type into the address bar. Some frameworks convert and check it before the handler runs, as FastAPI does. Next.js and Express hand over the raw text, so there the handler or a schema does it. Both ways are fine. The harm comes when nobody does it: `page=abc` becomes `NaN` or raises an error, and the user gets a server error or a wrong list."
 
 [[option]]
 id = "typed-extraction"
-label = "extract typed parameters at the boundary"
-directive = "Route path and query parameters are extracted into typed values at the framework boundary (the routing or controller layer), using the framework's typed-extraction mechanism. A parameter that cannot be parsed into its declared type produces a uniform 4xx error response before the handler body runs. Handlers receive already-parsed, typed parameters and never parse raw parameter strings themselves."
+label = "Parameters are converted and checked before the handler's own work begins"
+directive = "A value from the path or the query string arrives as text. Before the code uses it as a number, a date or one of a fixed set of choices, it is converted and checked, and a value that doesn't fit gets a 4xx answer or a default. The fault is a parameter that is used that way with no check: `Number(searchParams.get('page'))` reaches a query as `NaN`, `int(request.args['page'])` raises an error that nothing handles, or a query value that Next.js or Express can deliver as a list is used as one text. A mistyped link then ends in a server error or in a wrong result. It is low when the visitor only sees an error page and medium when the result is wrong and looks right. One handler is one problem, not one for each parameter. These are correct and not a fault: the framework's typed parameter (FastAPI, Flask's `<int:id>`); a schema such as Zod at the top of the handler or in a wrapper; a check by hand in the handler (`Number.isInteger(id)`), also when several handlers each make their own; a conversion with a default (`Math.max(1, Number(page) || 1)`, `request.args.get('page', 1, type=int)`); a comparison with the allowed values (`sort === 'price' ? 'price' : 'date'`); an id, a slug or a search text that is used as text, also when it is passed on to a service or bound into a query, but not when it becomes part of a file path or of an address that the server opens (the first belongs to ARCH-PATH-STAYS-IN-FOLDER-1 and the second to ARCH-OUTBOUND-ADDRESS-CHECKED-1); an id that only looks up a record, when a record that isn't found is handled. When the value is stored, sent to an outside service or decides about a right or an amount, the convention on checking request values covers it (ARCH-BOUNDARY-VALIDATION-1), and it is reported there and not here. When the check may stand in code that you can't see, such as a middleware or a shared package, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Move parameter parsing for this endpoint into the framework's typed-extraction mechanism at the routing/controller layer, so a parameter that fails to parse produces a uniform 4xx response before the handler body runs. Remove any manual string parsing of path or query parameters inside the handler itself. Verify by sending a malformed parameter value to the endpoint and confirming it is rejected before the handler logic executes, with a consistent error shape.
+Convert and check the parameter at <path> before its first use: with the framework's typed parameter, with a
+schema at the top of the handler (for example Zod's `safeParse`) or with a small check by hand. Decide what a
+value that doesn't fit gets. For a page number or a sort order take the default, so that old links and
+bookmarks still open. For an id or a date answer 400 or 404 in the form of the other endpoints. Before you
+refuse anything, look at the links the app builds and at the callers for values in use today, such as an empty
+`?page=` or an old name of a choice, and go on accepting them. Verify on a test copy by opening the address
+with `abc`, with an empty value, with `-1` and with the parameter given twice: none of them ends in a server
+error, and the links of the app work as before.
 """
-why = "Boundary extraction writes the parse-error path once and hands every handler values it can trust."
+effort = "low"
+why = "One check in front of the work means that the rest of the handler can rely on the value."
 
 [[option]]
 id = "parse-in-handler"
-label = "each handler parses its own parameters"
-directive = "Each handler receives raw parameter strings and parses and validates them in the handler body, defining its own error response when parsing fails."
-why = "Flexible per handler but duplicates the parsing logic across routes and produces inconsistent error shapes."
+label = "Each handler converts and checks its own parameters"
+directive = "Each handler receives the raw text and converts and checks it at its start, before it uses the value. A value that doesn't fit gets a 4xx answer or a default."
+why = "The usual way in Next.js and Express, which hand over raw text. The check is written more than once, but every handler has it."
 
 [[option]]
 id = "raw-strings-throughout"
-label = "pass raw parameter strings through the app"
-directive = "Path and query parameters are passed as raw strings from the handler into services and parsed wherever the value is eventually consumed."
-why = "Defers the parse failure far from the request boundary, making malformed input surface deep in the application where it is hard to map back to a 4xx response."
+violates = true
+label = "A path or query parameter is used as a number, a date or a fixed choice with no check"
+directive = "The raw text of a path or query parameter, or an unchecked conversion of it, is used as a number, a date or one of a fixed set of choices, in the handler or in code that the handler passes it to."
+remediation = """
+Convert and check the parameter at <path> before its first use: with the framework's typed parameter, with a
+schema at the top of the handler (for example Zod's `safeParse`) or with a small check by hand. Decide what a
+value that doesn't fit gets. For a page number or a sort order take the default, so that old links and
+bookmarks still open. For an id or a date answer 400 or 404 in the form of the other endpoints. Before you
+refuse anything, look at the links the app builds and at the callers for values in use today, such as an empty
+`?page=` or an old name of a choice, and go on accepting them. Verify on a test copy by opening the address
+with `abc`, with an empty value, with `-1` and with the parameter given twice: none of them ends in a server
+error, and the links of the app work as before.
+"""
+effort = "low"
+why = "A mistyped or changed link reaches the query as `NaN` or as a value that doesn't exist, so the visitor gets a server error or a wrong result instead of a clear answer."

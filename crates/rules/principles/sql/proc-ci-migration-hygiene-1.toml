@@ -1,40 +1,118 @@
 id = "PROC-CI-MIGRATION-HYGIENE-1"
-version = 4
-title = "CI hygiene: enforce migration idempotency + safety at the gate"
+version = 9
+title = "Schema changes go through a migration tool that records what has run"
 domain = "sql"
+extra_domains = ["api-layer"]
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Enforced by a CI migration-lint step that scans every migration in the change before the build: it requires idempotency guards (IF NOT EXISTS on creates), requires an explicit opt-in marker for destructive operations (DROP, TRUNCATE, column removal), and checks for migration-journal index/sequence-number collisions. Conformance holds when that lint job runs on every PR and a migration missing an IF NOT EXISTS guard, containing an unmarked destructive op, or colliding on the journal index fails the gate; it fails when migrations rely on human review alone with no mechanical CI check."
 verification = "grounded"
+qualifies = "Applies to a project whose repository shows how its database schema changes. The fault is a schema that reaches a lasting database through scripts with no record of which ones have run, or a table of the migration tool that something else changes with no migration for it. Not a fault: a migration tool that keeps such a record, with plain CREATE and ALTER statements, with or without a lint step in CI; a schema push to a local or throwaway database; a schema that is managed elsewhere. When the repository doesn't show how the schema reaches production, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check of the client's migrations."
 
 [[sources]]
-url = "https://www.postgresql.org/docs/current/sql-createtable.html"
-title = "PostgreSQL: CREATE TABLE IF NOT EXISTS (idempotency guard for DDL)"
+url = "https://supabase.com/docs/guides/deployment/database-migrations"
+title = "Supabase documentation: Database migrations: a change made directly on the remote database bypasses the migration history and makes a later push fail"
 
 [[sources]]
-url = "https://docs.sqlfluff.com/en/stable/reference/rules.html#sqlfluff.rules.sphinx.Rule_PG01"
-title = "SQLFluff PG01: postgres.excessive_locks (ADD CONSTRAINT FOREIGN KEY … NOT VALID; CONCURRENTLY for index/drop/reindex)"
-linter = "sqlfluff: PG01"
+url = "https://martinfowler.com/articles/evodb.html"
+title = "Pramod Sadalage and Martin Fowler: Evolutionary Database Design: a changelog table records which migrations were applied to a database"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/prisma-migrate/understanding-prisma-migrate/migration-histories"
+title = "Prisma documentation: Migration histories: do not edit or delete migrations that have been applied"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL: CREATE INDEX: CONCURRENTLY can't run in a transaction, and a failed build leaves an invalid index behind"
+
+[[sources]]
+url = "https://docs.sqlfluff.com/en/stable/reference/rules/postgres"
+title = "SQLFluff: PG01 (CONCURRENTLY for index changes) and PG02 (foreign keys as NOT VALID); both are off until force_enable is set"
+linter = "sqlfluff: PG01, PG02"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/prototyping-your-schema"
+title = "Prisma documentation: Prototyping your schema: db push is made for prototypes and writes no migration files"
 
 [decision]
-question = "Does the project enforce migration idempotency and safety in CI, at the gate?"
+question = "How does the project know which schema changes have run on which database, and are they tried out before production?"
 default = "ci-hygiene-enforce-migration-idempotency-safety"
-why = "Preventive enforcement catches what code review misses under pressure; migrations are append-only, so a silent skip corrupts state downstream. Relying on code review alone to catch unsafe migrations misses cases under pressure: a reviewer with five minutes between meetings is not the right venue for catching a missing IF NOT EXISTS guard or a destructive operation slipping through, and migrations cannot be undone once they have shipped. IF NOT EXISTS (and its DROP-side counterpart, IF EXISTS) earns its keep as retry safety: it makes re-running the SAME migration script a no-op instead of an error, which matters when a migration runner is interrupted mid-apply and re-invoked. It is not a substitute for tracking which migrations have already been applied: that's the job of a migrations-journal table (or equivalent) that records applied migration IDs/checksums and refuses to re-apply or skip based on that record. A blanket IF NOT EXISTS on every CREATE, used in place of journal tracking, can silently no-op a migration whose target object already exists for an unexpected reason (e.g. someone hand-created a table matching the migration's name, or a prior migration partially applied and diverged), hiding real schema drift instead of failing loudly so someone investigates. Related but distinct: several destructive/DDL operations (adding an index, adding a NOT VALID foreign key, dropping a column) also carry a lock-safety concern independent of idempotency. A long-held lock on a hot production table (e.g. a plain CREATE INDEX without CONCURRENTLY) can block reads/writes for the duration of the migration, so CI hygiene for migrations should also flag non-concurrent index creation and long-held-lock patterns on tables expected to see production traffic."
+why = "A database can't tell by itself which scripts have run on it. Without a record, one script is skipped on production and another one runs twice, and the app then asks for a column that isn't there or changes the same data again. A migration tool keeps that record in a table and applies only what is missing, in order. A run on a test database before production shows a migration that fails while it is still cheap. Guards such as IF NOT EXISTS help a script that stopped halfway, but they don't replace the record: they also skip an object that exists with a different shape."
 
 [[option]]
 id = "ci-hygiene-enforce-migration-idempotency-safety"
-label = "CI hygiene: enforce migration idempotency + safety at the gate"
-directive = "For SQL systems: lint every migration in CI. Require a migrations-journal table (or equivalent) that records which migrations have already been applied, so a migration is never silently skipped or re-applied based on guesswork. Use IF NOT EXISTS / IF EXISTS guards on DDL for retry safety (so re-running the same migration script after an interrupted apply is a no-op), not as a stand-in for journal tracking. Require explicit opt-in for destructive ops, guard against migration-journal index collisions and prefer lock-safe forms for hot-table DDL (e.g. CREATE INDEX CONCURRENTLY, NOT VALID + VALIDATE CONSTRAINT for new foreign keys) so a migration doesn't hold a long lock on a table under production load. All of this runs before the build."
+label = "A migration tool records what has run, and CI tries each new migration before production"
+directive = "Changes to the database schema go through a migration tool that records which migrations have run on a database and applies the missing ones in order. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. It is the same fault when the live app or its deploy step makes the schema fit the code with no migration files, such as `prisma db push`. The change can then drop a column with its data, and nobody sees it beforehand. It is the same fault when a project uses a migration tool and a script, a deploy step or a documented routine also changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`, and no migration records the change: a new environment lacks it, and a later migration can fail on it. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; SQL inside a migration, such as Django's `RunSQL`; SQL migrations of a second tool that owns the tables it changes; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
-Add a CI lint step that checks every migration for idempotency (IF NOT EXISTS / IF EXISTS guards on DDL), confirms a migrations-journal table tracks what's already applied and flags destructive operations that haven't been explicitly opted into. Verify by re-running a previously-applied migration and confirming the lint (and the migration itself) treats it as a no-op rather than erroring or duplicating the change.
+Put every change of the schema at <path> into a migration of one tool that records what it has
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in use that has no
+migrations yet, first take its present schema over as the starting point and mark that migration as
+applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
+keep them and write one more for the change that was made outside them. Mark it as applied on each
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
+been applied; write a
+new one. Run each new migration in CI or on a preview database first, and mark statements that
+delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
+CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a
+failed build drop the invalid index before you try again, because IF NOT EXISTS would skip it. Add a
+foreign key or a check there as NOT VALID and validate it in a separate step. Verify on a throwaway
+database that all migrations run from the first to the last, that running the command a second time
+applies nothing and that the result matches the production schema.
 """
-why = "Preventive enforcement catches what code review misses under pressure; migrations are append-only, so a silent skip corrupts state downstream. Idempotency guards protect against a retried apply of the same migration; journal tracking protects against a migration being skipped or mis-ordered; lock-safe DDL protects production availability during the apply: three related but distinct safety properties, all worth checking mechanically rather than relying on a reviewer to catch all three under time pressure."
+effort = "medium"
+why = "The record decides what still has to run, so no change is skipped or run twice, and the run before production finds the migration that fails."
 
 [[option]]
 id = "the-project-relies-on-human-code-review-alone-to"
-label = "Human code review alone catches unsafe migrations"
-directive = "the project relies on human code review alone to catch unsafe migrations, with no mechanical CI lint enforcing idempotency, destructive-op opt-in or migration-journal index collisions"
-why = "Requires no tooling investment and keeps CI configuration simple, but relies on every reviewer catching every class of migration error under time pressure. Migrations are append-only: a missing idempotency guard or an unmarked destructive operation that ships cannot be undone, only worked around with a follow-up migration."
+label = "A migration tool records what has run, and people check each migration without a step in CI"
+directive = "A migration tool records what has run. Each migration is checked by a person before it is applied, and no step in CI runs or lints it. That isn't a fault. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. It is the same fault when the live app or its deploy step makes the schema fit the code with no migration files, such as `prisma db push`. The change can then drop a column with its data, and nobody sees it beforehand. It is the same fault when a project uses a migration tool and a script, a deploy step or a documented routine also changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`, and no migration records the change: a new environment lacks it, and a later migration can fail on it. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; SQL inside a migration, such as Django's `RunSQL`; SQL migrations of a second tool that owns the tables it changes; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
+remediation = """
+Put every change of the schema at <path> into a migration of one tool that records what it has
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in use that has no
+migrations yet, first take its present schema over as the starting point and mark that migration as
+applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
+keep them and write one more for the change that was made outside them. Mark it as applied on each
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
+been applied; write a
+new one. Run each new migration in CI or on a preview database first, and mark statements that
+delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
+CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a
+failed build drop the invalid index before you try again, because IF NOT EXISTS would skip it. Add a
+foreign key or a check there as NOT VALID and validate it in a separate step. Verify on a throwaway
+database that all migrations run from the first to the last, that running the command a second time
+applies nothing and that the result matches the production schema.
+"""
+effort = "medium"
+why = "A legitimate choice for a small team with few migrations, because the tool still keeps the record. A step in CI finds a failing migration earlier and doesn't depend on who reviews."
+
+[[option]]
+id = "schema-changes-run-with-no-record-of-what-was-applied"
+violates = true
+label = "Schema changes are run by hand or at each start, with no record of what has been applied"
+directive = "Scripts that change the schema of a lasting database are run by hand or again at each start of the app, and nothing records which of them have run on which database. Or a script changes a table that a migration tool manages, and no migration records it."
+remediation = """
+Put every change of the schema at <path> into a migration of one tool that records what it has
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in use that has no
+migrations yet, first take its present schema over as the starting point and mark that migration as
+applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
+keep them and write one more for the change that was made outside them. Mark it as applied on each
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
+been applied; write a
+new one. Run each new migration in CI or on a preview database first, and mark statements that
+delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
+CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a
+failed build drop the invalid index before you try again, because IF NOT EXISTS would skip it. Add a
+foreign key or a check there as NOT VALID and validate it in a separate step. Verify on a throwaway
+database that all migrations run from the first to the last, that running the command a second time
+applies nothing and that the result matches the production schema.
+"""
+effort = "medium"
+why = "Nobody can say which changes a database has. One script is skipped and the app asks for a column that isn't there, or a script runs twice and changes the same data again."

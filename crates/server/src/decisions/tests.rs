@@ -467,6 +467,43 @@ fn moved_site_shows_the_prior_decision_and_stays_unresolved() {
     assert_eq!(store.list("p").len(), 1, "the old record is kept");
 }
 
+/// A decision made under a rule that was merged since is shown beside the row of the rule that
+/// covers it, for the reviewer to confirm: the row's key holds the rule id, so it is a new key.
+#[test]
+fn a_decision_under_a_merged_rule_is_shown_on_the_row_of_the_rule_that_covers_it() {
+    let (old_rule, new_rule) = ("SQL-MONEY-FLOAT-1", "ARCH-EXACT-DECIMALS-1");
+    assert_eq!(camerata_rules::merged_ids::current_id(old_rule), new_rule);
+    let site = |rule| row(rule, "db/a.sql", 7, "amount double precision");
+    let prev = entry_of("p", vec![site(old_rule)], "2026-11-02T10:00:00Z");
+    let next = entry_of("p", vec![site(new_rule)], "2026-12-22T10:00:00Z");
+    let old_key = prev.report.findings[0].site_key.clone();
+    let new_key = next.report.findings[0].site_key.clone();
+    assert_ne!(old_key, new_key);
+
+    let store = DecisionStore::new();
+    store
+        .record_site(
+            "p",
+            &site_req(&old_key, DecisionState::Ignored, "whole numbers only"),
+            ctx("insp-1"),
+        )
+        .unwrap();
+
+    let links = match_runs(&prev.report.findings, &next.report.findings).moved;
+    let applied = apply_to(
+        next.report.tree.as_ref().unwrap(),
+        &store.active("p"),
+        &links,
+    );
+    let s = applied
+        .get(&new_key)
+        .expect("the row of the covering rule has a standing");
+    assert!(s.is_unresolved(), "shown, never applied silently");
+    let stale = s.stale.as_ref().expect("the earlier decision is shown");
+    assert_eq!(stale.from_key, old_key);
+    assert_eq!(stale.reason, "whole numbers only");
+}
+
 // ── revoke ────────────────────────────────────────────────────────────────────────────────
 
 #[test]

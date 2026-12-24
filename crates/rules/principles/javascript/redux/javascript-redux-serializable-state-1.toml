@@ -1,39 +1,76 @@
 id = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
-version = 5
-title = "Only plain serializable values live in the store and in actions"
+version = 8
+title = "Redux state that is saved, restored or sent from the server holds only values that survive as JSON"
 domain = "javascript:redux"
 layer = "library"
 enforcement = "prose"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+# The worst case is a screen that fails or shows wrong data after a reload. See the record of
+# group S-03.
+max_severity = "medium"
 default = true
-qualifies = "Enforced by Redux Toolkit's serializableCheck middleware (on by default under configureStore in development), which logs a console error when a non-serializable value is placed in the state tree or carried in an action payload. Conformance holds when configureStore is used and the serializability check is left enabled; it fails when the check is globally disabled or the store is assembled without it. No static ESLint rule enforces this at lint time; enforcement is runtime-only via RTK middleware."
+qualifies = "Applies to apps with a Redux store. The fault is a Date, Map, Set, class instance, function or promise in state that is saved and restored or sent from the server to the browser because it doesn't come back as it was. Such values in state that only lives in memory are a matter of habit. Redux Toolkit's configureStore can report them in the console during development. Coverage is by review of the code; there is no mechanical check."
 verification = "grounded"
 
 [[sources]]
 url = "https://redux.js.org/style-guide/#do-not-put-non-serializable-values-in-state-or-actions"
-title = "Redux Style Guide: Do Not Put Non-Serializable Values in State or Actions (Priority A: Essential)"
+title = "Redux Style Guide: Do Not Put Non-Serializable Values in State or Actions (Priority A: Essential), with the exception for middleware"
 
 [[sources]]
-url = "https://redux-toolkit.js.org/api/serializabilityMiddleware"
-title = "Redux Toolkit: Serializability Middleware"
+url = "https://redux.js.org/faq/organizing-state"
+title = "Redux FAQ: Organizing State: such values can break saving and restoring the store, and an app that can live with that may use them"
+
+[[sources]]
+url = "https://redux.js.org/toolkit/api/serializabilityMiddleware"
+title = "Redux Toolkit: Serializability Middleware: what it reports and its options for exceptions"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify"
+title = "MDN Web Docs: JSON.stringify: a Date becomes a text, a Map or Set becomes an empty object and functions are left out"
 
 [decision]
 question = "What kinds of values are held in the Redux store and carried in dispatched actions?"
 default = "only-plain-serializable-values-live-in-the-store"
-why = "Several core Redux capabilities depend on state and actions being plain serializable data: persisting and rehydrating the store, replaying actions, time-travel debugging, and the devtools' ability to show and diff state all serialize the values and assume they survive a round trip. Putting a non-serializable value into the store (a Promise, a function, a class instance, a Date, a Map or Set, DOM nodes) breaks those features quietly: persistence drops or corrupts the value, devtools cannot render it, and replay produces a different state than the original run. The same applies to action payloads, which flow through the same machinery. Storing a Date or a class instance because it is convenient at the call site trades these whole-store capabilities for local convenience; the fix is to keep the serializable projection in the store (an ISO string, a plain object, an id) and reconstruct the rich value at the edge where it is used. Genuinely non-serializable concerns (a Promise mid-flight, an AbortController) belong in middleware or component state, not the store."
+why = "A store that is saved in the browser or filled on the server passes through JSON. A Date comes back as a text, a Map as an empty object and a function not at all, so code that worked before the reload fails after it. Redux advises plain values everywhere, because its developer tools rely on them too. The Redux FAQ also says that an app that doesn't need saving or replaying may decide otherwise. So the harm depends on whether the state leaves the memory."
 
 [[option]]
 id = "only-plain-serializable-values-live-in-the-store"
-label = "Only plain serializable values live in the store and in actions"
-directive = "The state tree and all action payloads contain only plain serializable values: primitives, plain objects and arrays. Promises, functions, class instances, Dates, Maps, Sets and other non-serializable values are not stored; their serializable projection is stored instead (an ISO string for a time, a plain object or id for an entity) and the rich value is reconstructed at the point of use. Non-serializable runtime concerns live in middleware or component state, not the store."
+label = "The store holds plain values: texts, numbers, booleans, lists and plain objects"
+directive = "Redux state that is saved, restored or sent from the server holds only values that survive as JSON. The fault is a Date, Map, Set, class instance, function or promise in a part of the state that is saved and restored (redux-persist, localStorage) or sent from the server to the browser: after a reload the Date is a text and the Map is empty, and code such as `date.getTime()` fails. These are correct and not a fault: times as ISO texts or numbers; actions that a middleware takes before they reach a reducer, such as thunks; the actions of redux-persist listed in ignoredActions; exceptions named in ignoredActionPaths or ignoredPaths; the entries that RTK Query keeps itself; a saved part that leaves the value out (a whitelist or blacklist) or converts it back when it is restored (a transform); an isSerializable option of the app's own; a File or a Date in component state or in a form library; `undefined` in the state. A Date or another such value in state that stays in memory is a habit that the Redux guide advises against. It is at most a low note and no fault. A switched-off check alone is no fault either. A value that is changed in place belongs to JAVASCRIPT-REDUX-NO-STATE-MUTATION-1. When you can't see whether the state is saved or sent from the server, the answer is \"not determined\"."
 remediation = """
-Replace the non-serializable value (a Date, class instance, Map, Set or Promise) stored in state or an action payload with its plain serializable projection (an ISO string for a date, a plain object or array for a class instance or Map). Verify by confirming the state tree can be JSON-serialized and deserialized without losing information, and the Redux Toolkit serializability middleware check passes.
+Store the plain form of the value at <path>: an ISO text for a time, a list for a Set, a list of
+`[key, value]` pairs for a Map, an id or the fields for a class instance. A plain object fits a Map only
+when all its keys are texts and their order doesn't matter. Make the rich value again where it is used, for
+example in a selector. Change every place that reads it in the same step, because a text has no
+getTime(). People who use the app already have saved state in the old form in their browser. A Date
+was saved as an ISO text and still fits. For any other change of the form, raise the version of the
+saved state and convert it (redux-persist has `version` and `migrate`), or drop only that part. Don't
+clear all saved state, or people lose carts, drafts or their sign-in. Verify on a test copy: save
+state with the old version of the app, load the new one, reload the page and confirm that nothing is
+lost and that no error appears.
 """
-why = "Persistence, action replay, time-travel debugging, and the devtools all serialize state and assume it survives a round trip, so a Promise, class instance, or Date in the store breaks those features quietly."
+effort = "medium"
+why = "The state is the same after a reload as before, and the developer tools can show it."
+
+[[option]]
+id = "non-serializable-values-stay-in-memory-only"
+label = "Dates and similar values are kept in state that is never saved or sent"
+directive = "The store holds a Date, a Map or a similar value, that part of the state is neither saved nor sent from the server, and the value is replaced and not changed in place. That works. Developer tools show such state less well."
+why = "The Redux FAQ leaves this to the app. It stops working on the day that part of the state is saved."
 
 [[option]]
 id = "non-serializable-values-such-as-dates-class-inst"
-label = "Store non-serializable values in state"
-directive = "non-serializable values such as Dates, class instances, Maps or Promises are stored directly in the state tree or action payloads when convenient, rather than keeping only plain serializable projections in the store"
-why = "Storing non-serializable values such as Dates, class instances, Maps, or Promises directly in the state tree trades local convenience for the loss of whole-store capabilities: persistence drops or corrupts the value, devtools cannot render it, and action replay produces a different state than the original run. The breakage is silent in development and only surfaces when persisting, replaying or inspecting state in the devtools."
+violates = true
+label = "Dates, Maps, class instances or functions are in state that is saved, restored or sent from the server"
+directive = "A part of the state that passes through JSON, because it is saved and restored or comes from the server, holds a Date, a Map, a Set, a class instance, a function or a promise and nothing converts it back."
+why = "After a reload the value isn't what it was: a date has become a text, and a list kept in a Map or Set is empty. Screens that worked before the reload then show wrong data or fail. It only happens to people who come back, so it is easy to miss while testing."
+remediation = """
+Store the plain form of the value at <path>, such as an ISO text for a time, a list for a Set or a list of
+`[key, value]` pairs for a Map, and make
+the rich value again where it is used. Change every place that reads it in the same step. State that
+people already have saved in their browser must still load: raise the version of the saved state and
+convert it, or drop only that part. Verify on a test copy: save state with the old version of the
+app, load the new one, reload the page and confirm that nothing is lost.
+"""
+effort = "medium"
