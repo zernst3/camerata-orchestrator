@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+
+# The rule's text: "When the code shows that only server files read the variable [...] that is medium when
+# the value opens all data or moves money [...] and low for any other secret." The key sends mail and
+# opens nothing else.
+[[case]]
+id = "mail-key-with-the-public-prefix"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The key of the mail service is in a variable that starts with VITE_, and only a server file reads it."
+places = [{ file = "saltmarsh-cottages/server/mail.ts", marker = "process.env.VITE_RESEND_API_KEY" }]
+twin = [{ file = "saltmarsh-cottages/server/mail.ts", marker = "process.env.RESEND_API_KEY" }]
+
+[[case]]
+id = "publishable-key-of-the-card-form"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "no finding"
+note = "The publishable key of Stripe is made for the browser."
+places = [{ file = "saltmarsh-cottages/web/pay.ts", marker = "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY" }]
