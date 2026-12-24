@@ -2903,10 +2903,12 @@ pub fn build_workbook_with_counts(
             .entry(c.place_id.clone())
             .or_insert((v::YOUR_CONVENTIONS.to_string(), i as u32 + 1));
     }
+    // The sheet's header stands below its fixed lines, so its rows do too.
+    let not_checked_top = crate::report_export::OUTSIDE_THE_INSPECTION.len() as u32;
     for (i, n) in not_assessed_rows.iter().enumerate() {
         lay.placement
             .entry(n.place_id.clone())
-            .or_insert((v::NOT_CHECKED.to_string(), i as u32 + 1));
+            .or_insert((v::NOT_CHECKED.to_string(), not_checked_top + i as u32 + 1));
     }
     for (i, fp) in fp_rows.iter().enumerate() {
         lay.placement

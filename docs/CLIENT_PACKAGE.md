@@ -67,7 +67,7 @@ The files for tools keep their own field names (`severity`, `rule_id`, `site_id`
 
 ## The workbook, sheet by sheet
 
-The sheets are in reading order and in four colour groups. Every table has its header on row 1 with filters, a frozen header row and a link back to Start here. The columns at the right edge, headed "Technical (ids for tooling)", hold ids for tools and are collapsed until opened.
+The sheets are in reading order and in four colour groups. Every table has a frozen header row with filters and a link back to Start here. The header is on row 1, or below the fixed lines of a sheet that has some (All source rows, Not checked, and All problems and Framework items when they carry a disclaimer). The columns at the right edge, headed "Technical (ids for tooling)", hold ids for tools and are collapsed until opened.
 
 **Start (dark tabs)**
 

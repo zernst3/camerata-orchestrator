@@ -633,6 +633,52 @@ fn every_source_row_names_how_many_ways_its_place_was_found_and_links_to_its_row
     assert!(problems.len() > 1);
 }
 
+/// Not checked has fixed lines above its header, so a link into it must count them. The sheet has no
+/// Row id, so the rule of the row says whether the link lands on the right one.
+#[test]
+fn a_source_row_of_a_rule_that_could_not_complete_links_to_its_own_row_of_not_checked() {
+    let mut report = mixed_sealed().into_inner();
+    let rules = ["ARCH-LAYER-1", "ARCH-MULTI-WRITE-ATOMIC-1", "SEC-OTHER-1"];
+    report
+        .findings
+        .extend(crate::ai_audit::not_assessed_findings(
+            &report.findings[0].repo.clone(),
+            &rules.map(|rule| (rule.to_string(), "no file applies".to_string())),
+        ));
+    let xlsx = workbook_of(
+        &ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
+        false,
+    );
+    let sources = table(&xlsx, v::ALL_SOURCE_ROWS);
+    let not_checked =
+        crate::release_gate::xlsx_sheet_grid_with_notes(&xlsx, v::NOT_CHECKED).unwrap();
+    let header = not_checked
+        .iter()
+        .position(|row| row.iter().any(|c| c == v::H_RULE_ID))
+        .expect("Not checked has a header");
+    let rule_col = column(&not_checked[header..], v::H_RULE_ID).unwrap();
+    let mut followed = BTreeSet::new();
+    for (cell, sheet, target) in links(&xlsx, v::ALL_SOURCE_ROWS) {
+        if sheet != v::NOT_CHECKED {
+            continue;
+        }
+        let row: usize = cell
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .parse()
+            .unwrap();
+        let rule = cell_of(&sources, row - 3, v::H_RULE_IDS);
+        assert_eq!(
+            not_checked[target - 1]
+                .get(rule_col)
+                .map_or("", String::as_str),
+            rule,
+            "the link in {cell} lands on another row"
+        );
+        followed.insert(rule.to_string());
+    }
+    assert_eq!(followed, rules.map(String::from).into());
+}
+
 // ── Item 6: internal columns only on an internal export ───────────────────────────────────
 
 fn internal_headers() -> Vec<String> {
