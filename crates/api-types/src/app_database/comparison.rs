@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Name, Place};
+use crate::app_server::ReportRow;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comparison {
@@ -27,6 +28,28 @@ pub struct Comparison {
     /// difference and stands in `not_compared`. One that they take away or rename still is.
     pub described: bool,
     pub second_measure: SecondMeasure,
+    /// What a reviewer found out about the differences. `None` when nobody looked at them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_look: Option<SecondLook>,
+}
+
+/// What came of the differences when a reviewer read the code at both places again. `differences`
+/// then holds the confirmed ones, and `not_compared` the ones that stay open.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SecondLook {
+    /// The differences that the comparison showed.
+    pub asked: usize,
+    pub left_open: usize,
+    /// The confirmed ones whose row stands on the same line for the same problem.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub already_reported: Vec<AlreadyReported>,
+}
+
+/// A confirmed difference and the row of the report that stands for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlreadyReported {
+    pub difference: Difference,
+    pub row: ReportRow,
 }
 
 /// The tables and views the app uses, each counted once.

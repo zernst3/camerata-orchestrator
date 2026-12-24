@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::signs::is_comment;
+use crate::two_ends::spelling::signs::is_comment;
 
 /// What a file holds that makes a server, puts something around all of its answers, or sets how it
 /// writes them.

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_server::{
-    Base, Comparison, Difference, Entry, Place, RepoLists, Saved, SecondLook, What,
+    Base, Comparison, Difference, Entry, RepoLists, Saved, SecondLook, What,
 };
 
 pub mod answers;
@@ -20,7 +20,6 @@ pub mod spelling;
 
 use answers::Answers;
 use sheet::Sheet;
-use spelling::Held;
 
 use super::fit::Parts;
 use super::rewrites::{self, lead, Leads};
@@ -28,16 +27,13 @@ use super::target;
 
 use crate::ai_audit::agent_finder::room::Room;
 use crate::ai_audit::agent_finder::AgentRun;
-
-/// How many differences one call of the reviewer is given.
-pub const PER_SHEET: usize = 20;
+use crate::two_ends::evidence::was_read;
+pub use crate::two_ends::{own_words, room_files, RepoCode};
 
 /// Why a difference stays open. The words follow "not compared:".
 pub mod reasons {
-    pub const DID_NOT_RUN: &str = "the check of this difference did not run";
-    pub const NO_RULE: &str = "the rule is not part of the inspection of this repository";
-    pub const CONTRADICTS_ITSELF: &str =
-        "the reviewer's answer does not follow from what it read in the code";
+    pub use crate::two_ends::reasons::*;
+
     pub const ANOTHER_DIFFERENCE: &str =
         "the reviewer read other code than the lists show, and what that gives was not checked";
     pub const OTHER_ADDRESS: &str =
@@ -46,71 +42,6 @@ pub mod reasons {
         "the reviewer reads that the host the call names is not the inspected server";
     pub const HOST_NOT_CLEAR: &str =
         "the code does not show whether the host the call names is the inspected server";
-    pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
-    /// The place the reviewer names follows.
-    pub const SPELLING: &str =
-        "the two sides only spell a name differently, and the reviewer read the line that changes it";
-}
-
-/// Words of a model for the operator: on one line, without signs a terminal acts on, and with a
-/// secret value they quote replaced.
-pub fn own_words(text: &str) -> String {
-    let shown: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let mut words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-    crate::onboard::redact::redact_string(&mut words);
-    words
-}
-
-/// The code of one repository of the run.
-pub struct RepoCode {
-    pub repo: String,
-    /// As a model sees it: secret values replaced, lines unchanged.
-    pub files: Vec<(String, String)>,
-    /// The folder it stands in while the reviewer reads.
-    pub folder: String,
-}
-
-impl RepoCode {
-    /// The repositories in the order of their names, each in a folder of its own.
-    pub fn of_run(repos: impl IntoIterator<Item = (String, Vec<(String, String)>)>) -> Vec<Self> {
-        let mut repos: Vec<_> = repos.into_iter().collect();
-        repos.sort_by(|a, b| a.0.cmp(&b.0));
-        repos
-            .into_iter()
-            .enumerate()
-            .map(|(at, (repo, mut files))| {
-                files.sort_by(|a, b| a.0.cmp(&b.0));
-                let name = repo.trim_end_matches(['/', '\\']);
-                let name: String = name
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or(name)
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .collect();
-                RepoCode {
-                    folder: format!("{}-{}", at + 1, name.to_ascii_lowercase()),
-                    repo,
-                    files,
-                }
-            })
-            .collect()
-    }
-
-    /// The path of one of its files in the reviewer's room.
-    pub fn in_room(&self, path: &str) -> String {
-        format!("{}/{path}", self.folder)
-    }
-}
-
-/// The files of every repository as the reviewer's room holds them.
-pub fn room_files(code: &[RepoCode]) -> Vec<(String, String)> {
-    code.iter()
-        .flat_map(|r| r.files.iter().map(|(p, t)| (r.in_room(p), t.clone())))
-        .collect()
 }
 
 /// The lists and the code that a difference is held against.
@@ -149,30 +80,8 @@ impl Lists<'_> {
     }
 }
 
-/// A difference both the comparison and the reviewer show.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Confirmed {
-    pub difference: Difference,
-    /// `critical`, `high`, `medium` or `low`.
-    pub severity: String,
-    /// The number of the reported problem that the reviewer says is this one. It only links the two.
-    pub covered_by: Option<u32>,
-    /// Where the app reads the name the server does not send, when that is known: the call often
-    /// stands in another file, and the reader has to look here.
-    pub read_at: Option<Place>,
-    /// Set when only the spelling differs: a person decides.
-    pub held: Option<Held>,
-}
-
-/// How one difference ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ended {
-    Confirmed(Box<Confirmed>),
-    /// The code agrees; the reviewer's words.
-    Agrees(String),
-    /// Not compared, and why.
-    Open(String),
-}
+pub type Confirmed = crate::two_ends::Confirmed<Difference>;
+pub type Ended = crate::two_ends::Ended<Difference>;
 
 /// What the answers still lack, in words for the reviewer. Empty when every question is settled as
 /// far as the reviewer can settle it.
@@ -204,9 +113,9 @@ pub fn settle(
         let difference = &first.differences[question.difference];
         match evidence::check(question, &answers, lists, room, runs, sheet) {
             Ok(answer) => {
-                let read = |path: &str, line: usize| evidence::was_read(path, line, runs, sheet);
+                let read = |path: &str, line: usize| was_read(path, line, runs, &sheet.excerpts);
                 let spelling = question.spelling.as_ref();
-                let held = spelling.map(|s| s.held(answer, lists.code, read));
+                let held = spelling.map(|s| s.held(answer.spelling.as_ref(), lists.code, read));
                 settle::settle(difference, answer, held, lists, first, &mut look.corrected)
             }
             Err(why) => Ended::Open(why.reason),

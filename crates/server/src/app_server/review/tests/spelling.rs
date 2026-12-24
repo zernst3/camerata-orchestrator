@@ -141,7 +141,11 @@ fn held(ended: &Ended) -> (&str, &str, String) {
         panic!("{ended:?}");
     };
     let held = one.held.as_ref().expect("it is never certain");
-    (&one.difference.names[0], &one.severity, held.in_words())
+    (
+        &one.difference.names[0],
+        &one.severity,
+        held.in_words("The call and the address of the server"),
+    )
 }
 
 #[tokio::test]

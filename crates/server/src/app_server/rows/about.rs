@@ -9,7 +9,7 @@ use camerata_api_types::app_server::{Difference, Entry, Place, RepoLists, Saved,
 use crate::app_server::address;
 use crate::app_server::entries::spells_name;
 use crate::app_server::fit::{says_nothing, Parts};
-use crate::app_server::review::sheet::Reported;
+use crate::two_ends::sheet::Reported;
 
 type Repos = BTreeMap<String, Saved<RepoLists>>;
 

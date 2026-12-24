@@ -1,11 +1,12 @@
 mod covered;
+mod recorded;
 
 use std::sync::Arc;
 
 use camerata_api_types::app_server::{AppServer, Saved};
 use serde_json::{json, Value};
 
-use super::super::in_scan::{compare, InScan, Inspected};
+use super::super::in_scan::compare;
 use super::super::review::test_support::*;
 use super::super::review::RepoCode;
 use super::*;
@@ -16,8 +17,10 @@ use crate::ai_audit::agent_finder::{
     AgentRun, AgentStop, ConversationHandle, FollowUp, PieceAgent, PieceLimits, ScriptedAgent,
 };
 use crate::ai_audit::{FailedPass, UsageMeter};
+use crate::onboard::Finding;
 use crate::review_tree::{SubgroupAllocator, TreeNode};
 use crate::scan_ledger::{RuleTier, ScanLedger};
+use crate::two_ends::in_scan::{InScan, Inspected};
 
 /// What the step leaves behind.
 struct After {
@@ -90,27 +93,12 @@ async fn run_over(
         .collect();
     let meter = Arc::new(UsageMeter::with_controls(controls.clone()));
     if spent > 0.0 {
-        let before = crate::llm::LlmResponse {
-            model: "claude-opus-5-5".to_string(),
-            backend: "api".to_string(),
-            cost_usd: Some(spent),
-            input_tokens: Some(1),
-            output_tokens: Some(1),
-            reported_model: None,
-            cli_cost_usd: None,
-            elapsed_ms: None,
-            text: String::new(),
-            cache_read_input_tokens: 0,
-            cache_creation_input_tokens: 0,
-            or_cache_discount: None,
-            truncated: false,
-        };
-        meter.record_stage(crate::stage_telemetry::Stage::Finder, &before);
+        crate::two_ends::in_scan::test_support::spend(&meter, spent);
     }
     let llm = crate::llm::Llm::for_backend(crate::llm::Backend::Api, None);
     let (mut failed, mut nodes) = (Vec::new(), Vec::new());
     let mut groups = SubgroupAllocator::new();
-    let scan = InScan {
+    let mut scan = InScan {
         run: OfRun {
             llm: &llm,
             controls: &controls,
@@ -124,7 +112,7 @@ async fn run_over(
         nodes: &mut nodes,
         groups: &mut groups,
     };
-    with_agent_override(agent, compare(&mut lists, repos, scan)).await;
+    with_agent_override(agent, compare(&mut lists, repos, &mut scan)).await;
     After {
         lists,
         findings,

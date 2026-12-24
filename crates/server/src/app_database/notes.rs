@@ -1,11 +1,14 @@
-//! What the comparison found, line by line, for the operator.
+//! What the comparison found, line by line, for the operator, and what it leaves open on the record
+//! of its rule. It adds no row, and it keeps the rule from reading as clean while a query was lost
+//! or not compared.
 
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_database::{
-    AppDatabase, Comparison, Difference, NotRead, Place, Saved, What, Why,
+    AppDatabase, Comparison, Difference, NotRead, Place, RepoDatabase, Saved, What, Why,
 };
 
+use super::RULE;
 use crate::onboard::ScanReport;
 
 /// The most places that one line lists, and the most lines about what was left out. The rest is
@@ -13,26 +16,96 @@ use crate::onboard::ScanReport;
 const MOST_PLACES: usize = 40;
 const MOST_LINES: usize = 60;
 
-/// The lines for the notes of the run. Empty when the comparison was not switched on.
-pub fn notes(report: &ScanReport) -> Vec<String> {
+/// Note what stays open. The answer is for the operator alone, line by line. Empty when the
+/// comparison was not switched on.
+pub fn note_in_scan(report: &mut ScanReport) -> Vec<String> {
     let Some(both) = &report.app_database else {
         return Vec::new();
     };
-    let Some(done) = both.comparison.as_ref().and_then(Saved::read) else {
+    let done = both.comparison.as_ref().and_then(Saved::read);
+    for repo in &report.repos {
+        if let Some(why) = left_open(repo, both.repos.get(repo), done) {
+            report.ledger.note_app_server_open(RULE, repo, why);
+        }
+    }
+    let Some(done) = done else {
         let why = "App and database: not compared, because a repository was not read.";
         return vec![why.to_string()];
     };
     let not_read = not_read(both);
     let mut lines = vec![summary(done, not_read.len()), measures(done)];
-    lines.extend(done.differences.iter().map(|d| {
-        let (what, place) = (named(d), &d.place);
-        format!(
-            "App and database, not checked by a reviewer: {} {} line {}: {what}.",
-            d.repo, place.path, place.line
-        )
-    }));
+    lines.extend(differences(done));
     lines.extend(left_out(done, &not_read));
     lines
+}
+
+/// The differences that have no row of their own, each with where it went.
+fn differences(done: &Comparison) -> Vec<String> {
+    let at = |d: &Difference| format!("{} {} line {}", d.repo, d.place.path, d.place.line);
+    let Some(look) = &done.second_look else {
+        let unchecked = done.differences.iter().map(|d| {
+            let (at, what) = (at(d), named(d));
+            format!("App and database, not checked by a reviewer: {at}: {what}.")
+        });
+        return unchecked.collect();
+    };
+    let reported = look.already_reported.iter().map(|a| {
+        let (d, row) = (&a.difference, &a.row);
+        format!(
+            "App and database: {}: {} is reported by the row at {} {} line {}, \"{}\".",
+            at(d),
+            named(d),
+            row.repo,
+            row.path,
+            row.line,
+            row.title,
+        )
+    });
+    reported.collect()
+}
+
+/// What the comparison leaves open on one repository, or `None` when it settled every query.
+fn left_open(
+    repo: &str,
+    saved: Option<&Saved<RepoDatabase>>,
+    done: Option<&Comparison>,
+) -> Option<String> {
+    let nothing = || Some("its queries were not read".to_string());
+    let Some(saved) = saved else {
+        return nothing();
+    };
+    let Some(found) = saved.read() else {
+        return saved.problem().map(str::to_string).or_else(nothing);
+    };
+    let mut open = Vec::new();
+    let mut say = |n: usize, one: &str, many: &str| match n {
+        0 => {}
+        1 => open.push(format!("1 {one}")),
+        n => open.push(format!("{n} {many}")),
+    };
+    say(
+        found.queries_not_read.len(),
+        "place that may ask the database for something was not read",
+        "places that may ask the database for something were not read",
+    );
+    match done {
+        Some(done) => {
+            say(
+                done.not_compared.iter().filter(|n| n.repo == repo).count(),
+                "name or query could not be compared with the schema files",
+                "names or queries could not be compared with the schema files",
+            );
+            let unchecked = done.differences.iter();
+            let unchecked = unchecked.filter(|d| done.second_look.is_none() && d.repo == repo);
+            say(
+                unchecked.count(),
+                "difference between the app and its database was not checked",
+                "differences between the app and its database were not checked",
+            );
+        }
+        None => open.push("the app was not compared with its database".to_string()),
+    }
+    (!open.is_empty()).then(|| open.join("; "))
 }
 
 /// The places that no reader reads, each with its repository.
@@ -95,14 +168,27 @@ fn left_out(done: &Comparison, not_read: &[(&str, &NotRead)]) -> Vec<String> {
 fn summary(done: &Comparison, not_read: usize) -> String {
     format!(
         "App and database: {} queries read, {} compared in full, {} ask for all columns and name \
-         none, {} names or queries not compared, {not_read} places not read; {} differences; {} names only in the types of the \
-         live database.",
+         none, {} names or queries not compared, {not_read} places not read; {}; {} names only in the types of the live database.",
         done.queries,
         done.compared,
         done.all_columns,
         done.not_compared.len(),
-        done.differences.len(),
+        counted(done),
         done.in_types_only.len(),
+    )
+}
+
+fn counted(done: &Comparison) -> String {
+    let n = done.differences.len();
+    let Some(look) = &done.second_look else {
+        return format!("{n} differences");
+    };
+    let held = done.differences.iter();
+    let held = held.filter(|d| d.other_spelling.is_some()).count();
+    format!(
+        "{} differences, {n} confirmed by a reviewer ({held} of them only in the spelling of a \
+         name, held for a decision) and {} left open",
+        look.asked, look.left_open
     )
 }
 

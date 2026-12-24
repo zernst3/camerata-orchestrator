@@ -162,6 +162,7 @@ impl<'a> Pass<'a> {
                 made_by_none: self.made_by_none.into_iter().collect(),
             },
             described,
+            second_look: None,
             second_measure: SecondMeasure {
                 described: second,
                 differences: given(second),
@@ -359,7 +360,10 @@ impl<'a> Pass<'a> {
         }
         let names: BTreeSet<&str> = given.names.iter().map(String::as_str).collect();
         let misfits = overloads.iter().map(|one| {
-            let (mut wrong, left_out) = misfit(&one.function.arguments, &names, given.all);
+            let (mut wrong, mut left_out) = misfit(&one.function.arguments, &names, given.all);
+            // One that is given in another spelling is a wrong argument, and that is said once.
+            let spelled = |name: &str| look::in_another_spelling(name, names.iter().copied());
+            left_out.retain(|name| spelled(name).is_none());
             if !given.all {
                 // The names may belong to calls of more than one overload.
                 let has = |name: &str| {
@@ -395,15 +399,15 @@ impl<'a> Pass<'a> {
                     continue;
                 }
                 let arguments = closest.function.arguments.iter();
-                let known: Vec<&str> = arguments.filter_map(|a| a.name.as_deref()).collect();
+                let known = arguments.filter_map(|a| a.name.as_deref());
+                let (why, other_spelling) = match what {
+                    What::Argument => (Why::NeverMade, look::in_another_spelling(&name, known)),
+                    _ => (Why::Needed, None),
+                };
                 let gone = look::Gone {
-                    why: if what == What::Argument {
-                        Why::NeverMade
-                    } else {
-                        Why::Needed
-                    },
+                    why,
                     at: Some(closest.at()),
-                    other_spelling: look::in_another_spelling(&name, known),
+                    other_spelling,
                 };
                 self.missing(what, function, Some(&name), gone);
             }

@@ -2778,10 +2778,12 @@ pub async fn audit_repos_with_llm_controlled(
     let mut app_server = (run_ai_review && controls.compares_app_and_server())
         .then(camerata_api_types::app_server::AppServer::default);
     // The code of every repository whose calls are compared: the reviewer reads it again there.
-    let mut app_server_code: Vec<crate::app_server::in_scan::Inspected> = Vec::new();
-    // The same for the app and its database: code reads both sides, so no review is needed.
+    let mut app_server_code: Vec<crate::two_ends::in_scan::Inspected> = Vec::new();
+    // The same for the app and its database: code reads both sides, so only the check of what
+    // differs needs a review.
     let mut app_database = (controls.compare_app_and_database)
         .then(camerata_api_types::app_database::AppDatabase::default);
+    let mut app_database_code: Vec<crate::two_ends::in_scan::Inspected> = Vec::new();
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -4370,9 +4372,17 @@ pub async fn audit_repos_with_llm_controlled(
                         spec.to_string(),
                         crate::app_server::of_repo(repo_lists, &not_listed, commit),
                     );
-                    app_server_code.push(crate::app_server::in_scan::Inspected {
+                    app_server_code.push(crate::two_ends::in_scan::Inspected {
                         repo: spec.to_string(),
                         files: files.clone(),
+                        root: repo_root_for_history.clone(),
+                    });
+                }
+                if app_database.is_some() {
+                    let read = files.iter().chain(&reference_files);
+                    app_database_code.push(crate::two_ends::in_scan::Inspected {
+                        repo: spec.to_string(),
+                        files: read.cloned().collect(),
                         root: repo_root_for_history.clone(),
                     });
                 }
@@ -4595,35 +4605,52 @@ pub async fn audit_repos_with_llm_controlled(
     // here, absorbing the rest. Nothing is absorbed any more: every one of those rows stays a row
     // and the review tree holds them together (a rule node of routine rows, decided as a batch).
     bookkeeping.restore(&mut all_findings);
-    // The app against its server (#1776), once every repository was reviewed. Like every stage that
-    // spans repositories it does not start while a part is missing: an address there would be
-    // reported as not in the code.
-    if let Some(lists) = &mut app_server {
+    // The app against its server and its database (#1776), once every repository was reviewed. Like
+    // every stage that spans repositories the reviewer does not start while a part is missing: what
+    // stands there would be reported as not in the code.
+    if app_server.is_some() || app_database.is_some() {
         let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
         so_far.failed_passes.clone_from(&all_failed_passes);
         so_far.repos_not_inspected.clone_from(&repos_not_inspected);
         so_far.ai_error.clone_from(&first_ai_error);
-        if so_far.cross_repo_stage_refusal().is_none() && !meter.outage_stopped() {
-            let in_scan = crate::app_server::in_scan::InScan {
-                run: crate::ai_audit::agent_finder::run::compare::OfRun {
-                    llm,
-                    controls: &controls,
-                    backend: &backend_resolution,
-                    meter: &meter,
-                },
-                corpus,
-                findings: &mut all_findings,
-                ledger: &mut pipeline_ledger,
-                failed: &mut all_failed_passes,
-                nodes: &mut tree_sub_nodes,
-                groups: &mut sub_allocator,
-            };
+        let may_ask =
+            run_ai_review && so_far.cross_repo_stage_refusal().is_none() && !meter.outage_stopped();
+        let mut in_scan = crate::two_ends::in_scan::InScan {
+            run: crate::ai_audit::agent_finder::run::compare::OfRun {
+                llm,
+                controls: &controls,
+                backend: &backend_resolution,
+                meter: &meter,
+            },
+            corpus,
+            findings: &mut all_findings,
+            ledger: &mut pipeline_ledger,
+            failed: &mut all_failed_passes,
+            nodes: &mut tree_sub_nodes,
+            groups: &mut sub_allocator,
+        };
+        if let Some(lists) = app_server.as_mut().filter(|_| may_ask) {
             Box::pin(crate::app_server::in_scan::compare(
                 lists,
                 app_server_code,
-                in_scan,
+                &mut in_scan,
             ))
             .await;
+        }
+        if let Some(both) = app_database
+            .as_mut()
+            .filter(|_| repos_not_inspected.is_empty())
+        {
+            crate::app_database::compare(both);
+            // Only the agent finder has a reviewer that reads on its own.
+            if may_ask && controls.finder == crate::ai_audit::agent_finder::FinderChoice::Agent {
+                Box::pin(crate::app_database::in_scan::look_again(
+                    both,
+                    &app_database_code,
+                    &mut in_scan,
+                ))
+                .await;
+            }
         }
     }
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
@@ -4692,7 +4719,6 @@ pub async fn audit_repos_with_llm_controlled(
     report.conventions = all_conventions;
     report.app_server = app_server;
     report.app_database = app_database;
-    crate::app_database::compare_in(&mut report);
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
     // refuses the export or drops a row; an unaccounted pipeline stage is recorded here so

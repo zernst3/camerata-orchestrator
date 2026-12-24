@@ -76,6 +76,27 @@ fn a_name_in_another_spelling_says_the_right_one() {
     assert_eq!(spelled, [Some("sent_at"), Some("close_order")]);
 }
 
+/// The function does not get what it needs because the name is spelled in another way: that is one
+/// fault. An argument that is left out is never its own other spelling.
+#[test]
+fn an_argument_in_another_spelling_is_one_difference() {
+    let found = compared(
+        &[SHOP],
+        "supabase.rpc('close_order', { orderId: 1 }); supabase.rpc('close_order', { note });",
+    );
+    let all = ["close_order.orderId", "close_order.order_id"];
+    let named = found.differences.iter().map(|d| match &d.name {
+        Some(name) => format!("{}.{name}", d.of),
+        None => d.of.to_string(),
+    });
+    assert_eq!(named.collect::<Vec<_>>(), all);
+    let spelled = found
+        .differences
+        .iter()
+        .map(|d| d.other_spelling.as_deref());
+    assert_eq!(spelled.collect::<Vec<_>>(), [Some("order_id"), None]);
+}
+
 #[test]
 fn one_table_that_no_file_makes_and_one_that_was_dropped() {
     let found = compared(

@@ -265,6 +265,7 @@ pub mod tool_provisioning;
 mod tool_row_groups;
 pub use tool_row_groups::settle_tool_causes;
 pub mod transcript;
+pub mod two_ends;
 pub mod uow;
 pub mod update_branch_run;
 pub mod usage_ledger;
@@ -3915,7 +3916,7 @@ pub(crate) async fn start_audit_job(
                 }
             }
             // The same for the app and its database.
-            for line in crate::app_database::notes(&report) {
+            for line in crate::app_database::note_in_scan(&mut report) {
                 if let Some(store) = &run_store {
                     store.add_note(&line);
                 }

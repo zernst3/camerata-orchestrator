@@ -18,7 +18,9 @@ use camerata::inspect_cmd::finder::FinderArgs;
 use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, InspectOutcome, Seams};
 use camerata_server::ai_audit::agent_finder::api_agent::scripted::{ScriptedFailure, ScriptedWire};
 use camerata_server::ai_audit::agent_finder::api_agent::ApiPieceAgent;
-use camerata_server::ai_audit::agent_finder::brief_text::{COMPARE_BRIEF, JOINTS_BRIEF};
+use camerata_server::ai_audit::agent_finder::brief_text::{
+    COMPARE_BRIEF, DATABASE_BRIEF, JOINTS_BRIEF,
+};
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
 };
@@ -299,36 +301,38 @@ fn answers_in_room<'a>(
     out
 }
 
-/// What the comparison of an app with its server is played with (#1776): the lists each app's
-/// agents write, and what the reviewer of the differences answers.
+/// What the comparison of an app with its server or its database is played with (#1776): the lists
+/// each app's agents write, and what the reviewer of the differences answers.
 #[derive(Debug, Clone, Default)]
 pub struct Compared {
     pub lists: BTreeMap<String, Vec<Value>>,
     pub second_look: Vec<Value>,
+    /// The answers about the database, and the names the reviewer searches the schema files for.
+    pub database: Vec<Value>,
+    pub database_names: Vec<String>,
 }
 
-/// The reviewer of the differences: it reads its questions and every file it answers from,
-/// searches both repositories for the words of the addresses that are missing, and answers.
-fn second_look(room: &Room, compared: &Compared) -> Vec<Vec<Value>> {
+/// The reviewer of the differences: it reads its questions and every file it answers from, where
+/// the `other` side stands, searches for `words`, and answers.
+fn second_look(room: &Room, answers: &[Value], other: &str, words: &[String]) -> Vec<Vec<Value>> {
     let read = |path: &str| {
         assert!(room.contains(path), "{path} is in the reviewer's room");
         rehearsal::tool("Read", json!({"file_path": path}))
     };
-    let files: BTreeSet<&str> = compared
-        .second_look
+    let files: BTreeSet<&str> = answers
         .iter()
-        .filter_map(|a| a["server"]["path"].as_str())
+        .filter_map(|a| a[other]["path"].as_str())
         .collect();
-    let grep = |word: &str| rehearsal::tool("Grep", json!({ "pattern": word }));
+    let grep = |word: &String| rehearsal::tool("Grep", json!({ "pattern": word }));
     vec![
         vec![read("_camerata/compare/questions.md")],
         files.into_iter().map(read).collect(),
-        vec![grep("/close"), grep("dashboard")],
+        words.iter().map(grep).collect(),
         vec![rehearsal::tool(
             "Write",
             json!({
                 "file_path": "_camerata/out/answers-1.json",
-                "content": Value::Array(compared.second_look.clone()).to_string(),
+                "content": json!(answers).to_string(),
             }),
         )],
     ]
@@ -500,7 +504,11 @@ impl PieceAgent for Playback {
             .contains("app-server-1.json")
             .then_some(&*self.compared);
         let script = if brief.starts_with(COMPARE_BRIEF) {
-            second_look(room, &self.compared)
+            let words = ["/close", "dashboard"].map(str::to_string);
+            second_look(room, &self.compared.second_look, "server", &words)
+        } else if brief.starts_with(DATABASE_BRIEF) {
+            let (answers, words) = (&self.compared.database, &self.compared.database_names);
+            second_look(room, answers, "schema", words)
         } else {
             script_for(
                 room,
@@ -614,8 +622,8 @@ pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> 
     play_compared(apps, repos, answers, Compared::default()).await
 }
 
-/// The same with the lists and the second look that the comparison of an app with its server asks
-/// for. They are only used with its flag on.
+/// The same with the lists and the second looks that the comparison of an app with its server or its
+/// database asks for. They are only used with its flag on.
 pub async fn play_compared(
     apps: &Path,
     repos: &[&str],

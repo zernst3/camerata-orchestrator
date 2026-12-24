@@ -193,8 +193,8 @@ pub struct RuleLedgerEntry {
     /// [`ScanLedger::note_partial_rule`].
     #[serde(default)]
     pub partial_reason: Option<String>,
-    /// What comparing the app with its server left open on this repo (#1776): calls that could not
-    /// be compared, parts without a list, differences nobody checked yet. The rule ran, so this is
+    /// What comparing the app with its server, or with its database, left open on this repo (#1776):
+    /// what could not be compared, parts without a list, differences nobody checked yet. The rule ran, so this is
     /// no failed part and does not hold the release, but it is never [`Self::verified_clean`]. Set
     /// via [`ScanLedger::note_app_server_open`]. Written only when there is something open.
     #[serde(default, skip_serializing_if = "Option::is_none")]

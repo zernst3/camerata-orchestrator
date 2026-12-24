@@ -1,181 +1,15 @@
-//! The confirmed differences as rows of the report (#1776). The text is written by code: it names
-//! both places, and it does not say which side is wrong, because the comparison cannot know.
+//! The text of a row about an app and its server (#1776). It names both places, and it does not say
+//! which side is wrong, because the comparison cannot know. [`crate::two_ends::rows`] makes the row.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use camerata_api_types::app_server::{ComparedWith, Difference, What};
 
-use camerata_api_types::app_server::{
-    AlreadyReported, ComparedWith, Difference, Place, ReportRow, What,
-};
-
-use super::review::sheet::Reported;
-use super::review::{Confirmed, Lists};
+use super::review::Confirmed;
 use super::stage::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
-use crate::ai_audit::agent_finder::run::compare::rows_of;
-use crate::onboard::Finding;
 
 pub mod about;
 
-/// Differences that are one problem.
-struct OneProblem {
-    first: Confirmed,
-    /// Where else it shows.
-    places: Vec<Place>,
-    /// The numbers of the reported rows that may be about the same.
-    close: BTreeSet<u32>,
-}
-
-/// What adding the rows gave.
-#[derive(Debug, Default)]
-pub struct Added {
-    /// The new ones by the repository of their call.
-    pub rows: BTreeMap<String, Vec<Finding>>,
-    /// The ones that stand on the same line as a row for the same problem, and need no second one.
-    pub already_reported: Vec<AlreadyReported>,
-}
-
-/// The rows of the rule that may already report a difference, each with a number the reviewer can
-/// name: its place in `findings`, counted from 1.
-pub fn reported(findings: &[Finding]) -> Vec<Reported> {
-    (1u32..)
-        .zip(findings)
-        .filter(|(_, f)| f.rule_id == RULE || f.also_matches.iter().any(|r| r == RULE))
-        .map(|(n, f)| as_reported(n, f))
-        .collect()
-}
-
-/// A row as the reviewer is told of it. The code it quotes is left out of its text: a line holds
-/// more names than the problem on it is about.
-fn as_reported(n: u32, row: &Finding) -> Reported {
-    let fix = row.fix_specific.as_deref().unwrap_or_default();
-    Reported {
-        n,
-        repo: row.repo.clone(),
-        path: row.path.clone(),
-        line: row.line,
-        title: crate::ai_audit::finding_headline(row),
-        text: [&row.detail, fix].join("\n"),
-    }
-}
-
-/// Turn the confirmed differences into rows. Nothing takes one away: a row of `findings` that may be
-/// about the same is linked, and both stay. `offered` are the numbers the reviewer was shown for it.
-pub fn add(
-    confirmed: Vec<(Confirmed, Vec<u32>)>,
-    findings: &mut [Finding],
-    lists: &Lists<'_>,
-) -> Added {
-    let mut added = Added::default();
-    // One address that is missing for three calls is one problem with three places.
-    let mut problems: Vec<OneProblem> = Vec::new();
-    for (one, offered) in confirmed {
-        let at_its_place = |n: &&u32| {
-            row_of(**n, findings).is_some_and(|row| {
-                about::is_at_its_place(&as_reported(**n, row), &one.difference, lists.repos)
-            })
-        };
-        let mut close: BTreeSet<u32> = offered.iter().filter(at_its_place).copied().collect();
-        close.extend(one.covered_by.filter(|n| offered.contains(n)));
-        let known = problems.iter_mut().find(|p| is_one_problem(&p.first, &one));
-        match known {
-            Some(OneProblem {
-                first,
-                places,
-                close: all,
-            }) => {
-                all.append(&mut close);
-                if rank(&one.severity) > rank(&first.severity) {
-                    first.severity.clone_from(&one.severity);
-                }
-                let place = one.read_at.as_ref().unwrap_or(&one.difference.place);
-                let known = first.read_at.as_ref().unwrap_or(&first.difference.place);
-                if place != known && !places.contains(place) {
-                    places.push(place.clone());
-                    continue;
-                }
-                // Two calls on one line are one place of the problem.
-                let row = ReportRow {
-                    repo: one.difference.repo.clone(),
-                    path: place.path.clone(),
-                    line: place.line,
-                    title: title(&one).to_string(),
-                };
-                added.already_reported.push(AlreadyReported {
-                    difference: one.difference,
-                    row,
-                });
-            }
-            None => problems.push(OneProblem {
-                first: one,
-                places: Vec::new(),
-                close,
-            }),
-        }
-    }
-    let adopted: HashSet<String> = [RULE.to_string()].into();
-    for (n, problem) in (1u32..).zip(problems) {
-        let OneProblem {
-            first: one,
-            places,
-            close,
-        } = problem;
-        let repo = one.difference.repo.clone();
-        let files = lists.code_of(&repo);
-        let snippet = |place: &Place| {
-            let file = files.and_then(|c| c.files.iter().find(|(p, _)| *p == place.path));
-            let lines = file.map_or_else(Vec::new, |(_, text)| text.lines().collect());
-            first_line(&lines, place)
-        };
-        let at = one.read_at.as_ref().unwrap_or(&one.difference.place);
-        let (line, code) = snippet(at);
-        let problem = as_problem(n, &one, at, line, code);
-        let fix = problem.fix.clone();
-        for mut row in rows_of(&repo, &[problem], &adopted) {
-            row.compared_with = other_place(&one.difference);
-            row.fix_specific = Some(fix.clone());
-            for n in &close {
-                name_each_other(&mut row, *n, findings);
-            }
-            let rows = added.rows.entry(repo.clone()).or_default();
-            rows.push(row.clone());
-            for place in &places {
-                let (line, code) = snippet(place);
-                let mut sibling =
-                    crate::review_tree::sibling_row(&row, &repo, &place.path, line, &code);
-                sibling.compared_with.clone_from(&row.compared_with);
-                sibling.fix_specific.clone_from(&row.fix_specific);
-                rows.push(sibling);
-            }
-        }
-    }
-    added
-}
-
-fn row_of(n: u32, findings: &[Finding]) -> Option<&Finding> {
-    findings.get((n as usize).checked_sub(1)?)
-}
-
-/// Say in both rows that the other one may be about the same.
-fn name_each_other(new: &mut Finding, n: u32, findings: &mut [Finding]) {
-    let at = (n as usize).checked_sub(1);
-    let Some(there) = at.and_then(|at| findings.get_mut(at)) else {
-        return;
-    };
-    let see = |row: &Finding| {
-        format!(
-            " See also \"{}\" in {} (`{}`, line {}): the two may be about the same.",
-            super::review::own_words(&crate::ai_audit::finding_headline(row)),
-            row.repo,
-            row.path,
-            row.line
-        )
-    };
-    let (to_new, to_there) = (see(new), see(there));
-    new.detail.push_str(&to_there);
-    there.detail.push_str(&to_new);
-}
-
-fn other_place(d: &Difference) -> Option<ComparedWith> {
+pub fn other_place(d: &Difference) -> Option<ComparedWith> {
     d.compared_with.as_ref().map(|to| ComparedWith {
         repo: d.server.clone(),
         path: to.place.path.clone(),
@@ -184,34 +18,14 @@ fn other_place(d: &Difference) -> Option<ComparedWith> {
 }
 
 /// Whether two calls show one problem: the same thing differs at the same address of the server.
-fn is_one_problem(a: &Confirmed, b: &Confirmed) -> bool {
-    let (a, b) = (&a.difference, &b.difference);
+pub fn is_one_problem(a: &Difference, b: &Difference) -> bool {
     (a.what, &a.repo, &a.server, &a.method, &a.address, &a.names)
         == (b.what, &b.repo, &b.server, &b.method, &b.address, &b.names)
         && a.compared_with == b.compared_with
 }
 
-fn rank(severity: &str) -> usize {
-    ["low", "medium", "high", "critical"]
-        .iter()
-        .position(|s| *s == severity)
-        .unwrap_or(0)
-}
-
-/// The first line of a place that holds code, and its text.
-fn first_line(lines: &[&str], place: &Place) -> (usize, String) {
-    let own = place.line..=place.end_line;
-    own.filter_map(|n| Some((n, lines.get(n.checked_sub(1)?)?.trim())))
-        .find(|(_, text)| !text.is_empty())
-        .map_or((place.line, String::new()), |(n, text)| {
-            let mut text = text.to_string();
-            crate::onboard::redact::redact_string(&mut text);
-            (n, text)
-        })
-}
-
 /// What the report calls such a problem.
-fn title(one: &Confirmed) -> &'static str {
+pub fn title(one: &Confirmed) -> &'static str {
     if one.held.is_some() {
         return "The app and the server may write a name differently";
     }
@@ -223,8 +37,9 @@ fn title(one: &Confirmed) -> &'static str {
     }
 }
 
-fn as_problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -> Problem {
+pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem {
     let d = &one.difference;
+    let stands = one.read_at.as_ref().unwrap_or(&d.place);
     let call = match &d.method {
         Some(method) => format!("`{method} {}`", d.address),
         None => format!("`{}`", d.address),
@@ -302,7 +117,7 @@ fn as_problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String
         Some(held) => (
             format!(
                 " Only the spelling differs, and something on the way may change it. {} {check}",
-                held.in_words()
+                held.in_words("The call and the address of the server")
             ),
             format!(
                 "Only the spelling of the names differs, and the code cannot show that nothing on \

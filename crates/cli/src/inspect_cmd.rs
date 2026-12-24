@@ -1946,7 +1946,7 @@ async fn run_inspect_pipeline_as(
         eprintln!("{line}");
     }
     // The same for the app and its database.
-    for line in camerata_server::app_database::notes(&report) {
+    for line in camerata_server::app_database::note_in_scan(&mut report) {
         eprintln!("{line}");
     }
 

@@ -72,7 +72,7 @@ static HANDS_ON: LazyLock<Regex> =
 const INTERCEPTOR_LINES: usize = 12;
 
 /// The lines of a file that change names.
-pub(super) fn certain(_: &str, text: &str) -> Vec<usize> {
+pub(crate) fn certain(_: &str, text: &str) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().collect();
     let is_one = |at: usize| {
         let line = lines[at];
@@ -91,7 +91,7 @@ pub(super) fn certain(_: &str, text: &str) -> Vec<usize> {
 }
 
 /// Tests, texts for people and lists of installed packages.
-pub(super) fn holds_no_running_code(path: &str) -> bool {
+pub(crate) fn holds_no_running_code(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let is_lock = name.contains("-lock.") || name.ends_with(".lock") || name == "go.sum";
     let is_text = [".md", ".mdx", ".txt", ".rst", ".adoc"]
@@ -103,7 +103,7 @@ pub(super) fn holds_no_running_code(path: &str) -> bool {
     is_lock || is_text || is_doc || is_test_path(path)
 }
 
-pub(super) fn is_comment(line: &str) -> bool {
+pub(crate) fn is_comment(line: &str) -> bool {
     let line = line.trim_start();
     ["//", "/*", "* ", "*/", "# ", "<!--"]
         .iter()

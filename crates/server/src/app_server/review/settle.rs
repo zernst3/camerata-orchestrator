@@ -12,11 +12,12 @@ use camerata_api_types::app_server::{
 };
 
 use super::answers::{Answer, ServerRead, Verdict};
-use super::spelling::Held;
 use super::{own_words, reasons, Confirmed, Ended, Lists};
 use crate::app_server::entries::{self, Code};
 use crate::app_server::servers::servers;
 use crate::app_server::{address, pair};
+use crate::two_ends::spelling::Held;
+use crate::two_ends::{out_of_room, severity};
 
 type Repos = BTreeMap<String, Saved<RepoLists>>;
 
@@ -59,7 +60,7 @@ pub fn settle(
         // Only the spelling differs: whatever the reviewer says, a person decides.
         (Shows::Same(same), verdict) if verdict == Verdict::Differ || held.is_some() => {
             Ended::Confirmed(Box::new(Confirmed {
-                severity: severity(answer, &same),
+                severity: severity(answer.severity.as_deref(), doubt(&same)),
                 covered_by: answer.covered_by,
                 read_at: read_at(&same, answer, lists),
                 difference: *same,
@@ -74,16 +75,9 @@ pub fn settle(
 }
 
 /// A server that was only worked out from the other calls keeps a doubt, and so does a name that
-/// only its spelling sets apart: whatever differs there is at most `medium`.
-fn severity(answer: &Answer, difference: &Difference) -> String {
-    let given = answer.severity.as_deref().unwrap_or("").trim();
-    let given = given.to_ascii_lowercase();
-    let doubt = difference.worked_out_from.is_some() || !difference.other_spelling.is_empty();
-    match given.as_str() {
-        "critical" | "high" if doubt => "medium".to_string(),
-        "critical" | "high" | "medium" | "low" => given,
-        _ => "medium".to_string(),
-    }
+/// only its spelling sets apart.
+fn doubt(difference: &Difference) -> bool {
+    difference.worked_out_from.is_some() || !difference.other_spelling.is_empty()
 }
 
 /// The line the reviewer says reads the missing name, when the name stands there.
@@ -219,11 +213,8 @@ fn read_route(
     repos: &mut Repos,
     notes: &mut Vec<Corrected>,
 ) -> Result<(), String> {
-    let mut all = lists.code.iter();
-    let there = all.find_map(|c| {
-        let path = server.path.strip_prefix(&c.folder)?.strip_prefix('/')?;
-        Some((c.repo.clone(), path.to_string()))
-    });
+    let there = out_of_room(lists.code, &server.path);
+    let there = there.map(|(c, path)| (c.repo.clone(), path.to_string()));
     let Some((repo, path)) = there else {
         return Err("the code the reviewer names is in no inspected repository".to_string());
     };

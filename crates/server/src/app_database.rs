@@ -1,27 +1,32 @@
 //! The app compared with its database (#1776): the queries it makes against the schema that the
 //! files of its repositories describe.
 //!
-//! Code reads both sides ([`camerata_checks::app_database`]), so this asks no model and spends
-//! nothing. What it finds is for the operator: the block `app_database` of the saved report and the
-//! notes of the run. No finding, no export and no record of a rule changes because of it. The
+//! Code reads both sides ([`camerata_checks::app_database`]), which asks no model and spends
+//! nothing. In an inspection with a review a reviewer then reads each difference again
+//! ([`in_scan`]), and what it confirms is a row under [`RULE`]. Without one the differences are for
+//! the operator alone: the block `app_database` of the saved report and the notes of the run. The
 //! design is `docs/design/2026-12-23_compare-app-and-database.md`.
 //!
 //! Off unless `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE=true`
 //! ([`camerata_api_types::features::Feature::CompareAppAndDatabase`]).
 
+pub(crate) mod in_scan;
 mod notes;
+mod review;
+mod rows;
 
 #[cfg(test)]
 mod tests;
 
-pub use notes::notes;
+pub use notes::note_in_scan;
 
 use std::collections::BTreeMap;
 
-use camerata_api_types::app_database::{RepoDatabase, Saved};
+use camerata_api_types::app_database::{AppDatabase, RepoDatabase, Saved};
 use camerata_checks::app_database as code;
 
-use crate::onboard::ScanReport;
+/// The rule a difference between an app and its database falls under.
+pub const RULE: &str = "ARCH-APP-DATABASE-AGREE-1";
 
 type Files = [(String, String)];
 
@@ -50,13 +55,9 @@ pub(crate) async fn of_repo(
     Saved::Read(found)
 }
 
-/// Compare the queries with the schemas, once every repository was read. With one missing nothing
-/// is compared: its files may make what looks missing.
-pub(crate) fn compare_in(report: &mut ScanReport) {
-    let is_whole = report.repos_not_inspected.is_empty();
-    let Some(both) = report.app_database.as_mut().filter(|_| is_whole) else {
-        return;
-    };
+/// Compare the queries with the schemas. Only once every repository was read: the files of a missing
+/// one may make what looks missing.
+pub(crate) fn compare(both: &mut AppDatabase) {
     let read = |(repo, saved): (&String, &Saved<RepoDatabase>)| {
         saved.read().map(|found| (repo.clone(), found.clone()))
     };
