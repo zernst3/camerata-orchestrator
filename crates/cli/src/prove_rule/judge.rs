@@ -7,7 +7,10 @@ use camerata_server::junk_finding::JUNK_CONTENT_CAPTURE;
 use camerata_server::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
 use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::report_export::row_has_a_hold_of_its_own;
-use camerata_server::rule_fit::{fitted_rule, not_judged_ids, unmarked_rule_id, FitBy};
+use camerata_server::rule_fit::{
+    fitted_rule, grouping_rule_id, not_judged_ids, unmarked_rule_id, FitBy,
+};
+use camerata_server::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE;
 use serde::{Deserialize, Serialize};
 
 use crate::arch_proof::judge::{judge_run, row_on, WrongAt};
@@ -33,6 +36,9 @@ pub enum Verdict {
     RatedTooLow,
     /// The same, rated above the highest accepted severity.
     RatedTooSevere,
+    /// The fault was found and nothing was wrongly reported, but its row is shared with another
+    /// rule, whose severity it may be. That proves nothing about this rule's.
+    SeverityUnclear,
     /// The fault was found and nothing was wrongly reported, but an inspection would hold every
     /// row that reports it for a reviewer's decision. No pass: the report would not state it.
     FoundButHeld,
@@ -55,6 +61,8 @@ pub enum Rated {
     AsExpected,
     TooLow,
     TooSevere,
+    /// The severity may be another rule's ([`Judgement::shared_with`]).
+    Unclear,
 }
 
 /// The judgement of the severity, with what the key accepts, so a kept result says it by itself.
@@ -119,9 +127,15 @@ pub struct Judgement {
     pub verdict: Verdict,
     /// The severity the planted fault was reported at under the rule; `None` when it was not found.
     /// It is the one triage shows, after every limit of the engine and the rule. Of several rows on
-    /// the fault the most severe one counts, one that is not held before any that is.
+    /// the fault the most severe one counts, one that is not held before any that is, and then one
+    /// whose severity is the rule's own before any other.
     pub found_severity: Option<String>,
-    /// The model's own rating of that row, before any limit.
+    /// The rules or tools whose severity that may be: the engine made one row of theirs and this
+    /// rule's and kept the highest severity of them, without what each had.
+    #[serde(default)]
+    pub shared_with: Option<String>,
+    /// The model's own rating of that row, before any limit. `None` when the row is filed under
+    /// another rule, since it is that rule's rating.
     #[serde(default)]
     pub ai_severity: Option<String>,
     /// Whether that severity is right. `None` when the key accepts any, the fault was not found, or
@@ -217,6 +231,36 @@ fn filed_by(f: &Finding, rule: &str, report: &ScanReport) -> FiledBy {
     }
 }
 
+/// How the engine notes that a row took over the severity of one it took in
+/// (`review_tree::collapse_identical`).
+const RAISED_BY_A_ROW_IT_TOOK_IN: &str = "a row collapsed into this one";
+
+/// Whose severity `f`, a row that counts under `rule`, may show instead of the rule's own. The
+/// engine keeps one row of several at a place, at the highest severity, and only the rule and the
+/// place of the others. So the rule's own is known only when the row that was kept is the rule's
+/// and nothing it took in raised it, or when everything it took in is the rule's too.
+fn shared_with(f: &Finding, rule: &str, filed_by: FiledBy) -> Option<String> {
+    let kept = grouping_rule_id(f);
+    if filed_by == FiledBy::AMergedRow {
+        return Some(unmarked_rule_id(kept).to_string());
+    }
+    let raised = f
+        .captures
+        .get(SEVERITY_ADJUSTMENTS_CAPTURE)
+        .is_some_and(|notes| notes.contains(RAISED_BY_A_ROW_IT_TOOK_IN));
+    let mut others: Vec<&str> = f
+        .flagged_by
+        .iter()
+        .filter_map(|b| match &b.tool {
+            Some(tool) => Some(tool.as_str()),
+            None => Some(unmarked_rule_id(&b.rule_id)).filter(|id| *id != rule),
+        })
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    (raised && !others.is_empty()).then(|| others.join(", "))
+}
+
 /// The places of one finding as rows of `side`: the side stands where a repository's name stands
 /// and the repository's name goes in front of the path, as the key writes its places. A finding
 /// that names several places becomes one row for each, so that none of them escapes the judgement.
@@ -248,6 +292,7 @@ fn rows_of(side: &str, finding: &Finding) -> Vec<Row> {
 /// A row that reports the planted fault under the rule.
 struct Hit {
     severity: String,
+    shared_with: Option<String>,
     ai_severity: Option<String>,
     filed_by: FiledBy,
     held: Option<String>,
@@ -312,10 +357,14 @@ pub fn judge(
                 .iter()
                 .any(|r| r.is_report() && of_the_rule(r) && on(r) == "planted")
             {
+                let filed_by = filed_by(finding, rule, report);
                 hits.push(Hit {
                     severity: finding.severity.to_ascii_lowercase(),
-                    ai_severity: stage1_of(finding).and_then(|s| s.severity),
-                    filed_by: filed_by(finding, rule, report),
+                    shared_with: shared_with(finding, rule, filed_by),
+                    ai_severity: stage1_of(finding)
+                        .filter(|_| filed_by != FiledBy::AMergedRow)
+                        .and_then(|s| s.severity),
+                    filed_by,
                     held: hold_of(finding),
                 });
             }
@@ -334,11 +383,11 @@ pub fn judge(
             );
         }
     }
-    // A row that is not held states the fault, whatever stands beside it. Of several the most
-    // severe one is what the reader sees first.
+    // A row that is not held states the fault, whatever stands beside it. Then one whose severity
+    // is the rule's own. Of several the most severe one is what the reader sees first.
     hits.sort_by_key(|h| {
         let severity = std::cmp::Reverse(Severity::parse(&h.severity));
-        (h.held.is_some(), severity)
+        (h.held.is_some(), h.shared_with.is_some(), severity)
     });
     let hit = hits.into_iter().next();
     let others: Vec<Place> = rows
@@ -378,7 +427,11 @@ pub fn judge(
         .filter(|_| accepted.is_stated() && !control)
         .map(|h| Rating {
             accepted,
-            result: rate(accepted, &h.severity),
+            result: if h.shared_with.is_some() {
+                Rated::Unclear
+            } else {
+                rate(accepted, &h.severity)
+            },
         });
     let rated = rating.map_or(Rated::AsExpected, |r| r.result);
     // `fault` alone decides everything but a pass.
@@ -402,6 +455,7 @@ pub fn judge(
             Rated::AsExpected => Verdict::Passed,
             Rated::TooLow => Verdict::RatedTooLow,
             Rated::TooSevere => Verdict::RatedTooSevere,
+            Rated::Unclear => Verdict::SeverityUnclear,
         }
     } else {
         Verdict::Failed
@@ -411,6 +465,7 @@ pub fn judge(
     Judgement {
         verdict,
         found_severity: hit.as_ref().map(|h| h.severity.clone()),
+        shared_with: hit.as_ref().and_then(|h| h.shared_with.clone()),
         ai_severity: hit.as_ref().and_then(|h| h.ai_severity.clone()),
         rating,
         filed_by: hit.as_ref().map(|h| h.filed_by),

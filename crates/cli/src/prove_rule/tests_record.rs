@@ -25,6 +25,7 @@ fn entry(verdict: Verdict) -> Entry {
         judgement: Judgement {
             verdict,
             found_severity: None,
+            shared_with: None,
             ai_severity: None,
             rating: None,
             filed_by: None,
@@ -144,6 +145,7 @@ fn a_held_fault_and_a_thrown_out_row_are_said_with_their_reasons() {
         accepted: Accepted::default(),
         standing: not_proven(0),
         severity: SeverityProof::NoCase,
+        settings: None,
     };
     let listed = status_text(&[StatusLine {
         rule: "ACME-ONE-1".to_string(),
@@ -154,6 +156,7 @@ fn a_held_fault_and_a_thrown_out_row_are_said_with_their_reasons() {
             newest: Some(kept.clone()),
             control: None,
         }],
+        models_now: Vec::new(),
         usage: Usage::none(),
     }]);
     let held = "found, but held for review: the quoted code was not found";
@@ -238,7 +241,7 @@ fn a_wrong_severity_is_no_pass_and_starts_the_count_again() {
 fn a_result_kept_before_severities_were_judged_still_reads() {
     let mut old = serde_json::to_value(entry(Verdict::Passed)).expect("an entry");
     let fields = old.as_object_mut().expect("an object");
-    for new in ["case", "ai_severity", "rating"] {
+    for new in ["case", "ai_severity", "rating", "shared_with"] {
         fields.remove(new);
     }
     let old: Entry = serde_json::from_value(old).expect("it reads");
@@ -354,6 +357,7 @@ fn a_wrong_severity_is_said_in_its_own_words() {
                 newest: Some(e),
                 control: None,
             }],
+            models_now: vec!["finder: model-a".to_string()],
             usage: Usage::none(),
         }]);
         (run, status)
@@ -395,6 +399,17 @@ fn a_wrong_severity_is_said_in_its_own_words() {
         "the same rating is not repeated: {run}"
     );
 
+    // A shared row says whose severity it may be.
+    let mut shared = rated("", Verdict::SeverityUnclear, "critical", Rated::Unclear);
+    shared.judgement.shared_with = Some("ACME-TWO-1".to_string());
+    let (run, status) = said_of(shared);
+    for said in [&run, &status] {
+        let why = "NO PASS: found, but its severity cannot be told: the engine made one row of it \
+                   and of ACME-TWO-1, at the highest severity of them (critical)";
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("severity: not proven"), "{said}");
+    }
+
     // Beside another failure it is still said.
     let mut both = rated("", Verdict::Failed, "medium", Rated::TooLow);
     both.judgement.wrong = vec![Place {
@@ -409,4 +424,37 @@ fn a_wrong_severity_is_said_in_its_own_words() {
         run.contains("rated medium, at least high expected"),
         "{run}"
     );
+}
+
+#[test]
+fn cases_proven_with_different_settings_do_not_prove_the_rule() {
+    let three = |case: &str, change: &dyn Fn(&mut Entry)| {
+        let mut e = rated(case, Verdict::Passed, "high", Rated::AsExpected);
+        change(&mut e);
+        vec![e; 3]
+    };
+    let of = |entries: &[Entry]| {
+        of_rule(&[
+            of_case(entries, "text-1", "case-1", "mild", AT_MOST_HIGH),
+            of_case(entries, "text-1", "case-1", "grave", AT_LEAST_HIGH),
+        ])
+    };
+    let changes: [&dyn Fn(&mut Entry); 3] = [
+        &|e| e.models = vec!["finder: model-b".to_string()],
+        &|e| e.backend = "cli".to_string(),
+        &|e| e.efficiency = Some(Default::default()),
+    ];
+    for change in changes {
+        // Neither the older nor the newer setting passed both cases.
+        let mut entries = three("mild", &|_| {});
+        entries.extend(three("grave", change));
+        let (standing, severity) = of(&entries);
+        assert_ne!(standing, Standing::Proven);
+        assert_eq!(severity, SeverityProof::NotProven);
+        let kept = serde_json::to_value(&standing).expect("a standing");
+        assert_eq!(kept["state"], "other_settings", "{kept}");
+        // The case that is behind catches up.
+        entries.extend(three("mild", change));
+        assert_eq!(of(&entries), (Standing::Proven, SeverityProof::Proven));
+    }
 }

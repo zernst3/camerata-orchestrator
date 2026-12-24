@@ -17,8 +17,8 @@
 //! origin [`RunOrigin::RuleProof`], which no command takes for an inspection.
 //!
 //! Exit codes: `0` every repetition of every rule passed (with `--control`: the fault was not
-//! found under it), `1` one failed, rated its fault wrongly or had it held for review, `2` refused, or a repetition
-//! could not be judged or kept. `--status`: `0` every
+//! found under it), `1` one failed, rated its fault wrongly, had it held for review or shares its row
+//! with another rule, `2` refused, or a repetition could not be judged or kept. `--status`: `0` every
 //! rule it lists is proven, `1` one is not, `2` the kept results could not be read.
 
 pub mod case;
@@ -308,6 +308,17 @@ fn controls_for(args: &ProveArgs) -> Result<RunControls, String> {
     })
 }
 
+/// The models that decide a result, one `stage: model` each.
+fn models_of(controls: &RunControls) -> Vec<String> {
+    vec![
+        format!(
+            "finder: {}",
+            camerata_server::ai_audit::agent_finder::finder_model_for(controls)
+        ),
+        format!("rule fit: {}", controls.rule_fit_model_for()),
+    ]
+}
+
 fn build_name() -> String {
     let build = BuildId::current();
     match build.short_commit() {
@@ -488,13 +499,7 @@ pub async fn prove_with(
     }
 
     // ── The estimate, printed first, then the spend guards ───────────────────────────────
-    let models = vec![
-        format!(
-            "finder: {}",
-            camerata_server::ai_audit::agent_finder::finder_model_for(&controls)
-        ),
-        format!("rule fit: {}", controls.rule_fit_model_for()),
-    ];
+    let models = models_of(&controls);
     let one_round: f64 = subjects
         .iter()
         .flat_map(|s| &s.sides)
@@ -720,6 +725,7 @@ pub async fn prove_with(
             Verdict::Failed
                 | Verdict::RatedTooLow
                 | Verdict::RatedTooSevere
+                | Verdict::SeverityUnclear
                 | Verdict::FoundButHeld
                 | Verdict::PulledToTheRule
         )
@@ -752,6 +758,8 @@ pub struct StatusLine {
     /// Whether the results show that a serious case is rated so.
     pub severity: SeverityProof,
     pub cases: Vec<CaseStatus>,
+    /// The models a run without a model flag would use now. A proof says nothing about another one.
+    pub models_now: Vec<String>,
     /// Tokens and cost of everything kept for the rule.
     pub usage: Usage,
 }
@@ -791,6 +799,7 @@ pub async fn status(rules: &[String], cases: Option<PathBuf>) -> Result<Vec<Stat
         }
         ids
     };
+    let models_now = models_of(&RunControls::default());
     let mut out = Vec::new();
     for id in ids {
         let entries = record::read(&id)?;
@@ -842,6 +851,7 @@ pub async fn status(rules: &[String], cases: Option<PathBuf>) -> Result<Vec<Stat
                 })
                 .collect(),
             rule: id,
+            models_now: models_now.clone(),
             usage,
         });
     }

@@ -873,3 +873,62 @@ fn a_folder_that_is_a_case_and_holds_another_is_refused() {
         assert!(done.refusal().contains("give each case a folder"));
     });
 }
+
+/// Put another finder model into the kept results of `case`, or of every case.
+fn made_by_another_model(rule: &str, case: Option<&str>) {
+    let file = record::folder().join(format!("{rule}.jsonl"));
+    let kept = record::read(rule).unwrap();
+    let lines = kept.into_iter().map(|mut e| {
+        if case.is_none_or(|c| c == e.case) {
+            e.models[0] = "finder: acme-model".to_string();
+        }
+        serde_json::to_string(&e).unwrap() + "\n"
+    });
+    std::fs::write(file, lines.collect::<String>()).unwrap();
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn status_says_in_one_line_that_a_proof_is_of_another_model() {
+    in_a_state_folder(|| async {
+        let cases = Cases::of(CARD_RULE);
+        let three = ProveArgs {
+            runs: 3,
+            ..card_args(&cases)
+        };
+        let good = vec![card(KEPT, "critical"), card(PASSED_ON, "high")];
+        let done = command(three, good).await;
+        let rule = &done.outcome().rules[0];
+        assert_eq!(rule.severity, SeverityProof::Proven);
+        let now = rule.runs[0].models[0].clone();
+        let shown = || async {
+            let listed = status(&[], Some(cases.0.path().to_path_buf()));
+            let listed = listed.await.unwrap();
+            let text = camerata::prove_rule::report::status_text(&listed);
+            (listed, text)
+        };
+        let (_, text) = shown().await;
+        assert!(!text.contains("another model"), "{text}");
+
+        // One model passed one case and another the other: no model passed both.
+        made_by_another_model(CARD_RULE, Some("card-kept"));
+        let (listed, text) = shown().await;
+        assert_ne!(listed[0].standing, Standing::Proven, "{text}");
+        assert_eq!(listed[0].severity, SeverityProof::NotProven, "{text}");
+        assert!(!text.contains("severity: proven"), "{text}");
+
+        made_by_another_model(CARD_RULE, None);
+        let (listed, text) = shown().await;
+        assert_eq!(listed[0].standing, Standing::Proven, "{text}");
+        let other =
+            format!("by another model than the one set now (finder: acme-model; now {now})");
+        for start in [
+            "ARCH-NO-PAN-STORAGE-1: PROVEN",
+            "  severity: proven",
+            "  case card-kept, at least critical expected: PROVEN",
+        ] {
+            let line = text.lines().find(|l| l.starts_with(start));
+            assert!(line.is_some_and(|l| l.contains(&other)), "{start}: {text}");
+        }
+    });
+}

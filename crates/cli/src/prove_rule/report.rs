@@ -23,6 +23,11 @@ fn rating_words(j: &Judgement) -> Option<String> {
             "rated {was}, too severe: at most {} expected",
             word(rating.accepted.highest)
         ),
+        Rated::Unclear => format!(
+            "its severity cannot be told: the engine made one row of it and of {}, at the highest \
+             severity of them ({was})",
+            j.shared_with.as_deref().unwrap_or("another rule")
+        ),
     })
 }
 
@@ -34,6 +39,14 @@ fn verdict_words(j: &Judgement) -> String {
             return format!(
                 "FAILED on the severity: found, but {}",
                 rating_words(j).as_deref().unwrap_or("rated wrongly")
+            )
+        }
+        Verdict::SeverityUnclear => {
+            return format!(
+                "NO PASS: found, but {}",
+                rating_words(j)
+                    .as_deref()
+                    .unwrap_or("its severity cannot be told")
             )
         }
         Verdict::FoundButHeld => {
@@ -73,6 +86,11 @@ fn standing_words(standing: &Standing) -> String {
         Standing::OutOfDate { changed } => {
             format!("out of date: {changed} changed since the last repetition")
         }
+        Standing::OtherSettings => {
+            "not proven: its cases were not all tried with the same models, backend and efficiency \
+             measures"
+                .to_string()
+        }
         Standing::NotProven { passed, needed } => {
             format!("not proven: {passed} of {needed} repetitions passed in a row")
         }
@@ -88,6 +106,27 @@ fn severity_words(severity: SeverityProof) -> &'static str {
             "severity: no such case (none says how severe a serious fault has to be rated)"
         }
     }
+}
+
+/// The addition to a line about results of another model than the one a run without a model flag
+/// uses now; empty when it is the same one or nothing is counted.
+fn other_model(c: &CaseResult, now: &[String]) -> String {
+    let counted = matches!(c.standing, Standing::Proven | Standing::NotProven { .. });
+    let kept = c.settings.as_ref().filter(|_| counted);
+    let kept = kept.map(|s| s.models.as_slice()).unwrap_or(now);
+    let not_in = |these: &[String], those: &[String]| {
+        let left: Vec<&str> = these
+            .iter()
+            .filter(|m| !those.contains(m))
+            .map(String::as_str)
+            .collect();
+        left.join(", ")
+    };
+    let (then, now) = (not_in(kept, now), not_in(now, kept));
+    if then.is_empty() && now.is_empty() {
+        return String::new();
+    }
+    format!(", by another model than the one set now ({then}; now {now})")
 }
 
 /// One of several cases: its name, the severity its key accepts and what its results say.
@@ -168,7 +207,10 @@ fn judgement_lines(out: &mut String, j: &Judgement, control: bool) {
         };
         writeln!(out, "    found, {severity}{own}, {filed}").ok();
     }
-    let said_already = matches!(j.verdict, Verdict::RatedTooLow | Verdict::RatedTooSevere);
+    let said_already = matches!(
+        j.verdict,
+        Verdict::RatedTooLow | Verdict::RatedTooSevere | Verdict::SeverityUnclear
+    );
     if let (Some(words), false) = (rating_words(j), said_already) {
         writeln!(out, "    severity: {words}").ok();
     }
@@ -295,13 +337,26 @@ fn case_status(out: &mut String, c: &CaseStatus, indent: &str) {
 pub fn status_text(lines: &[StatusLine]) -> String {
     let mut out = String::new();
     for l in lines {
-        writeln!(out, "{}: {}", l.rule, standing_words(&l.standing)).ok();
-        writeln!(out, "  {}", severity_words(l.severity)).ok();
+        // The cases of a rule that is counted have the same settings.
+        let tried = l.cases.iter().find(|c| c.result.settings.is_some());
+        let counted = matches!(l.standing, Standing::Proven | Standing::NotProven { .. });
+        let other = tried
+            .filter(|_| counted)
+            .map(|c| other_model(&c.result, &l.models_now))
+            .unwrap_or_default();
+        writeln!(out, "{}: {}{other}", l.rule, standing_words(&l.standing)).ok();
+        let of_severity = if l.severity == SeverityProof::NoCase {
+            ""
+        } else {
+            &other
+        };
+        writeln!(out, "  {}{of_severity}", severity_words(l.severity)).ok();
         for case in &l.cases {
             if case.result.case.is_empty() {
                 case_status(&mut out, case, "  ");
             } else {
-                writeln!(out, "  {}", case_line(&case.result)).ok();
+                let other = other_model(&case.result, &l.models_now);
+                writeln!(out, "  {}{other}", case_line(&case.result)).ok();
                 case_status(&mut out, case, "    ");
             }
         }

@@ -44,6 +44,25 @@ pub struct Entry {
     pub judgement: Judgement,
 }
 
+/// What a repetition was made with. Results made with something else are never added up: neither
+/// the repetitions of a case nor the cases of a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Settings {
+    pub models: Vec<String>,
+    pub backend: String,
+    pub efficiency: Option<EfficiencyConfig>,
+}
+
+impl Entry {
+    fn settings(&self) -> Settings {
+        Settings {
+            models: self.models.clone(),
+            backend: self.backend.clone(),
+            efficiency: self.efficiency,
+        }
+    }
+}
+
 /// One inspection of a repetition: how the rule was read and what it used.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Side {
@@ -183,10 +202,13 @@ pub enum Standing {
     NoResult,
     /// The rule text or the case has changed since the last one.
     OutOfDate { changed: String },
+    /// The newest repetitions of the cases of a rule were made with different models, backends or
+    /// efficiency measures, so none of them passed every case.
+    OtherSettings,
     /// The last `passed` repetitions in a row passed, fewer than the proof needs.
     NotProven { passed: usize, needed: usize },
     /// The last three with the same rule text, case, models, backend and efficiency measures all
-    /// passed.
+    /// passed; for a rule, those of every case with the same ones.
     Proven,
 }
 
@@ -210,6 +232,8 @@ pub struct CaseResult {
     pub accepted: Accepted,
     pub standing: Standing,
     pub severity: SeverityProof,
+    /// What the newest judged repetition was made with, and so every one that counts.
+    pub settings: Option<Settings>,
 }
 
 /// The judged repetitions that no control run is, oldest first.
@@ -223,15 +247,7 @@ fn judged(entries: &[Entry]) -> Vec<&Entry> {
 /// How many of the newest repetitions in a row are `good`, among those with the rule text, case,
 /// models, backend and efficiency measures of the newest one: another model starts a new count.
 fn in_a_row(judged: &[&Entry], good: impl Fn(&Judgement) -> bool) -> usize {
-    let like = |e: &Entry| {
-        (
-            e.rule_hash.clone(),
-            e.case_hash.clone(),
-            e.models.clone(),
-            e.backend.clone(),
-            e.efficiency,
-        )
-    };
+    let like = |e: &Entry| (e.rule_hash.clone(), e.case_hash.clone(), e.settings());
     let Some(newest) = judged.last() else {
         return 0;
     };
@@ -300,24 +316,32 @@ pub fn of_case(
         accepted,
         standing,
         severity,
+        settings: judged(&of_it).last().map(|e| e.settings()),
     }
 }
 
 /// What the results of all cases of a rule add up to: the rule is proven when each case is, and its
-/// severity when each case that states one shows it and one of them names the lowest.
+/// severity when each case that states one shows it and one of them names the lowest. Both only when
+/// the cases were tried with the same settings: a model that passed one case and another that passed
+/// the other show nothing about either.
 pub fn of_rule(cases: &[CaseResult]) -> (Standing, SeverityProof) {
     let changed = cases
         .iter()
         .find(|c| matches!(c.standing, Standing::OutOfDate { .. }));
+    let mut settings = cases.iter().filter_map(|c| c.settings.as_ref());
+    let first = settings.next();
+    let alike = settings.all(|s| Some(s) == first);
     let passed = |c: &CaseResult| match &c.standing {
         Standing::Proven => DEFAULT_BAR,
         Standing::NotProven { passed, .. } => *passed,
-        Standing::NoResult | Standing::OutOfDate { .. } => 0,
+        Standing::NoResult | Standing::OutOfDate { .. } | Standing::OtherSettings => 0,
     };
     let standing = if let Some(case) = changed {
         case.standing.clone()
     } else if cases.iter().all(|c| c.standing == Standing::NoResult) {
         Standing::NoResult
+    } else if !alike {
+        Standing::OtherSettings
     } else if cases.iter().all(|c| c.standing == Standing::Proven) {
         Standing::Proven
     } else {
@@ -328,7 +352,7 @@ pub fn of_rule(cases: &[CaseResult]) -> (Standing, SeverityProof) {
     };
     let severity = if cases.iter().all(|c| c.accepted.lowest.is_none()) {
         SeverityProof::NoCase
-    } else if cases.iter().any(|c| c.severity == SeverityProof::NotProven) {
+    } else if !alike || cases.iter().any(|c| c.severity == SeverityProof::NotProven) {
         SeverityProof::NotProven
     } else {
         SeverityProof::Proven

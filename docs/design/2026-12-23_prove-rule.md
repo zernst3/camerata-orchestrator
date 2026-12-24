@@ -96,6 +96,12 @@ all of them: each inspection may spend what is left.
   beside it when they differ. When several rows report the fault, the most severe one that is not held
   counts: it is what the reader sees first, for a case that is too low as well as one that is too
   severe.
+- **Severity unclear**: the row is shared with another rule. The engine makes one row of related rules
+  at one place and keeps the highest severity, without what each rule had. That severity may be the
+  other rule's, so the repetition is no pass and says whose row it shares. A row that is filed under
+  the rule and was not raised by what it took in is not in doubt, and a row of the rule alone counts
+  first. Keeping each source's severity in the engine's row would settle more of these cases. It
+  changes the saved report, so it is not done here.
 - A row counts under the rule it is filed under, as `arch_proof` counts it. Rows under other rules or
   without one are listed and decide nothing.
 - An inspection with a failed part that can change its problems, or in which the rule was not
@@ -108,10 +114,13 @@ Each repetition is kept in the operator's state folder, `rule-proofs/<RULE-ID>.j
 repository: the hash of the rule text, the hash of the case, the models, the backend, the efficiency
 measures, the build, cost, the result, and for `fault` and `right` apart the tokens and whether the
 rule was read alone in one part. A rule is **proven** when its last three judged repetitions with
-the same rule text, case, models, backend and efficiency measures all pass, for each of its cases.
+the same rule text, case, models, backend and efficiency measures all pass, for each of its cases and
+with the same models, backend and measures for all of them.
 Its severity is proven by a count of its own, three right ratings in a row for each case that expects
 some, and only when one case names a lowest severity. When the rule text or
-the case has changed since, the proof is **out of date**. `--status` prints this without a call. The
+the case has changed since, the proof is **out of date**. `--status` prints this without a
+call, and says in the same line when the results are of another model than a run without a model flag
+would use now. The
 older results are read and the file is opened before the first call; a paid result that cannot be
 kept is still printed.
 

@@ -5778,7 +5778,13 @@ but rated medium, at least high expected"), one above the highest is `rated_too_
 failure (exit 1) and neither is a miss. Beside a wrong report or a hold the severity is judged too
 and printed on a line of its own (`rating`). The severity that counts is the one of the row that
 triage shows, after the wording limits and the rule's own limits. Of several rows on the fault the
-most severe one counts, one that is not held before any that is. `info` is below `low`. The AI's own
+most severe one counts, one that is not held before any that is. `info` is below `low`.
+The engine makes one row of the rows of related rules at one place (`collapse_identical`), at the
+highest severity of them, and keeps only the rule and the place of the others. So the severity of
+such a row can be another rule's. It counts only when the row is filed under the rule and nothing it
+took in from another rule or a tool raised it; a row of the rule alone counts before a shared one.
+Otherwise the result is `severity_unclear` ("found, but its severity cannot be told"), which names
+the other rule (`shared_with`), is no pass (exit 1) and proves nothing. The AI's own
 rating is kept beside it (`ai_severity`, the row's stage 1 record) and printed when the two differ.
 The group reviewer is left out, as said above. It can still move two kinds of rows in a full
 inspection: a consistency deviation it calls a security flaw takes back the severity its limit took
@@ -5795,12 +5801,16 @@ whether the rule was read alone in one part (the only rule given to the finder, 
 each repository, from the finder's own coverage record) and the tokens of `fault` and `right` apart.
 The results hold costs, so they are never kept in the repository. A case is proven when its last
 three judged repetitions, with the same rule text, case, models, backend and efficiency measures,
-all passed, and a rule when each of its cases is. A changed rule text or case makes the proof out of
+all passed, and a rule when each of its cases is, all with the same models, backend and efficiency
+measures. Else its state is `other_settings` and its severity is not proven: a model that passed one
+case and another that passed the other show nothing. A changed rule text or case makes the proof out of
 date. The severity has a count of its own (`record::SeverityProof`): `proven` when each case that
 accepts only some severities was rated rightly three times in a row (a missed or held fault breaks
 the row, a wrong report elsewhere does not), else `not proven`, and `no such case` when no case of
 the rule names a `lowest_severity`, since then nothing shows that a serious case is rated so.
-`--status` prints all this for each rule and case with the last result and calls no model; it refuses an id that is no rule and has no result. A paid result
+`--status` prints all this for each rule and case with the last result and calls no model. When the
+results that count are of another model than a run without a model flag would use now, the same line
+says so and names both; the exit code stays the one of the proof. It refuses an id that is no rule and has no result. A paid result
 that cannot be written to the file is still printed, with the reason (exit 2, or 1 when it failed),
 and no further repetition is started.
 
@@ -9484,7 +9494,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata run compare RUN [RUN...] [--baseline A B [C...]] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, every run in one table: what it lacks, rates on the other side of critical and high or holds of the problems the baseline runs share, with the critical and high ones by name. A count, not a verdict. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared, 1 the deterministic checks differ between runs of one build, 2 could not compare or refused |
-| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small cases of each rule with that rule alone selected, and say whether the AI finds the planted fault, rates it as severe as the case says and reports nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed, rated its fault too low or too severe, or had it held for review (`--status`: one is not proven), 2 refused, not judged or not kept |
+| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small cases of each rule with that rule alone selected, and say whether the AI finds the planted fault, rates it as severe as the case says and reports nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed, rated its fault too low or too severe, had it held for review or shares its row with another rule, so its severity cannot be told (`--status`: one is not proven), 2 refused, not judged or not kept |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
