@@ -315,7 +315,7 @@ pub(crate) fn new_run_inputs<'a>(
         terse_output: controls.efficiency.terse_output,
         consensus: controls.consensus,
         efforts: calls.stage_efforts.clone(),
-        compares_app_and_server: controls.compares_app_and_server(),
+        compares: controls.compares(),
     }
 }
 
@@ -492,16 +492,22 @@ pub fn repo_sizes(
     unresolved: &[(String, String)],
     finder_model: Option<&str>,
 ) -> Vec<RepoSizeWire> {
-    repo_sizes_of(requested, facts, unresolved, finder_model, false)
+    repo_sizes_of(
+        requested,
+        facts,
+        unresolved,
+        finder_model,
+        Compares::default(),
+    )
 }
 
-/// [`repo_sizes`] for a run that does (`compares`) or does not compare the app with its server.
+/// [`repo_sizes`] for a run that `compares` the app with its server or its database.
 fn repo_sizes_of(
     requested: &[String],
     facts: &[RepoScanFacts],
     unresolved: &[(String, String)],
     finder_model: Option<&str>,
-    compares: bool,
+    compares: Compares,
 ) -> Vec<RepoSizeWire> {
     requested
         .iter()
@@ -682,16 +688,22 @@ pub fn agent_finder_estimate(
     force_pieces: Option<usize>,
     finder_model: Option<&str>,
 ) -> camerata_ui_core::scan::AgentFinderEstimate {
-    agent_finder_estimate_of(facts, force_pieces, finder_model, false)
+    agent_finder_estimate_of(facts, force_pieces, finder_model, Compares::default())
 }
 
-/// [`agent_finder_estimate`] for a run that does (`compares`) or does not compare the app with its
-/// server (#1776, `RunControls::compares_app_and_server`).
+/// What a run compares (#1776, `RunControls::compares`). Each comes with calls of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Compares {
+    pub app_and_server: bool,
+    pub app_and_database: bool,
+}
+
+/// [`agent_finder_estimate`] for a run that `compares` the app with its server or its database.
 pub fn agent_finder_estimate_of(
     facts: &RepoScanFacts,
     force_pieces: Option<usize>,
     finder_model: Option<&str>,
-    compares: bool,
+    compares: Compares,
 ) -> camerata_ui_core::scan::AgentFinderEstimate {
     let sizes: Vec<camerata_ui_core::scan::AgentFinderPieceSize> =
         agent_finder_pieces(facts, force_pieces)
@@ -705,18 +717,22 @@ pub fn agent_finder_estimate_of(
             )
             .collect();
     let pricing = agent_finder_pricing(finder_model);
-    let estimate = camerata_ui_core::scan::estimate_agent_finder(&sizes, &pricing);
-    if compares {
-        estimate.with_comparison(&pricing)
-    } else {
-        estimate
+    let mut estimate = camerata_ui_core::scan::estimate_agent_finder(&sizes, &pricing);
+    if compares.app_and_server {
+        estimate = estimate.with_comparison(&pricing);
     }
+    if compares.app_and_database {
+        let differences = crate::app_database::differences_of(facts);
+        let calls = differences.div_ceil(crate::two_ends::PER_SHEET);
+        estimate = estimate.with_database_calls(calls, &pricing);
+    }
+    estimate
 }
 
 fn agent_finder_wire(
     facts: &RepoScanFacts,
     finder_model: Option<&str>,
-    compares: bool,
+    compares: Compares,
 ) -> AgentFinderWire {
     let e = agent_finder_estimate_of(facts, None, finder_model, compares);
     AgentFinderWire {
@@ -766,7 +782,11 @@ pub(crate) async fn onboard_preflight(
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL.to_string());
     // As the run reads its switch (`RunControls::from_env`).
-    let compares = camerata_api_types::features::Feature::CompareAppAndServer.on_in_environment();
+    use camerata_api_types::features::Feature;
+    let compares = Compares {
+        app_and_server: Feature::CompareAppAndServer.on_in_environment(),
+        app_and_database: Feature::CompareAppAndDatabase.on_in_environment(),
+    };
     // An exclusion list that cannot be used reads as an error on every repo: never as "nothing
     // is excluded", which would size and bill files the agreement leaves out.
     let scope = match crate::onboard::scope::ScanScope::of_project(state.projects.active().as_ref())

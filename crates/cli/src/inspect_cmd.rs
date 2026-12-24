@@ -1616,7 +1616,7 @@ async fn run_inspect_pipeline_as(
             consensus: controls.consensus,
             // `camerata inspect` has no project: every stage at its default effort, as it runs.
             efforts: camerata_api_types::limits::StageEfforts::default(),
-            compares_app_and_server: controls.compares_app_and_server(),
+            compares: controls.compares(),
         };
         // The agent finder is priced by its own formula, never by the engine's scan passes, for
         // the model its finder runs.

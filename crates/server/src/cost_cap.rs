@@ -165,6 +165,15 @@ impl RunControls {
             && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent
     }
 
+    /// What this run compares, for its estimate.
+    pub fn compares(&self) -> crate::preflight::Compares {
+        crate::preflight::Compares {
+            app_and_server: self.compares_app_and_server(),
+            app_and_database: self.compare_app_and_database
+                && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent,
+        }
+    }
+
     /// Defaults plus the environment's switches; no cap.
     pub fn from_env() -> Self {
         Self {

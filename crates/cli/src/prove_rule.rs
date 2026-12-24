@@ -279,7 +279,7 @@ async fn estimate(
         terse_output: controls.efficiency.terse_output,
         consensus: false,
         efforts: camerata_api_types::limits::StageEfforts::default(),
-        compares_app_and_server: controls.compares_app_and_server(),
+        compares: controls.compares(),
     };
     let finder = camerata_server::ai_audit::agent_finder::finder_model_for(controls);
     preflight::build_agent_finder(&inputs, None, &finder)

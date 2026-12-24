@@ -64,3 +64,11 @@ pub(crate) fn compare(both: &mut AppDatabase) {
     let repos: BTreeMap<String, RepoDatabase> = both.repos.iter().filter_map(read).collect();
     both.comparison = Some(Saved::Read(code::compare::compare(&repos)));
 }
+
+/// How many differences a repository gives when it is compared alone, for the estimate before the
+/// start. An app whose SQL files stand in another repository gives none here.
+pub(crate) fn differences_of(facts: &crate::preflight::RepoScanFacts) -> usize {
+    let read = code::read(&facts.files, &code::readers());
+    let alone = BTreeMap::from([(facts.repo.clone(), read)]);
+    code::compare::compare(&alone).differences.len()
+}

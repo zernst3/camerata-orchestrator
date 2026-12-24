@@ -128,9 +128,9 @@ fn the_six_faults_are_six_rows_and_the_twin_is_silent() {
             [
                 (at("lib/couriers.ts", 4), none),
                 (at("lib/couriers.ts", 10), at(HAND_OVER, 1)),
-                (at("lib/couriers.ts", 16), at(HAND_OVER, 1)),
-                (at("lib/parcels.ts", 4), at(SHIPPED, 1)),
-                (at("lib/parcels.ts", 14), at(SHIPPED, 2)),
+                (at("lib/couriers.ts", 15), at(HAND_OVER, 1)),
+                (at("lib/parcels.ts", 5), at(SHIPPED, 1)),
+                (at("lib/parcels.ts", 15), at(SHIPPED, 2)),
                 (at("lib/parcels.ts", 24), at(START, 6)),
             ],
             "{:#?} {:#?}",

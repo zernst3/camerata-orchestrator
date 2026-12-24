@@ -7741,7 +7741,7 @@ The samples are in `crates/server/tests/fixtures/outside_services/`, one test fi
 Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
 started with (`ModelsRecord::compare_app_and_server`). Design:
 `docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
-the saved format in `crates/api-types/src/app_server.rs`.
+what it shares with the app and its database in `crates/server/src/two_ends/`, the saved format in `crates/api-types/src/app_server.rs`.
 
 **The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
@@ -7786,10 +7786,10 @@ read and, for a missing address, one search over each server for a word that tel
 The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What an answer lacks is
 asked for in one repair turn; when that turn fails, what was settled before it stays settled.
 Names that only differ in their spelling (`Difference::other_spelling`) are never certain, because code
-can't prove that nothing converts them on the way (`review/spelling.rs`). Such a difference is a row that
+can't prove that nothing converts them on the way (`two_ends/spelling.rs`). Such a difference is a row that
 is held for a person's decision (`Problem::sure` is `false`, at most `medium`). The row says what was
 read, which lines could change the names and were not read, and the one check that settles it: one real
-answer in the browser's network view (`spelling::check`). `spelling/signs.rs` and `spelling/start.rs` only
+answer in the browser's network view (`spelling::check`). `two_ends/spelling/signs.rs` and `review/spelling/start.rs` only
 help to find those lines; the question names up to `MOST_PLACES` of them. Two things keep it out of the
 rows and "not compared": the reviewer read a line that converts the names and names it, or the names
 differ only in case on a server that changes or ignores it by itself (ASP.NET Core, Go).
@@ -7833,9 +7833,10 @@ of the pre-flight changes.
 
 Behind `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE=true`, on either finder and also without the AI
 review. A run keeps the setting it started with (`ModelsRecord::compare_app_and_database`). Design:
-`docs/design/2026-12-23_compare-app-and-database.md`. **State: the comparison is for the operator
-only.** It writes the block `app_database` into the saved report and lines into the notes of the run.
-No finding, export or record of a rule changes, and no model is called.
+`docs/design/2026-12-23_compare-app-and-database.md`. Reading and comparing call no model. The result
+is saved in the block `app_database` and noted for the operator. With the AI review on, the agent finder
+and every repository read, each difference gets a second look, and a confirmed one is a row under
+`ARCH-APP-DATABASE-AGREE-1`. Without the second look there are no rows, only the notes.
 
 * **One form, many readers.** `camerata_checks::app_database::Reader` fills the form in
   `crates/api-types/src/app_database.rs`: supabase-js (`supabase_js/`), the SQL files (`sql_files/`),
@@ -7886,6 +7887,28 @@ No finding, export or record of a rule changes, and no model is called.
   not compared or not read. A list that is cut says how many are left out.
 * **A name that only the live types have** is a note (`in_types_only`). A difference says when the
   types don't have the name either (`not_in_types`).
+
+**The second look and the rows** run on the frame that the app and its server use: `two_ends::Ends`
+says what a comparison has of its own (the text of a question, what an answer lacks, how it settles,
+the text of a row), and `two_ends/in_scan.rs` does the rest: sheets of `PER_SHEET` questions, one repair
+turn, stored answers (`finder_app-database`), a failed part when a call fails, and rows that name each
+other. `app_server/rows/tests/recorded.txt` holds the prompts, names and rows of the app and its server
+from before the frame, so a change of the frame can't change them unseen.
+
+* **Evidence.** The reviewer must have read the query, and either the place in the SQL files that it
+  names or, for a name that is nowhere, have searched all of the SQL files for it
+  (`app_database/review.rs`).
+* **An answer "they agree" settles nothing.** Code has read both sides itself, so a reviewer who
+  disagrees shows that one of the two is wrong. The difference stays open with the reviewer's reason.
+* **Every row says that the live database may differ** and names the one check that settles it.
+  A difference of spelling alone is held for a person's decision, as for an app and its server.
+* **What stays open** is written on the record of the rule and in the notes, never as clean.
+* **The estimate** counts the differences of each repository alone (`app_database::differences_of`) and
+  adds one call for each 20 begun (`AgentFinderEstimate::with_database_calls`). When the SQL files stand
+  in another repository than the app, its differences are not in the estimate.
+
+`crates/cli/tests/app_database_pair.rs` plays the whole of it with stored answers on a small app with six
+faults and on its correct twin. `crates/server/src/app_database/in_scan/tests.rs` holds the single steps.
 
 `crates/checks/tests/app_database_shop.rs` runs it on the proof app with the renamed column, on its
 twin, and on the twin with every used name renamed in turn.

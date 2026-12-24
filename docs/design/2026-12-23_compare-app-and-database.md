@@ -1,6 +1,6 @@
 # The app and its database are compared (#1776)
 
-Slices 1 to 3 are built, 4 and 5 are open. It reports under `ARCH-APP-DATABASE-AGREE-1` ("the rule"), whose text doesn't change. `supabase/`, `system_map/` and `client_server/` stand in `crates/checks/src/`, `app_server/` and `ai_audit/` in `crates/server/src/`. **In short:** in version 1 code reads both sides, supabase-js and the migrations. No agent writes a list. The second look stays. Three questions are at the end; all three were answered as recommended.
+All five slices are built. It reports under `ARCH-APP-DATABASE-AGREE-1` ("the rule"), whose text doesn't change. `supabase/`, `system_map/` and `client_server/` stand in `crates/checks/src/`, `app_server/` and `ai_audit/` in `crates/server/src/`. **In short:** in version 1 code reads both sides, supabase-js and the migrations. No agent writes a list. The second look stays. Three questions are at the end; all three were answered as recommended.
 
 ## 1. What is shared with app and server
 
@@ -89,7 +89,7 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 | 4 | `Ends`, the second look, rows | Same bytes for app and server; stored answers; failed step |
 | 5 | A small pair, end to end | Six faults: renamed, dropped, missing column; missing table; wrong, missing argument. The twin with the correct forms is silent |
 
-**Estimate:** reading costs no tokens, so the comparison can run before the start. The estimate then knows the differences and adds one second look for each 20 begun. **Spending limit:** the call asks the meter like today's (`compare.rs:122`); stopped, its differences are "not compared" and the inspection is incomplete.
+**Estimate:** reading costs no tokens, so the comparison can run before the start. The estimate then knows the differences and adds one second look for each 20 begun. *As built:* it counts each repository alone, so an app whose migrations stand in another repository shows none there. **Spending limit:** the call asks the meter like today's (`compare.rs:122`); stopped, its differences are "not compared" and the inspection is incomplete.
 
 ## 7. My view
 
@@ -102,3 +102,9 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 1. **Code instead of agents** for the app's side? I recommend it: exact, free, testable. Queries behind a helper stay with the agents, as today.
 2. **"Several tables"** in the rule: is that two? A higher number risks more false alarms.
 3. **Typed clients:** the rule calls queries correct when the compiler checks them against generated types. An app may never run that check, so I'd report a name that is in neither. Do you agree?
+
+## As built, where it differs
+
+- **"They agree" never settles a difference.** With an app and its server an agent's list may be wrong, so the reviewer can correct it. Here code has read both sides. A reviewer who says that they agree disagrees with the code, and one of the two is wrong: the difference stays open with the reviewer's reason and place.
+- **A difference of spelling alone** is held for a person's decision, as for app and server (fourth review).
+- **A confirmed difference keeps its own row**; `covered_by` links the two rows.

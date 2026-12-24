@@ -2021,6 +2021,9 @@ pub struct AgentFinderEstimate {
     pub comparison_calls: usize,
     /// What those calls cost, a part of `expected_usd`.
     pub comparison_calls_usd: f64,
+    /// The calls that compare the app with its database, for the differences the code shows now.
+    pub database_calls: usize,
+    pub database_calls_usd: f64,
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
@@ -2065,6 +2068,8 @@ pub fn estimate_agent_finder(
         joints_calls,
         comparison_calls: 0,
         comparison_calls_usd: 0.0,
+        database_calls: 0,
+        database_calls_usd: 0.0,
         expected_usd,
         low_usd: expected_usd * AGENT_FINDER_LOW_FACTOR,
         high_usd: expected_usd * AGENT_FINDER_HIGH_FACTOR,
@@ -2091,6 +2096,19 @@ impl AgentFinderEstimate {
         self.expected_usd += lines as f64 / 1_000.0 * lists.per_1000_lines.usd(&pricing.prices)
             + self.pieces as f64 * lists.per_piece.usd(&pricing.prices)
             + self.comparison_calls_usd;
+        self.with_range()
+    }
+
+    /// The same estimate for a run that also compares the app with its database (#1776): reading
+    /// both sides costs nothing, so only the `calls` of the second look are priced.
+    pub fn with_database_calls(mut self, calls: usize, pricing: &AgentFinderPricing<'_>) -> Self {
+        self.database_calls = calls;
+        self.database_calls_usd = calls as f64 * AGENT_FINDER_COMPARISON_CALL.usd(&pricing.prices);
+        self.expected_usd += self.database_calls_usd;
+        self.with_range()
+    }
+
+    fn with_range(mut self) -> Self {
         self.low_usd = self.expected_usd * AGENT_FINDER_LOW_FACTOR;
         self.high_usd = self.expected_usd * AGENT_FINDER_HIGH_FACTOR;
         self
@@ -2105,6 +2123,8 @@ pub fn sum_agent_finder(parts: &[AgentFinderEstimate]) -> AgentFinderEstimate {
         joints_calls: parts.iter().map(|p| p.joints_calls).sum(),
         comparison_calls: parts.iter().map(|p| p.comparison_calls).sum(),
         comparison_calls_usd: parts.iter().map(|p| p.comparison_calls_usd).sum(),
+        database_calls: parts.iter().map(|p| p.database_calls).sum(),
+        database_calls_usd: parts.iter().map(|p| p.database_calls_usd).sum(),
         expected_usd: parts.iter().map(|p| p.expected_usd).sum(),
         low_usd: parts.iter().map(|p| p.low_usd).sum(),
         high_usd: parts.iter().map(|p| p.high_usd).sum(),
