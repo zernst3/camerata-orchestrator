@@ -50,6 +50,15 @@ pub(super) fn description_goes_to(callee: &str) -> String {
 }
 
 pub(super) const DESCRIPTION_USED: &str = "the description goes on in a way that is not followed";
+pub(super) const DAMAGED_DESCRIPTION: &str =
+    "a part of the file that describes it could not be read";
+pub(super) const MAY_HAVE_MORE: &str = "the description may have more fields than the code shows";
+pub(super) const MAY_HOLD_CODE: &str =
+    "its object may hold the code that runs it, and the code does not show it";
+pub(super) const NOTHING_SEEN: &str = "no code is seen that runs it";
+pub(super) const HANDED_ON: &str =
+    "the code hands a field on that the description does not have, and may do without it";
+pub(super) const TWO_DESCRIPTIONS: &str = "two descriptions with one name have different fields";
 pub(super) const CHANGED: &str = "the description is changed after it was written";
 pub(super) const EVERY_OTHER: &str = "code runs for every name that is not asked for";
 pub(super) const TESTED: &str = "the name decides what runs in a way that is not followed";

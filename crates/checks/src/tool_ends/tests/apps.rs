@@ -7,14 +7,14 @@
 use super::ends;
 use crate::tool_ends::compare::{compare, Compared};
 
-const CORRECT: &str = include_str!("apps/correct.txt");
-const FAULT: &str = include_str!("apps/fault.txt");
-const ORDINARY: &str = include_str!("apps/ordinary.txt");
-const HARD: &str = include_str!("apps/hard.txt");
+pub(super) const CORRECT: &str = include_str!("apps/correct.txt");
+pub(super) const FAULT: &str = include_str!("apps/fault.txt");
+pub(super) const ORDINARY: &str = include_str!("apps/ordinary.txt");
+pub(super) const HARD: &str = include_str!("apps/hard.txt");
 const SENTENCES: &str = include_str!("apps/sentences.txt");
 
 /// The apps of one file: `=== TITLE`, then `--- path` before each of its files.
-fn apps(text: &'static str) -> Vec<(&'static str, Compared)> {
+pub(super) fn apps(text: &'static str) -> Vec<(&'static str, Compared)> {
     let app = |app: &'static str| {
         let (title, body) = app.split_once('\n').unwrap();
         let files: Vec<(&str, &str)> = body

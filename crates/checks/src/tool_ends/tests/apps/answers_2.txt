@@ -1,0 +1,679 @@
+##### GOOD 03 0
+TOOL get_order
+PICKED AT agent.ts:8
+CALLED AT agent.ts:9
+READS id needed AT agent.ts:9
+
+TOOL refund_order
+PICKED AT agent.ts:10
+CALLED AT agent.ts:11
+READS id needed AT agent.ts:11
+
+##### GOOD 04 0
+TOOL refund_order
+PICKED AT agent.py:10
+CALLED AT agent.py:10
+READS order_id needed AT agent.py:10
+
+##### GOOD 05 0
+TOOL calendar_add
+CAN'T TELL which fields the service at https://calendar.internal/add reads from the posted arguments
+
+TOOL calendar_list
+CAN'T TELL which fields the service at https://calendar.internal/list reads from the posted arguments
+
+##### GOOD 06 0
+TOOL crm_find
+CAN'T TELL which fields the service at https://crm.internal/find reads from the posted arguments
+
+##### GOOD 07 0
+TOOL get_order
+PICKED AT agent.ts:10
+CALLED AT agent.ts:16
+READS id needed AT agent.ts:10
+
+TOOL refund_order
+PICKED AT agent.ts:10
+CALLED AT agent.ts:16
+READS id needed AT agent.ts:10
+
+##### GOOD 08 0
+TOOL list_orders
+PICKED AT agent.ts:9
+CALLED AT agent.ts:9
+READS status needed AT agent.ts:9
+
+##### GOOD 09 0
+TOOL list_orders
+PICKED AT agent.py:7
+CALLED AT agent.py:12
+READS status needed AT agent.py:5
+
+##### GOOD 10 0
+TOOL search_orders
+PICKED AT agent.js:10
+CALLED AT agent.js:10
+READS text needed AT agent.js:10
+READS limit needed AT agent.js:10
+
+##### GOOD 11 0
+TOOL get_order
+PICKED AT tools.ts:3
+CALLED AT agent.ts:9
+READS orderId needed AT tools.ts:5
+
+##### GOOD 12 0
+TOOL get_order
+PICKED AT tools.ts:3
+CALLED AT agent.ts:9
+READS orderId needed AT tools.ts:5
+
+##### GOOD 13 0
+TOOL search_notes
+PICKED AT agent.ts:11
+CALLED AT agent.ts:11
+READS query needed AT agent.ts:11
+
+TOOL submit_report
+PICKED AT agent.ts:8
+CALLED AT agent.ts:9
+READS text needed AT agent.ts:9
+
+##### GOOD 15 0
+TOOL create_invoice
+CAN'T TELL the service at process.env.BILLING that receives the name and the input is not shown
+
+##### GOOD 16 0
+TOOL getOrder
+SENT AS getOrder AT agent.ts:4
+TOLD orderId required AT agent.ts:4
+PICKED AT agent.ts:4
+CALLED AT agent.ts:4
+READS orderId needed AT agent.ts:4
+
+##### GOOD 17 0
+TOOL get_order
+SENT AS get_order AT agent.py:4
+TOLD order_id required AT agent.py:4
+PICKED AT agent.py:4
+CALLED AT agent.py:7
+READS order_id needed AT agent.py:4
+
+##### GOOD 19 0
+TOOL get_order
+SENT AS get_order AT tools.py:3
+TOLD order_id required AT tools.py:2
+PICKED AT tools.py:3
+CALLED AT agent.py:9
+READS order_id needed AT tools.py:3
+
+##### GOOD 20 0
+TOOL get_order
+SENT AS get_order AT server.ts:5
+TOLD id required AT server.ts:5
+PICKED AT server.ts:8
+CALLED AT server.ts:8
+READS id needed AT server.ts:8
+
+##### GOOD 21 0
+TOOL get_order
+SENT AS get_order AT agent.ts:4
+TOLD id required AT agent.ts:4
+PICKED AT agent.ts:10
+CALLED AT agent.ts:10
+READS id needed AT agent.ts:10
+
+##### GOOD 25 0
+TOOL get_order
+SENT AS get_order AT agent.py:4
+TOLD order_id required AT agent.py:5
+PICKED AT agent.py:3
+CALLED AT agent.py:16
+READS order_id needed AT agent.py:6
+
+TOOL refund_order
+SENT AS refund_order AT agent.py:8
+TOLD order_id required AT agent.py:9
+PICKED AT agent.py:7
+CALLED AT agent.py:16
+READS order_id needed AT agent.py:10
+
+##### GOOD 26 0
+TOOL get_order
+SENT AS get_order AT tools.json:1
+TOLD id optional AT tools.json:1
+PICKED AT handlers.py:2
+CALLED AT agent.py:9
+READS id needed AT handlers.py:1
+
+##### GOOD 27 0
+TOOL get_order
+PICKED AT agent.ts:10
+CALLED AT agent.ts:10
+READS order_id needed AT agent.ts:10
+
+##### GOOD 29 0
+TOOL getOrder
+PICKED AT agent.js:8
+CALLED AT agent.js:12
+READS id needed AT agent.js:8
+
+TOOL refundOrder
+PICKED AT agent.js:9
+CALLED AT agent.js:12
+READS id needed AT agent.js:9
+
+##### GOOD 31 0
+TOOL refund_order
+PICKED AT agent.ts:9
+CALLED AT agent.ts:9
+READS id needed AT agent.ts:9
+
+##### GOOD 32 0
+TOOL list_orders
+PICKED AT agent.js:6
+CALLED AT agent.js:6
+READS status needed AT agent.js:6
+
+##### GOOD 33 0
+TOOL get_order
+PICKED AT agent.py:10
+CALLED AT agent.py:11
+READS id needed AT agent.py:11
+
+##### GOOD 33 1
+TOOL make_invoice
+CAN'T TELL what the service at https://billing.internal/make_invoice does with the arguments
+
+##### GOOD 35 0
+TOOL get_order
+PICKED AT agent.py:14
+CALLED AT agent.py:15
+READS order_id needed AT agent.py:10
+
+##### GOOD 38 0
+TOOL get_order
+SENT AS get_order AT agent.js:7
+TOLD id required AT agent.js:7
+PICKED AT agent.js:10
+CALLED AT agent.js:13
+READS id needed AT agent.js:3
+
+TOOL refund_order
+SENT AS refund_order AT agent.js:8
+TOLD id required AT agent.js:8
+TOLD amount required AT agent.js:8
+PICKED AT agent.js:10
+CALLED AT agent.js:13
+READS id needed AT agent.js:4
+READS amount needed AT agent.js:4
+
+##### GOOD 40 0
+TOOL get_order
+PICKED AT agent.js:7
+CALLED AT agent.js:7
+READS order_id needed AT agent.js:7
+READS line_no needed AT agent.js:7
+
+##### GOOD 41 0
+TOOL make_report
+PICKED AT tasks.ts:1
+CALLED AT worker.ts:3
+READS id needed AT tasks.ts:1
+
+##### GOOD 42 0
+TOOL make_report
+PICKED AT jobs.py:1
+CALLED AT agent.py:17
+READS id needed AT jobs.py:1
+
+##### BAD 07 0
+TOOL get_order
+PICKED AT agent.ts:10
+CALLED AT agent.ts:10
+READS customer_id needed AT agent.ts:10
+
+##### BAD 08 0
+TOOL cancel_order
+NOTHING RUNS IT
+
+##### BAD 09 0
+TOOL cancel_order
+NOTHING RUNS IT
+
+##### BAD 10 0
+TOOL get_order
+SENT AS get_order AT agent.ts:4
+TOLD orderId required AT agent.ts:4
+PICKED AT agent.ts:4
+CALLED AT agent.ts:5
+READS id needed AT agent.ts:4
+
+##### BAD 11 0
+TOOL get_order
+SENT AS get_order AT agent.py:8
+TOLD order_id required AT agent.py:5
+PICKED AT agent.py:8
+CALLED AT agent.py:8
+READS id needed AT agent.py:6
+
+##### BAD 12 0
+TOOL askLocation
+SENT AS askLocation AT api/chat.ts:4
+NOTHING RUNS IT
+
+TOOL confirmOrder
+SENT AS confirmOrder AT api/chat.ts:5
+TOLD text required AT api/chat.ts:5
+PICKED AT app/chat.tsx:4
+CALLED AT app/chat.tsx:4
+READS text needed AT app/chat.tsx:4
+
+##### BAD 13 0
+TOOL get_order
+SENT AS get_order AT server.py:7
+TOLD order_id required AT server.py:7
+PICKED AT server.py:12
+CALLED AT server.py:13
+READS order_id needed AT server.py:13
+
+TOOL cancel_order
+SENT AS cancel_order AT server.py:8
+TOLD order_id required AT server.py:8
+NOTHING RUNS IT
+
+##### BAD 14 0
+TOOL cancel_order
+SENT AS cancel_order AT agent.ts:5
+TOLD id required AT agent.ts:5
+NOTHING RUNS IT
+
+TOOL get_order
+SENT AS get_order AT agent.ts:4
+TOLD id required AT agent.ts:4
+PICKED AT agent.ts:10
+CALLED AT agent.ts:10
+READS id needed AT agent.ts:10
+
+##### BAD 14 1
+TOOL get_order
+SENT AS get_order AT agent.ts:4
+TOLD id required AT agent.ts:4
+PICKED AT agent.ts:10
+CALLED AT agent.ts:10
+READS id needed AT agent.ts:10
+
+TOOL cancel_order
+SENT AS cancel_order AT agent.ts:5
+TOLD id required AT agent.ts:5
+NOTHING RUNS IT
+
+##### BAD 15 0
+TOOL get_order
+SENT AS get_order AT agent.py:3
+TOLD order_id required AT agent.py:3
+PICKED AT agent.py:7
+CALLED AT agent.py:8
+READS id needed AT agent.py:8
+
+##### BAD 19 0
+TOOL get_order
+SENT AS get_order AT agent.ts:6
+TOLD orderId required AT agent.ts:7
+PICKED AT agent.ts:6
+CALLED AT agent.ts:13
+READS id needed AT agent.ts:8
+
+##### BAD 20 0
+TOOL get_order
+SENT AS get_order AT agent.py:4
+TOLD order_id optional AT agent.py:4
+PICKED AT agent.py:4
+CALLED AT agent.py:13
+READS order_id needed AT agent.py:3
+
+TOOL cancel_order
+SENT AS cancel_order AT agent.py:4
+TOLD order_id optional AT agent.py:4
+NOTHING RUNS IT
+
+##### BAD 23 0
+TOOL make_order
+PICKED AT agent.js:8
+CALLED AT agent.js:8
+READS item needed AT agent.js:8
+READS quantity needed AT agent.js:8
+READS city needed AT agent.js:8
+
+##### BAD 26 0
+TOOL get_order
+PICKED AT agent.ts:5
+CALLED AT agent.ts:8
+READS id needed AT agent.ts:5
+
+##### BAD 27 0
+TOOL get_order
+PICKED AT agent.py:7
+CALLED AT agent.py:12
+READS id needed AT agent.py:6
+
+##### BAD 29 0
+TOOL cancel_order
+NOTHING RUNS IT
+
+##### BAD 30 0
+TOOL run_sql
+NOTHING RUNS IT
+
+##### BAD 33 0
+TOOL get_order
+SENT AS get_order AT agent.ts:4
+TOLD orderId required AT agent.ts:4
+PICKED AT agent.ts:7
+CALLED AT agent.ts:7
+READS id needed AT orders.ts:1
+
+##### BAD 34 0
+TOOL get_order
+CAN'T TELL the code of getOrder from the package @acme/orders
+
+##### GOOD O05 0
+TOOL list_slots
+SENT AS list_slots AT src/tools/slots.ts:3
+TOLD doctorId required AT src/tools/slots.ts:5
+TOLD day required AT src/tools/slots.ts:5
+PICKED AT src/tools/slots.ts:3
+CALLED AT src/agent.ts:18
+READS doctorId needed AT src/tools/slots.ts:6
+READS day needed AT src/tools/slots.ts:6
+
+TOOL book_slot
+SENT AS book_slot AT src/tools/book.ts:3
+TOLD slotId required AT src/tools/book.ts:5
+TOLD reason optional AT src/tools/book.ts:5
+PICKED AT src/tools/book.ts:3
+CALLED AT src/agent.ts:18
+READS slotId needed AT src/tools/book.ts:7
+READS reason optional AT src/tools/book.ts:7
+
+##### GOOD O06 0
+TOOL find_recipes
+PICKED AT app.py:15
+CALLED AT app.py:16
+READS ingredients needed AT app.py:16
+
+TOOL save_recipe
+PICKED AT app.py:17
+CALLED AT app.py:18
+READS title needed AT app.py:18
+READS steps needed AT app.py:18
+
+##### BAD O14 0
+TOOL list_slots
+SENT AS list_slots AT src/tools/slots.ts:3
+TOLD doctorId required AT src/tools/slots.ts:5
+TOLD day required AT src/tools/slots.ts:5
+PICKED AT src/tools/slots.ts:3
+CALLED AT src/agent.ts:14
+READS doctorId needed AT src/tools/slots.ts:7
+READS date needed AT src/tools/slots.ts:7
+
+##### GOOD O19 0
+TOOL cancel_order
+PICKED AT src/chat.ts:11
+CALLED AT src/chat.ts:11
+READS order_id needed AT src/chat.ts:11
+READS reason optional AT src/chat.ts:11
+
+TOOL find_order
+PICKED AT src/chat.ts:10
+CALLED AT src/chat.ts:10
+READS order_id needed AT src/chat.ts:10
+
+##### GOOD O20 0
+TOOL find_customer
+PICKED AT agent.py:10
+CALLED AT agent.py:11
+READS email needed AT agent.py:11
+
+TOOL send_invoice
+PICKED AT agent.py:12
+CALLED AT agent.py:13
+READS customer_id needed AT agent.py:13
+READS amount needed AT agent.py:13
+READS note optional AT agent.py:13
+
+##### GOOD O22 0
+TOOL list_events
+SENT AS list_events AT agent.py:16
+TOLD day required AT agent.py:9
+PICKED AT agent.py:24
+CALLED AT agent.py:25
+READS day needed AT agent.py:25
+
+TOOL add_event
+SENT AS add_event AT agent.py:16
+TOLD title required AT agent.py:12
+TOLD day required AT agent.py:13
+TOLD hour optional AT agent.py:14
+PICKED AT agent.py:26
+CALLED AT agent.py:27
+READS title needed AT agent.py:27
+READS day needed AT agent.py:27
+READS hour optional AT agent.py:27
+
+##### BAD O28 0
+TOOL find_customer
+PICKED AT agent.py:9
+CALLED AT agent.py:10
+READS email needed AT agent.py:10
+
+TOOL send_invoice
+PICKED AT agent.py:11
+CALLED AT agent.py:12
+READS customer_id needed AT agent.py:12
+READS amount needed AT agent.py:12
+
+##### BAD O28 1
+TOOL void_invoice
+NOTHING RUNS IT
+
+##### BAD O29 0
+TOOL refund_payment
+NOTHING RUNS IT
+
+##### BAD O32 0
+TOOL cancel_room
+NOTHING RUNS IT
+
+##### BAD O34 0
+TOOL list_events
+PICKED AT agent.py:16
+CALLED AT agent.py:17
+READS date needed AT agent.py:17
+
+##### GOOD H01 0
+TOOL refund_order
+CAN'T TELL the value of settings.paybackTool, which comes from the SETTINGS environment variable
+
+##### GOOD H02 0
+TOOL refund_order
+CAN'T TELL the value of settings.payback_tool, which config.load returns
+
+##### GOOD H03 0
+TOOL refund_order
+PICKED AT src/agent.js:9
+CALLED AT src/agent.js:9
+READS code needed AT src/agent.js:9
+
+##### GOOD H04 0
+TOOL refund_order
+PICKED AT agent.py:10
+CALLED AT agent.py:11
+READS code needed AT agent.py:11
+
+##### GOOD H05 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:4
+TOLD code required AT src/agent.js:4
+TOLD reason required AT src/agent.js:7
+PICKED AT src/agent.js:11
+CALLED AT src/agent.js:11
+READS code needed AT src/agent.js:11
+READS reason needed AT src/agent.js:11
+
+##### GOOD H06 0
+TOOL find_order
+SENT AS find_order AT agent.py:4
+TOLD code required AT agent.py:4
+TOLD reason required AT agent.py:7
+PICKED AT agent.py:10
+CALLED AT agent.py:11
+READS code needed AT agent.py:11
+READS reason needed AT agent.py:11
+
+##### GOOD H07 0
+TOOL book_table
+SENT AS book_table AT agent.py:5
+TOLD day required AT agent.py:5
+TOLD branch optional AT agent.py:9
+PICKED AT agent.py:13
+CALLED AT agent.py:14
+READS day needed AT agent.py:14
+READS branch needed AT agent.py:14
+
+##### GOOD H10 0
+TOOL book_table
+PICKED AT agent.py:15
+CALLED AT agent.py:17
+READS guestCount needed AT agent.py:17
+READS onDay needed AT agent.py:17
+READS note optional AT agent.py:17
+
+##### GOOD H11 0
+TOOL book_table
+PICKED AT agent.py:15
+CALLED AT agent.py:20
+READS guests needed AT agent.py:9
+
+##### GOOD H12 0
+TOOL refund_order
+PICKED AT src/refunds.js:3
+CALLED AT src/agent.js:12
+READS code needed AT src/refunds.js:3
+
+##### GOOD H13 0
+TOOL open_map
+PICKED AT web/map.ts:4
+CALLED AT web/map.ts:4
+READS town needed AT web/map.ts:4
+
+##### GOOD H14 0
+TOOL find_order
+PICKED AT server/agent.ts:10
+CALLED AT server/agent.ts:10
+READS code needed AT server/agent.ts:10
+
+TOOL open_map
+CAN'T TELL what the receiver of the `actions` sent by res.json does with the tool calls
+
+##### GOOD H17 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:4
+TOLD code required AT src/agent.js:4
+TOLD reason optional AT src/agent.js:6
+PICKED AT src/agent.js:10
+CALLED AT src/agent.js:10
+READS code needed AT src/agent.js:10
+READS reason needed AT src/agent.js:10
+
+##### GOOD H18 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:4
+TOLD code required AT src/agent.js:4
+TOLD reason optional AT src/agent.js:6
+PICKED AT src/agent.js:10
+CALLED AT src/agent.js:10
+READS code needed AT src/agent.js:10
+READS reason needed AT src/agent.js:10
+
+##### GOOD H19 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:4
+TOLD code required AT src/agent.js:4
+TOLD reason optional AT src/agent.js:6
+PICKED AT src/agent.js:10
+CALLED AT src/agent.js:10
+READS code needed AT src/agent.js:10
+READS reason needed AT src/agent.js:10
+
+##### GOOD H20 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:4
+TOLD code required AT src/agent.js:4
+TOLD reason optional AT src/agent.js:6
+PICKED AT src/agent.js:10
+CALLED AT src/agent.js:10
+READS code needed AT src/agent.js:10
+READS reason needed AT src/agent.js:10
+
+##### GOOD H21 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:5
+TOLD code required AT src/agent.js:3
+TOLD reason optional AT src/agent.js:7
+PICKED AT src/agent.js:11
+CALLED AT src/agent.js:11
+READS code needed AT src/agent.js:11
+READS reason needed AT src/agent.js:11
+
+##### GOOD H22 0
+TOOL book_table
+SENT AS book_table AT agent.py:6
+TOLD guests required AT agent.py:6
+TOLD branch optional AT agent.py:11
+PICKED AT agent.py:18
+CALLED AT agent.py:19
+READS guests needed AT agent.py:19
+READS branch needed AT agent.py:19
+
+##### GOOD H22 1
+TOOL book_table
+SENT AS book_table AT agent.py:6
+TOLD guests required AT agent.py:6
+TOLD branch optional AT agent.py:11
+PICKED AT agent.py:18
+CALLED AT agent.py:19
+READS guests needed AT agent.py:19
+READS branch needed AT agent.py:19
+
+##### GOOD H23 0
+TOOL book_table
+SENT AS book_table AT agent.py:6
+TOLD guests required AT agent.py:6
+TOLD branch optional AT agent.py:8
+PICKED AT agent.py:14
+CALLED AT agent.py:15
+READS guests needed AT agent.py:15
+READS branch needed AT agent.py:15
+
+##### GOOD H31 0
+TOOL find_order
+SENT AS find_order AT src/agent.js:4
+TOLD code required AT src/agent.js:4
+TOLD reason optional AT src/agent.js:4
+PICKED AT src/agent.js:9
+CALLED AT src/agent.js:9
+READS code needed AT src/agent.js:9
+READS reason needed AT src/agent.js:9
+
+##### GOOD H32 0
+TOOL find_order
+SENT AS find_order AT src/tools.js:2
+TOLD code required AT src/tools.js:2
+TOLD reason optional AT src/tools.js:2
+PICKED AT src/agent.js:7
+CALLED AT src/agent.js:7
+READS code needed AT src/agent.js:7
+READS reason needed AT src/agent.js:7
+

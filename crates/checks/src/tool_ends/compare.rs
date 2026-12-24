@@ -6,6 +6,10 @@
 use std::collections::BTreeSet;
 
 use super::form::{Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
+use super::reasons::{
+    DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE, NOTHING_SEEN,
+    TWO_DESCRIPTIONS,
+};
 use super::services::Services;
 use crate::client_server::Place;
 
@@ -49,6 +53,8 @@ pub struct NotCompared {
     pub reason: String,
     /// What is known already speaks for a fault: a person looks at it first.
     pub is_likely: bool,
+    /// Where the readers got stuck, and on what. `None`: they understood all of it.
+    pub stuck: Option<Unsure>,
 }
 
 /// What the comparison found.
@@ -107,6 +113,7 @@ pub fn compare(ends: &ToolEnds) -> Compared {
                 place: run.place.clone(),
                 reason: reason.to_string(),
                 is_likely: false,
+                stuck: None,
             });
         }
     }
@@ -120,16 +127,17 @@ impl<'a> Comparison<'a> {
             || self.services.may_serve(&other.file, &one.file)
     }
 
-    fn open(&mut self, tool: &Described, reason: String) {
-        self.leave(tool, reason, false);
+    fn open(&mut self, tool: &Described, reason: String, stuck: Unsure) {
+        self.leave(tool, reason, false, Some(stuck));
     }
 
-    fn leave(&mut self, tool: &Described, reason: String, is_likely: bool) {
+    fn leave(&mut self, tool: &Described, reason: String, is_likely: bool, stuck: Option<Unsure>) {
         self.found.not_compared.push(NotCompared {
             tool: tool.name.clone(),
             place: tool.place.clone(),
             reason,
             is_likely,
+            stuck,
         });
     }
 
@@ -151,11 +159,9 @@ impl<'a> Comparison<'a> {
                 }
             }
             RunBy::Itself(Some(run)) => self.fields(tool, &[run]),
-            RunBy::NotShown => self.open(
-                tool,
-                "its object may hold the code that runs it, and the code does not show it"
-                    .to_string(),
-            ),
+            RunBy::NotShown => {
+                self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
+            }
             RunBy::Itself(None) | RunBy::Elsewhere => {}
         }
     }
@@ -210,12 +216,13 @@ impl<'a> Comparison<'a> {
             .filter(|(count, _)| *count > 0)
             .max_by(|(a, x), (b, y)| a.cmp(b).then(y.place.cmp(&x.place)));
         if let Some(change) = tool.changed.as_ref().filter(|change| change.renames) {
-            self.open(tool, said(&change.unsure));
+            self.open(tool, said(&change.unsure), change.unsure.clone());
             return;
         }
-        if let Some((reason, only_mentioned)) = self.why_open(tool) {
+        if let Some((reason, only_mentioned, at)) = self.why_open(tool) {
             // Others of its list are run, and this name stands only where nothing is.
-            self.leave(tool, reason, only_mentioned && runner.is_some());
+            let is_likely = only_mentioned && runner.is_some();
+            self.leave(tool, reason, is_likely, Some(at));
             return;
         }
         let Some((count, dispatch)) = runner else {
@@ -228,7 +235,7 @@ impl<'a> Comparison<'a> {
             } else {
                 "no code we read runs it, and it stands in no list the code writes out"
             };
-            self.open(tool, reason.to_string());
+            self.open(tool, reason.to_string(), stuck(tool, NOTHING_SEEN));
             return;
         };
         let leftovers = dispatches
@@ -259,8 +266,8 @@ impl<'a> Comparison<'a> {
     }
 
     /// Why a tool that nothing is seen to run may still be run.
-    /// Whether its name standing somewhere is all there is, too.
-    fn why_open(&self, tool: &Described) -> Option<(String, bool)> {
+    /// Whether its name standing somewhere is all there is, and the place, too.
+    fn why_open(&self, tool: &Described) -> Option<(String, bool, Unsure)> {
         let may_serve = |file: &str| self.services.may_serve(file, &tool.place.file);
         let shown = self
             .ends
@@ -290,16 +297,25 @@ impl<'a> Comparison<'a> {
             .find(|u| u.hides_code && may_serve(&u.place.file));
         let mentioned = self.ends.mentions.get(&tool.name);
         let mentioned = mentioned.into_iter().flatten().find(|p| may_serve(&p.file));
-        let not_understood = shown
-            .or_else(|| loose.cloned())
-            .map(|unsure| said(&unsure))
-            .or_else(|| unread.map(|u| format!("{} in {}", u.reason, at(&u.place))));
-        not_understood.map(|reason| (reason, false)).or_else(|| {
-            let place = at(mentioned?);
-            let reason =
-                format!("the name also stands in {place}, where nothing is seen to run it");
-            Some((reason, true))
-        })
+        let not_understood = shown.or_else(|| loose.cloned()).or_else(|| {
+            unread.map(|u| Unsure {
+                place: u.place.clone(),
+                reason: u.reason.clone(),
+            })
+        });
+        if let Some(unsure) = not_understood {
+            return Some((said(&unsure), false, unsure));
+        }
+        let place = mentioned?.clone();
+        let reason = format!(
+            "the name also stands in {}, where nothing is seen to run it",
+            at(&place)
+        );
+        let unsure = Unsure {
+            place,
+            reason: NOTHING_SEEN.to_string(),
+        };
+        Some((reason, true, unsure))
     }
 
     /// The fields the code reads against the ones the model is told about.
@@ -315,20 +331,21 @@ impl<'a> Comparison<'a> {
             unread.any(|u| u.hides_code && u.place.file == file)
         };
         if let Some(lost) = runs.iter().find_map(|run| run.lost.as_ref()) {
-            self.open(tool, said(lost));
+            self.open(tool, said(lost), lost.clone());
             return;
         }
         if is_damaged(&tool.place.file) {
-            let reason = "a part of the file that describes it could not be read";
-            self.open(tool, reason.to_string());
+            let reason = DAMAGED_DESCRIPTION.to_string();
+            self.open(tool, reason, stuck(tool, DAMAGED));
             return;
         }
         let change = same_name.iter().find_map(|d| d.changed.as_ref());
         let is_whole = |d: &&Described| d.fields.whole && d.changed.is_none();
-        let more = change.map_or_else(
-            || "the description may have more fields than the code shows".to_string(),
-            |change| said(&change.unsure),
+        let more_at = change.map_or_else(
+            || stuck(tool, MAY_HAVE_MORE),
+            |change| change.unsure.clone(),
         );
+        let more = change.map_or_else(|| MAY_HAVE_MORE.to_string(), |c| said(&c.unsure));
         let mut is_silent = true;
         let mut told = BTreeSet::new();
         let mut taken = BTreeSet::new();
@@ -351,22 +368,30 @@ impl<'a> Comparison<'a> {
                         place: read.place.clone(),
                         reason: format!("the code reads `{field}`, which the description does not have, and can do without it"),
                         is_likely: false,
+                        stuck: None,
                     });
                     continue;
                 }
                 is_silent = false;
                 let described_instead = unread_instead(tool, runs, field);
+                let here = |reason: &str| Unsure {
+                    place: read.place.clone(),
+                    reason: reason.to_string(),
+                };
                 let reason = if with > 0 {
-                    Some(format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}"))
+                    let reason = format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}");
+                    Some((reason, here(TWO_DESCRIPTIONS)))
                 } else if !same_name.iter().all(is_whole) {
-                    Some(format!("{more}, and the code reads `{field}` in {place}"))
+                    let reason = format!("{more}, and the code reads `{field}` in {place}");
+                    Some((reason, more_at.clone()))
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
-                    Some(format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}"))
+                    let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
+                    Some((reason, here(HANDED_ON)))
                 } else {
                     None
                 };
-                if let Some(reason) = reason {
-                    self.open(tool, reason);
+                if let Some((reason, stuck)) = reason {
+                    self.open(tool, reason, stuck);
                     continue;
                 }
                 taken.extend(described_instead);
@@ -399,14 +424,22 @@ impl<'a> Comparison<'a> {
             if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
                 is_silent = false;
                 let run = at(&runs[0].place);
-                self.leave(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"), reads_any);
+                self.leave(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"), reads_any, None);
             }
         }
         if is_silent && same_name.iter().all(is_whole) {
             self.found.agree += 1;
         } else if is_silent {
-            self.open(tool, more);
+            self.open(tool, more, more_at);
         }
+    }
+}
+
+/// Stuck on the description itself.
+fn stuck(tool: &Described, reason: &str) -> Unsure {
+    Unsure {
+        place: tool.place.clone(),
+        reason: reason.to_string(),
     }
 }
 
@@ -434,7 +467,7 @@ fn unread_instead<'a>(tool: &'a Described, runs: &[&Run], field: &str) -> Option
 }
 
 /// The words of a name: `get_order`, `getOrder` and `GetOrder` have the same.
-fn words(name: &str) -> Vec<String> {
+pub(super) fn words(name: &str) -> Vec<String> {
     let mut words: Vec<String> = vec![String::new()];
     let mut was_lower = false;
     for c in name.chars() {

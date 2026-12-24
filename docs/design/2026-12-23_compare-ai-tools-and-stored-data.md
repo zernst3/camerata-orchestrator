@@ -156,3 +156,35 @@ Slices 1 to 3 and the count of slice 5 are built. Nothing is wired in or switche
 | Hard, 32 correct | 0 | 0 | 21 | 11 |
 
 Before, 15 of the 32 hard apps got a wrong certain difference. All these apps and counts are tests.
+
+## 9. The trial with an AI reviewer
+
+**How it works**, in `tool_ends/ask/`. Nothing calls it yet, and nothing here calls a model.
+
+- `questions()` makes one question for each cause. Everything that was not read is one question together, and that one also asks which tools there are.
+- An answer gives the line where a tool is picked, the line where its code is called, and one line for each field. `apply()` checks those lines and lets `compare.rs` compare again. An answer whose lines don't hold changes nothing: the tool stays open.
+- "Nothing runs it" is a line for a person. It is never certain and never goes away.
+- What the readers had already understood is never asked and never replaced.
+
+**How it was tried.** On 2026-12-24 helper agents answered all 82 questions of the 144 made-up apps, in two rounds. They saw only the questions and the files of the apps, without titles. Each helper got 10 to 21 questions at once, so the answers are not fully independent of each other. The answers are kept in `tests/apps/answers_1.txt` and `answers_2.txt`, and `tests/trial.rs` replays them.
+
+**Each round showed one mistake, and both led to a new check:**
+
+- **Round 1 hid a fault (O34).** The answer named the field from the class that checks the arguments, while the code after it reads another one. Now a line that only names a field shows no read, and the question says so.
+- **Round 2 made a wrong certain difference (GOOD 10).** The answer called a field needed that the app fills in from a file. Now a difference that rests on an answer is certain only when a described field is left over too. Otherwise it is a line for a person.
+
+With these checks both rounds give no wrong certain difference and hide no fault. The checks were made after the answers were seen, so this is no proof for new apps.
+
+| Made-up apps | Questions | Lines before | Lines after, round 1 | Lines after, round 2 | Of these "can't tell", round 2 |
+|---|---|---|---|---|---|
+| First review, 42 correct | 30 | 40 | 7 | 8 | 7 |
+| First review, 36 with a fault | 19 | 48 | 44 | 44 | 1, and 6 "not read" |
+| Ordinary, 17 correct | 5 | 10 | 0 | 0 | 0 |
+| Ordinary, 17 with a fault | 6 | 21 | 17 | 17 | 0 |
+| Hard, 32 correct | 22 | 25 | 5 | 5 | 5 |
+
+- No app needs more than 2 questions. An ordinary app is left with at most 1 "can't tell" line.
+- In three apps with a fault a line stays but doesn't name the fault: BAD 10, BAD 11 (a framework calls the function, so the lines of the answer don't hold) and BAD 34 (the code is in a package that isn't there).
+- **Cost:** a question has about 480 tokens, the files of these small apps about 210, an answer about 45 (all estimated at 4 characters for a token). Measured with the helpers, one more question cost about 1,900 tokens. Real apps have larger files, and which files to send is still open.
+
+**Still open before it is wired in:** a round on apps nobody has seen, real apps, and which files go with a question. The call to the model belongs in the agent layer behind `AgentDriver`.
