@@ -138,9 +138,15 @@ impl Place {
 
     fn launch(&self) -> ServerLaunchConfig {
         let folder = |name: &str| Some(format!("{}/{name}/camerata", self.dir.display()));
+        // `server_program` put one there when the test is about what the app stops.
+        let named = self.dir.join(crate::server_process::SERVER_BIN_NAME);
         ServerLaunchConfig {
             addr: self.addr.clone(),
-            bin: std::env::current_exe().unwrap(),
+            bin: if named.exists() {
+                named
+            } else {
+                std::env::current_exe().unwrap()
+            },
             args: ["--exact", "server_watch::tests::stand_in", "--nocapture"]
                 .map(str::to_string)
                 .to_vec(),
@@ -388,6 +394,9 @@ async fn a_server_a_person_started_is_not_started_again_by_itself() {
 #[serial(process_env)]
 async fn the_apps_own_server_that_does_not_answer_is_left_alone_and_the_line_says_so() {
     let scene = Scene::new();
+    // Under its real name it is one the app could stop.
+    #[cfg(target_os = "macos")]
+    server_program(&scene);
     let (server, task) = scene.watched().await;
     let own = scene.place.running()[0];
     signal("-STOP", own);
@@ -402,6 +411,11 @@ async fn the_apps_own_server_that_does_not_answer_is_left_alone_and_the_line_say
     tokio::time::sleep(scene.place.launch().patience * 2).await;
     assert_eq!(scene.place.running(), [own]);
     assert_eq!(scene.place.started(), [own], "nothing was started");
+    assert!(
+        server.text().contains("does not stop it"),
+        "{}",
+        server.text()
+    );
     signal("-CONT", own);
     scene
         .until("the line leaves", || server.text().is_empty())
