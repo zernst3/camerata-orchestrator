@@ -1,6 +1,6 @@
 # Messages: what is sent and what is received are compared (#1808)
 
-Approved by Engineering. Slices 1 to 3 are built, nothing calls them yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest and Socket.IO come first, then BullMQ. The answers to the four questions are at the end.
+Approved by Engineering. Slices 1 to 3, 5 and 6 are built, nothing calls them yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest, Socket.IO and BullMQ are read. The answers to the four questions are at the end.
 
 ## 1. One form that knows no library
 
@@ -24,7 +24,7 @@ The comparison sees only this form. Two ends meet when road, channel and name fi
 
 | Part | There | Missing |
 |---|---|---|
-| JavaScript, TypeScript | `client_server/syntax`: names across imports, which package a value comes from, who uses it. `client_server/text.rs`: text with unknown parts, constants. Both are open to the whole crate | Every use of a queue or socket accounted for; the names a function tells apart (`switch (job.name)`, `if`, a table) |
+| JavaScript, TypeScript | `client_server/syntax`: names across imports, which package a value comes from, who uses it. `client_server/text.rs`: text with unknown parts, constants. Both are open to the whole crate | Every use of a queue or socket accounted for (`message_ends/code/`); the names a function tells apart, as in `switch (job.name)`, `if`, a table (`message_ends/branches.rs`) |
 | Python | The syntax tree; the file a module name leads to (`extract/resolver.rs:667`) | Names across files. The session for AI tools writes this as a new file in `extract/`; this comparison uses it and builds none of its own |
 | `.vue`, `.svelte`, `.astro` | Nothing | Opened only to see whether an end may stand there. If so, it is "not read" for that road |
 
@@ -40,7 +40,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 | Received, and nothing sends it, or only a test does | Difference |
 | Both, and the names differ in a letter or two | Two differences, linked. They may be one mistake or two (`cell.lock`, `cell.unlock`), so a person decides |
 | Sent and received on the same side of a socket | Two differences, linked: the row names the listener that stands on the wrong side |
-| A field is read without a fallback, every sender's list is whole and none sends it | A number for the operator (answer 1) |
+| A field is read without a fallback, every sender's list is whole and none sends it | Not compared yet (answer 1) |
 | A field is sent and never read, or only some senders send it | Silent |
 
 **Correct, and silent:**
@@ -51,7 +51,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 - A dead letter queue, also one that nobody reads.
 - An old name beside a new one with the same handler, while the new one is sent. The rule's own fix asks for this during a rename.
 
-**Not compared, with the reason:** a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't read; a limit. With several servers on one road, a name must be missing on all of them.
+**Not compared, with the reason:** a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; a message on one of several channels that are handed to one function or class, because only its callers know which goes where; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't read; a limit. With several servers on one road, a name must be missing on all of them.
 
 ## 4. Slices
 
@@ -62,14 +62,14 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 | 1 | The form and the comparison, with lists written by hand | Each difference in section 3 | Each silent and each "not compared" case; the results add up |
 | 2 | Supabase broadcast and Inngest, one reader each | A renamed event each; an event that nobody receives; a function that nothing starts | `waitForEvent`, `cancelOn`, both ways to write a trigger, event `*`, a helper that sends |
 | 3 | Socket.IO, both directions | The server emits `order:paid`, the app listens to `order:payed`; the app emits a name that only the app listens to | `onAny`, namespaces, own events, a listener in a hook, a class around the socket |
-| 4 | Fields, for these three: a number for the operator, never a row | The function reads `userId`, every sender sends `user_id` | A fallback, a spread, two senders |
+| 4 | Fields: waits until the owner approves the sentence in the rule. The comparison has none until a reader fills it | The function reads `userId`, every sender sends `user_id` | A fallback, a spread, two senders |
 | 5 | An example program that prints both lists and all results for a folder, for the operator only | A small app with four faults | The same app, correct: no difference |
 | 6 | BullMQ | A job `send-reciept`, the worker knows `send-receipt`; a queue without a worker beside one that has one | The same through a constant, a worker for all names, `addBulk` |
 | 7 | Joining `Ends`: second look and rows | Stored answers | Switch off: every prompt and the saved report stay the same bytes |
 
 **The smallest part that finds real faults is slices 1 to 3.** After slice 7, in this order: Celery (`send_task` with a name), plain web sockets with a `type` in the message, server-sent events, Supabase queues, RabbitMQ. So the first version reads no Python.
 
-**Outside my folder** I need one line in `crates/checks/src/lib.rs` for the module. Slice 7 also needs the switch and one call in the inspection. The switch is registered there, because nothing runs before. Nothing changes in `client_server/`.
+**Outside my folder** I need one line in `crates/checks/src/lib.rs` for the module. Slice 7 waits until the shared `Ends` (`crates/server/src/two_ends/`) is merged. It also needs the switch and one call in the inspection. The switch is registered there, because nothing runs before. Nothing changes in `client_server/`.
 
 **Cost:** reading costs no tokens. From slice 7 on, one second look for each 20 differences begun.
 
@@ -77,15 +77,15 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 
 1. **The other end lives elsewhere.** A second worker in a repository that isn't inspected, a mobile app or an admin page uses the same queue or socket. One receiver in the inspected code makes the road look complete, and code can't see the rest. The second look asks for signs of it, and the row names the repositories that were read.
 2. **A helper hides the end.** `useSocketEvent("order:paid", show)`, a loop over a table of handlers, NestJS decorators. The reader must account for every use of a client. One it can't explain makes the road "not read", so the risk is a use it explains wrongly. Slice 3 tests each of these three: the first is read, the other two make the road "not read".
-3. **The branch on the name is read wrongly.** A worker checks two names and hands the rest to another function, or a `default` does real work. The reader lists names only when every other way out visibly does nothing or throws. Otherwise the worker receives all names. This comes with BullMQ in slice 6.
+3. **The branch on the name is read wrongly.** A worker checks two names and hands the rest to another function, or a `default` does real work. So the worker's function is walked as if it got a name that nothing in it mentions. Does it visibly do nothing then, it takes the names it mentions. Does it work all the same, it takes every name. Anything the walk can't follow means "can't tell", also `const made = await report(job.data)` before the branch: that may be the work itself.
 
 ## 6. Open
 
-**What I don't know:** how many real apps end as "not compared". One `emit(name)` in a helper silences its road. Slice 5 counts this before anything reaches a client.
+**What I don't know:** how many real apps end as "not compared". One `emit(name)` in a helper silences its road. `cargo run -p camerata-checks --example message_ends_count -- <folder>` counts this, before anything reaches a client.
 
 **Answers from Engineering:**
 
-1. **Fields:** the rule's text gets a sentence about them once the owner approves the change. Until then slice 4 is a number for the operator.
+1. **Fields:** the rule's text gets a sentence about them once the owner approves the change. Until then there is no comparison of fields.
 2. **No end at all on the other side:** "not compared".
 3. **An old name with the same handler** as one that is sent: silent.
 4. **The order:** the inspected apps are mostly built on Supabase. So Supabase broadcast and Inngest come before Socket.IO, and BullMQ is slice 6.
