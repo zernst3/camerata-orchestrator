@@ -1,10 +1,11 @@
 mod held_rows;
 mod not_confirmed;
+mod support;
 
 use serde_json::{json, Value};
 
+use self::support::*;
 use super::super::note_in_scan;
-use super::test_support::*;
 use super::*;
 use crate::ai_audit::agent_finder::{AgentStop, ScriptedAgent};
 use crate::ai_audit::FailureClass;
