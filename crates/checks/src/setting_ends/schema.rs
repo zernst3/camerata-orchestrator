@@ -1,7 +1,6 @@
 //! The settings a zod schema names: `z.object({ URL: z.string() }).parse(process.env)`, and the
 //! lists of `createEnv` from `@t3-oss/env`.
 
-use super::form::Need;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
@@ -10,7 +9,6 @@ use crate::client_server::syntax::{plain_key, At, Program, Value};
 #[derive(Debug, Clone)]
 pub(super) struct Field<'s> {
     pub(super) name: &'s str,
-    pub(super) need: Need,
     pub(super) at: At,
 }
 
@@ -77,13 +75,9 @@ fn fields<'s>(program: &Program<'s>, schema: At, left: usize) -> Option<Vec<Fiel
                 let other = first_argument(program, step.call)?;
                 replace(&mut found, fields(program, other, left)?);
             }
-            "partial" if first_argument(program, step.call).is_none() => {
-                for field in &mut found {
-                    field.need = Need::Optional;
-                }
-            }
-            "strict" | "strip" | "passthrough" | "loose" | "refine" | "superRefine" | "check"
-            | "transform" | "describe" | "readonly" | "brand" | "catchall" | "pipe" => {}
+            "partial" | "required" | "strict" | "strip" | "passthrough" | "loose" | "refine"
+            | "superRefine" | "check" | "transform" | "describe" | "readonly" | "brand"
+            | "catchall" | "pipe" => {}
             _ => return None,
         }
     }
@@ -123,57 +117,16 @@ fn fields_of_object<'s>(
         };
         found.push(Field {
             name: plain_key(tree.text(key)),
-            need: need_of(program, here(tree.child(member, "value")?)),
             at: here(member),
         });
     }
     Some(())
 }
 
-/// Whether a field may be left out, from the calls that make it.
-fn need_of(program: &Program<'_>, value: At) -> Need {
-    let Some((base, steps)) = chain(program, value) else {
-        return Need::NotShown;
-    };
-    let gives_way = |name: &str| {
-        matches!(
-            name,
-            "optional" | "nullish" | "default" | "prefault" | "catch" | "any" | "unknown"
-        )
-    };
-    let is_coerced_flag = base.name == "boolean" && base.coerced;
-    if gives_way(base.name) || is_coerced_flag || steps.iter().any(|s| gives_way(s.name)) {
-        return Need::Optional;
-    }
-    // `preprocess`, `union` and others may turn nothing into something.
-    let is_plain = matches!(
-        base.name,
-        "string"
-            | "number"
-            | "bigint"
-            | "boolean"
-            | "enum"
-            | "nativeEnum"
-            | "literal"
-            | "url"
-            | "email"
-            | "uuid"
-            | "int"
-            | "stringbool"
-    );
-    if is_plain {
-        Need::Needed
-    } else {
-        Need::NotShown
-    }
-}
-
 /// One call of a chain.
 struct Step<'s> {
     name: &'s str,
     call: At,
-    /// `z.coerce.number()`.
-    coerced: bool,
 }
 
 /// The call of zod a chain begins with, and the calls after it in their order. Names of constants
@@ -195,15 +148,7 @@ fn chain<'s>(program: &Program<'s>, at: At) -> Option<(Step<'s>, Vec<Step<'s>>)>
             let is_zod = outside.specifier == "zod" || outside.specifier.starts_with("zod/");
             let name = outside.path.last().copied().filter(|_| is_zod)?;
             steps.reverse();
-            let coerced = outside.path.contains(&"coerce");
-            return Some((
-                Step {
-                    name,
-                    call,
-                    coerced,
-                },
-                steps,
-            ));
+            return Some((Step { name, call }, steps));
         }
         if !tree.is(callee, "member_expression") {
             return None;
@@ -211,7 +156,6 @@ fn chain<'s>(program: &Program<'s>, at: At) -> Option<(Step<'s>, Vec<Step<'s>>)>
         steps.push(Step {
             name: tree.text(tree.child(callee, "property")?),
             call,
-            coerced: false,
         });
         at = At {
             file: call.file,

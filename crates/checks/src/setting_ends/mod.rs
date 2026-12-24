@@ -1,5 +1,5 @@
-//! The settings the code reads and those the example file names (#1808, slice 2). Two faults are
-//! looked for: two names that were meant to be one, and a needed name that no file mentions.
+//! The settings the code reads and those the example file names (#1808, slice 2): two spellings of
+//! one name.
 //!
 //! The design is `docs/design/2026-12-23_compare-settings-and-schedules.md`. Readers turn files
 //! into one form ([`form`]) that knows no framework; the comparison ([`compare`]) sees only that.
@@ -7,11 +7,12 @@
 //! | Reader | What it reads |
 //! |---|---|
 //! | [`example_file`] | the names in `.env.example` and files like it |
-//! | [`code`] | `process.env`, `import.meta.env`, `Bun.env` and `Deno.env` in JavaScript and TypeScript, with [`need`] for how each name is used |
+//! | [`code`] | `process.env`, `import.meta.env`, `Bun.env` and `Deno.env` in JavaScript and TypeScript: what reads a setting |
+//! | [`writes`] | the same code where it sets one, for itself or for a program it starts |
 //! | [`schema`] | the fields of a zod schema that the whole environment is handed to |
-//! | [`other_languages`] | which files read settings in a language no reader knows yet |
+//! | [`unread_forms`] | which files read settings in a form no reader knows yet |
 //! | [`mentions`] | names that stand as a word in any other file |
-//! | [`names`] | what platforms set, what libraries read, and when two names are nearly one |
+//! | [`names`] | when two names are nearly one |
 //!
 //! # Never a value
 //!
@@ -20,8 +21,9 @@
 //!
 //! # The rule when in doubt
 //!
-//! What the files do not show is "not compared" with its reason and never a fault. Every name is
-//! counted once: names = agree + quiet + missing + other names + not compared.
+//! Hosts keep settings outside the files, so "nothing sets it" is never a fault. Whatever is not
+//! read may use or set any name, and leaves every other spelling open. Every name of a package is
+//! counted once: names = agree + other names + not compared.
 //!
 //! # The switch
 //!
@@ -34,9 +36,9 @@ mod example_file;
 pub mod form;
 mod mentions;
 mod names;
-mod need;
-mod other_languages;
 mod schema;
+mod unread_forms;
+mod writes;
 
 #[cfg(test)]
 mod tests;
@@ -54,7 +56,7 @@ pub fn is_on() -> bool {
 }
 
 /// Compare the settings of a repository, or do nothing while the switch is off. `files_whole` is
-/// false when the list of files was cut off: then nothing is called missing.
+/// false when the list of files was cut off: then nothing is called a fault.
 pub fn in_repo(repo: &RepoView<'_>, files_whole: bool, on: bool) -> Option<Comparison> {
     on.then(|| compare::compare(&read(repo), files_whole))
 }
@@ -64,7 +66,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     let packages = Packages::read(repo.files);
     let mut ends = Ends::default();
     code::read(repo.files, &packages, &mut ends);
-    other_languages::read(repo.files, &mut ends);
+    unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &mut ends);
     ends

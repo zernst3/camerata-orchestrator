@@ -1,7 +1,7 @@
 //! `.env.example` and files like it. Only names are taken; a value is stepped over and never
 //! kept.
 
-use super::form::{Ends, Example, Hides, Kind, NotRead, Set, SettingName, Why};
+use super::form::{Ends, Kind, NotRead, Set, SettingName, Why};
 use crate::client_server::server::packages::Packages;
 use crate::client_server::Place;
 use crate::model_calls::skipped;
@@ -32,10 +32,6 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             continue;
         }
         let unit = packages.folder_of(path).to_string();
-        ends.examples.push(Example {
-            unit: unit.clone(),
-            place: Place::top(path),
-        });
         let (names, whole) = names(text);
         for (name, line) in names {
             ends.sets.push(Set {
@@ -49,7 +45,6 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             ends.not_read.push(NotRead {
                 place: at(path, line),
                 why: Why::ValueNotClosed,
-                hides: Hides::Set,
             });
         }
     }

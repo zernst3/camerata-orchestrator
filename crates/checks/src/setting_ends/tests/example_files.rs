@@ -26,7 +26,7 @@ fn an_example_file_is_known_by_its_name() {
         "example.env",
         "env.example",
     ] {
-        assert_eq!(ends(path, "A_KEY=\n").examples.len(), 1, "{path}");
+        assert_eq!(ends(path, "A_KEY=\n").sets.len(), 1, "{path}");
     }
     for path in [
         ".env",
@@ -34,7 +34,7 @@ fn an_example_file_is_known_by_its_name() {
         "example.ts",
         "src/environment.example.ts",
     ] {
-        assert_eq!(ends(path, "A_KEY=\n").examples.len(), 0, "{path}");
+        assert_eq!(ends(path, "A_KEY=\n").sets.len(), 0, "{path}");
     }
 }
 

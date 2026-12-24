@@ -1,5 +1,6 @@
 use super::{app, compared, compared_in, lines, SEND, SILENT};
 use crate::setting_ends::form::Kind;
+use crate::setting_ends::names::{near, Near};
 
 const BASE: &str = "SHOP_URL=\nSHOP_KEY=\n";
 
@@ -13,182 +14,120 @@ fn with_example(set: &str) -> Vec<String> {
     ]))
 }
 
+fn open(why: &str) -> [String; 1] {
+    [format!("not compared: MAIL_API_KEY: {why}")]
+}
+
+const SIMILAR: &str = "an example file names a similar setting that nothing uses";
+
 #[test]
-fn a_needed_name_that_the_example_leaves_out_is_found_and_a_named_one_is_not() {
-    assert_eq!(
-        with_example(""),
-        ["missing: MAIL_API_KEY @ src/app.ts:1 and .env.example:1"]
-    );
+fn another_spelling_is_found_and_the_same_one_is_not() {
+    for set in ["API_MAIL_KEY", "MIAL_API_KEY", "MAILAPI_KEY"] {
+        assert_eq!(
+            with_example(&format!("{set}=\n")),
+            [format!(
+                "other name: MAIL_API_KEY @ src/app.ts:1 and {set} @ .env.example:3"
+            )],
+            "{set}"
+        );
+    }
     assert_eq!(with_example("MAIL_API_KEY=\n"), SILENT);
-}
-
-#[test]
-fn two_names_that_were_meant_to_be_one_are_found() {
-    let found = |set: &str| {
-        [format!(
-            "other name: MAIL_API_KEY @ src/app.ts:1 and {set} @ .env.example:3"
-        )]
-    };
-    for set in [
-        "MAIL_KEY",
-        "API_MAIL_KEY",
-        "MAIL_API_KEYS",
-        "MIAL_API_KEY",
-        "VITE_MAIL_API_KEY",
-    ] {
-        assert_eq!(with_example(&format!("{set}=\n")), found(set), "{set}");
-    }
     // Both names are there, so nothing was mixed up.
-    assert_eq!(with_example("MAIL_KEY=\nMAIL_API_KEY=\n"), SILENT);
+    assert_eq!(with_example("API_MAIL_KEY=\nMAIL_API_KEY=\n"), SILENT);
 }
 
 #[test]
-fn a_setting_of_another_thing_is_no_partner() {
-    let missing = ["missing: MAIL_API_KEY @ src/app.ts:1 and .env.example:1"];
-    for set in [
-        "MAIL_API_TOKEN",
-        "MAIL_WEBHOOK_API_KEY",
-        "TEST_MAIL_API_KEY",
-        "API_KEY_OLD",
-        "KEY",
-        "SMS_API_KEY",
-        "MAIL_API_KEY_2",
+fn names_that_are_like_each_other_or_not() {
+    for (a, b, expected) in [
+        ("REDIS_URL", "REDIS_URI", Some(Near::Spelling)),
+        ("MAIL_FROM", "MAIL_FORM", Some(Near::Spelling)),
+        ("MAILKEY", "MAIL_KEY", Some(Near::Spelling)),
+        ("STORAGE_KEY", "STORAGA_KEY", Some(Near::Spelling)),
+        ("STORAGE_KEY", "STORGE_KEY", Some(Near::Spelling)),
+        ("MAIL_KEY", "MAIL_KEYS", Some(Near::Similar)),
+        ("MAIL_KEY", "MAIL_API_KEY", Some(Near::Similar)),
+        ("MAIL_KEY", "VITE_MAIL_KEY", Some(Near::Similar)),
+        ("MAIL_KEY", "NEXT_PUBLIC_MAIL_KEY", Some(Near::Similar)),
+        ("MAIL_KEY", "MAIL_KEY", None),
+        ("MAIL_KEY", "MAIL_KEY_OF_THE_SHOP", None),
+        ("APP_KEY", "API_KEY", None),
+        ("TEXT_KEY", "TEST_KEY", None),
+        ("LIGHT_KEY", "RIGHT_KEY", None),
+        ("DB_HOST", "DB_PORT", None),
+        ("S3_KEY", "S4_KEY", None),
+        ("NODE10_KEY", "NODE11_KEY", None),
+        ("URL", "URLS", None),
+        ("URL", "MAIL_URL", None),
     ] {
-        assert_eq!(with_example(&format!("{set}=\n")), missing, "{set}");
+        assert_eq!(near(a, b), expected, "{a} {b}");
+        assert_eq!(near(b, a), expected, "{b} {a}");
     }
-    // Two that fit equally well show nothing.
-    assert_eq!(with_example("MAIL_KEY=\nMAIL_API=\n"), missing);
 }
 
 #[test]
-fn a_partner_that_something_reads_is_none() {
-    let example = ("config/.env.example", "MAIL_KEY=\n");
-    let missing = ["missing: MAIL_API_KEY @ src/app.ts:1 and .env.example:1"];
-    for reader in [
-        ("src/other.ts", "send(process.env.MAIL_KEY!);"),
-        ("src/other.ts", "send(config.get('MAIL_KEY'));"),
-        ("scripts/send.sh", "curl -H \"$MAIL_KEY\""),
-        ("jobs/mail.py", "os.environ['MAIL_KEY']"),
-        (
-            "src/mail.vue",
-            "<script>send(import.meta.env.MAIL_KEY)</script>",
-        ),
-    ] {
-        assert_eq!(lines(&app(SEND, &[example, reader])), missing, "{reader:?}");
-    }
-    // A library may read it by itself.
-    let database = "connect(process.env.DATABASE_POOL_URL!);";
-    let found = app(database, &[("config/.env.example", "DATABASE_URL=\n")]);
+fn where_more_than_one_pair_fits_nothing_is_certain() {
     assert_eq!(
-        lines(&found),
-        ["missing: DATABASE_POOL_URL @ src/app.ts:1 and .env.example:1"]
+        with_example("MIAL_API_KEY=\nMAIL_API_KYE=\nMAIL_AIP_KEY=\nMAILAPI_KEY=\n"),
+        open(SIMILAR)
     );
+    // Two names of the code for one of the example.
+    let code = "go(process.env.MAIL_API_KEY!, process.env.API_KEY_MAIL!);";
+    let found = compared(&[(".env.example", "API_MAIL_KEY=\n"), ("src/a.ts", code)]);
+    assert_eq!(found.not_compared.len(), 2, "{found:#?}");
 }
 
 #[test]
-fn code_that_reads_any_name_leaves_a_partner_open() {
-    let more = [
-        ("config/.env.example", "MAIL_KEY=\n"),
-        (
-            "src/any.ts",
-            "export const of = (kind: string) => process.env[`${kind}_KEY`];",
-        ),
-    ];
+fn a_partner_that_something_uses_is_none() {
+    let example = ("config/.env.example", "API_MAIL_KEY=\n");
+    let nothing = open("nothing in the files sets it, and a host may");
+    for user in [
+        ("src/other.ts", "send(process.env.API_MAIL_KEY!);"),
+        ("src/other.ts", "send(config.get('API_MAIL_KEY'));"),
+        ("scripts/send.sh", "curl -H \"$API_MAIL_KEY\""),
+        ("jobs/mail.py", "os.environ['API_MAIL_KEY']"),
+        ("prisma/schema.prisma", "url = env(\"API_MAIL_KEY\")"),
+    ] {
+        assert_eq!(lines(&app(SEND, &[example, user])), nothing, "{user:?}");
+    }
+}
+
+#[test]
+fn a_list_of_files_that_was_cut_off_shows_no_difference() {
+    let example = format!("{BASE}API_MAIL_KEY=\n");
+    let files = [(".env.example", example.as_str()), ("src/app.ts", SEND)];
     assert_eq!(
-        lines(&app(SEND, &more)),
-        ["not compared: MAIL_API_KEY: a part that is not read may hold the name"]
+        lines(&compared_in(&files, false)),
+        open("not every file of the repository was looked at")
     );
 }
 
 #[test]
 fn one_name_read_at_several_places_is_one_entry_with_all_of_them() {
     let twice = format!("{SEND}\nexport const again = () => mail(process.env.MAIL_API_KEY!);");
-    let found = app(&twice, &[]);
-    assert_eq!(found.missing.len(), 1);
-    assert_eq!(found.missing[0].at.len(), 2);
-}
-
-#[test]
-fn an_example_that_nobody_keeps_as_a_list_shows_nothing() {
-    let code = "go(process.env.A_URL!, process.env.B_URL!, process.env.C_URL!);";
-    let found = compared(&[(".env.example", "A_URL=\n"), ("src/app.ts", code)]);
-    let why = "the example file names fewer than half of the needed settings, so it is no list";
-    assert_eq!(
-        lines(&found),
-        [
-            format!("not compared: B_URL: {why}"),
-            format!("not compared: C_URL: {why}")
-        ]
-    );
-}
-
-#[test]
-fn without_an_example_or_with_a_list_that_was_cut_off_nothing_is_missing() {
-    assert_eq!(
-        lines(&compared(&[("src/app.ts", SEND)])),
-        ["not compared: MAIL_API_KEY: no example file stands for this part of the repository"]
-    );
-    let code = "go(process.env.MAIL_API_KEY!, process.env.SHOP_URL!);";
-    let files = [(".env.example", BASE), ("src/app.ts", code)];
-    assert_eq!(
-        lines(&compared_in(&files, false)),
-        ["not compared: MAIL_API_KEY: not every file of the repository was looked at"]
-    );
-}
-
-#[test]
-fn each_package_is_held_against_the_example_that_stands_for_it() {
-    let package = r#"{"name":"x"}"#;
-    let web = "go(process.env.WEB_URL!, process.env.WEB_KEY!);";
-    let files = [
-        ("apps/web/package.json", package),
-        ("apps/web/.env.example", "WEB_URL=\n"),
-        ("apps/web/src/a.ts", web),
-        ("apps/api/package.json", package),
-        ("apps/api/src/b.ts", "go(process.env.QUEUE_URL!);"),
-    ];
-    assert_eq!(
-        lines(&compared(&files)),
-        [
-            "missing: WEB_KEY @ apps/web/src/a.ts:1 and apps/web/.env.example:1",
-            "not compared: QUEUE_URL: no example file stands for this part of the repository",
-        ]
-    );
-}
-
-#[test]
-fn a_name_only_an_example_has_is_counted_and_is_no_fault() {
-    let found = app("", &[("config/.env.example", "ANALYTICS_ID=\n")]);
-    assert_eq!(lines(&found), SILENT);
-    assert_eq!((found.agree, found.set_and_not_read), (2, 1));
-}
-
-#[test]
-fn a_wrong_name_in_an_example_says_that_it_is_an_example() {
-    let found = app(SEND, &[("config/.env.example", "MAIL_KEY=\n")]);
+    let found = app(&twice, &[("config/.env.example", "API_MAIL_KEY=\n")]);
+    assert_eq!(found.other_names.len(), 1);
+    assert_eq!(found.other_names[0].at.len(), 2);
     assert_eq!(found.other_names[0].kind, Kind::Example);
 }
 
 #[test]
-fn one_letter_is_a_slip_only_where_the_words_are_long_enough() {
-    let near = crate::setting_ends::names::are_nearly_one;
-    for (a, b) in [
-        ("REDIS_URL", "REDIS_URI"),
-        ("MAIL_KEY", "MAIL_KEYS"),
-        ("MAIL_FROM", "MAIL_FORM"),
-        ("MAILKEY", "MAIL_KEY"),
-        ("STORAGE_KEY", "STORAGA_KEY"),
-    ] {
-        assert!(near(a, b) && near(b, a), "{a} {b}");
-    }
-    for (a, b) in [
-        ("APP_KEY", "API_KEY"),
-        ("TEXT_KEY", "TEST_KEY"),
-        ("DB_HOST", "DB_PORT"),
-        ("S3_KEY", "S4_KEY"),
-        ("URL", "URLS"),
-        ("MAIL_KEY", "MAIL_KEY"),
-    ] {
-        assert!(!near(a, b) && !near(b, a), "{a} {b}");
-    }
+fn a_name_that_only_an_example_has_is_listed_and_is_no_difference() {
+    // `next start` reads the port by itself.
+    let found = app("", &[("config/.env.example", "PORT=\nANALYTICS_ID=\n")]);
+    assert_eq!(lines(&found), SILENT);
+    let listed: Vec<(&str, u32)> = found
+        .set_and_not_used
+        .iter()
+        .map(|s| (s.name.as_str(), s.place.line))
+        .collect();
+    assert_eq!(listed, [("PORT", 1), ("ANALYTICS_ID", 2)]);
+}
+
+#[test]
+fn a_similar_name_is_open_and_names_both_places() {
+    let found = app(SEND, &[("config/.env.example", "MAIL_KEY=\n")]);
+    assert_eq!(lines(&found), open(SIMILAR));
+    let similar = found.not_compared[0].similar.as_ref().unwrap();
+    assert_eq!(similar.name.as_str(), "MAIL_KEY");
+    assert_eq!(similar.place.file, "config/.env.example");
 }

@@ -1,6 +1,26 @@
 # Settings and schedules are compared with the code (#1808)
 
-Proposal, no code yet. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
+Slices 1 and 2 are written. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
+
+## 0. What the review changed (2026-12-24)
+
+Where this section and a later one differ, this one counts.
+
+**Settings.** Hosts, build tools and start scripts set settings outside the files, so "nothing sets it" is never a fault, and the row for missing lines is gone. The one difference is **another spelling**: the example of the package names `REDIS_URI`, nothing in the repository uses that name, and the code reads `REDIS_URL`.
+
+| The files show | Result |
+|---|---|
+| Another spelling: other order, `URL` and `URI`, a slip in a longer word | Difference |
+| The same, but the code or another file may set the right name, or a part that isn't read may use or set any | Can't tell |
+| A word more or less, a plural, a prefix: `MAIL_KEY` and `MAIL_API_KEY` | Can't tell, with both places |
+| An example names a setting that nothing uses | Can't tell, listed: `next start` reads `PORT` by itself |
+| Nothing sets a name the code reads | Can't tell |
+
+- Code that sets a setting is in the form: `process.env.A = ...`, `Object.assign(process.env, ...)`, `env` for a started program, `define`. Where it shows no name, it may set any.
+- There is no list of special names, no *needed* or *optional*, and no *app* or *script*. An example counts only for its own package.
+- Forms without a reader are named as not read: NestJS, SvelteKit `$env`, `c.env` of Hono, Go, Python, Vue, Svelte, Astro.
+
+**Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule doesn't agree but is open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too.
 
 ## 1. One form for each
 

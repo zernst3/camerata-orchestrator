@@ -3,10 +3,11 @@
 mod code_shapes;
 mod differences;
 mod example_files;
+mod review;
 mod silent;
 mod values;
 
-use super::form::{Comparison, Need, Quiet};
+use super::form::Comparison;
 use super::{in_repo, read};
 use crate::arch_checker::RepoView;
 
@@ -32,15 +33,10 @@ pub(super) fn compared(files: &[(&str, &str)]) -> Comparison {
 pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparison {
     let files = owned(files);
     let found = in_repo(&view(&files), files_whole, true).expect("it is switched on");
-    let quiet: usize = found.quiet.values().sum();
     assert_eq!(
         found.names,
-        found.agree
-            + quiet
-            + found.missing.len()
-            + found.other_names.len()
-            + found.not_compared.len(),
-        "every name is counted once: {found:#?}"
+        found.agree + found.other_names.len() + found.not_compared.len(),
+        "every name of a package is counted once: {found:#?}"
     );
     found
 }
@@ -48,14 +44,6 @@ pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparis
 /// The result in short lines.
 pub(super) fn lines(found: &Comparison) -> Vec<String> {
     let spot = |p: &crate::client_server::Place| format!("{}:{}", p.file, p.line);
-    let missing = found.missing.iter().map(|m| {
-        format!(
-            "missing: {} @ {} and {}",
-            m.name.as_str(),
-            spot(&m.at[0]),
-            spot(&m.example)
-        )
-    });
     let other = found.other_names.iter().map(|o| {
         format!(
             "other name: {} @ {} and {} @ {}",
@@ -69,7 +57,7 @@ pub(super) fn lines(found: &Comparison) -> Vec<String> {
         .not_compared
         .iter()
         .map(|n| format!("not compared: {}: {}", n.name.as_str(), n.why.words()));
-    missing.chain(other).chain(open).collect()
+    other.chain(open).collect()
 }
 
 /// An app that reads `code` beside two settings the example names, with `more` files.
@@ -86,19 +74,12 @@ pub(super) fn app(code: &str, more: &[(&str, &str)]) -> Comparison {
     compared(&files)
 }
 
-/// How `src/app.ts` reads `MAIL_API_KEY`, or nothing when it does not.
-pub(super) fn need(code: &str) -> Vec<Need> {
+/// How often `src/app.ts` reads `MAIL_API_KEY`.
+pub(super) fn reads(code: &str) -> usize {
     let files = owned(&[("src/app.ts", code)]);
     let ends = read(&view(&files));
-    ends.reads
-        .iter()
-        .filter(|r| r.name.as_str() == "MAIL_API_KEY")
-        .map(|r| r.need)
-        .collect()
-}
-
-pub(super) fn quiet(found: &Comparison, why: Quiet) -> usize {
-    found.quiet.get(&why).copied().unwrap_or_default()
+    let is_it = |r: &&super::form::Read| r.name.as_str() == "MAIL_API_KEY";
+    ends.reads.iter().filter(is_it).count()
 }
 
 pub(super) const SILENT: [&str; 0] = [];
