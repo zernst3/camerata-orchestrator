@@ -1,0 +1,56 @@
+//! Runs `tool_ends` and `compare` over a file of made-up apps. Usage: tool_probe FILE...
+//! App: `=== GOOD|BAD 01 title`, file: `--- path`.
+//! Copy to crates/checks/examples/tool_probe.rs, then:
+//! cargo run -p camerata-checks --example tool_probe -- docs/review-probes/1808/apps-tools-correct.txt
+use camerata_checks::arch_checker::RepoView;
+use camerata_checks::extract::highlight_budget::HighlightBudget;
+use camerata_checks::tool_ends::{compare::compare, tool_ends};
+
+fn main() {
+    for file in std::env::args().skip(1) {
+        let text = std::fs::read_to_string(file).unwrap();
+        for app in format!("\n{text}").split("\n=== ").skip(1) {
+            let (name, body) = app.split_once('\n').unwrap();
+            let files: Vec<(String, String)> = format!("\n{body}")
+                .split("\n--- ")
+                .skip(1)
+                .map(|f| f.split_once('\n').unwrap())
+                .map(|(p, c)| (p.to_string(), c.to_string()))
+                .collect();
+            let ends = tool_ends(&RepoView {
+                spec: "acme/shop",
+                files: &files,
+                highlight_budget: HighlightBudget::unhurried(),
+            });
+            let found = compare(&ends);
+            println!(
+                "=== {name}\n    described {} lists {} dispatches {} agree {}",
+                ends.described.len(),
+                ends.lists.len(),
+                ends.dispatches.len(),
+                found.agree
+            );
+            let lines = found.lines();
+            for (i, line) in lines.iter().enumerate() {
+                let kind = match found.differences.get(i) {
+                    Some(d) if d.only_spelling => "DIFF(spelling)",
+                    Some(_) => "DIFF",
+                    None => "open",
+                };
+                println!("    {kind} {line}");
+            }
+            for n in &found.notes {
+                println!("    [note, not printed by lines()] {} {}:{} {}", n.tool, n.place.file, n.place.line, n.reason);
+            }
+            for u in &ends.unread {
+                println!("    [unread, not printed by lines()] {}:{} {}", u.place.file, u.place.line, u.reason);
+            }
+            for d in ends.dispatches.iter().filter(|d| d.any_name.is_some()) {
+                println!("    [any name] {}", d.any_name.as_deref().unwrap());
+            }
+            for r in ends.dispatches.iter().flat_map(|d| &d.runs).filter(|r| !r.reads_all) {
+                println!("    [reads not all shown, not printed by lines()] {}", r.name);
+            }
+        }
+    }
+}

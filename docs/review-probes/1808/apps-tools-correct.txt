@@ -1,0 +1,695 @@
+=== GOOD 01 Anthropic TS, switch
+--- src/tools.ts
+export const tools = [
+  { name: "get_order", description: "Look up an order", input_schema: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } },
+  { name: "refund_order", description: "Refund", input_schema: { type: "object", properties: { order_id: { type: "string" }, amount: { type: "number" } }, required: ["order_id", "amount"] } },
+];
+--- src/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools";
+import { orders, payments } from "./services";
+const client = new Anthropic();
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const input = block.input as any;
+    switch (block.name) {
+      case "get_order": return orders.load(input.order_id);
+      case "refund_order": return payments.refund(input.order_id, input.amount);
+    }
+  }
+}
+=== GOOD 02 OpenAI JS, table of functions
+--- agent.js
+const OpenAI = require("openai");
+const { loadOrder, refund } = require("./services");
+const client = new OpenAI();
+const tools = [
+  { type: "function", function: { name: "get_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+const handlers = { get_order: ({ orderId }) => loadOrder(orderId), refund_order: ({ orderId }) => refund(orderId) };
+module.exports.answer = async (messages) => {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(await handlers[call.function.name](args)) });
+  }
+};
+=== GOOD 03 two tools, if and else (the else runs the second)
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "refund_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+];
+async function run(name: string, args: any) {
+  if (name === "get_order") {
+    return db.orders.find(args.id);
+  } else {
+    return db.refunds.create(args.id);
+  }
+}
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) if (block.type === "tool_use") await run(block.name, block.input);
+}
+=== GOOD 04 Python, last tool after the ifs without its name
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = [
+    {"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+def run(name, args):
+    if name == "get_order":
+        return load(args["order_id"])
+    return refund(args["order_id"])
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            run(block.name, block.input)
+=== GOOD 05 a family of tools by the start of the name (TS)
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "calendar_list", input_schema: { type: "object", properties: { day: { type: "string" } }, required: ["day"] } },
+  { name: "calendar_add", input_schema: { type: "object", properties: { day: { type: "string" } }, required: ["day"] } },
+];
+async function run(name: string, args: any) {
+  if (name === "get_order") return db.orders.find(args.id);
+  if (name.startsWith("calendar_")) {
+    const res = await fetch(`https://calendar.internal/${name.slice(9)}`, { method: "POST", body: JSON.stringify(args) });
+    return res.json();
+  }
+  return { error: "unknown tool" };
+}
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) if (block.type === "tool_use") await run(block.name, block.input);
+}
+=== GOOD 06 a family of tools by the start of the name (Python)
+--- agent.py
+import json, httpx
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "get_order", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}},
+    {"type": "function", "function": {"name": "crm_find", "parameters": {"type": "object", "properties": {"email": {"type": "string"}}, "required": ["email"]}}},
+]
+def run(name, args):
+    if name == "get_order":
+        return load(args["order_id"])
+    if name.startswith("crm_"):
+        return httpx.post("https://crm.internal/" + name[4:], json=args).json()
+    raise ValueError(name)
+def answer(messages):
+    res = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in res.choices[0].message.tool_calls or []:
+        run(call.function.name, json.loads(call.function.arguments))
+=== GOOD 07 handlers in camel case, found by a converted name
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { camelCase } from "lodash";
+import * as service from "./service";
+const client = new Anthropic();
+const tools = [
+  { name: "finish", input_schema: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] } },
+  { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "refund_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+];
+const handlers = { getOrder: (a) => service.load(a.id), refundOrder: (a) => service.refund(a.id) };
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    if (block.name === "finish") return block.input.answer;
+    messages.push(await handlers[camelCase(block.name)](block.input));
+  }
+}
+=== GOOD 08 the context is spread into the arguments (TS)
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "list_orders", input_schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"] } },
+];
+async function run(name: string, args: any, ctx: any) {
+  const full = { ...args, ...ctx };
+  switch (name) {
+    case "list_orders": return db.orders.where({ status: full.status, owner: full.userId.toString() });
+  }
+}
+export async function answer(messages, session) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) if (block.type === "tool_use") await run(block.name, block.input, { userId: session.user.id });
+}
+=== GOOD 09 the context is spread into the call (Python)
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [{"type": "function", "function": {"name": "list_orders", "parameters": {"type": "object", "properties": {"status": {"type": "string"}}, "required": ["status"]}}}]
+def list_orders(status, user_id):
+    return db.orders(status, user_id)
+HANDLERS = {"list_orders": list_orders}
+def answer(messages, context):
+    res = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in res.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        HANDLERS[call.function.name](**args, **context)
+=== GOOD 10 defaults filled in a loop (JS)
+--- agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import defaults from "./defaults.json";
+const client = new Anthropic();
+const tools = [
+  { name: "search_orders", input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+];
+function run(name, args) {
+  for (const [key, value] of Object.entries(defaults[name])) args[key] ??= value;
+  switch (name) {
+    case "search_orders": return db.search(args.text, args.limit.toFixed(0));
+  }
+}
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) if (block.type === "tool_use") run(block.name, block.input);
+}
+=== GOOD 11 a handler that gets the context first and gives the function back
+--- tools.ts
+export const tools = [
+  {
+    name: "get_order",
+    input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
+    handler: ({ db, user }) => async ({ orderId }) => db.orders.find(orderId, user.id),
+  },
+];
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools";
+const client = new Anthropic();
+export async function answer(messages, ctx) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: tools.map(({ handler, ...t }) => t) });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const tool = tools.find((t) => t.name === block.name);
+    await tool.handler(ctx)(block.input);
+  }
+}
+=== GOOD 12 a handler that gets { data, user }
+--- tools.ts
+export const tools = [
+  {
+    name: "get_order",
+    input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
+    handler: async ({ data, user }) => db.orders.find(data.orderId, user.id),
+  },
+];
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools";
+const client = new Anthropic();
+export async function answer(messages, user) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: tools.map(({ handler, ...t }) => t) });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const tool = tools.find((t) => t.name === block.name);
+    await tool.handler({ data: block.input, user });
+  }
+}
+=== GOOD 13 a tool that only ends the loop, asked for with find
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const SUBMIT = { name: "submit_report", input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } };
+const SEARCH = { name: "search_notes", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } };
+export async function report(messages) {
+  for (;;) {
+    const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: [SEARCH, SUBMIT] });
+    const done = res.content.find((b) => b.type === "tool_use" && b.name === SUBMIT.name);
+    if (done) return done.input.text;
+    for (const block of res.content) {
+      if (block.type === "tool_use" && block.name === SEARCH.name) messages.push(await searchNotes(block.input.query));
+    }
+  }
+}
+=== GOOD 14 args.hasOwnProperty
+--- agent.js
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [
+  { type: "function", function: { name: "update_order", parameters: { type: "object", properties: { id: { type: "string" }, note: { type: "string" } }, required: ["id"] } } },
+];
+function run(name, args) {
+  if (name === "update_order") {
+    const change = {};
+    if (args.hasOwnProperty("note")) change.note = args.note;
+    return db.update(args.id, change);
+  }
+}
+export async function answer(messages) {
+  const res = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) run(call.function.name, JSON.parse(call.function.arguments));
+}
+=== GOOD 15 the group of a tool asked for with some()
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { postToBilling } from "./billing";
+const client = new Anthropic();
+const billingTools = [
+  { name: "create_invoice", input_schema: { type: "object", properties: { amount: { type: "number" } }, required: ["amount"] } },
+];
+const ownTools = [
+  { name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: [...ownTools, ...billingTools] });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    if (billingTools.some((t) => t.name === block.name)) {
+      await fetch(`${process.env.BILLING}/${block.name}`, { method: "POST", body: JSON.stringify(block.input) });
+    } else if (block.name === "get_order") {
+      await db.orders.find(block.input.id);
+    }
+  }
+}
+=== GOOD 16 Vercel AI SDK
+--- agent.ts
+import { generateText, tool } from "ai";
+import { z } from "zod";
+export const answer = (prompt) => generateText({ model, prompt, tools: {
+  getOrder: tool({ description: "x", inputSchema: z.object({ orderId: z.string() }), execute: async ({ orderId }) => load(orderId) }),
+} });
+=== GOOD 17 LangChain Python @tool
+--- agent.py
+from langchain_core.tools import tool
+from langchain.agents import create_agent
+@tool
+def get_order(order_id: str) -> str:
+    """Look up an order."""
+    return load(order_id)
+agent = create_agent("m", tools=[get_order])
+=== GOOD 18 anthropic beta_tool and tool runner
+--- agent.py
+import anthropic
+from anthropic import beta_tool
+client = anthropic.Anthropic()
+@beta_tool
+def get_order(order_id: str) -> str:
+    """Look up an order."""
+    return load(order_id)
+runner = client.beta.messages.tool_runner(model="m", max_tokens=900, tools=[get_order], messages=[])
+=== GOOD 19 tools registered with a decorator of the app
+--- registry.py
+TOOLS = {}
+def register(schema):
+    def wrap(fn):
+        TOOLS[fn.__name__] = (schema, fn)
+        return fn
+    return wrap
+--- tools.py
+from registry import register
+@register({"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]})
+def get_order(order_id):
+    return load(order_id)
+--- agent.py
+import anthropic, tools
+from registry import TOOLS
+client = anthropic.Anthropic()
+def answer(messages):
+    described = [{"name": name, "input_schema": schema} for name, (schema, fn) in TOOLS.items()]
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=described)
+    for block in res.content:
+        if block.type == "tool_use":
+            TOOLS[block.name][1](**block.input)
+=== GOOD 20 MCP low level server
+--- server.ts
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+const server = new Server({ name: "shop", version: "1" }, { capabilities: { tools: {} } });
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
+  { name: "get_order", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+] }));
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  switch (request.params.name) { case "get_order": return load(request.params.arguments.id); }
+});
+=== GOOD 21 tools of an MCP server beside own ones
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { mcp } from "./mcp";
+const client = new Anthropic();
+const own = [{ name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }];
+export async function answer(messages) {
+  const remote = (await mcp.listTools()).tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: [...own, ...remote] });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    if (block.name === "get_order") await load(block.input.id);
+    else await mcp.callTool({ name: block.name, arguments: block.input });
+  }
+}
+=== GOOD 22 pydantic model for both ends
+--- agent.py
+import json
+import openai
+from openai import OpenAI
+from pydantic import BaseModel
+client = OpenAI()
+class GetOrder(BaseModel):
+    order_id: str
+    shop: str = "main"
+def answer(messages):
+    res = client.chat.completions.create(model="m", messages=messages, tools=[openai.pydantic_function_tool(GetOrder, name="get_order")])
+    for call in res.choices[0].message.tool_calls or []:
+        if call.function.name == "get_order":
+            order = GetOrder.model_validate_json(call.function.arguments)
+            load(order.order_id, order.shop)
+=== GOOD 23 zod schema for both ends
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+const client = new Anthropic();
+const GetOrder = z.object({ orderId: z.string(), limit: z.number().default(5) });
+const tools = [{ name: "get_order", input_schema: z.toJSONSchema(GetOrder) }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) {
+    if (block.type === "tool_use" && block.name === "get_order") {
+      const { orderId, limit } = GetOrder.parse(block.input);
+      await load(orderId, limit);
+    }
+  }
+}
+=== GOOD 24 Python match on the block
+--- agent.py
+import anthropic
+from anthropic.types import ToolUseBlock
+client = anthropic.Anthropic()
+TOOLS = [
+    {"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+    {"name": "refund_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+]
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        match block:
+            case ToolUseBlock(name="get_order", input=args):
+                load(args["order_id"])
+            case ToolUseBlock(name="refund_order", input=args):
+                refund(args["order_id"])
+=== GOOD 25 classes with a name, found in a loop (Python)
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+class GetOrder:
+    name = "get_order"
+    schema = {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}
+    def run(self, args): return load(args["order_id"])
+class Refund:
+    name = "refund_order"
+    schema = {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}
+    def run(self, args): return refund(args["order_id"])
+TOOLS = [GetOrder(), Refund()]
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=[{"name": t.name, "input_schema": t.schema} for t in TOOLS])
+    for block in res.content:
+        if block.type == "tool_use":
+            next(t for t in TOOLS if t.name == block.name).run(block.input)
+=== GOOD 26 tools from a file, code by name
+--- tools.json
+[{"name": "get_order", "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}}}]
+--- agent.py
+import json, anthropic
+from handlers import HANDLERS
+client = anthropic.Anthropic()
+TOOLS = json.load(open("tools.json"))
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            HANDLERS[block.name](**block.input)
+--- handlers.py
+def get_order(id): return load(id)
+HANDLERS = {"get_order": get_order}
+=== GOOD 27 keys changed by a package before the code reads them
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { camelizeKeys } from "humps";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const args = camelizeKeys(block.input);
+    if (block.name === "get_order") await load(args.orderId);
+  }
+}
+=== GOOD 28 two services of one repository with a tool of one name
+--- shop/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "search", input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "search") await find(b.input.query.trim());
+}
+--- help/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "search", input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "search") await find(b.input.text.trim());
+}
+=== GOOD 29 a class that dispatches with this[name]
+--- agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const tools = [
+  { name: "getOrder", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "refundOrder", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+];
+export class Agent {
+  client = new Anthropic();
+  getOrder({ id }) { return load(id); }
+  refundOrder({ id }) { return refund(id); }
+  async answer(messages) {
+    const res = await this.client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+    for (const block of res.content) if (block.type === "tool_use") await this[block.name](block.input);
+  }
+}
+=== GOOD 30 the arguments are a class of the app with a default in Python
+--- agent.py
+import json
+from openai import OpenAI
+from dataclasses import dataclass
+client = OpenAI()
+TOOLS = [{"type": "function", "name": "get_order", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"], "additionalProperties": False}}]
+@dataclass
+class GetOrder:
+    order_id: str
+    shop: str = "main"
+def answer(messages):
+    res = client.responses.create(model="m", input=messages, tools=TOOLS)
+    for item in res.output:
+        if item.type == "function_call" and item.name == "get_order":
+            order = GetOrder(**json.loads(item.arguments))
+            load(order.order_id, order.shop)
+=== GOOD 31 the last tool runs in the default case
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+const tools = [{ name: "get_order", input_schema: schema }, { name: "refund_order", input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) {
+    if (b.type !== "tool_use") continue;
+    switch (b.name) { case "get_order": await load(b.input.id); break; default: await refund(b.input.id); }
+  }
+}
+=== GOOD 32 Object.assign with the context
+--- agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "list_orders", input_schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"] } }];
+function run(name, args, ctx) {
+  Object.assign(args, ctx);
+  if (name === "list_orders") return db.orders(args.status, args.userId.toString());
+}
+export async function answer(messages, session) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use") await run(b.name, b.input, { userId: session.id });
+}
+=== GOOD 33 a set made from the names of a group (Python)
+--- agent.py
+import anthropic, httpx
+client = anthropic.Anthropic()
+S = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+OWN = [{"name": "get_order", "input_schema": S}]
+BILLING = [{"name": "make_invoice", "input_schema": S}]
+BILLING_NAMES = {t["name"] for t in BILLING}
+def run(name, args):
+    if name in BILLING_NAMES:
+        return httpx.post("https://billing.internal/" + name, json=args).json()
+    if name == "get_order":
+        return load(args["id"])
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=OWN + BILLING)
+    for block in res.content:
+        if block.type == "tool_use":
+            run(block.name, block.input)
+=== GOOD 34 dataclass with a field that is worked out
+--- agent.py
+import anthropic
+from dataclasses import dataclass, field
+client = anthropic.Anthropic()
+TOOLS = [{"name": "make_order", "input_schema": {"type": "object", "properties": {"price": {"type": "number"}, "count": {"type": "number"}}, "required": ["price", "count"]}}]
+@dataclass
+class Order:
+    price: float
+    count: int
+    total: float = field(init=False)
+    def __post_init__(self): self.total = self.price * self.count
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use" and block.name == "make_order":
+            save(Order(**block.input))
+=== GOOD 35 a pydantic model that takes the old names too
+--- agent.py
+import anthropic
+from pydantic import BaseModel, model_validator
+client = anthropic.Anthropic()
+TOOLS = [{"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}]
+class GetOrder(BaseModel):
+    id: str
+    @model_validator(mode="before")
+    @classmethod
+    def names(cls, data):
+        return {"id": data["order_id"]}
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use" and block.name == "get_order":
+            load(GetOrder.model_validate(block.input).id)
+=== GOOD 36 TypeScript enum for the names
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+enum Tool { Get = "get_order", Refund = "refund_order" }
+const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+const tools = [{ name: Tool.Get, input_schema: schema }, { name: Tool.Refund, input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) {
+    if (b.type !== "tool_use") continue;
+    if (b.name === Tool.Get) await load(b.input.id);
+    if (b.name === Tool.Refund) await refund(b.input.id);
+  }
+}
+=== GOOD 37 a type with an optional field (TS)
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }];
+interface GetOrder { id: string; trace?: string }
+async function getOrder({ id, trace }: GetOrder) { return load(id, trace); }
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use" && b.name === "get_order") await getOrder(b.input as GetOrder);
+}
+=== GOOD 38 OpenAI Responses in JS, classes with run
+--- agent.js
+import OpenAI from "openai";
+const client = new OpenAI();
+class GetOrder { run(args) { return load(args.id); } }
+class Refund { run(args) { return refund(args.id, args.amount); } }
+const p = (properties) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const tools = [
+  { type: "function", name: "get_order", strict: true, parameters: p({ id: { type: "string" } }) },
+  { type: "function", name: "refund_order", strict: true, parameters: p({ id: { type: "string" }, amount: { type: "number" } }) },
+];
+const byName = { get_order: new GetOrder(), refund_order: new Refund() };
+export async function answer(input) {
+  const res = await client.responses.create({ model: "m", input, tools });
+  for (const item of res.output) if (item.type === "function_call") await byName[item.name].run(JSON.parse(item.arguments));
+}
+=== GOOD 39 a check with the name turned round, then the tool
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = [{"name": "get_order", "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}]
+def run(name, args):
+    if name != "get_order":
+        raise ValueError(name)
+    return load(args["order_id"])
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            run(block.name, block.input)
+=== GOOD 40 keys renamed in a loop by the app itself (JS)
+--- agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [{ name: "get_order", input_schema: { type: "object", properties: { order_id: { type: "string" }, line_no: { type: "number" } }, required: ["order_id", "line_no"] } }];
+const NEW = { order_id: "order", line_no: "line" };
+function run(name, args) {
+  for (const key of Object.keys(args)) args[NEW[key]] = args[key];
+  if (name === "get_order") return load(args.order.trim(), args.line.toFixed(0));
+}
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) if (b.type === "tool_use") await run(b.name, b.input);
+}
+=== GOOD 41 long tools go to a queue, a worker runs them by name
+--- agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { Queue } from "bullmq";
+const client = new Anthropic();
+const jobs = new Queue("tools");
+const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+const tools = [{ name: "get_order", input_schema: schema }, { name: "make_report", input_schema: schema }];
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const b of res.content) {
+    if (b.type !== "tool_use") continue;
+    if (b.name === "get_order") await load(b.input.id);
+    else await jobs.add(b.name, b.input);
+  }
+}
+--- worker.ts
+import { Worker } from "bullmq";
+import * as tasks from "./tasks";
+new Worker("tools", (job) => tasks[job.name](job.data));
+--- tasks.ts
+export async function make_report({ id }) { return report(id); }
+=== GOOD 42 the same with a queue in Python
+--- agent.py
+import anthropic, queue, jobs
+client = anthropic.Anthropic()
+S = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+TOOLS = [{"name": "get_order", "input_schema": S}, {"name": "make_report", "input_schema": S}]
+JOBS = queue.Queue()
+def answer(messages):
+    res = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in res.content:
+        if block.type == "tool_use":
+            if block.name == "get_order":
+                load(block.input["id"])
+            else:
+                JOBS.put((block.name, block.input))
+def work():
+    while True:
+        name, args = JOBS.get()
+        getattr(jobs, name)(**args)
+--- jobs.py
+def make_report(id): return report(id)

@@ -1,0 +1,277 @@
+=== GOOD 01 Anthropic TS, switch
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 02 OpenAI JS, table of functions
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 03 two tools, if and else (the else runs the second)
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `refund_order` is described in agent.ts:5 and nothing runs it. agent.ts:8 runs the other tools of its list.
+=== GOOD 04 Python, last tool after the ifs without its name
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `refund_order` is described in agent.py:5 and nothing runs it. agent.py:8 runs the other tools of its list.
+=== GOOD 05 a family of tools by the start of the name (TS)
+    described 3 lists 1 dispatches 1 agree 1
+    DIFF `calendar_list` is described in agent.ts:5 and nothing runs it. agent.ts:9 runs the other tools of its list.
+    DIFF `calendar_add` is described in agent.ts:6 and nothing runs it. agent.ts:9 runs the other tools of its list.
+=== GOOD 06 a family of tools by the start of the name (Python)
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `crm_find` is described in agent.py:6 and nothing runs it. agent.py:9 runs the other tools of its list.
+=== GOOD 07 handlers in camel case, found by a converted name
+    described 3 lists 1 dispatches 1 agree 1
+    DIFF `get_order` is described in agent.ts:7 and nothing runs it. agent.ts:15 runs the other tools of its list.
+    DIFF `refund_order` is described in agent.ts:8 and nothing runs it. agent.ts:15 runs the other tools of its list.
+=== GOOD 08 the context is spread into the arguments (TS)
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `list_orders` needs `userId` in agent.ts:9. Its description in agent.ts:4 has no such field.
+=== GOOD 09 the context is spread into the call (Python)
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `list_orders` needs `user_id` in agent.py:5. Its description in agent.py:4 has no such field.
+=== GOOD 10 defaults filled in a loop (JS)
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `search_orders` needs `limit` in agent.js:10. Its description in agent.js:5 has no such field.
+=== GOOD 11 a handler that gets the context first and gives the function back
+    described 1 lists 1 dispatches 0 agree 0
+    DIFF `get_order` needs `db` in tools.ts:5. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+    DIFF `get_order` needs `user` in tools.ts:5. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+=== GOOD 12 a handler that gets { data, user }
+    described 1 lists 1 dispatches 0 agree 0
+    DIFF `get_order` needs `data` in tools.ts:5. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+    DIFF `get_order` needs `user` in tools.ts:5. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+=== GOOD 13 a tool that only ends the loop, asked for with find
+    described 2 lists 1 dispatches 2 agree 0
+    open `submit_report` in agent.ts:3 was not compared: no code was found that runs a tool of its list.
+    open `search_notes` in agent.ts:4 was not compared: no code was found that runs a tool of its list.
+    [any name] a tool that is looked up by its name in a list
+    [any name] a tool that is looked up by its name in a list
+=== GOOD 14 args.hasOwnProperty
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `update_order` needs `hasOwnProperty` in agent.js:9. Its description in agent.js:4 has no such field.
+=== GOOD 15 the group of a tool asked for with some()
+    described 2 lists 3 dispatches 1 agree 1
+    DIFF `create_invoice` is described in agent.ts:5 and nothing runs it. agent.ts:16 runs the other tools of its list.
+=== GOOD 16 Vercel AI SDK
+    described 0 lists 0 dispatches 0 agree 0
+=== GOOD 17 LangChain Python @tool
+    described 0 lists 0 dispatches 0 agree 0
+=== GOOD 18 anthropic beta_tool and tool runner
+    described 1 lists 1 dispatches 0 agree 0
+=== GOOD 19 tools registered with a decorator of the app
+    described 0 lists 0 dispatches 0 agree 0
+    [unread, not printed by lines()] agent.py:5 the name of a tool is made while the app runs
+=== GOOD 20 MCP low level server
+    described 0 lists 0 dispatches 0 agree 0
+=== GOOD 21 tools of an MCP server beside own ones
+    described 1 lists 2 dispatches 1 agree 1
+    [unread, not printed by lines()] agent.ts:6 the name of a tool is made while the app runs
+    [any name] the tool call goes to code that is not read
+=== GOOD 22 pydantic model for both ends
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 23 zod schema for both ends
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 24 Python match on the block
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 25 classes with a name, found in a loop (Python)
+    described 0 lists 0 dispatches 1 agree 0
+    [unread, not printed by lines()] agent.py:13 the name of a tool is made while the app runs
+    [any name] a tool that is looked up by its name in a list
+=== GOOD 26 tools from a file, code by name
+    described 0 lists 0 dispatches 1 agree 0
+    [note, not printed by lines()] get_order agent.py:9 it is run, and no model is told about it
+=== GOOD 27 keys changed by a package before the code reads them
+    described 1 lists 1 dispatches 1 agree 0
+    open `get_order` in agent.ts:4 was not compared: no code was found that runs a tool of its list.
+=== GOOD 28 two services of one repository with a tool of one name
+    described 2 lists 2 dispatches 2 agree 0
+    open `search` in help/agent.ts:6 was not compared: two descriptions with this name have different fields, and only one has `text`.
+    open `search` in shop/agent.ts:6 was not compared: two descriptions with this name have different fields, and only one has `query`.
+=== GOOD 29 a class that dispatches with this[name]
+    described 2 lists 1 dispatches 1 agree 0
+    open `getOrder` in agent.js:3 was not compared: no code was found that runs a tool of its list.
+    open `refundOrder` in agent.js:4 was not compared: no code was found that runs a tool of its list.
+    [any name] a table of tools that the code does not show
+=== GOOD 30 the arguments are a class of the app with a default in Python
+    described 1 lists 1 dispatches 1 agree 1
+    [note, not printed by lines()] get_order agent.py:14 the code reads `shop`, which the description does not have, and can do without it
+=== GOOD 31 the last tool runs in the default case
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `refund_order` is described in agent.ts:4 and nothing runs it. agent.ts:9 runs the other tools of its list.
+=== GOOD 32 Object.assign with the context
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `list_orders` needs `userId` in agent.js:6. Its description in agent.js:3 has no such field.
+=== GOOD 33 a set made from the names of a group (Python)
+    described 2 lists 2 dispatches 1 agree 1
+    open `make_invoice` in agent.py:5 was not compared: no code was found that runs a tool of its list.
+=== GOOD 34 dataclass with a field that is worked out
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `make_order` needs `total` in agent.py:15. Its description in agent.py:4 has no such field.
+=== GOOD 35 a pydantic model that takes the old names too
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.py:15. Its description in agent.py:4 has no such field, but `order_id`, which the code does not read.
+=== GOOD 36 TypeScript enum for the names
+    described 2 lists 1 dispatches 1 agree 2
+=== GOOD 37 a type with an optional field (TS)
+    described 1 lists 1 dispatches 1 agree 1
+    [note, not printed by lines()] get_order agent.ts:5 the code reads `trace`, which the description does not have, and can do without it
+=== GOOD 38 OpenAI Responses in JS, classes with run
+    described 2 lists 1 dispatches 1 agree 2
+    [reads not all shown, not printed by lines()] get_order
+    [reads not all shown, not printed by lines()] refund_order
+=== GOOD 39 a check with the name turned round, then the tool
+    described 1 lists 1 dispatches 1 agree 1
+=== GOOD 40 keys renamed in a loop by the app itself (JS)
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `line` in agent.js:7. Its description in agent.js:3 has no such field, but `line_no`, which the code does not read.
+    DIFF `get_order` needs `order` in agent.js:7. Its description in agent.js:3 has no such field, but `order_id`, which the code does not read.
+=== GOOD 41 long tools go to a queue, a worker runs them by name
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `make_report` is described in agent.ts:6 and nothing runs it. agent.ts:11 runs the other tools of its list.
+=== GOOD 42 the same with a queue in Python
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `make_report` is described in agent.py:4 and nothing runs it. agent.py:10 runs the other tools of its list.
+=== BAD 01 a tool described and not run (TS switch)
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF(spelling) `refund_order` is described in agent.ts:5 and nothing runs it. agent.ts:11 runs the other tools of its list, and `refundOrder`, which is not described.
+    [note, not printed by lines()] refundOrder agent.ts:11 it is run, and no model is told about it
+=== BAD 02 orderId described, id read (JS table)
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.js:4. Its description in agent.js:3 has no such field, but `orderId`, which the code does not read.
+=== BAD 03 Python args["id"] for order_id
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.py:8. Its description in agent.py:3 has no such field, but `order_id`, which the code does not read.
+=== BAD 04 Python tool missing from the table
+    described 2 lists 1 dispatches 1 agree 1
+    DIFF `cancel_order` is described in agent.py:6 and nothing runs it. agent.py:13 runs the other tools of its list.
+=== BAD 05 the code checks the wrong field and gives an error back
+    described 1 lists 1 dispatches 1 agree 1
+    [note, not printed by lines()] get_order agent.ts:6 the code reads `id`, which the description does not have, and can do without it
+=== BAD 06 the same in Python with get
+    described 1 lists 1 dispatches 1 agree 1
+    [note, not printed by lines()] get_order agent.py:6 the code reads `id`, which the description does not have, and can do without it
+=== BAD 07 keys go through a package, the read one was never described
+    described 1 lists 1 dispatches 1 agree 0
+    open `get_order` in agent.ts:4 was not compared: no code was found that runs a tool of its list.
+=== BAD 08 tools put in the list one by one
+    described 2 lists 0 dispatches 1 agree 1
+    [note, not printed by lines()] delete_order agent.py:12 it is run, and no model is told about it
+=== BAD 09 tools kept in an object, Object.values
+    described 2 lists 0 dispatches 1 agree 1
+    [note, not printed by lines()] delete_order agent.ts:12 it is run, and no model is told about it
+=== BAD 10 LangChain JS: schema orderId, code reads id
+    described 0 lists 0 dispatches 0 agree 0
+=== BAD 11 LangChain Python: args_schema and function differ
+    described 0 lists 0 dispatches 0 agree 0
+=== BAD 12 Vercel: a tool without execute, the browser has another name
+    described 0 lists 0 dispatches 0 agree 0
+=== BAD 13 MCP low level: a branch is missing
+    described 0 lists 0 dispatches 0 agree 0
+=== BAD 14 Google Gen AI: the name differs
+    described 2 lists 1 dispatches 0 agree 0
+    open `get_order` in agent.ts:4 was not compared: no code was found that runs a tool of its list.
+    open `cancel_order` in agent.ts:5 was not compared: no code was found that runs a tool of its list.
+=== BAD 15 Bedrock Converse: the field differs
+    described 0 lists 0 dispatches 0 agree 0
+=== BAD 16 two services: one lost its branch, the other has a tool of the same name
+    described 3 lists 2 dispatches 2 agree 2
+=== BAD 17 two services: the second reads the wrong field
+    described 2 lists 2 dispatches 2 agree 0
+    DIFF `search` needs `text` in help/agent.ts:6. Its description in shop/agent.ts:3 has no such field.
+=== BAD 18 three tools, one run, two forgotten
+    described 3 lists 1 dispatches 1 agree 1
+    DIFF `cancel_order` is described in agent.ts:4 and nothing runs it. agent.ts:7 runs the other tools of its list.
+    DIFF `print_label` is described in agent.ts:4 and nothing runs it. agent.ts:7 runs the other tools of its list.
+=== BAD 19 a handler beside its description gets two parameters, reads the wrong field
+    described 1 lists 0 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.ts:8. Its description in agent.ts:5 has no such field, but `orderId`, which the code does not read.
+    [any name] a table of tools that the code does not show
+=== BAD 20 tools registered in a loop, one without code
+    described 0 lists 0 dispatches 1 agree 0
+    [unread, not printed by lines()] agent.py:7 the name of a tool is made while the app runs
+    [any name] a table of tools that the code does not show
+=== BAD 21 only spelling: order_id described, orderId read
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF(spelling) `get_order` needs `orderId` in agent.ts:6. Its description in agent.ts:3 has no such field, but `order_id`, which the code does not read.
+=== BAD 22 the wrong field goes on inside an object
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `make_order` needs `quantity` in agent.js:8. Its description in agent.js:3 has no such field, but `amount`, which the code does not read.
+=== BAD 23 two wrong fields in one tool
+    described 1 lists 1 dispatches 1 agree 0
+    open `make_order` in agent.js:8 was not compared: the code hands `city` on, which the description does not have, and may do without it.
+    open `make_order` in agent.js:8 was not compared: the code hands `quantity` on, which the description does not have, and may do without it.
+=== BAD 24 the default hides a wrong field
+    described 1 lists 1 dispatches 1 agree 1
+    [note, not printed by lines()] search_orders agent.ts:6 the code reads `limit`, which the description does not have, and can do without it
+=== BAD 25 pydantic model of the code needs another field than the description
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in agent.py:12. Its description in agent.py:5 has no such field, but `order_id`, which the code does not read.
+=== BAD 26 a tool runs through a wrapper, the code reads the wrong field
+    described 1 lists 1 dispatches 1 agree 1
+    [reads not all shown, not printed by lines()] get_order
+=== BAD 27 a decorated Python function takes another name
+    described 1 lists 1 dispatches 1 agree 1
+    [reads not all shown, not printed by lines()] get_order
+=== BAD 28 the model of the tool has omit, the code reads the omitted field
+    described 1 lists 1 dispatches 1 agree 0
+    open `get_order` in agent.ts:8 was not compared: the description may have more fields than the code shows, and the code reads `id`.
+    open `get_order` in agent.ts:8 was not compared: the description may have more fields than the code shows, and the code reads `shop`.
+=== BAD 29 the name appears as a label on a page, nothing runs it
+    described 2 lists 1 dispatches 1 agree 1
+    open `cancel_order` in agent.ts:4 was not compared: the name also stands in labels.ts:1, where nothing is seen to run it.
+=== BAD 30 OpenAI custom tool: described under one name, run under another
+    described 0 lists 0 dispatches 0 agree 0
+=== BAD 31 a wrong field in a handler with a custom two part registry
+    described 1 lists 1 dispatches 0 agree 0
+    DIFF `get_order` needs `id` in agent.ts:6. Its description in agent.ts:3 has no such field, but `orderId`, which the code does not read.
+=== BAD 32 a required field that nobody reads, another one is asked for with a message to the model
+    described 1 lists 1 dispatches 1 agree 1
+    [note, not printed by lines()] send_mail agent.js:9 the code reads `to`, which the description does not have, and can do without it
+=== BAD 33 a file that can't be parsed holds the wrong field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `get_order` needs `id` in orders.ts:1. Its description in agent.ts:4 has no such field, but `orderId`, which the code does not read.
+    [unread, not printed by lines()] orders.ts:1 a part of the file could not be read
+=== BAD 34 the code that runs the tool is a package of the same company
+    described 1 lists 1 dispatches 1 agree 1
+    [reads not all shown, not printed by lines()] get_order
+=== BAD 35 the shell tool of Anthropic runs in the app, and no code runs it
+    described 2 lists 1 dispatches 1 agree 1
+=== BAD 36 standardFunction of the OpenAI SDK, the tool runs under another name
+    described 0 lists 0 dispatches 1 agree 0
+    [note, not printed by lines()] get_order agent.ts:13 it is run, and no model is told about it
+    [note, not printed by lines()] delete_order agent.ts:14 it is run, and no model is told about it
+=== CHECK A the reader is told no code was found, although the branch stands in the same file
+    described 1 lists 1 dispatches 1 agree 0
+    open `get_order` in agent.ts:5 was not compared: no code was found that runs a tool of its list.
+=== CHECK B a lookup in another service opens a real fault here, without its place
+    described 2 lists 1 dispatches 2 agree 1
+    open `cancel_order` in shop/agent.ts:4 was not compared: the code of a tool is looked up by its name.
+    [any name] the code of a tool is looked up by its name
+=== STORED GOOD 01 an older key is read once and moved
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 02 a schema fills in what older data lacks
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 03 the old field is read beside the new one
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 04 a login service writes the cookie
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 05 a package writes the key, a script in the page reads it
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 06 a key made by a function
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 07 each part of the page writes its own field
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED GOOD 08 two keys that differ in spelling only, each in its own store
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 01 cart-items written, cartItems read
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 02 the key was renamed at one end
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 03 qty written, quantity read
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 04 written to one store, read from the other
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 05 the default of a schema hides the renamed field
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 06 the cookie is written with a prefix and read without it
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 07 the parts of the key stand in another order
+    described 0 lists 0 dispatches 0 agree 0
+=== STORED BAD 08 logging out removes another key than the one that is written
+    described 0 lists 0 dispatches 0 agree 0
