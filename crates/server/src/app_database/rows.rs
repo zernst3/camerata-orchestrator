@@ -81,7 +81,7 @@ pub fn database(d: &Difference) -> String {
     let folders: Vec<&str> = there.place.path.split('/').collect();
     let folders = &folders[..folders.len().saturating_sub(1)];
     let holds_files = |folder: &&str| ["migrations", "schemas"].contains(folder);
-    let end = folders.iter().position(|f| holds_files(f));
+    let end = folders.iter().position(holds_files);
     let own = folders[..end.unwrap_or(folders.len())].join("/");
     match own.is_empty() {
         true => there.repo.clone(),
