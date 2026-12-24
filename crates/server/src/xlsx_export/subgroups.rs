@@ -458,7 +458,10 @@ fn subgroup_facts_with(
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     rule_title: "Known vulnerable dependency".to_string(),
                     citation: String::new(),
-                    category: "Dependencies".to_string(),
+                    category: crate::report_export::category_for(
+                        crate::dep_audit::DEP_AUDIT_RULE_ID,
+                        None,
+                    ),
                     class: class_of_fix(
                         (if to_do_sites.is_empty() {
                             &sites

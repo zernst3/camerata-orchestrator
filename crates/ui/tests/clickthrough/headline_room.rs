@@ -75,7 +75,7 @@ fn a_rules_own_text_as_the_headline_leaves_ten_rows_on_screen_on_a_laptop() {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,

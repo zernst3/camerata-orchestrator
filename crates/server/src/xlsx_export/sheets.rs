@@ -2037,7 +2037,8 @@ fn source_rule_ids(site: &SiteRow) -> String {
 
 fn dep_source_cells(dep: &DepRow) -> RowCells {
     let mut c = RowCells::default();
-    c.put(v::H_AREA, Cell::text("Dependencies"))
+    let area = crate::report_export::category_for(crate::dep_audit::DEP_AUDIT_RULE_ID, None);
+    c.put(v::H_AREA, Cell::text(&area))
         .put(v::H_SOURCE, Cell::text(v::SOURCE_DETERMINISTIC))
         .put(v::H_WHAT_TO_DO_HERE, Cell::wrap(dep_action(dep)))
         .put(

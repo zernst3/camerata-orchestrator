@@ -663,7 +663,7 @@ fn the_pdf_scorecard_counts_a_fitted_rule_in_the_rules_own_area() {
     report.provenance.audited_rule_ids = vec![RULE.to_string()];
     let none = report.clone();
     let fitted_row = Finding {
-        category: Some("performance".to_string()),
+        category: Some("testing-style".to_string()),
         ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
     };
     assert_ne!(

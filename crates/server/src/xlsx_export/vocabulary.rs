@@ -1365,7 +1365,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(3, "Something wrong that we found at one place in your code."),
     e(
         "Area",
-        "The part of your system a rule belongs to, such as security or testing.",
+        "The part of your system a rule belongs to, such as Security or Tests.",
         "Area columns; the scorecard on Start here",
     ),
     e(

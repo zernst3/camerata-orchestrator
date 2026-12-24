@@ -2,6 +2,7 @@
 //! scorecard and the merge counts.
 
 use super::*;
+use camerata_api_types::areas;
 
 #[test]
 fn defect_headline_takes_the_first_sentence_of_detail() {
@@ -471,10 +472,10 @@ fn three_things_order_is_unchanged_for_two_unconditional_criticals() {
     assert_eq!(json.three_things.items[1].rule_id, "SEC-SECOND");
 }
 
-// ── S5: fallback categories are title-cased (not raw lowercase tokens) ─────
+// ── S5: a rule of the library is shown in its area, also with no rule files at hand ─
 
 #[test]
-fn category_fallback_is_title_cased_without_a_corpus() {
+fn a_library_rule_has_its_area_without_a_corpus() {
     let f = finding("SUPABASE-RLS-ENABLED-1", "a.sql", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
@@ -482,11 +483,7 @@ fn category_fallback_is_title_cased_without_a_corpus() {
         None,
         &empty_opts(),
     );
-    // A9: the label is the closed taxonomy's, not the rule id's own first two tokens.
-    // Before A9 this read "Supabase RLS" — which happens to be readable only because
-    // this rule id is domain-first; the SAME mechanism produced "Arch No" for
-    // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`. See `req_a9_*`.
-    assert_eq!(json.scorecard.rows[0].category, "RLS Policy");
+    assert_eq!(json.scorecard.rows[0].category, areas::Area::SignIn.label());
 }
 
 // ── A9: a category is never a slugified rule id ───────────────────────────
@@ -504,12 +501,8 @@ const A9_UNMAPPED_RULE_IDS: &[&str] = &[
 /// req_a9: no category that reaches a client is the rule id's own tokens with title case
 /// applied.
 ///
-/// FAILS BEFORE THE CHANGE: `category_for`/`category_for_finding` both terminated in
-/// `prettify_category_key(rule_id)`, so these three ids produced the scorecard categories
-/// "Arch No", "Sec Injection" and "Legacy Unmapped" — and because `xlsx_export` names its
-/// per-area worksheets from the category, "Arch No" was a client-facing Excel tab name.
-/// Red output was three assertion failures of the form `scorecard category "Arch No" is
-/// ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 slugified`.
+/// Every row is one of the areas of the one list or "Other". These three ids once gave the rows
+/// "Arch No", "Sec Injection" and "Legacy Unmapped", and "Arch No" was the name of an Excel tab.
 #[test]
 fn req_a9_no_scorecard_category_is_a_slugified_rule_id() {
     let findings: Vec<Finding> = A9_UNMAPPED_RULE_IDS
@@ -534,12 +527,20 @@ fn req_a9_no_scorecard_category_is_a_slugified_rule_id() {
         !categories.is_empty(),
         "the fixture must produce scorecard rows, or this test proves nothing"
     );
+    let names: Vec<&str> = areas::Area::ALL
+        .into_iter()
+        .map(areas::Area::label)
+        .chain([areas::NO_AREA_LABEL])
+        .collect();
+    assert!(
+        categories.iter().all(|c| names.contains(c)),
+        "a scorecard row is named by something that is no area: {categories:?}"
+    );
     for rule_id in A9_UNMAPPED_RULE_IDS {
-        let slug = prettify_category_key(rule_id);
+        let shown = category_for(rule_id, None);
         assert!(
-            !categories.contains(&slug.as_str()),
-            "scorecard category {slug:?} is {rule_id} slugified — a rule id is internal \
-                 vocabulary and must never reach a client as a category. All rows: {categories:?}"
+            categories.contains(&shown.as_str()),
+            "{rule_id} is in no row of its area {shown:?}: {categories:?}"
         );
     }
 }
@@ -555,9 +556,9 @@ fn req_a9_no_scorecard_category_is_a_slugified_rule_id() {
 fn req_a9_unmappable_rule_ids_share_one_generic_category() {
     assert_eq!(
         category_for("LEGACY-UNMAPPED-1", None),
-        UNCATEGORIZED_CATEGORY
+        areas::NO_AREA_LABEL
     );
-    assert_eq!(category_for("VENDOR-THING-2", None), UNCATEGORIZED_CATEGORY);
+    assert_eq!(category_for("VENDOR-THING-2", None), areas::NO_AREA_LABEL);
 }
 
 /// req_a9: a rule id the closed semantic taxonomy DOES recognise gets that taxonomy's
@@ -565,18 +566,13 @@ fn req_a9_unmappable_rule_ids_share_one_generic_category() {
 /// throws away a category we can actually establish.
 #[test]
 fn req_a9_taxonomy_recognised_rule_ids_get_their_real_category() {
-    assert_eq!(
-        category_for("ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", None),
-        "Architecture"
-    );
+    assert_eq!(category_for("ARCH-LAYERS-MIXED-1", None), "Architecture");
     assert_eq!(
         category_for("SEC-INJECTION-RAW-SQL-BUILD-1", None),
-        "Injection"
+        "Security"
     );
-    assert_eq!(
-        category_for("ARCH-NO-SECRETS-IN-URL-1", None),
-        "Secret Exposure"
-    );
+    // A rule of the library has the area of its file.
+    assert_eq!(category_for("ARCH-NO-SECRETS-IN-URL-1", None), "Security");
 }
 
 // ── req_det: the cover's generated-at is the scan time, not the wall clock ─
@@ -1341,7 +1337,7 @@ fn scorecard_rows_are_ordered_action_needed_before_clean() {
         &empty_opts(),
     );
     assert_eq!(json.scorecard.rows[0].status, "Action-needed");
-    assert_eq!(json.scorecard.rows[0].category, "Secret Exposure");
+    assert_eq!(json.scorecard.rows[0].category, "Security");
     assert_eq!(json.scorecard.rows[1].status, "Clean");
 }
 
@@ -1436,7 +1432,7 @@ fn scorecard_includes_a_clean_row_for_an_audited_category_with_zero_findings() {
         .scorecard
         .rows
         .iter()
-        .find(|r| r.category == "Performance")
+        .find(|r| r.category == "API and server")
         .expect("the clean rule's category must still get a row despite zero real findings");
     assert_eq!(clean_row.status, "Clean");
     assert_eq!(clean_row.audited_rules, 1);

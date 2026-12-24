@@ -535,7 +535,7 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
 
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &subgroup,
         members.len(),
@@ -891,7 +891,7 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
 
     // Review shows the row as decided by the edit: no held line, and the export panel counts it out.
     stack.click(".triage-tab", "Tree");
-    open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
+    open_site(&stack, "cat:security", "SEC-NO-RAW-SQL-CONCAT-1", &place);
     stack.wait_for(
         "Review no longer to hold the row after its severity edit",
         &format!(
@@ -1128,7 +1128,7 @@ fn edit_a_headline_and_the_workbook_export_carries_it() {
     let site = model.site("sql-05");
     let place = format!("{}:{}", site["path"].as_str().unwrap(), site["line"]);
     let old = site["title"].as_str().unwrap().to_string();
-    open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
+    open_site(&stack, "cat:security", "SEC-NO-RAW-SQL-CONCAT-1", &place);
     let new = "Export builds a table name from a deployment setting, never from a request";
     stack.click_in(".site-detail-line", "Headline", ".site-detail-edit");
     stack.wait_for(
@@ -1203,7 +1203,7 @@ fn merge_into_a_target_and_the_row_remains() {
     let stack = Stack::open(Seed::Base);
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     let (source, target) = (place_of(&model, "sql-04"), place_of(&model, "sql-03"));
-    open_site(&stack, "cat:injection", rule, &source);
+    open_site(&stack, "cat:security", rule, &source);
     let rows_before = 13;
     stack.wait_reads("the sub-group's rows", "T.count('.site-row')", rows_before);
 
@@ -1302,7 +1302,7 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
     let (decided, edited) = (moved_place(&model, "sql-03"), moved_place(&model, "sql-04"));
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1446,7 +1446,7 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     let (decided, edited) = (moved_place(&model, "sql-03"), moved_place(&model, "sql-04"));
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1508,7 +1508,7 @@ fn the_code_arriving_in_the_pane_does_not_move_the_decision_buttons() {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1547,7 +1547,7 @@ fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
     let (other, decided) = (moved_place(&model, "sql-01"), moved_place(&model, "sql-03"));
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1639,7 +1639,7 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     let edited = moved_place(&model, "sql-04");
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1954,7 +1954,7 @@ fn adding_a_finding_with_a_stale_snippet_is_held_and_the_gate_refuses_the_export
     // Open a site (the Add button lives in the detail pane) and open the form.
     open_site(
         &stack,
-        "cat:injection",
+        "cat:security",
         "SEC-NO-RAW-SQL-CONCAT-1",
         &place_of(&model, "sql-01"),
     );
@@ -2076,7 +2076,7 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
         format!("T.find('.tree-node.focused', '') && T.find('.tree-node.focused', '').getAttribute('data-node') === {}", support::js_str(&token(id)))
     };
     for (key, then_on) in [
-        ("ArrowDown", "cat:injection"),
+        ("ArrowDown", "cat:security"),
         ("ArrowRight", ""),
         ("ArrowDown", &format!("rule:{rule}")),
         ("ArrowRight", ""),
@@ -2312,7 +2312,7 @@ fn the_add_forms_file_picker_goes_through_the_platform_and_fills_the_path() {
     let stack = Stack::open(Seed::Base);
     open_site(
         &stack,
-        "cat:injection",
+        "cat:security",
         "SEC-NO-RAW-SQL-CONCAT-1",
         &place_of(&model, "sql-01"),
     );
@@ -2459,7 +2459,7 @@ fn o_opens_real_code_and_y_copies_the_permalink_through_the_platform() {
 
     // O on the open site: the viewer shows the real file at the inspected commit, the finding's
     // own line among them.
-    open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
+    open_site(&stack, "cat:security", "SEC-NO-RAW-SQL-CONCAT-1", &place);
     stack.key("o");
     stack.wait_for("the viewer", "T.count('.cv-lines') === 1");
     stack.wait_text(".cv-lines", &snippet);

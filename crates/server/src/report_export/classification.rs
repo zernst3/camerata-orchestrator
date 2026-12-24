@@ -2,6 +2,7 @@
 //! and the evidence gate.
 
 use super::*;
+use camerata_api_types::areas::{self, Area};
 
 /// The strftime format every client-facing "generated at" string uses (the PDF cover's
 /// `generated_at`, the workbook Index's "Generated" row). Minute precision, explicit UTC.
@@ -66,159 +67,29 @@ pub(crate) fn generated_at_label(provenance: &crate::onboard::ScanProvenance) ->
         .to_string()
 }
 
-/// A small, generic technical-acronym allowlist for cosmetic title-casing — NOT a rule
-/// taxonomy, just common initialisms that should stay upper ("RLS", not "Rls") wherever they
-/// show up in a category key, whether that key came from a corpus rule's lowercase `domain`
-/// (`"supabase:rls"`) or a rule id's own uppercase tokens (`"SUPABASE-RLS-ENABLED-1"`).
-pub(crate) const CATEGORY_ACRONYMS: &[&str] = &[
-    "RLS", "SQL", "JWT", "API", "TLS", "SSL", "CSS", "UI", "URL", "URI", "CVE", "CORS", "HTML",
-    "JSON", "CSP", "XSS", "CSRF", "JS", "TS", "SSR", "SSG", "CLI", "DB",
-];
-
-/// Title-case one category-key token: a known short acronym stays upper (case-insensitive
-/// match); anything else becomes `Capitalized-then-lowercase` regardless of its original
-/// casing. Purely cosmetic — see `category_for`.
-pub(crate) fn title_case_token(tok: &str) -> String {
-    let upper = tok.to_ascii_uppercase();
-    if CATEGORY_ACRONYMS.contains(&upper.as_str()) {
-        return upper;
-    }
-    let mut chars = tok.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(first) => {
-            first.to_ascii_uppercase().to_string() + &chars.as_str().to_ascii_lowercase()
-        }
-    }
-}
-
-/// Turn a raw category key (a corpus rule's `domain`, e.g. `"supabase:rls"`, or a rule id
-/// used as a fallback, e.g. `"SUPABASE-RLS-ENABLED-1"`) into a reader-facing label: split on
-/// `-`/`:`/`_`, drop pure-numeric segments, title-case up to the first two remaining tokens
-/// (`"supabase:rls"` -> `"Supabase RLS"`).
-pub(crate) fn prettify_category_key(key: &str) -> String {
-    let tokens: Vec<&str> = key
-        .split(['-', ':', '_'])
-        .filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit()))
-        .take(2)
-        .collect();
-    if tokens.is_empty() {
-        // Same generic bucket the A9 ladder ends in, named once — a key with no usable
-        // tokens and a rule id no source can categorize are the same situation to a reader.
-        return UNCATEGORIZED_CATEGORY.to_string();
-    }
-    tokens
-        .iter()
-        .map(|t| title_case_token(t))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The ONE label a category falls back to when no real category can be established: not from
-/// the corpus (the rule has no entry), not from the finding's own calibrated `category`, and
-/// not from the closed semantic taxonomy. One honest generic bucket, in client language.
-///
-/// A9: this replaced slugifying the rule id itself. The old terminal fallback was
-/// `prettify_category_key(rule_id)`, which turns `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` into
-/// `"Arch No"` and `LEGACY-UNMAPPED-1` into `"Legacy Unmapped"`. Those strings reached the PDF
-/// scorecard's Category column AND — because `xlsx_export` names its per-area worksheets from
-/// the category — became client-facing Excel TAB names. A client opened the deliverable and
-/// saw a tab called "Arch No". A rule id is internal vocabulary; no amount of title-casing
-/// turns it into a category, and a per-rule mangled label is strictly worse than one honest
-/// generic one because it also fragments the scorecard into bogus single-row categories.
-pub(crate) const UNCATEGORIZED_CATEGORY: &str = "Other";
-
-/// Client-facing display labels for the closed semantic taxonomy
-/// (`ai_audit::KNOWN_CATEGORIES`). Only the keys whose mechanical prettification is INTERNAL
-/// vocabulary are listed; every other key already reads as client language through
-/// `prettify_category_key` (`injection` -> "Injection", `rls-policy` -> "RLS Policy",
-/// `secret-exposure` -> "Secret Exposure", ...) and is deliberately not restated here, so this
-/// table cannot drift into a second, parallel taxonomy. It RENAMES the existing taxonomy for
-/// the reader; it never adds to it.
-pub(crate) const CATEGORY_DISPLAY_OVERRIDES: &[(&str, &str)] = &[
-    // "Arch Conformance" is our governance vocabulary; the client's word is "Architecture".
-    ("arch-conformance", "Architecture"),
-    // "Testing Style" names an internal rule family; the client-facing subject is testing.
-    ("testing-style", "Testing"),
-];
-
-/// Render a category KEY (a corpus rule's `domain`, or a closed-taxonomy class) as the label a
-/// client reads: an explicit override where the mechanical prettification would leak internal
-/// vocabulary, otherwise [`prettify_category_key`].
-pub(crate) fn category_display_label(key: &str) -> String {
-    if let Some((_, label)) = CATEGORY_DISPLAY_OVERRIDES.iter().find(|(k, _)| *k == key) {
-        return (*label).to_string();
-    }
-    prettify_category_key(key)
-}
-
-/// Category for the scorecard: the corpus rule's own `domain` when known, else the closed
-/// semantic taxonomy the rule id's TOKENS classify into
-/// (`crate::ai_audit::categorize_rule_id` — the same repo-agnostic classifier calibration
-/// uses), else [`UNCATEGORIZED_CATEGORY`].
-///
-/// A9: what this function must never do is return the rule id itself with title case applied.
-/// A rule id is an internal identifier; its first two tokens are not a category, and the
-/// three-deep ladder above exists so that the only way to reach the generic bucket is for
-/// every real source of a category to have genuinely come up empty. See
-/// [`UNCATEGORIZED_CATEGORY`] for the client-facing damage the old fallback did.
+/// The area a rule is shown in, as every sheet, section and file of the package writes it: a name of
+/// the one list (`camerata_api_types::areas`), which the review screen shows too. A rule id is never
+/// title-cased into an area (A9): what nothing can place reads "Other".
 pub(crate) fn category_for(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> String {
-    if let Some(rule) = corpus.and_then(|c| c.get_by_id(rule_id)) {
-        return category_display_label(&rule.domain);
-    }
-    if let Some(class) = crate::ai_audit::categorize_rule_id(rule_id) {
-        return category_display_label(&class);
-    }
-    UNCATEGORIZED_CATEGORY.to_string()
+    areas::label_of(crate::review_tree::area_of_rule(rule_id, corpus)).to_string()
 }
 
-/// Category for a specific FINDING, preferred over [`category_for`] wherever a `Finding` (not
-/// just a bare rule id) is available: a calibrated finding knows its own semantic class, and
-/// that first-hand answer beats anything inferred from an id.
+/// The area a FINDING is shown in: the area it stands in on the review screen, so the package and
+/// the screen say the same.
 ///
-/// An AI-tier finding invents its own rule id per occurrence (`"AI-SQL-INJECTION-7"`), which
-/// has no corpus entry to join against. Before C4-P2 the fallback mangled that invented id's
-/// own tokens into a category key (`"AI-SQL-INJECTION-7"` -> `"Ai SQL"`), scattering AI
-/// findings across nonsense per-finding "categories" instead of grouping them with their real
-/// defect family, and leaving the scorecard's `audited_rules` count for that bogus category at
-/// 0 (nothing in `provenance.audited_rule_ids` was ever going to share a made-up key).
-///
-/// C4-P2 (partial mitigation): when the finding's own rule id has no corpus entry, prefer its
-/// structured `category` field — the closed taxonomy calibration already classified it into
-/// (see `ai_audit::apply_verdicts`'s `is_known_category` gate, which only ever writes a
-/// trusted value there) — over anything derived from the rule id.
-///
-/// A9 (the rest of it): that mitigation only ever covered a CALIBRATED finding. A finding
-/// whose `category` was never populated — a native-checker finding from `crates/checks`, an
-/// AI-tier finding from a run where calibration did not write a known category, a row from a
-/// report that predates the taxonomy — still fell through to `prettify_category_key(rule_id)`
-/// and reached the client mangled. The tail is now [`category_for`]'s own three-deep ladder
-/// (corpus domain, then the closed taxonomy by rule-id TOKENS, then one honest generic
-/// bucket), so no path through this function can return a slugified rule id. The first branch
-/// is unchanged: a deterministic finding with a real corpus entry is completely unaffected.
+/// The one exception is a category the reviewer set on the row: the package shows the row in the
+/// area of that category, whatever the area of its rule. A row fitted to a library rule lives in
+/// that rule's area (#742), as the rule's own rows do.
 pub(crate) fn category_for_finding(
     finding: &Finding,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> String {
-    // The reviewer's category wins over the rule's own domain.
-    let reviewer_category =
-        overlay::reviewer_edited_field(finding, camerata_api_types::edits::EditField::Category);
-    // A row fitted to a library rule lives in that rule's area (#742), as the rule's own rows do:
-    // it is counted under the rule, so its place, its Fix and its Task sit where the rule's other
-    // places sit, and the scorecard counts the rule in one area.
-    if let Some(rule) = corpus
-        .and_then(|c| c.get_by_id(crate::rule_fit::grouping_rule_id(finding)))
-        .filter(|_| !reviewer_category)
-    {
-        return category_display_label(&rule.domain);
-    }
-    if let Some(cat) = finding.category.as_deref() {
-        let cat = cat.trim();
-        if !cat.is_empty() {
-            return category_display_label(cat);
-        }
-    }
-    category_for(&finding.rule_id, corpus)
+    let reviewer_area =
+        overlay::reviewer_edited_field(finding, camerata_api_types::edits::EditField::Category)
+            .then(|| finding.category.as_deref().and_then(Area::of_category))
+            .flatten();
+    let area = reviewer_area.or_else(|| crate::review_tree::area_of_row(finding, corpus));
+    areas::label_of(area).to_string()
 }
 
 /// Which matrix cell a finding lands in. The auditor's OWN disposition wins where one
