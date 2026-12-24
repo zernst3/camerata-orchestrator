@@ -1,5 +1,5 @@
 id = "AI-APP-TOOLS-ASK-FIRST-1"
-version = 4
+version = 5
 title = "A person confirms before the AI deletes, pays, sends or publishes"
 domain = "ai-app"
 layer = "universal"
@@ -57,7 +57,7 @@ At the tool in `<path>`, put a person between the model's wish and the action.
 1. Release the page that can show a question and send the answer first. Otherwise people with an older page open wait for a question they never see.
 2. Then turn on approval for the tool with what your library offers: `toolApproval` in version 7 of the AI SDK, `needsApproval` on the tool in version 6, `needsApproval` in the OpenAI Agents SDK or `HumanInTheLoopMiddleware` in LangChain. With your own loop, save the wish with its exact values, the user and a time after which it expires, and run it only from a separate address that checks the session, that the saved user is the one in the session and that the wish hasn't expired.
 3. Show the real values from the saved wish: the recipient, the amount, what is deleted. Don't show the model's own summary alone.
-4. On confirmation, first mark the wish as used in one conditional update and go on only if that changed a row, so that two clicks don't pay twice. Then run exactly the saved values. For a payment or another outside service, pass the wish's id as the idempotency key where the service takes one. When the outcome is unclear, ask the service what happened before you try again.
+4. On confirmation, first mark the wish as started in one conditional update and go on only if that changed a row, so that two clicks don't pay twice. Then run exactly the saved values and mark the wish as done or failed. For a payment or another outside service, pass the wish's id as the idempotency key where the service takes one. When a wish stays started, as after a crash, show that its outcome is unclear and ask the service what happened before you try again.
 5. Where it fits, make the action one that can be undone instead, such as a trash with 30 days.
 Verify with test data and the test mode of your payment provider: ask the AI for the action. Nothing happens before the click or after "no". Two quick clicks run it once.
 """
@@ -75,7 +75,7 @@ At the tool in `<path>`, put a person between the model's wish and the action.
 1. Release the page that can show a question and send the answer first. Otherwise people with an older page open wait for a question they never see.
 2. Then turn on approval for the tool with what your library offers: `toolApproval` in version 7 of the AI SDK, `needsApproval` on the tool in version 6, `needsApproval` in the OpenAI Agents SDK or `HumanInTheLoopMiddleware` in LangChain. With your own loop, save the wish with its exact values, the user and a time after which it expires, and run it only from a separate address that checks the session, that the saved user is the one in the session and that the wish hasn't expired.
 3. Show the real values from the saved wish: the recipient, the amount, what is deleted. Don't show the model's own summary alone.
-4. On confirmation, first mark the wish as used in one conditional update and go on only if that changed a row, so that two clicks don't pay twice. Then run exactly the saved values. For a payment or another outside service, pass the wish's id as the idempotency key where the service takes one. When the outcome is unclear, ask the service what happened before you try again.
+4. On confirmation, first mark the wish as started in one conditional update and go on only if that changed a row, so that two clicks don't pay twice. Then run exactly the saved values and mark the wish as done or failed. For a payment or another outside service, pass the wish's id as the idempotency key where the service takes one. When a wish stays started, as after a crash, show that its outcome is unclear and ask the service what happened before you try again.
 5. Where it fits, make the action one that can be undone instead, such as a trash with 30 days.
 Verify with test data and the test mode of your payment provider: ask the AI for the action. Nothing happens before the click or after "no". Two quick clicks run it once.
 """

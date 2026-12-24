@@ -1,5 +1,5 @@
 id = "ARCH-PATH-STAYS-IN-FOLDER-1"
-version = 3
+version = 4
 title = "A file name or a path from outside never leaves the folder that the app chose"
 domain = "api-layer"
 layer = "universal"
@@ -82,14 +82,15 @@ remediation = """
 At <path> take the text out of the path. Store each upload under a random name that the server
 makes, keep the original name in a column for display and find the file through its record, after
 checking that the caller may have it. Existing files stay where they are, because their saved paths
-go on working. Where the name has to come from the request, join it to the fixed folder, resolve the
-result and compare it with the folder before the file is opened. In Node.js take
+go on working. Where the name has to come from the request, join it to the fixed folder, resolve
+the result and compare it with the folder before the file is opened. In Node.js take
 `path.relative(base, path.resolve(base, name))` and refuse a result that is empty, is `..`, begins
 with `..` and the separator or is absolute. Where links can lie inside the folder, also check that
-`fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`. In
-Python use `(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In
-Express pass `{ root }` to `res.sendFile` and in Flask use `send_from_directory`. Open the path that
-you checked and don't build it again.
+`fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`;
+the folder of a new file may also be the base itself. In Python use
+`(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In Express
+pass `{ root }` to `res.sendFile` and in Flask use `send_from_directory`. Open the path that you
+checked and don't build it again.
 
 For an archive, unpack into a new empty folder, check every name first and refuse the whole archive
 when one fails. Skip links, and limit the number and the total size of the files. In Python call
@@ -115,14 +116,15 @@ remediation = """
 At <path> take the text out of the path. Store each upload under a random name that the server
 makes, keep the original name in a column for display and find the file through its record, after
 checking that the caller may have it. Existing files stay where they are, because their saved paths
-go on working. Where the name has to come from the request, join it to the fixed folder, resolve the
-result and compare it with the folder before the file is opened. In Node.js take
+go on working. Where the name has to come from the request, join it to the fixed folder, resolve
+the result and compare it with the folder before the file is opened. In Node.js take
 `path.relative(base, path.resolve(base, name))` and refuse a result that is empty, is `..`, begins
 with `..` and the separator or is absolute. Where links can lie inside the folder, also check that
-`fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`. In
-Python use `(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In
-Express pass `{ root }` to `res.sendFile` and in Flask use `send_from_directory`. Open the path that
-you checked and don't build it again.
+`fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`;
+the folder of a new file may also be the base itself. In Python use
+`(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In Express
+pass `{ root }` to `res.sendFile` and in Flask use `send_from_directory`. Open the path that you
+checked and don't build it again.
 
 For an archive, unpack into a new empty folder, check every name first and refuse the whole archive
 when one fails. Skip links, and limit the number and the total size of the files. In Python call
