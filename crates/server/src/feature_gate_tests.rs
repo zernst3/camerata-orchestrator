@@ -197,9 +197,13 @@ async fn a_saved_routine_is_not_fired_while_routines_are_off_and_stays_saved() {
 fn the_assistant_is_told_which_parts_are_off() {
     let note = assistant_note(&FeatureFlags::default()).expect("parts are off");
     for feature in Feature::ALL {
-        // #1787: not a part of the app; the languages are named in a sentence of their own.
+        // #1776, #1787: not parts of the app; the languages are named in a sentence of their own.
         let named = note.contains(&feature.name().replace('_', " "));
-        assert_eq!(named, feature != Feature::ParkedLanguages, "{note}");
+        let of_the_app = !matches!(
+            feature,
+            Feature::CompareAppAndServer | Feature::ParkedLanguages
+        );
+        assert_eq!(named, of_the_app, "{note}");
     }
     for language in FeatureFlags::default().language_parking().languages() {
         assert!(note.contains(language.name), "{}: {note}", language.name);

@@ -40,6 +40,7 @@ mod accept_options;
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
+pub mod app_server;
 pub mod arm;
 pub mod auto_fire;
 pub mod body_limit;
@@ -3336,6 +3337,10 @@ pub(crate) async fn start_audit_job(
                         if let Some(notice) = store.hold_finder_rule_index(&mut run_controls) {
                             store.add_note(&notice);
                         }
+                        // So does the comparison of the app with its server (#1776).
+                        if let Some(notice) = store.hold_compare_app_and_server(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
@@ -3825,6 +3830,14 @@ pub(crate) async fn start_audit_job(
                 &mut report.findings,
                 corpus.as_ref(),
             );
+
+            // What comparing the app with its server left open (#1776), only when the run made the
+            // lists.
+            for line in crate::app_server::stage::note_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
 
             // ── Stage 2, the group reviewer: the architect's first reader of each rule ──
             // Runs on the final row set, so it sees every row the earlier passes added. Its

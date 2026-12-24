@@ -885,6 +885,11 @@ pub(crate) fn finding_ref(
         path: f.path.clone(),
         line: f.line,
         place_subject: crate::review_tree::place_subject(f).to_string(),
+        compared_line: f
+            .compared_with
+            .as_ref()
+            .map(|c| c.text())
+            .unwrap_or_default(),
         severity: severity.to_string(),
         headline,
         why_waiting: None,

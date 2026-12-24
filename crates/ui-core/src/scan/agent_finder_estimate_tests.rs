@@ -317,3 +317,27 @@ fn batch_selected_on_the_cli_backend_is_priced_as_the_real_time_run_it_becomes()
     // On the API backend batch is the half-price scan, so it is cheaper.
     assert!(shown("batch", ProjectBackend::Api).dollars < real_time.dollars);
 }
+
+/// Comparing the app with its server (#1776) is priced on top: longer answers for each line and
+/// each piece, and one more call for each 10,000 lines begun, also for a small repository.
+#[test]
+fn the_comparison_adds_the_longer_answers_and_its_own_calls() {
+    for (lines, calls) in [(2_000, 1), (10_000, 1), (10_001, 2)] {
+        let off = estimate(&[piece("acme", 10, lines), piece("acme", 1, 0)]);
+        let on = off.clone().with_comparison(&POOLED);
+        assert_eq!((off.comparison_calls, on.comparison_calls), (0, calls));
+        let longer = by_hand(&AGENT_FINDER_COMPARISON_LISTS, lines as f64)
+            + by_hand(&AGENT_FINDER_COMPARISON_LISTS, 0.0);
+        let looks = calls as f64 * (2_000_000.0 * 0.2e-6 + 100_000.0 * 5e-6 + 20_000.0 * 20e-6);
+        assert!(close(on.comparison_calls_usd, looks));
+        assert!(close(on.expected_usd, off.expected_usd + longer + looks));
+        assert!(close(
+            on.high_usd,
+            on.expected_usd * AGENT_FINDER_HIGH_FACTOR
+        ));
+        assert_eq!((on.pieces, on.joints_calls), (off.pieces, off.joints_calls));
+        let two = sum_agent_finder(&[on.clone(), on]);
+        assert_eq!(two.comparison_calls, 2 * calls);
+    }
+    assert_eq!(estimate(&[]).with_comparison(&POOLED), estimate(&[]));
+}

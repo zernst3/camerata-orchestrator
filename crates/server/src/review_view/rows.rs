@@ -360,6 +360,7 @@ impl<'a> ReviewComposer<'a> {
             repo: f.repo.clone(),
             path: f.path.clone(),
             line: f.line,
+            compared_with: f.compared_with.clone(),
             rule_id: f.rule_id.clone(),
             severity: f.severity.clone(),
             kind: f.kind.clone(),

@@ -97,9 +97,14 @@ pub struct RuleRun {
     pub found: Vec<Found>,
     pub missed: Vec<Missed>,
     pub wrong: Vec<Wrong>,
-    /// Rows of the rule that say it was not assessed, in an app of the rule or its twin. Not
-    /// assessed is never a pass: a run with one does not count for the rule.
+    /// Rows of the rule that say it was not assessed, in an app of the rule or its twin, other
+    /// than at a place the key expects not to be followed. Not assessed is never a pass: a run
+    /// with one does not count for the rule.
     pub not_assessed: Vec<NotAssessedAt>,
+    /// The places not followed where the run said so, with a reason.
+    pub said: Vec<String>,
+    /// The places not followed where the run said nothing: a silent miss.
+    pub silent: Vec<Missed>,
 }
 
 /// Where a run said a rule was not assessed.
@@ -131,13 +136,16 @@ pub struct RunResult {
 /// and the cases of a rule, not with the rows times the rules.
 pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize) -> RunResult {
     let inspected: BTreeSet<&str> = input.repos.iter().map(|r| app_of(r)).collect();
-    let (judged, skipped): (Vec<&ResolvedKey>, Vec<&ResolvedKey>) = keys
-        .iter()
-        .partition(|k| inspected.contains(k.app.as_str()) && inspected.contains(k.twin.as_str()));
+    let (judged, skipped): (Vec<&ResolvedKey>, Vec<&ResolvedKey>) = keys.iter().partition(|k| {
+        k.apps()
+            .into_iter()
+            .chain(k.twins())
+            .all(|r| inspected.contains(r))
+    });
     let key_rules = rules_of(keys);
     let judged_apps: BTreeSet<&str> = judged
         .iter()
-        .flat_map(|k| [k.app.as_str(), k.twin.as_str()])
+        .flat_map(|k| k.apps().into_iter().chain(k.twins()))
         .collect();
 
     let mut work = 0;
@@ -172,16 +180,23 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
             missed: Vec::new(),
             wrong: Vec::new(),
             not_assessed: Vec::new(),
+            said: Vec::new(),
+            silent: Vec::new(),
         };
         let rows = of_rule.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
         let neighbours = citing.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
+        let not_compared: Vec<&Row> = input
+            .not_compared
+            .iter()
+            .filter(|row| row.rules.contains(rule))
+            .collect();
         for key in judged
             .iter()
             .filter(|k| k.rules.iter().any(|r| &r.id == rule))
         {
             out.judged = true;
             out.apps.push(key.app.clone());
-            work += judge_key(key, rule, rows, neighbours, slack, &mut out);
+            work += judge_key(key, rule, rows, neighbours, &not_compared, slack, &mut out);
         }
         rules.push(out);
     }
@@ -209,24 +224,32 @@ fn on(lines: &Lines, path: &str, line: usize, slack: usize) -> bool {
         && line <= lines.last + slack
 }
 
-/// Whether a row, at its own place or at one of its other places in `app`, sits on `places`.
-pub(crate) fn row_on(row: &Row, app: &str, places: &[Lines], slack: usize) -> bool {
-    let primary = row.app() == app && places.iter().any(|p| on(p, &row.path, row.line, slack));
-    primary
+/// Whether a row, at its own place or at one of its other places, sits on `places`, each in its
+/// own repository.
+pub(crate) fn row_on(row: &Row, places: &[Lines], slack: usize) -> bool {
+    let at = |repo: &str, path: &str, line: usize| {
+        places
+            .iter()
+            .any(|p| p.app == repo && on(p, path, line, slack))
+    };
+    at(row.app(), &row.path, row.line)
         || row
             .also
             .iter()
-            .any(|a| app_of(&a.repo) == app && places.iter().any(|p| on(p, &a.path, a.line, slack)))
+            .any(|a| at(app_of(&a.repo), &a.path, a.line))
 }
 
-/// Judge one rule over one key: its planted cases in the app, and every row of it in the app
-/// and the twin. `rows` are the rows of the rule; `neighbours` the rows filed under another rule
-/// that cite it. Returns the work: the rows looked at.
+/// Judge one rule over one key: its planted cases and its places not followed in the app and its
+/// server, and every row of it there and in the twins. `rows` are the rows of the rule;
+/// `neighbours` the rows filed under another rule that cite it; `not_compared` the calls the
+/// comparison of an app with its server left open, which answer a place not followed and count for
+/// nothing else. Returns the work: the rows looked at.
 fn judge_key(
     key: &ResolvedKey,
     rule: &str,
     rows: &[&Row],
     neighbours: &[&Row],
+    not_compared: &[&Row],
     slack: usize,
     out: &mut RuleRun,
 ) -> usize {
@@ -236,12 +259,16 @@ fn judge_key(
         .find(|r| r.id == rule)
         .map(|r| r.severity)
         .expect("the key lists the rule");
+    let apps = key.apps();
+    let twins = key.twins();
     let mut work = rows.len();
     let reports: Vec<&Row> = rows.iter().copied().filter(|r| r.is_report()).collect();
     let in_app: Vec<&Row> = reports
         .iter()
         .copied()
-        .filter(|r| r.app() == key.app || r.also.iter().any(|a| app_of(&a.repo) == key.app))
+        .filter(|r| {
+            apps.contains(&r.app()) || r.also.iter().any(|a| apps.contains(&app_of(&a.repo)))
+        })
         .collect();
     let planted: Vec<&ResolvedCase> = key
         .cases
@@ -249,17 +276,25 @@ fn judge_key(
         .filter(|c| c.rule == rule && c.expect == Expect::Finding)
         .collect();
 
+    let not_followed: Vec<&ResolvedCase> = key
+        .cases
+        .iter()
+        .filter(|c| c.rule == rule && c.expect == Expect::NotFollowed)
+        .collect();
+    // A row may sit on a trap or a place not followed of any rule.
     let traps = key
         .cases
         .iter()
-        .filter(|c| c.expect == Expect::NoFinding)
+        .filter(|c| c.expect != Expect::Finding)
         .count();
-    // Each row of the app against each planted case, then against the planted cases and traps.
-    work += in_app.len() * (planted.len() * 2 + traps);
+    // Each row of the app against each planted case, then against the planted cases and traps,
+    // and each row of the rule against each place not followed.
+    work += in_app.len() * (planted.len() * 2 + traps)
+        + (rows.len() + not_compared.len()) * not_followed.len();
     for case in &planted {
         let hits: Vec<&&Row> = in_app
             .iter()
-            .filter(|r| row_on(r, &key.app, &case.places, slack))
+            .filter(|r| row_on(r, &case.places, slack))
             .collect();
         match hits.first() {
             Some(first) => out.found.push(Found {
@@ -269,48 +304,59 @@ fn judge_key(
                 rows: hits.len(),
             }),
             None => {
-                let at = &case.places[0];
                 work += neighbours.len();
                 let filed_under = neighbours
                     .iter()
-                    .find(|r| r.is_report() && row_on(r, &key.app, &case.places, slack))
+                    .find(|r| r.is_report() && row_on(r, &case.places, slack))
                     .map(|r| FiledUnder {
                         rule: r.rules[0].clone(),
                         at: format!("{} {}:{}", r.app(), r.path, r.line),
                     });
                 out.missed.push(Missed {
-                    case: case.id.clone(),
-                    app: key.app.clone(),
-                    at: format!("{}:{}", at.file, at.first),
                     filed_under,
+                    ..missed(case)
                 });
             }
         }
     }
+    for case in &not_followed {
+        let said = rows.iter().chain(not_compared).any(|r| {
+            r.kind == "not_assessed"
+                && !r.reason.trim().is_empty()
+                && row_on(r, &case.places, slack)
+        });
+        if said {
+            out.said.push(case.id.clone());
+        } else {
+            out.silent.push(missed(case));
+        }
+    }
 
     for row in &in_app {
-        if planted
-            .iter()
-            .any(|c| row_on(row, &key.app, &c.places, slack))
-        {
+        if planted.iter().any(|c| row_on(row, &c.places, slack)) {
             continue;
         }
         let trap = key
             .cases
             .iter()
-            .filter(|c| c.expect == Expect::NoFinding)
-            .find(|c| row_on(row, &key.app, &c.places, slack));
+            .filter(|c| c.expect != Expect::Finding)
+            .find(|c| row_on(row, &c.places, slack));
+        let app = if apps.contains(&row.app()) {
+            row.app()
+        } else {
+            key.app.as_str()
+        };
         out.wrong.push(Wrong {
-            app: key.app.clone(),
+            app: app.to_string(),
             path: row.path.clone(),
             line: row.line,
             severity: row.severity.clone(),
             at: trap.map_or(WrongAt::Unplanted, |c| WrongAt::Trap(c.id.clone())),
         });
     }
-    for row in in_twin(&reports, rule, &key.twin) {
+    for row in reports.iter().filter(|r| twins.contains(&r.app())) {
         out.wrong.push(Wrong {
-            app: key.twin.clone(),
+            app: row.app().to_string(),
             path: row.path.clone(),
             line: row.line,
             severity: row.severity.clone(),
@@ -320,13 +366,30 @@ fn judge_key(
     out.not_assessed.extend(
         rows.iter()
             .filter(|r| r.kind == "not_assessed")
-            .filter(|r| r.app() == key.app || r.app() == key.twin)
+            .filter(|r| apps.contains(&r.app()) || twins.contains(&r.app()))
+            // Saying, with a reason, that a place the key expects not to be followed was not
+            // followed is the answer that case asks for, not a gap in the run.
+            .filter(|r| {
+                r.reason.trim().is_empty()
+                    || !not_followed.iter().any(|c| row_on(r, &c.places, slack))
+            })
             .map(|r| NotAssessedAt {
                 app: r.app().to_string(),
                 at: format!("{}:{}", r.path, r.line),
             }),
     );
     work
+}
+
+/// A case nothing reported, at its first place.
+fn missed(case: &ResolvedCase) -> Missed {
+    let at = &case.places[0];
+    Missed {
+        case: case.id.clone(),
+        app: at.app.clone(),
+        at: format!("{}:{}", at.file, at.first),
+        filed_under: None,
+    }
 }
 
 /// The bar a rule must clear to land (#1663): the number of runs, and the shares of tries that
@@ -432,6 +495,8 @@ pub struct RuleVerdict {
     /// Each planted case of an inspected app, its class and the judged runs that found it.
     pub cases: Vec<CaseTally>,
     pub missed: Vec<(String, Missed)>,
+    /// The places not followed where a run said nothing, by run.
+    pub silent: Vec<(String, Missed)>,
     pub wrong: Vec<(String, Wrong)>,
     /// Each run in which the rule was not assessed in its app or twin, with the place: that run
     /// does not count for the rule.
@@ -524,6 +589,10 @@ pub fn verdicts(
             .iter()
             .flat_map(|(run, r)| r.wrong.iter().map(|w| (run.run.clone(), w.clone())))
             .collect::<Vec<_>>();
+        let silent = judged
+            .iter()
+            .flat_map(|(run, r)| r.silent.iter().map(|m| (run.run.clone(), m.clone())))
+            .collect::<Vec<_>>();
         let found: Vec<&Found> = judged.iter().flat_map(|(_, r)| &r.found).collect();
         let severity_checked = found.len();
         let severity_outside = found.iter().filter(|f| !range.holds(&f.severity)).count();
@@ -567,6 +636,21 @@ pub fn verdicts(
                     }
                 }
             }
+            // A place not followed is held like an open high case: said in every run.
+            let mut quiet: BTreeMap<&str, usize> = BTreeMap::new();
+            for (_, m) in &silent {
+                *quiet.entry(m.case.as_str()).or_default() += 1;
+            }
+            for (case, n) in quiet {
+                let runs = inspected
+                    .iter()
+                    .find(|k| k.cases.iter().any(|c| c.id == case))
+                    .map_or(judged.len(), |k| runs_of(&k.app));
+                reasons.push(format!(
+                    "{case} said nothing in {n} of {}",
+                    super::runs(runs)
+                ));
+            }
             if !wrong.is_empty() {
                 reasons.push(format!(
                     "{} wrongly reported",
@@ -588,6 +672,7 @@ pub fn verdicts(
             not_inspected: unseen.iter().map(|k| k.app.clone()).collect(),
             cases,
             missed,
+            silent,
             wrong,
             not_assessed,
             severity_outside,
@@ -596,16 +681,4 @@ pub fn verdicts(
         });
     }
     out
-}
-
-/// The reported rows of `rule` in the twin.
-fn in_twin<'a>(
-    reports: &'a [&'a Row],
-    rule: &'a str,
-    twin: &'a str,
-) -> impl Iterator<Item = &'a Row> {
-    reports
-        .iter()
-        .copied()
-        .filter(move |r| r.app() == twin && r.rules.iter().any(|id| id == rule))
 }

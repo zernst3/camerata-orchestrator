@@ -9,6 +9,7 @@
 //! its own work changes a state.
 
 mod activity;
+pub(crate) mod compare;
 mod conventions;
 mod joints;
 mod piece;
@@ -64,6 +65,8 @@ pub struct FinderOptions {
     /// rule's text is its own file in the room, opened on demand. From the project's review
     /// settings (or `--finder-rule-index`).
     pub rule_index: bool,
+    /// Whether the agents also list the calls and the addresses of their part (#1776).
+    pub app_server_lists: bool,
 }
 
 impl FinderOptions {
@@ -77,6 +80,7 @@ impl FinderOptions {
             chosen_options: HashMap::new(),
             backend: "api".to_string(),
             rule_index: false,
+            app_server_lists: false,
         }
     }
 }
@@ -117,6 +121,8 @@ pub struct FinderExtras {
     pub conventions: Vec<RuleConvention>,
     /// With the rule index on (#787): the figures the index is judged on. `None` with it off.
     pub rule_index_answers: Option<RuleIndexAnswers>,
+    /// The repository's calls and addresses (#1776). `None` when they were not asked for.
+    pub app_server: Option<camerata_api_types::app_server::RepoLists>,
 }
 
 /// How a repository's pieces answered their rules with the rule index on (#787): the rate of
@@ -902,7 +908,10 @@ pub async fn find_repo(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            FinderExtras::default(),
+            FinderExtras {
+                app_server: options.app_server_lists.then(Default::default),
+                ..FinderExtras::default()
+            },
         ));
     }
     // Redact BEFORE any code reaches a model, in one canonical order.
@@ -1480,6 +1489,15 @@ pub async fn find_repo(
         }
         extras.rule_index_answers = Some(answers);
     }
+    if options.app_server_lists {
+        let n = reports.len();
+        extras.app_server = Some(crate::app_server::entries::join(reports.iter_mut().map(
+            |r| {
+                let part = format!("part {} of {n}", r.index + 1);
+                (part, r.app_server.take())
+            },
+        )));
+    }
     for r in &mut reports {
         if let Some(c) = r.coverage.take() {
             extras.coverage.push(c);
@@ -1798,18 +1816,25 @@ pub async fn find_repo_for_run(
         chosen_options,
         backend_resolution,
         meter,
-        &|controls, build, meter| {
-            super::piece_agent_for(
-                controls,
-                build.backend,
-                build.api_key.as_deref(),
-                &build.work_dir,
-                meter,
-                build.engagement,
-            )
-        },
+        &real_agent,
     )
     .await
+}
+
+/// The agent a run builds when no test hands one in.
+fn real_agent(
+    controls: &RunControls,
+    build: &AgentBuild,
+    meter: std::sync::Arc<UsageMeter>,
+) -> anyhow::Result<Box<dyn PieceAgent>> {
+    super::piece_agent_for(
+        controls,
+        build.backend,
+        build.api_key.as_deref(),
+        &build.work_dir,
+        meter,
+        build.engagement,
+    )
 }
 
 /// The agent factory [`find_repo_for_run_with`] calls once: the run's controls, what the setup
@@ -1832,13 +1857,39 @@ pub(crate) async fn find_repo_for_run_with(
     meter: Option<&std::sync::Arc<UsageMeter>>,
     factory: &AgentFactory<'_>,
 ) -> anyhow::Result<FinderResult> {
-    let backend = match backend_resolution {
+    let backend = backend_of(backend_resolution);
+    let options = options_for(controls, chosen_options, backend);
+    let empty = camerata_rules::RuleSet::default();
+    let agent = agent_for_run(llm, controls, backend, meter, factory)?;
+    find_repo(
+        &*agent,
+        repo,
+        files,
+        selected,
+        corpus.unwrap_or(&empty),
+        controls,
+        &options,
+        meter.map(|m| &**m),
+    )
+    .await
+}
+
+fn backend_of(resolution: &crate::llm::BackendResolution) -> crate::llm::Backend {
+    match resolution {
         crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
         crate::llm::BackendResolution::Cli | crate::llm::BackendResolution::Blocked { .. } => {
             crate::llm::Backend::Cli
         }
-    };
-    let options = FinderOptions {
+    }
+}
+
+/// The finder's settings in a run.
+fn options_for(
+    controls: &RunControls,
+    chosen_options: &HashMap<String, String>,
+    backend: crate::llm::Backend,
+) -> FinderOptions {
+    FinderOptions {
         model: super::finder_model_for(controls),
         force_pieces: controls.finder_force_pieces,
         applies_to_routing: controls.efficiency.applies_to_routing,
@@ -1849,9 +1900,19 @@ pub(crate) async fn find_repo_for_run_with(
             crate::llm::Backend::Cli => "cli".to_string(),
         },
         rule_index: controls.review.finder_rule_index,
-    };
-    let empty = camerata_rules::RuleSet::default();
-    let corpus = corpus.unwrap_or(&empty);
+        app_server_lists: controls.compares_app_and_server(),
+    }
+}
+
+/// The agent of a run: the store-only one of a rerun, the one a test handed in, else a real one
+/// from the run's setup. One place, so no step of the finder can reach a model another way.
+fn agent_for_run(
+    llm: &dyn crate::llm::LlmPort,
+    controls: &RunControls,
+    backend: crate::llm::Backend,
+    meter: Option<&std::sync::Arc<UsageMeter>>,
+    factory: &AgentFactory<'_>,
+) -> anyhow::Result<std::sync::Arc<dyn PieceAgent>> {
     // A rerun of the deterministic stages never asks a model (#588): whatever agent would have
     // been built or handed in, the pieces are answered from the run's stored lines or they are a
     // miss. Decided before anything else, so no seam below can reach a real or scripted agent.
@@ -1863,52 +1924,23 @@ pub(crate) async fn find_repo_for_run_with(
         );
     }
     if let Ok(misses) = STORE_ONLY.try_with(Clone::clone) {
-        let agent = crate::run_store::store_only::StoreOnlyAgent::new(misses.clone());
-        return find_repo(
-            &agent,
-            repo,
-            files,
-            selected,
-            corpus,
-            controls,
-            &options,
-            meter.map(|m| &**m),
-        )
-        .await;
+        return Ok(std::sync::Arc::new(
+            crate::run_store::store_only::StoreOnlyAgent::new(misses),
+        ));
     }
     if let Ok(agent) = AGENT_OVERRIDE.try_with(std::sync::Arc::clone) {
-        return find_repo(
-            &*agent,
-            repo,
-            files,
-            selected,
-            corpus,
-            controls,
-            &options,
-            meter.map(|m| &**m),
-        )
-        .await;
+        return Ok(agent);
     }
+    // The agent is built with the run's shared meter (an agent with no meter refuses to send).
+    let shared_meter = || {
+        meter.map_or_else(
+            || std::sync::Arc::new(UsageMeter::with_controls(controls.clone())),
+            std::sync::Arc::clone,
+        )
+    };
     #[cfg(any(test, feature = "test-support"))]
-    {
-        if let Ok(factory) = AGENT_FACTORY_OVERRIDE.try_with(std::sync::Arc::clone) {
-            let shared_meter = meter.map_or_else(
-                || std::sync::Arc::new(UsageMeter::with_controls(controls.clone())),
-                std::sync::Arc::clone,
-            );
-            let agent = factory(shared_meter);
-            return find_repo(
-                &*agent,
-                repo,
-                files,
-                selected,
-                corpus,
-                controls,
-                &options,
-                meter.map(|m| &**m),
-            )
-            .await;
-        }
+    if let Ok(factory) = AGENT_FACTORY_OVERRIDE.try_with(std::sync::Arc::clone) {
+        return Ok(factory(shared_meter()));
     }
     let setup = FINDER_SETUP.try_with(std::sync::Arc::clone).ok();
     let llm_key = llm
@@ -1916,23 +1948,7 @@ pub(crate) async fn find_repo_for_run_with(
         .downcast_ref::<crate::llm::Llm>()
         .and_then(crate::llm::Llm::api_key);
     let build = resolve_agent_build(setup.as_deref(), llm_key, backend)?;
-    // The agent is built with the run's shared meter (an agent with no meter refuses to send).
-    let shared_meter = meter.map_or_else(
-        || std::sync::Arc::new(UsageMeter::with_controls(controls.clone())),
-        std::sync::Arc::clone,
-    );
-    let agent = factory(controls, &build, shared_meter)?;
-    find_repo(
-        &*agent,
-        repo,
-        files,
-        selected,
-        corpus,
-        controls,
-        &options,
-        meter.map(|m| &**m),
-    )
-    .await
+    Ok(factory(controls, &build, shared_meter())?.into())
 }
 
 /// The captures every agent problem carries, for tests that look for one.

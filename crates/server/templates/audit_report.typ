@@ -579,6 +579,10 @@
           #linebreak()
           #text(size: 8.5pt, fill: ink_soft)[#item.closes_line]
         ]
+        #if item.at("compared_line", default: "") != "" [
+          #linebreak()
+          #text(size: 8.5pt, fill: ink_soft)[#breakable(item.compared_line, n: 60)]
+        ]
         #if item.places_line != "" [
           #linebreak()
           #text(size: 8.5pt, fill: ink_soft)[#item.places_line]
@@ -706,6 +710,10 @@
       #linebreak()
       #text(font: mono, size: 8pt, fill: ink_faint)[#breakable(item.place, n: 60)]
       #linebreak()
+      #if item.at("compared_line", default: "") != "" [
+        #text(size: 8.5pt, fill: ink_soft)[#breakable(item.compared_line, n: 60)]
+        #linebreak()
+      ]
       #text(size: 8.5pt, fill: ink_soft)[#item.rules_line]
       #if item.what_to_do != "" [
         #linebreak()

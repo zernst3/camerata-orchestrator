@@ -29,6 +29,7 @@ fn capped(cap: f64) -> UsageMeter {
         consensus: false,
         checkpoint: Default::default(),
         batch_highlight_budget: Default::default(),
+        compare_app_and_server: false,
     })
 }
 

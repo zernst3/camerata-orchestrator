@@ -9,9 +9,15 @@ only when its planted cases are found in three real runs out of three and its tw
   worker, PostgreSQL) that an inspection reads in two parts, and `acme-arch-jobs` a repair workshop
   (FastAPI, a night program, PostgreSQL).
 - `keys/`: one key per app, outside every folder an inspection reads. Never copy key text into an
-  app.
+  app. A key whose app has its server in a repository of its own (`acme-arch-web` with
+  `acme-arch-api`) names the server and its twin in a `[with]` table.
 - `answers/`: the saved finder answers the playback test plays, one per planted case. They are test
   data for the reader of answers and no evidence that a model finds a case, see below.
+- `lists/`: the calls and addresses of the pair `acme-arch-web` with `acme-arch-api`, and of their
+  twins, as an agent would list them (#1776). Written by hand on December 23, 2026: test data for the
+  comparison in code and no evidence that a model writes such a list.
+- `second-look/`: what a reviewer that reads the code of the pair right would answer to the six
+  questions of the comparison (#1776). Written by hand on December 23, 2026, for the same purpose.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
 - `twin-notes.md`: what the walk of each twin with every architecture rule found outside the
@@ -64,6 +70,11 @@ the held rows, export and save the package as `inspection.zip` in the run's fold
 finished from the saved run beside it. A package given without its saved run is told apart from
 other runs by the minute it started and the commits it read, and is named as not proven.
 
+A pair is inspected as two projects per run, the app with its server in `RUN/app` and the twins
+in `RUN/twin`, so the build prints two inspect lines per run for it, and its compare line joins the
+two state folders of a run with `+` (`RUN-1/app/state+RUN-1/twin/state`), read as one run. A
+joined run counts once: two runs that share a state folder are refused as one run.
+
 Then run the printed compare line, which reads the three state folders:
 
 ```bash
@@ -71,7 +82,8 @@ camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --json NOTES.jso
 ```
 
 It prints each rule: passes the bar, below the bar (naming each case missed and each row wrongly
-reported) or not enough runs, and the severities against each rule's range. The bar is the table
+reported, and each place the check cannot follow where the run said nothing) or not enough
+runs, and the severities against each rule's range. It judges the keys its runs inspected only. The bar is the table
 of #1663: every open high and critical case in every run, sealed high and critical cases in 90 of
 100 tries, medium and low cases in 80 of 100, and nothing wrongly reported. `--bar`,
 `--sealed-share` and `--minor-share` change it. `--json` writes the

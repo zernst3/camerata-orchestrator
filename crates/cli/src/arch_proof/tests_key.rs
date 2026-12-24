@@ -217,11 +217,13 @@ fn every_place_resolves_to_its_lines_in_the_app_and_the_twin() {
         planted.places,
         vec![
             Lines {
+                app: "acme-x".into(),
                 file: "src/a.ts".into(),
                 first: 3,
                 last: 5
             },
             Lines {
+                app: "acme-x".into(),
                 file: "src/b.ts".into(),
                 first: 2,
                 last: 2
@@ -231,6 +233,7 @@ fn every_place_resolves_to_its_lines_in_the_app_and_the_twin() {
     assert_eq!(
         planted.twin,
         vec![Lines {
+            app: "acme-x-right".into(),
             file: "src/a.ts".into(),
             first: 3,
             last: 3
@@ -385,6 +388,8 @@ fn the_same_rule_in_two_keys_with_one_story_and_range_is_no_clash() {
     let key = resolve(&parse_key(GOOD, "k.toml").unwrap(), dir.path()).unwrap();
     let mut other = key.clone();
     other.app = "acme-z".into();
+    // Its own twin: two keys naming one repository clash, which is not what this test is about.
+    other.twin = "acme-z-right".into();
     for case in &mut other.cases {
         case.id = format!("z-{}", case.id);
     }

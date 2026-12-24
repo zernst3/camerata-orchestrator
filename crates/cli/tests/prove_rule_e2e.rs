@@ -188,6 +188,7 @@ async fn command_while(
                 answers: answers.clone(),
                 root: root.clone(),
                 apps: files.clone(),
+                compared: Arc::default(),
                 kept: Mutex::new(HashMap::new()),
             }) as Arc<dyn PieceAgent>
         })
