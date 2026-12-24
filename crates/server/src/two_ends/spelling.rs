@@ -10,8 +10,10 @@ pub(crate) mod signs;
 
 use std::collections::BTreeSet;
 
+use camerata_api_types::site_key::OneCall;
+
 use super::answers::SpellingRead;
-use super::{out_of_room, RepoCode};
+use super::{out_of_room, RepoCode, Step};
 
 /// The most lines the reviewer is asked to look at.
 const MOST_PLACES: usize = 40;
@@ -52,10 +54,26 @@ pub struct Held {
 /// One place of the app that writes names in another way than the other end does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spelled {
-    /// The call or the query, with its file and line.
-    pub place: String,
-    /// The names in both spellings, with the place of the other end.
+    /// The call or the query, with its file.
+    pub call: String,
+    pub line: usize,
+    /// The names in both spellings.
     pub names: String,
+    /// The place of the other end, or nothing when no file has it.
+    pub there: String,
+    /// Whether the code does not show which other end the call goes to, and it was worked out.
+    pub worked_out: bool,
+}
+
+impl Spelled {
+    /// The call as a later run knows it again: its own line and the place of the other end may
+    /// change without it.
+    pub fn as_call(&self) -> OneCall {
+        OneCall {
+            what: format!("{}: {}", self.call, self.names),
+            line: self.line,
+        }
+    }
 }
 
 impl Spelling {
@@ -166,32 +184,61 @@ impl Held {
 /// The most places that the row about several differences lists.
 const MOST_LISTED: usize = 60;
 
-/// What the row about several differences says: every place, what was read and the check.
-pub fn in_one_row(all: &[Spelled], with: &str, held: &str, check: &str) -> String {
-    let mut by_place: Vec<(&str, Vec<&str>)> = Vec::new();
+/// What the row about several differences says: every place on a line of its own, what was read and
+/// the check.
+pub fn in_one_row(all: &[Spelled], step: &Step, kind: &str, held: &str, check: &str) -> String {
+    let mut by_place: Vec<(&Spelled, Vec<String>)> = Vec::new();
     for one in all {
-        match by_place.iter_mut().find(|(place, _)| *place == one.place) {
-            Some((_, names)) => names.push(&one.names),
-            None => by_place.push((&one.place, vec![&one.names])),
+        let names = format!("{}{}", one.names, one.there);
+        let is_it = |(known, _): &&mut (&Spelled, Vec<String>)| {
+            (&known.call, known.line) == (&one.call, one.line)
+        };
+        match by_place.iter_mut().find(is_it) {
+            Some((_, known)) => known.push(names),
+            None => by_place.push((one, vec![names])),
         }
     }
     let count = match by_place.len() {
         1 => "1 place".to_string(),
         n => format!("{n} places"),
     };
+    let worked_out = all.iter().filter(|one| one.worked_out).count();
+    let (mark, worked_out) = match worked_out {
+        0 => ("", String::new()),
+        n => {
+            let (mark, calls) = match n == all.len() {
+                true => (
+                    "",
+                    "The code does not show which server answers these calls.",
+                ),
+                false => (
+                    " *",
+                    "* The code does not show which server answers this call.",
+                ),
+            };
+            let how = "That it is this one was worked out from the other calls of the app.";
+            (mark, format!("{calls} {how}\n"))
+        }
+    };
     let more = by_place.len().saturating_sub(MOST_LISTED);
     let listed = by_place.iter().take(MOST_LISTED);
-    let mut listed: Vec<String> = listed
-        .map(|(place, names)| format!("{place}: {}", names.join(", ")))
+    let mut listed: String = listed
+        .map(|(one, names)| {
+            let mark = if one.worked_out { mark } else { "" };
+            let names = names.join(", ");
+            format!("- {}, line {}: {names}{mark}\n", one.call, one.line)
+        })
         .collect();
     if more > 0 {
-        listed.push(format!("and {more} more, which the saved report lists"));
+        listed.push_str(&format!(
+            "- and {more} more, which the saved report lists\n"
+        ));
     }
+    let (with, cause) = (step.with, step.one_cause);
     format!(
-        "The app and {with} write names in two ways, in {count}. {}. Only the spelling differs, and \
-         something on the way may change it. One such line usually changes all of them, so this is \
-         one row. {held} {check} A request that does not go the same way needs a look of its own.",
-        listed.join("; ")
+        "The app and {with} write the names of {kind} in two ways, in {count}:\n{listed}{worked_out}\
+         Only the spelling differs, and something on the way may change it. {cause} {held} {check} A \
+         request that does not go the same way needs a look of its own."
     )
 }
 

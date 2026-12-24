@@ -31,6 +31,8 @@
 //! [`StoreDecisions`] answers the release gate's [`ReviewerDecisions`] question from the store.
 //! The gate still reads the export request's dispositions; the swap is a later work order.
 
+#[cfg(test)]
+mod all_calls_tests;
 mod apply;
 mod migrate;
 #[cfg(test)]

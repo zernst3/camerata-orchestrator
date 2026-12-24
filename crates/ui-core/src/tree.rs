@@ -344,6 +344,12 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                         .to_string(),
                 }
             }
+            Marker::Moved if row.moved_from.as_ref().is_some_and(|m| m.calls.is_some()) => Chip {
+                class: "mark-moved",
+                label: "calls changed".to_string(),
+                tip: "The row is about all calls of one kind, and they are not the ones of the earlier inspection any more."
+                    .to_string(),
+            },
             Marker::Moved => Chip {
                 class: "mark-moved",
                 label: row

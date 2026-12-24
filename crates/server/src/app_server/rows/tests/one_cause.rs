@@ -108,8 +108,8 @@ async fn ten_calls_with_three_names_each_are_one_row_that_lists_them() {
     assert_eq!(row.compared_with.as_ref().unwrap().path, "things.js");
     for n in 0..CALLS {
         let call = format!(
-            "`GET /things{n}` in `src/things.ts`, line {}: `due_on` and `dueOn`, `paid_on` and \
-             `paidOn`, `sent_on` and `sentOn` (`things.js`, line {})",
+            "\n- `GET /things{n}` in `src/things.ts`, line {}: `due_on` and `dueOn`, `paid_on` and \
+             `paidOn`, `sent_on` and `sentOn` (`things.js`, line {})\n",
             n + 1,
             n + 1
         );

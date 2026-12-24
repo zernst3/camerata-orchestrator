@@ -120,6 +120,7 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
             evaluated_option_id: None,
             also_locations: Vec::new(),
             compared_with: None,
+            all_calls: None,
             fix_specific: None,
             calibration_rationale: None,
         }],

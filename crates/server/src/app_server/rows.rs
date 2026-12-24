@@ -32,13 +32,22 @@ pub fn spelled(d: &Difference) -> Spelled {
     let there = d.compared_with.as_ref().map_or(String::new(), |to| {
         format!(" (`{}`, line {})", to.place.path, to.place.line)
     });
-    let doubt = match d.worked_out_from {
-        Some(_) => ", a server that was worked out from the other calls of the app",
-        None => "",
-    };
     Spelled {
-        place: format!("{} in `{}`, line {}", call(d), d.place.path, d.place.line),
-        names: format!("{}{there}{doubt}", pairs.join(", ")),
+        call: format!("{} in `{}`", call(d), d.place.path),
+        line: d.place.line,
+        names: pairs.join(", "),
+        there,
+        worked_out: d.worked_out_from.is_some(),
+    }
+}
+
+/// What the app sends and what it reads go two ways, so one line may change the one and not the
+/// other.
+pub fn kind(d: &Difference) -> &'static str {
+    match d.what {
+        What::NotSent => "what the app sends",
+        What::NotGiven => "what the app reads from the answers",
+        What::MissingAddress | What::WrongMethod => "addresses",
     }
 }
 

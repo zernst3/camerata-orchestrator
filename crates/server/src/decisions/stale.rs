@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use camerata_api_types::review_view::MovedFromView;
 
 use super::{apply_to, AppliedDecisions};
+use crate::onboard::Finding;
 use crate::report_export::ReviewedReport;
 use crate::review_tree::KeyLink;
 use crate::AppState;
@@ -39,6 +40,10 @@ pub(crate) fn earlier_runs(state: &AppState, id: &str, latest: &str) -> Vec<Stri
     runs
 }
 
+fn by_key(findings: &[Finding]) -> HashMap<&str, &Finding> {
+    findings.iter().map(|f| (f.site_key.as_str(), f)).collect()
+}
+
 /// The sites that moved between each of `runs` (the [`earlier_runs`]) and `latest` (the inspection
 /// served, by id): the key links the stale standing reads, and where each moved site was. The one
 /// place the links are built. An old key is linked once, from the first run (by id) that links it.
@@ -56,17 +61,13 @@ pub(crate) fn moved_between(
     let Some(latest) = state.inspections.get(id, latest) else {
         return (links, moved);
     };
+    let new = by_key(&latest.report.findings);
     let mut linked: HashSet<String> = HashSet::new();
     for run in runs {
         let Some(prev) = state.inspections.get(id, run) else {
             continue;
         };
-        let old_lines: HashMap<&str, usize> = prev
-            .report
-            .findings
-            .iter()
-            .map(|f| (f.site_key.as_str(), f.line))
-            .collect();
+        let old = by_key(&prev.report.findings);
         for link in
             crate::review_tree::match_runs(&prev.report.findings, &latest.report.findings).moved
         {
@@ -77,7 +78,13 @@ pub(crate) fn moved_between(
                 .entry(link.new_key.clone())
                 .or_insert_with(|| MovedFromView {
                     key: link.old_key.clone(),
-                    line: old_lines.get(link.old_key.as_str()).copied(),
+                    line: old.get(link.old_key.as_str()).map(|f| f.line),
+                    calls: old
+                        .get(link.old_key.as_str())
+                        .zip(new.get(link.new_key.as_str()))
+                        .and_then(|(old, new)| {
+                            Some(new.all_calls.as_ref()?.since(old.all_calls.as_ref()?))
+                        }),
                 });
             links.push(link);
         }

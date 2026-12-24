@@ -542,6 +542,7 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                     evaluated_option_id: None,
                     also_locations: Vec::new(),
                     compared_with: None,
+                    all_calls: None,
                     // W33: a concrete upgrade is the fix when OSV knows a patched version — a
                     // fixable (ClientOwned) dependency finding then ships an actionable fix
                     // rather than only a "you are vulnerable" statement. When no patch exists the

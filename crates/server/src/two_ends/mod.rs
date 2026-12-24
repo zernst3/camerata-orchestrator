@@ -41,6 +41,8 @@ pub struct Step {
     /// The stage of the ledger that counts the new rows, and what it says of them.
     pub stage: &'static str,
     pub added: &'static str,
+    /// What the row about names in two spellings says of their cause.
+    pub one_cause: &'static str,
 }
 
 /// A comparison of two ends, as the steps after it need it.
@@ -81,9 +83,12 @@ pub(crate) trait Ends: Sync {
     /// Whether two differences are one problem that shows in two places.
     fn is_one_problem(a: &Self::Difference, b: &Self::Difference) -> bool;
 
-    /// The repository of the other end. All names that only their spelling sets apart between the
-    /// app and that one have one cause, and are one row.
-    fn other_repo(d: &Self::Difference) -> &str;
+    /// The other end: a server or a database, by the name it keeps from run to run.
+    fn other_end(d: &Self::Difference) -> String;
+
+    /// What kind of name differs. All names of one kind that only their spelling sets apart between
+    /// an app and one other end are one row.
+    fn kind(d: &Self::Difference) -> &'static str;
 
     /// Where such a name is asked for, and both ways to write it.
     fn spelled(d: &Self::Difference) -> Spelled;

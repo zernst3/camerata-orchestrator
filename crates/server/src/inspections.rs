@@ -226,11 +226,12 @@ pub(crate) fn site_keys_of(findings: &[Finding]) -> Vec<String> {
         .map(|f| {
             #[cfg(test)]
             crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+            let (path, snippet) = f.key_parts();
             camerata_api_types::site_key::SiteKeyRow {
                 repo: &f.repo,
-                path: &f.path,
+                path,
                 rule_id: &f.rule_id,
-                snippet: &f.snippet,
+                snippet,
                 line: f.line,
                 advisory: advisory_of(f),
             }

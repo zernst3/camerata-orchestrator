@@ -827,6 +827,7 @@ pub fn parse_ai_findings(
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
                 compared_with: None,
+                all_calls: None,
                 // Set by `generate_fix_specifics` in a later pass; a raw pre-generation
                 // finding has no fix opinion yet.
                 fix_specific: None,

@@ -37,6 +37,7 @@ impl Ends for AppAndServer<'_> {
         brief: COMPARE_BRIEF,
         stage: "app-server-comparison",
         added: "app_server_differences",
+        one_cause: "One such line usually changes all of them, so this is one row.",
     };
     type Difference = Difference;
     type Question = Question;
@@ -78,8 +79,12 @@ impl Ends for AppAndServer<'_> {
         rows::is_one_problem(a, b)
     }
 
-    fn other_repo(d: &Difference) -> &str {
-        &d.server
+    fn other_end(d: &Difference) -> String {
+        d.server.clone()
+    }
+
+    fn kind(d: &Difference) -> &'static str {
+        rows::kind(d)
     }
 
     fn spelled(d: &Difference) -> Spelled {
@@ -153,5 +158,25 @@ async fn map_check(
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// The rows of confirmed differences in an app whose code is not there.
+    pub(crate) fn rows_of(confirmed: Vec<Confirmed>) -> Vec<crate::onboard::Finding> {
+        let ends = AppAndServer {
+            lists: Lists {
+                repos: &BTreeMap::new(),
+                code: &[],
+            },
+            first: Comparison::default(),
+            look: SecondLook::default(),
+        };
+        let confirmed = confirmed.into_iter().map(|one| (one, Vec::new())).collect();
+        let added = crate::two_ends::rows::add(&ends, confirmed, &mut []);
+        added.rows.into_values().flatten().collect()
     }
 }

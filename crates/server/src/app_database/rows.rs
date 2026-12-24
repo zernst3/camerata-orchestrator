@@ -55,8 +55,37 @@ pub fn spelled(d: &Difference) -> Spelled {
         None => String::new(),
     };
     Spelled {
-        place: format!("`{}`, line {}", d.place.path, d.place.line),
-        names: format!("`{}`{of} and `{other}`{there}", name_of(d)),
+        call: format!("`{}`", d.place.path),
+        line: d.place.line,
+        names: format!("`{}`{of} and `{other}`", name_of(d)),
+        there,
+        worked_out: false,
+    }
+}
+
+pub fn kind(d: &Difference) -> &'static str {
+    match d.what {
+        What::Table => "tables",
+        What::Column | What::ColumnLeftOut => "columns",
+        What::Function => "functions",
+        What::Argument | What::ArgumentLeftOut => "function arguments",
+    }
+}
+
+/// The database by the folder that its files stand in, since a repository can have more than one.
+/// Its next migration gets another file and maybe a folder of its own, and it is the same database.
+pub fn database(d: &Difference) -> String {
+    let Some(there) = &d.schema else {
+        return d.repo.clone();
+    };
+    let folders: Vec<&str> = there.place.path.split('/').collect();
+    let folders = &folders[..folders.len().saturating_sub(1)];
+    let holds_files = |folder: &&str| ["migrations", "schemas"].contains(folder);
+    let end = folders.iter().position(|f| holds_files(f));
+    let own = folders[..end.unwrap_or(folders.len())].join("/");
+    match own.is_empty() {
+        true => there.repo.clone(),
+        false => format!("{} `{own}`", there.repo),
     }
 }
 

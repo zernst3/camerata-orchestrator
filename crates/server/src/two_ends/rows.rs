@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use camerata_api_types::app_server::{Place, ReportRow};
+use camerata_api_types::site_key::AllCalls;
 
 use super::sheet::Reported;
 use super::spelling::{in_one_row, Held, Spelled};
@@ -79,7 +80,8 @@ pub fn add<E: Ends>(
             let (a, b) = (&p.first.difference, &one.difference);
             match (&p.first.held, &one.held) {
                 (Some(_), Some(_)) => {
-                    E::place(a).0 == E::place(b).0 && E::other_repo(a) == E::other_repo(b)
+                    let of = |d| (E::place(d).0, E::other_end(d), E::kind(d));
+                    of(a) == of(b)
                 }
                 (None, None) => {
                     p.first.disagrees.is_some() == one.disagrees.is_some()
@@ -156,6 +158,7 @@ pub fn add<E: Ends>(
         for mut row in rows_of(&repo, &[problem], &adopted) {
             row.compared_with = E::other_place(&one.difference);
             row.fix_specific = Some(fix.clone());
+            row.all_calls = one.held.is_some().then(|| all_calls::<E>(&one, &held));
             for n in &close {
                 name_each_other(&mut row, *n, findings);
             }
@@ -188,7 +191,8 @@ fn of_all<E: Ends>(
     let held = held.in_words("Both sides of each");
     let check = E::check(&differences);
     let with = E::STEP.with;
-    problem.what = in_one_row(&spelled, with, &held, &check);
+    let kind = E::kind(&first.difference);
+    problem.what = in_one_row(&spelled, &E::STEP, kind, &held, &check);
     problem.why = format!(
         "Where nothing changes the names on the way, {with} refuses the request, or the app shows \
          nothing or a wrong value."
@@ -201,6 +205,22 @@ fn of_all<E: Ends>(
          changes it. {check}"
     );
     problem.effort = "medium".to_string();
+}
+
+/// What a decision about the row is kept by: the app, the other end and the kind of difference say
+/// which row it is, and the calls say what the decision covers.
+fn all_calls<E: Ends>(
+    first: &Confirmed<E::Difference>,
+    others: &[Confirmed<E::Difference>],
+) -> AllCalls {
+    let calls = std::iter::once(first).chain(others);
+    let calls = calls.map(|one| E::spelled(&one.difference).as_call());
+    let between = format!(
+        "{}: the names of {}",
+        E::other_end(&first.difference),
+        E::kind(&first.difference)
+    );
+    AllCalls::new(between, calls.collect())
 }
 
 /// Where the row of a difference stands.

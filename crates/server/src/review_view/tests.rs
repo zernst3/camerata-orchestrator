@@ -299,6 +299,7 @@ fn a_decision_from_an_earlier_run_shows_stale_and_moved_and_applies_nothing() {
         MovedFromView {
             key: old.site_key.clone(),
             line: Some(old.line),
+            calls: None,
         },
     );
     stores.links = links;

@@ -32,6 +32,7 @@ impl Ends for AppAndDatabase {
         brief: DATABASE_BRIEF,
         stage: "app-database-comparison",
         added: "app_database_differences",
+        one_cause: "Nothing shows that one place changes all of them, so each one needs the check.",
     };
     type Difference = Difference;
     type Question = Question;
@@ -79,8 +80,12 @@ impl Ends for AppAndDatabase {
         rows::is_one_problem(a, b)
     }
 
-    fn other_repo(d: &Difference) -> &str {
-        d.schema.as_ref().map_or(&d.repo, |there| &there.repo)
+    fn other_end(d: &Difference) -> String {
+        rows::database(d)
+    }
+
+    fn kind(d: &Difference) -> &'static str {
+        rows::kind(d)
     }
 
     fn spelled(d: &Difference) -> Spelled {

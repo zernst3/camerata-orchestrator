@@ -1183,6 +1183,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
         rows[i].moved_from = Some(MovedFromView {
             key: site_key(&rows[i].repo, &rows[i].path, &rows[i].rule_id, was, i),
             line: Some(was),
+            calls: None,
         });
     }
     for (n, &i) in dup_rows.iter().enumerate() {

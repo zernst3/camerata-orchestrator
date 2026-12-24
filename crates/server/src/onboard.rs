@@ -388,6 +388,10 @@ pub struct Finding {
     /// which becomes a row of its own on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compared_with: Option<camerata_api_types::app_server::ComparedWith>,
+    /// Set for a row that stands for every call of its kind between an app and one other end
+    /// (#1776). Its site key is made of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_calls: Option<camerata_api_types::site_key::AllCalls>,
     /// A codebase-specific fix for THIS finding — names the actual file/symbol/column from
     /// this finding's own evidence, and points at the repo's own correct pattern elsewhere
     /// when one exists ("use `safeInternalPath` from lib/redirect.ts, as
@@ -507,6 +511,23 @@ pub struct Finding {
     /// severity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub possible_duplicate_of: Option<crate::review_tree::DuplicateLink>,
+}
+
+impl Finding {
+    /// What its site key is made of beside the repository and the rule: the path and the code, or
+    /// for a row about all calls of a kind, what they lie between and their fingerprint.
+    pub(crate) fn key_parts(&self) -> (&str, &str) {
+        match &self.all_calls {
+            Some(all) => (&all.between, &all.fingerprint),
+            None => (&self.path, &self.snippet),
+        }
+    }
+
+    /// The site key it has when nothing else in the run is like it.
+    pub(crate) fn first_site_key(&self) -> String {
+        let (place, code) = self.key_parts();
+        camerata_api_types::site_key::site_key(&self.repo, place, &self.rule_id, code, 0)
+    }
 }
 
 /// One evidence site absorbed into a merged finding's [`Finding::also_locations`] during
@@ -685,6 +706,7 @@ impl Default for Finding {
             evaluated_option_id: None,
             also_locations: Vec::new(),
             compared_with: None,
+            all_calls: None,
             fix_specific: None,
             calibration_rationale: None,
             // A blank finding has no producer yet, so it has no kind yet — every PRODUCTION
@@ -7234,6 +7256,7 @@ mod tests {
             evaluated_option_id: None,
             also_locations: Vec::new(),
             compared_with: None,
+            all_calls: None,
             fix_specific: None,
             calibration_rationale: None,
         };
@@ -7284,6 +7307,7 @@ mod tests {
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
                 compared_with: None,
+                all_calls: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7318,6 +7342,7 @@ mod tests {
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
                 compared_with: None,
+                all_calls: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7373,6 +7398,7 @@ mod tests {
             evaluated_option_id: None,
             also_locations: Vec::new(),
             compared_with: None,
+            all_calls: None,
             fix_specific: None,
             calibration_rationale: None,
         }
@@ -7531,6 +7557,7 @@ mod tests {
             evaluated_option_id: None,
             also_locations: Vec::new(),
             compared_with: None,
+            all_calls: None,
             fix_specific: None,
             calibration_rationale: None,
         };

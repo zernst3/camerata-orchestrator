@@ -7795,10 +7795,23 @@ names as the one that converts the names stands in the row and takes nothing awa
 whether it does. One thing leaves such a difference unconfirmed: the names differ only in case on a
 server that changes or ignores it by itself (ASP.NET Core, Go).
 
-**All such differences of one app and one server are one row** (`two_ends/rows.rs`), because one converter
-would explain them all. It lists every call with its names in both spellings and both places
-(`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest severity of them, and has one check for
-what the app reads and one for what it sends. Each stays a difference of its own in the saved comparison.
+**All such differences of one app, one server and one kind are one row** (`two_ends/rows.rs`), because one
+converter would explain them all. What the app sends and what it reads are two kinds (`Ends::kind`), and
+two servers never share a row (`Ends::other_end`). The row lists every call on a line of its own with its
+names in both spellings and both places (`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest
+severity of them, and says once which calls have a server that was worked out. Each stays a difference of its
+own in the saved comparison.
+
+**A decision about such a row covers its calls and no other.** `Finding::all_calls` holds the app's other
+end with the kind, every call, and a fingerprint of all calls without their lines. These stand for the path
+and the code in the site key (`Finding::key_parts`), so the rest is the way every decision is kept:
+
+* The same calls give the same key, whichever comes first, and the decision applies.
+* Another call, or one less, gives another key. `match_runs` links the two rows by the other end and the kind
+  (`repeatability::is_same_site`), so the row is open and shows the earlier decision beside it, as for code
+  that moved. Nothing is applied until a person asks for it.
+* `MovedFromView::calls` says which calls are new since then, and the decision line names them.
+
 `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
 confirmed only when that shows it and the reviewer says so. Where the reviewer read other code than the
@@ -7868,7 +7881,9 @@ and every repository read, each difference gets a second look, and a confirmed o
   database (`supabase_js/other_places.rs`): a method taken away from its client, a listener on the
   changes of a table, a request to `rest/v1` or `graphql/v1`, a client that goes into a package
   (`dataProvider(supabase)`), SQL through another package (`postgres`, `pg`), a client in another
-  language or from a package of the company. Each is said with its line.
+  language or from a package of the company. Each is said with its line. For a component, `lazy()`,
+  `React.lazy()`, `dynamic()` and `memo()` are looked through to the import they wrap; when none is found,
+  the line says that the code does not show where the component comes from.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
   these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
   framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
@@ -7892,6 +7907,10 @@ and every repository read, each difference gets a second look, and a confirmed o
   (`What::ColumnLeftOut`). A trigger before the write that may fill the column (`sql_files/fills.rs`: also one
   that a `DO` block puts together, or one that hands the row to another function), a type with a default, a
   statement that may not have run or live types that let it be left out take that away or leave it open.
+* **A trigger counts as it stands after the last migration** (`sql_files/triggers.rs`). `drop trigger`, `drop
+  function ... cascade`, `drop table`, `disable trigger` (one, `all`, `user`) and `enable replica trigger` end
+  it, and making it or switching it on again brings it back. A statement that may not have run, or a script
+  that names the trigger or the table while it runs, leaves the column open with the line of that statement.
 * **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
   don't describe the database. A name the files never had is then held back and listed by name. One that
   the files themselves take away or rename is reported whatever the count. `Comparison::second_measure` counts what
@@ -7923,8 +7942,10 @@ from before the frame, so a change of the frame can't change them unseen.
   may be one, but its queries are not compared (`left_out.rs::without_queries_of`). Each is listed as not read,
   as with a file that says itself that it is generated.
 * **Every row says that the live database may differ** and names the one check that settles it.
-  Differences of spelling alone are held for a person's decision, all of them in one row for an app and
-  the repository of its database, as for an app and its server.
+  Differences of spelling alone are held for a person's decision, one row for each kind (tables, columns,
+  functions, function arguments) of an app and one database, as for an app and its server. A database is the
+  folder its files stand in (`app_database/rows.rs::database`). Its row does not say that one place would
+  change all names, because nothing shows that.
 * **What stays open** is written on the record of the rule and in the notes, never as clean.
 * **The estimate** counts the differences of each repository alone (`app_database::differences_of`) and
   adds one call for each 20 begun (`AgentFinderEstimate::with_database_calls`). When the SQL files stand
@@ -10888,6 +10909,9 @@ then arrival order, so the same rows get the same ordinals whatever order they a
 (`assign_ordinals`). `ScanReport::assign_site_keys` sets the keys wherever a report becomes final (at
 the seal). The workbook prints this id in its Row id column (#614; it was named Place id, but it names
 a row, not a place). Two rules broken on one line therefore have two different keys and one place.
+A row that stands for all calls of one kind between an app and its server or database (`Finding::all_calls`)
+has the other end with the kind in place of the path, and the fingerprint of its calls in place of the
+snippet.
 
 ### Patterns across services
 
