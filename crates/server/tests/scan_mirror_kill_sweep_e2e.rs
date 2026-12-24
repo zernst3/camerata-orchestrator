@@ -128,14 +128,22 @@ fn start_scan(w: &World) -> Child {
         .unwrap()
 }
 
+/// What the server wrote to its error output, kept to say why it did not start.
+fn server_errors(w: &World) -> PathBuf {
+    w.mark.with_file_name("server-stderr.txt")
+}
+
 /// The real server binary, its stdout read line by line on a thread.
 fn start_server(w: &World) -> (Child, Receiver<String>) {
     let mut child = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata-server"))
         .env("CAMERATA_STATE_DIR", &w.state)
+        // Its own data folder: a server refuses to start beside another one on the same folder,
+        // and the default is the folder of the app on this machine.
+        .env("CAMERATA_DATA_DIR", w.mark.with_file_name("data"))
         .env("CAMERATA_TOOLING_DIR", &w.tooling)
         .env("CAMERATA_SERVER_ADDR", "127.0.0.1:0")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(server_errors(w)).unwrap())
         .spawn()
         .unwrap();
     let out = child.stdout.take().unwrap();
@@ -168,6 +176,28 @@ fn lines_until(rx: &Receiver<String>, needle: &str) -> Result<Vec<String>, Vec<S
         }
     }
     Err(seen)
+}
+
+/// The server's lines up to the one that says it listens; the server is stopped either way. A
+/// server that did not start is told with how long it took, how it ended (`None`: it still ran)
+/// and its error output.
+fn until_it_listens(w: &World, server: &mut Child, lines: &Receiver<String>) -> Vec<String> {
+    let started = Instant::now();
+    let seen = lines_until(lines, "camerata-server listening");
+    if seen.is_err() {
+        // Its output is closed just before it ends, so give the end a moment.
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let ended = server.try_wait();
+    stop(server);
+    seen.unwrap_or_else(|seen| {
+        panic!(
+            "the server did not start in {:?}. How it ended: {ended:?}. Its lines: {seen:?}. Its \
+             error output:\n{}",
+            started.elapsed(),
+            std::fs::read_to_string(server_errors(w)).unwrap_or_default()
+        )
+    })
 }
 
 /// The run folders under the mirrors folder of the state folder `state`.
@@ -215,9 +245,7 @@ fn a_scan_killed_while_its_tools_run_leaves_no_mirror_after_the_server_starts() 
 
     let (mut server, lines) = start_server(&w);
     // The start-up sweeps run before the server binds, so once it listens they are done.
-    let seen = lines_until(&lines, "camerata-server listening");
-    stop(&mut server);
-    let seen = seen.unwrap_or_else(|seen| panic!("the server never started: {seen:?}"));
+    let seen = until_it_listens(&w, &mut server, &lines);
     assert!(
         seen.iter()
             .any(|l| l.contains("removed 1 leftover scan mirror folder")),
@@ -240,9 +268,7 @@ fn a_server_start_leaves_the_mirror_of_a_live_scan_alone() {
 
     let (mut server, lines) = start_server(&w);
     // The sweeps run before the server binds, so once it listens the start-up is over.
-    let seen = lines_until(&lines, "camerata-server listening");
-    stop(&mut server);
-    let seen = seen.unwrap_or_else(|seen| panic!("the server never started: {seen:?}"));
+    let seen = until_it_listens(&w, &mut server, &lines);
     assert!(
         !seen.iter().any(|l| l.contains("leftover scan mirror")),
         "the server swept a live scan's mirror: {seen:?}"
