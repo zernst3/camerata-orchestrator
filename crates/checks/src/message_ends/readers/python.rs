@@ -5,6 +5,7 @@
 //! with that side then.
 
 mod names;
+mod scopes;
 mod uses;
 
 use std::cell::RefCell;
@@ -21,8 +22,10 @@ use crate::extract::python;
 use crate::extract::resolver::resolve_python_module;
 use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::Pattern;
+use scopes::{Import, Scope, Scopes};
 
 const NOT_FOLLOWED: &str = "this use of the connection in Python is not followed";
+const HIDDEN: &str = "a function has its own value under the name of the connection";
 /// Holders of one server that are followed. Past them it may be anywhere.
 const MAX_HOLDERS: usize = 5000;
 
@@ -51,11 +54,26 @@ struct Conn {
     /// Whether the code shows that it is one. Another object may keep something else under the
     /// same key.
     proven: bool,
+    /// Whether a function around the place has its own value under this name. What that sends and
+    /// receives is no end, and nobody can tell whether it is one.
+    is_hidden: bool,
 }
 
 impl Conn {
     fn sure(part: Part) -> Self {
-        Conn { part, proven: true }
+        Conn {
+            part,
+            proven: true,
+            is_hidden: false,
+        }
+    }
+
+    fn hidden_if(self, is_hidden: bool) -> Self {
+        Conn {
+            part: self.part,
+            proven: self.proven && !is_hidden,
+            is_hidden: self.is_hidden || is_hidden,
+        }
     }
 }
 
@@ -68,8 +86,8 @@ struct Holder {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum By {
-    /// A name in a file: the function that has it, by its first byte, or the whole file.
-    Name(usize, Option<usize>, String),
+    /// A name in a file: the function that has it, or the whole file.
+    Name(usize, Scope, String),
     /// What an object keeps under this key: `self.sio`, `app.state.sio`.
     Key(Owner, String),
 }
@@ -88,8 +106,7 @@ struct File<'t> {
     nodes: Vec<Node<'t>>,
     /// The identifiers by their text.
     names: HashMap<&'t str, Vec<Node<'t>>>,
-    /// What a name in the file is imported as: the module, and what of it.
-    imports: HashMap<&'t str, (String, Option<&'t str>)>,
+    scopes: Scopes<'t>,
     /// Names of a module that are all imported at once.
     stars: Vec<String>,
 }
@@ -107,6 +124,10 @@ struct Walk<'t> {
     has_namespaces: bool,
     open: Vec<Holder>,
     seen: HashSet<Holder>,
+    held: HashSet<By>,
+    /// Uses of the name of a connection where a function has its own value for it. They are looked
+    /// at last: that value may be found to be a connection itself.
+    hidden: Vec<(By, Node<'t>, Conn)>,
     ends: Vec<End>,
     gaps: Vec<Gap>,
     /// The parts that were read, by file.
@@ -152,6 +173,8 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
         has_namespaces: false,
         open: Vec::new(),
         seen: HashSet::new(),
+        held: HashSet::new(),
+        hidden: Vec::new(),
         ends: Vec::new(),
         gaps: Vec::new(),
         read: vec![Vec::new(); trees.len()],
@@ -159,7 +182,7 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
     };
     walk.look_around();
     walk.start();
-    while let Some(holder) = walk.open.pop() {
+    while let Some(holder) = walk.next() {
         if walk.seen.len() > MAX_HOLDERS {
             if let Some(file) = walk.files.first() {
                 walk.lost(0, file.nodes[0], holder.conn);
@@ -184,46 +207,28 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
 
 impl<'t> File<'t> {
     fn new(path: &'t str, source: &'t str, tree: &'t Tree) -> Self {
-        let mut file = File {
-            path,
-            source,
-            nodes: descendants(tree.root_node()),
-            names: HashMap::new(),
-            imports: HashMap::new(),
-            stars: Vec::new(),
-        };
-        for node in &file.nodes {
-            if node.kind() == "identifier" {
-                let known = file.names.entry(text(*node, source));
-                known.or_default().push(*node);
-            }
-            let is_from = node.kind() == "import_from_statement";
-            if !is_from && node.kind() != "import_statement" {
-                continue;
-            }
-            let module = node.child_by_field_name("module_name");
-            let module = module.map_or("", |m| text(m, source));
-            for part in named_children(*node) {
-                if part.kind() == "wildcard_import" {
-                    file.stars.push(module.to_string());
-                    continue;
+        let nodes = descendants(tree.root_node());
+        let mut names: HashMap<&'t str, Vec<Node<'t>>> = HashMap::new();
+        let mut stars = Vec::new();
+        for node in &nodes {
+            match node.kind() {
+                "identifier" => names.entry(text(*node, source)).or_default().push(*node),
+                "wildcard_import" => {
+                    let from = node.parent();
+                    let module = from.and_then(|from| from.child_by_field_name("module_name"));
+                    stars.push(module.map_or("", |m| text(m, source)).to_string());
                 }
-                if Some(part) == node.child_by_field_name("module_name") {
-                    continue;
-                }
-                let name = part.child_by_field_name("name").unwrap_or(part);
-                let name = text(name, source);
-                let alias = part.child_by_field_name("alias").map(|a| text(a, source));
-                let (local, of) = match (is_from, alias) {
-                    (true, alias) => (alias.unwrap_or(name), (module.to_string(), Some(name))),
-                    (false, Some(alias)) => (alias, (name.to_string(), None)),
-                    // `import a.b` gives the name `a`, and `a.b.c` stands for what is in it.
-                    (false, None) => (name, (name.to_string(), None)),
-                };
-                file.imports.insert(local, of);
+                _ => {}
             }
         }
-        file
+        File {
+            path,
+            source,
+            names,
+            scopes: Scopes::of(&nodes, source),
+            stars,
+            nodes,
+        }
     }
 
     fn text(&self, node: Node<'_>) -> &'t str {
@@ -234,19 +239,42 @@ impl<'t> File<'t> {
         self.nodes.first().is_some_and(|root| root.has_error())
     }
 
-    /// The package and the name in it that an expression stands for, when an import gives it.
-    fn outside(&self, node: Node<'_>) -> Option<(&str, &'t str)> {
-        let whole = self.text(node);
+    /// What an identifier or a dotted name is imported as, and whether that is for sure.
+    fn import_of(&self, node: Node<'t>) -> Option<(&Import<'t>, bool)> {
+        let first = first_name(node);
+        self.scopes
+            .import_of(first, self.text(first), self.text(node))
+    }
+
+    /// The package and the name in it that an expression stands for, when an import gives it, and
+    /// whether that is for sure.
+    fn outside(&self, node: Node<'t>) -> Option<(&str, &'t str, bool)> {
         if node.kind() == "attribute" {
-            let object = self.text(node.child_by_field_name("object")?);
-            let (module, None) = self.imports.get(object)? else {
+            let object = node.child_by_field_name("object")?;
+            let ((module, None), is_sure) = self.import_of(object)? else {
                 return None;
             };
-            return Some((module, self.text(node.child_by_field_name("attribute")?)));
+            let key = self.text(node.child_by_field_name("attribute")?);
+            return Some((module, key, is_sure));
         }
-        let (module, of) = self.imports.get(whole)?;
-        Some((module, (*of)?))
+        let ((module, of), is_sure) = self.import_of(node)?;
+        Some((module, (*of)?, is_sure))
     }
+
+    /// Whether an expression stands for something of the library that `is_it` takes.
+    fn is_of_library(&self, node: Node<'t>, is_it: impl Fn(&str) -> bool) -> bool {
+        let of = self.outside(node);
+        of.is_some_and(|(module, name, is_sure)| is_sure && is_library(module) && is_it(name))
+    }
+}
+
+/// `app` of `app.state.sio`.
+fn first_name(node: Node<'_>) -> Node<'_> {
+    let mut first = node;
+    while let Some(object) = first.child_by_field_name("object") {
+        first = object;
+    }
+    first
 }
 
 /// Whether a package is one of the library's.
@@ -319,10 +347,21 @@ impl<'t> Arguments<'t> {
 
 impl<'t> Walk<'t> {
     fn hold(&mut self, conn: Conn, by: By) {
+        self.held.insert(by.clone());
         let holder = Holder { conn, by };
         if self.seen.insert(holder.clone()) {
             self.open.push(holder);
         }
+    }
+
+    fn next(&mut self) -> Option<Holder> {
+        while self.open.is_empty() {
+            let (by, node, conn) = self.hidden.pop()?;
+            if let (By::Name(at, ..), false) = (&by, self.held.contains(&by)) {
+                self.goes_to(*at, node, conn.hidden_if(true));
+            }
+        }
+        self.open.pop()
     }
 
     /// The file a module of this repository stands in.
@@ -356,7 +395,8 @@ impl<'t> Walk<'t> {
     fn look_around(&mut self) {
         let mut importers: HashMap<usize, BTreeSet<usize>> = HashMap::new();
         for (from, file) in self.files.iter().enumerate() {
-            let named = file.imports.values().filter_map(|(module, of)| match of {
+            let named = file.scopes.imports();
+            let named = named.filter_map(|(_, _, (module, of))| match of {
                 Some(name) => Some(self.imported(from, module, name)?.0),
                 None => self.file_of(from, module),
             });
@@ -392,11 +432,25 @@ impl<'t> Walk<'t> {
     /// The file and the name in it that an expression stands for: `sio` after
     /// `from .core import sio`, `core.sio` after `from . import core`, or a name of the file.
     fn names_in(&self, at: usize, node: Node<'t>) -> Option<(usize, &'t str)> {
+        let (target, name, is_sure) = self.may_be_in(at, node)?;
+        let file = &self.files[at];
+        let first = first_name(node);
+        let of = file.text(first);
+        let scope = file.scopes.around(first, of).map(|s| s.start_byte());
+        // One that is imported and set too may be either.
+        let is_one = file.scopes.is_own(scope, of)
+            || file.scopes.is_only_imported(scope, of)
+            || scope.is_none() && file.import_of(first).is_none();
+        (is_sure && is_one).then_some((target, name))
+    }
+
+    /// The same, and whether that is for sure. A function around it may have another value there.
+    fn may_be_in(&self, at: usize, node: Node<'t>) -> Option<(usize, &'t str, bool)> {
         let file = &self.files[at];
         if node.kind() == "attribute" {
-            let object = file.text(node.child_by_field_name("object")?);
+            let object = node.child_by_field_name("object")?;
             let key = file.text(node.child_by_field_name("attribute")?);
-            let (module, of) = file.imports.get(object)?;
+            let ((module, of), is_sure) = file.import_of(object)?;
             let target = match of {
                 None => self.file_of(at, module)?,
                 Some(name) => match self.imported(at, module, name)? {
@@ -404,16 +458,16 @@ impl<'t> Walk<'t> {
                     _ => return None,
                 },
             };
-            return Some((target, key));
+            return Some((target, key, is_sure));
         }
         let name = file.text(node);
-        match file.imports.get(name) {
-            None => Some((at, name)),
-            Some((module, Some(name))) => match self.imported(at, module, name)? {
-                (target, false) => Some((target, name)),
+        match file.import_of(node) {
+            None => Some((at, name, file.scopes.around(node, name).is_none())),
+            Some(((module, Some(name)), is_sure)) => match self.imported(at, module, name)? {
+                (target, false) => Some((target, name, is_sure)),
                 _ => None,
             },
-            Some((_, None)) => None,
+            Some(((_, None), _)) => None,
         }
     }
 
@@ -453,6 +507,18 @@ impl<'t> Walk<'t> {
         file: usize,
         node: Node<'_>,
     ) {
+        if conn.is_hidden {
+            let gap = Gap {
+                repo: self.repo.to_string(),
+                place: self.place(file, node),
+                why: HIDDEN.to_string(),
+                side: Some(side),
+                road: Some(conn.part.road(side).name),
+                channel,
+                name,
+            };
+            return self.gaps.push(gap);
+        }
         let is_own = side == Side::Receives && name.plain().is_some_and(|n| OWN.contains(&n));
         self.ends.push(End {
             side,

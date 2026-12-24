@@ -67,7 +67,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 
 **NestJS:** `@InjectQueue("mail")` is a queue when a module in the files registers it (`BullModule.registerQueue`), and every use of the field is accounted for. A class with `@Processor("mail")` that says `extends WorkerHost` is a worker, and its `process` is read like any worker's function. Without the registration its ends can be the other end of something and are no fault themselves.
 
-**A server in Python** (`python-socketio`, Flask-SocketIO): every use of the server object is followed through names, imports, parameters and fields. `on`, `event`, `emit`, `send` and a namespace class give ends, `*` takes every name. A use that isn't one of the known forms may take and send any name, so nothing is compared with that side. When all are known, a name the server doesn't have is a difference. The name in a helper (`async def tell(event, data)`) is one put together at run time.
+**A server in Python** (`python-socketio`, Flask-SocketIO): every use of the server object is followed through names, imports, parameters and fields. `on`, `event`, `emit`, `send` and a namespace class give ends, `*` takes every name. A use that isn't one of the known forms may take and send any name, so nothing is compared with that side. When all are known, a name the server doesn't have is a difference. The name in a helper (`async def tell(event, data)`) is one put together at run time. A name that a function, a loop or a class around it sets or takes is not the constant of the file with that name, and nobody can tell what it is. The same goes for the name of the server: what such a function sends or receives is no end, only a possible one, so it agrees with nothing.
 
 ## 4. Slices
 

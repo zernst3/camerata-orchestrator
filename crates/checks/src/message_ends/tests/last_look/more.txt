@@ -1,0 +1,196 @@
+More apps for messages: forms of Python and of workers that could give a wrong answer. All made up.
+
+=== GOOD H01 a name in two pieces and one from format
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+KIND = "fan"
+async def a(x):
+    await sio.emit("lamp:" "on", 1)
+    await sio.emit("lamp:{}".format(x), 1)
+    await sio.emit("door:%s" % x, 1)
+    await sio.emit(KIND + ":on", 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("lamp:on", a);
+s.on("lamp:off", a);
+s.on("door:open", a);
+s.on("fan:on", a);
+=== GOOD H02 a parameter with a value and one that hides a constant
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+NAME = "clock"
+async def a(event="tick"):
+    await sio.emit(event, 1)
+async def b(NAME):
+    await sio.emit(NAME, 1)
+async def c():
+    await a()
+    await a("tock")
+    await b("bell")
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("tick", a);
+s.on("tock", a);
+s.on("bell", a);
+=== GOOD H03 a name that changes, one of two names, and the name of an Enum entry
+--- main.py
+import enum
+import socketio
+sio = socketio.AsyncServer()
+class E(enum.Enum):
+    open = "o"
+async def a(x):
+    name = "up"
+    if x:
+        name = "down"
+    await sio.emit(name, 1)
+    await sio.emit("left" if x else "right", 1)
+    await sio.emit(E.open.name, 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("up", a);
+s.on("down", a);
+s.on("left", a);
+s.on("right", a);
+s.on("open", a);
+=== GOOD H04 namespaces of Flask, handlers given without a decorator, two names on one function
+--- main.py
+from flask import Flask
+from flask_socketio import SocketIO, Namespace, emit
+socketio = SocketIO(Flask(__name__))
+class Jobs(Namespace):
+    def on_start(self, data):
+        emit("started", data)
+socketio.on_namespace(Jobs("/jobs"))
+def bye(data):
+    socketio.emit("gone", data)
+socketio.on_event("leave", bye)
+@socketio.on("a")
+@socketio.on("b")
+def both(data):
+    emit("c", data, broadcast=True)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+const j = io("/jobs");
+j.emit("start", 1);
+j.on("started", a);
+s.emit("leave");
+s.on("gone", a);
+s.emit("a");
+s.emit("b");
+s.on("c", a);
+=== GOOD H05 the server is made in a function and got by another
+--- live.py
+import socketio
+_sio = None
+def get_sio():
+    global _sio
+    if _sio is None:
+        _sio = socketio.AsyncServer()
+    return _sio
+--- main.py
+from live import get_sio
+async def a():
+    await get_sio().emit("hi", 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("hi", a);
+=== GOOD H06 a base class of the app for namespaces and a room class that inherits
+--- main.py
+import socketio
+class Base(socketio.AsyncNamespace):
+    async def on_ping2(self, sid):
+        await self.emit("pong2")
+class Chat(Base):
+    async def on_say(self, sid, d):
+        await self.emit("said", d)
+sio = socketio.AsyncServer()
+sio.register_namespace(Chat("/chat"))
+--- web.ts
+import { io } from "socket.io-client";
+const s = io("/chat");
+s.emit("ping2");
+s.on("pong2", a);
+s.emit("say", 1);
+s.on("said", a);
+=== GOOD H07 a worker that takes the job apart
+--- a.ts
+import { Queue, Worker } from "bullmq";
+const q = new Queue("mail");
+q.add("hi", {});
+q.add("bye", {});
+new Worker("mail", async ({ name, data }) => { switch (name) { case "hi": return hi(data); case "bye": return bye(data); default: throw new Error(name); } });
+=== GOOD H08 a worker that hands the whole job on
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { work } from "./work";
+const q = new Queue("mail");
+q.add("hi", {});
+new Worker("mail", (job) => work(job));
+--- work.ts
+export async function work(job) { if (job.name === "hi") return hi(job.data); throw new Error("?"); }
+=== BAD H20 a worker that takes the job apart and knows an old name
+--- a.ts
+import { Queue, Worker } from "bullmq";
+const q = new Queue("mail");
+q.add("hello", {});
+q.add("bye", {});
+new Worker("mail", async ({ name, data }) => { switch (name) { case "hi": return hi(data); case "bye": return bye(data); default: throw new Error(name); } });
+=== BAD H21 a worker that keeps the name first and knows an old one
+--- a.ts
+import { Queue, Worker } from "bullmq";
+const q = new Queue("mail");
+q.add("hello", {});
+q.add("bye", {});
+new Worker("mail", async (job) => { const { name, data } = job; if (name === "hi") return hi(data); if (name === "bye") return bye(data); });
+=== BAD H22 a worker that hands the whole job on, and the other file knows an old name
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { work } from "./work";
+const q = new Queue("mail");
+q.add("hello", {});
+new Worker("mail", (job) => work(job));
+--- work.ts
+export async function work(job) { if (job.name === "hi") return hi(job.data); throw new Error("?"); }
+=== BAD H23 NestJS: a processor whose process hands the job on
+--- src/m.ts
+import { BullModule } from "@nestjs/bullmq";
+export const imports = [BullModule.registerQueue({ name: "mail" })];
+--- src/s.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class S { constructor(@InjectQueue("mail") private readonly mail) {} a() { return this.mail.add("moved", {}); } }
+--- src/p.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("mail")
+export class P extends WorkerHost {
+  async process(job) { return this.run(job); }
+  async run(job) { if (job.name === "booked") return send(job.data); }
+}
+=== BAD H24 the message goes into another namespace in Python
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+async def a():
+    await sio.emit("paid", 1, namespace="/shop")
+--- web.ts
+import { io } from "socket.io-client";
+const s = io("/store");
+s.on("paid", a);
+=== BAD H25 a message that only the log and a table in SQL name
+--- a.ts
+import { Server } from "socket.io";
+import { sql } from "./db";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hello", async () => { await sql("select * from seats"); console.info("seats"); io.emit("seats", 1); io.emit("ok", 1); }); });
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("hello");
+s.on("ok", a);

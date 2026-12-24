@@ -193,3 +193,112 @@ fn flask_answers_in_the_namespace_it_was_asked_in() {
         2
     );
 }
+
+/// A name that a function sets or takes is not the one of the file, for a message as well.
+#[test]
+fn a_name_of_a_function_is_not_the_constant_of_the_file() {
+    let app = "import { io } from \"socket.io-client\";\nconst s = io();\ns.on(\"open\", show);\ns.on(\"tick\", show);\n";
+    let head = "import socketio\n\nsio = socketio.AsyncServer()\nname = \"Shop\"\n\n\nasync def tick():\n    await sio.emit(\"tick\", 1)\n\n\n";
+    for body in [
+        "async def f(name):\n    await sio.emit(name, 1)\n",
+        "async def f(name: str = \"a\"):\n    await sio.emit(name, 1)\n",
+        "async def f(*name):\n    await sio.emit(name, 1)\n",
+        "async def f(order):\n    name = order.kind\n    await sio.emit(name, 1)\n",
+        "async def f(order):\n    name, other = order\n    await sio.emit(name, 1)\n",
+        "async def f(order):\n    for name in order:\n        await sio.emit(name, 1)\n",
+        "async def f(order):\n    for _, (name, *_) in order:\n        await sio.emit(name, 1)\n",
+        "async def f(order):\n    with order as name:\n        await sio.emit(name, 1)\n",
+        "async def f(order):\n    if (name := order.kind):\n        await sio.emit(name, 1)\n",
+        "async def f(order):\n    match order:\n        case [name, _]:\n            await sio.emit(name, 1)\n",
+        "async def f(order):\n    [await sio.emit(name, 1) for name in order]\n",
+        "async def f(order):\n    from .kinds import name\n    await sio.emit(name, 1)\n",
+        "def f():\n    return lambda name: sio.emit(name, 1)\n",
+        "def f(name):\n    async def g():\n        await sio.emit(name, 1)\n    return g\n",
+        "def f(name):\n    async def g():\n        nonlocal name\n        name = name.lower()\n        await sio.emit(name, 1)\n    return g\n",
+        "async def f(order):\n    global name\n    name = order.kind\n    await sio.emit(name, 1)\n",
+        "class Room:\n    name = KIND\n    sio.emit(name, 1)\n",
+        "class Ev:\n    name = \"Shop\"\n\n\ndef f(Ev):\n    sio.emit(Ev.name, 1)\n",
+        // The file itself gives it a second value.
+        "for name in KINDS:\n    sio.emit(name, 1)\n",
+        "name, other = KINDS\nsio.emit(name, 1)\n",
+    ] {
+        println!("{body}");
+        let seen = with(&format!("{head}{body}"), app);
+        seen.is_not_compared("web/game.ts:3 Receives /#open", "run time");
+    }
+    // The names of another function and of a class are not those of a method.
+    for body in [
+        "def g(name=\"a\"):\n    pass\n\n\nsio.emit(name, 1)\n",
+        "class Room:\n    name = \"room\"\n\n    async def f(self):\n        await sio.emit(name, 1)\n",
+        "def g(name):\n    print(name)\n\n\nasync def f():\n    await sio.emit(name, 1)\n",
+        "def f(name):\n    async def g():\n        global name\n        await sio.emit(name, 1)\n    return g\n",
+    ] {
+        println!("{body}");
+        let differences = with(&format!("{head}{body}"), app).differences();
+        assert_eq!(differences.len(), 2, "{differences:?}");
+        let is_shop = |line: &String| line.ends_with("#Shop");
+        assert!(differences.iter().any(is_shop), "{differences:?}");
+    }
+}
+
+/// The reviewer's app: the constant is sent nowhere, so its listener must not look right.
+#[test]
+fn a_parameter_does_not_send_the_constant_of_its_name() {
+    let head = "import socketio\nfrom names import TOPIC\nsio = socketio.AsyncServer()\nevent = \"clock\"\n\n";
+    let app = "import { io } from \"socket.io-client\";\nconst s = io();\ns.on(\"clock\", a);\ns.on(\"news\", a);\n";
+    let of = |body: &str| {
+        repo(&[
+            ("names.py", "TOPIC = \"news\"\n"),
+            ("main.py", &format!("{head}{body}")),
+            ("web.ts", app),
+        ])
+    };
+    of("async def tell():\n    await sio.emit(event, 1)\n    await sio.emit(TOPIC, 1)\n")
+        .is_right();
+    let seen = of("async def tell(event, TOPIC):\n    await sio.emit(event, 1)\n    await sio.emit(TOPIC, 1)\n");
+    seen.is_not_compared("web.ts:3 Receives /#clock", "run time");
+    seen.is_not_compared("web.ts:4 Receives /#news", "run time");
+}
+
+/// A function that has the name of the server for something else says nothing about the server.
+#[test]
+fn a_name_of_a_function_is_not_the_server_of_the_file() {
+    let app = format!("{APP}socket.on(\"stored\", show);\n");
+    for body in [
+        "def store(sio):\n    sio.emit(\"stored\", 1)\n\n\nstore(make_mailer())\n",
+        "def store(sio, kind):\n    sio.emit(kind, 1)\n\n\nstore(make_mailer(), 1)\n",
+        "def store():\n    sio = make_mailer()\n    sio.emit(\"stored\", 1)\n",
+        "def store(all):\n    for sio in all:\n        sio.emit(\"stored\", 1)\n",
+        "def store(all):\n    return [sio.emit(\"stored\", 1) for sio in all]\n",
+        "def store():\n    from .mail import sio\n    sio.emit(\"stored\", 1)\n",
+        "def store(sio):\n    out = sio\n    out.emit(\"stored\", 1)\n",
+    ] {
+        println!("{body}");
+        let seen = with(&format!("{SERVER}\n\n{body}"), &app);
+        seen.is_not_compared("web/game.ts:5 Receives /#stored", "");
+        // It sends nothing for certain, so nobody has to hear it.
+        assert_eq!(
+            with(&format!("{SERVER}\n\n{body}"), APP).differences(),
+            Vec::<String>::new()
+        );
+    }
+    // The server itself goes in.
+    let given =
+        format!("{SERVER}\n\ndef store(sio):\n    sio.emit(\"stored\", 1)\n\n\nstore(sio)\n");
+    with(&given, &app).is_right();
+    assert_eq!(
+        with(&given, APP).differences(),
+        ["NobodyReceives: api/main.py:19 Sends /#stored"]
+    );
+    // A function that imports the server has that one.
+    let seen = repo(&[
+        ("api/core.py", "import socketio\n\nsio = socketio.AsyncServer()\n"),
+        ("api/tell.py", "def tell():\n    from .core import sio\n    sio.emit(\"stored\", 1)\n\n\ndef other(sio):\n    sio.emit(\"lost\", 1)\n"),
+        ("web/a.ts", "import { io } from \"socket.io-client\";\nconst s = io();\ns.on(\"stored\", show);\n"),
+    ]);
+    seen.is_right();
+    // `emit` of Flask is a name like any other.
+    let flask = "from flask_socketio import SocketIO, emit\n\nsocketio = SocketIO(app)\n\n\n@socketio.on(\"game:join\")\ndef join(data):\n    emit(\"game:players\", [])\n\n\ndef store(emit, kind):\n    emit(kind)\n";
+    with(flask, APP).is_right();
+    with(flask, &app).is_not_compared("web/game.ts:5 Receives /#stored", "");
+}

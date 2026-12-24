@@ -121,3 +121,43 @@ fn a_processor_may_put_jobs_that_failed_aside() {
     let seen = app(&module, SERVICE, &processor);
     seen.is_not_compared("src/mail.processor.ts:11 Sends dead#failed", "failed");
 }
+
+/// The processor may belong to a queue that another app registers. It is no fault by itself.
+#[test]
+fn a_processor_for_a_queue_that_no_module_registers_is_a_note() {
+    let more = "import { Queue, Worker } from \"bullmq\";\nnew Queue(\"stock\").add(\"count\", {});\nnew Worker(\"stock\", async (job) => { await count(job.data); });\n";
+    let seen = repo(&[("src/mail.processor.ts", PROCESSOR), ("src/stock.ts", more)]);
+    seen.is_not_compared(
+        "src/mail.processor.ts:6 Receives mail#welcome",
+        "does not show",
+    );
+}
+
+/// A field that isn't private is a queue for everybody: another class may add to it itself, or hand
+/// it on.
+#[test]
+fn a_queue_that_another_class_uses_through_the_field_stays_open() {
+    let two = PROCESSOR.replace(
+        "      case \"welcome\"",
+        "      case \"late\": return b();\n      case \"welcome\"",
+    );
+    let of = |use_of_it: &str, service: &str| {
+        let other = format!("import {{ share }} from \"queue-tools\";\nexport class Other {{\n  constructor(private readonly mails) {{}}\n  go(x) {{ return {use_of_it}; }}\n}}\n");
+        repo(&[
+            ("src/mail.module.ts", MODULE),
+            ("src/mails.ts", service),
+            ("src/other.ts", &other),
+            ("src/mail.processor.ts", &two),
+        ])
+    };
+    let open = SERVICE.replace("private readonly mail:", "readonly mail:");
+    for use_of_it in ["this.mails.mail.add(x.kind, {})", "share(this.mails.mail)"] {
+        let seen = of(use_of_it, &open);
+        seen.is_not_compared("src/mail.processor.ts:6 Receives mail#late", "");
+    }
+    // Nobody else can have a private one.
+    assert_eq!(
+        of("share(this.mails.other)", SERVICE).differences(),
+        ["NobodySends: src/mail.processor.ts:6 Receives mail#late"]
+    );
+}

@@ -1,5 +1,6 @@
 //! Which text a name is in Python, also through a constant of this or another file.
 
+use super::uses::is_name;
 use super::*;
 use crate::message_ends::pattern::Piece;
 
@@ -54,7 +55,7 @@ impl<'t> Walk<'t> {
             }
             "identifier" => {
                 let (target, name) = self.names_in(file, node)?;
-                let value = self.constant(target, None, name)?;
+                let value = self.files[target].scopes.constant(None, name)?;
                 self.constant_read(target, value, name, first, left)
             }
             "attribute" => {
@@ -65,12 +66,12 @@ impl<'t> Walk<'t> {
                     return self.pattern(file, object, first, left);
                 }
                 if let Some((target, name)) = self.names_in(file, node) {
-                    if let Some(value) = self.constant(target, None, name) {
+                    if let Some(value) = self.files[target].scopes.constant(None, name) {
                         return self.constant_read(target, value, name, first, left);
                     }
                 }
                 let (target, class) = self.names_in(file, object)?;
-                let value = self.constant(target, Some(class), key)?;
+                let value = self.files[target].scopes.constant(Some(class), key)?;
                 self.constant_read(target, value, key, first, left)
             }
             _ => None,
@@ -96,55 +97,16 @@ impl<'t> Walk<'t> {
         Some(found)
     }
 
-    /// The one value that a file or a class gives a name. A name with two is no constant.
-    fn constant(&self, file: usize, class: Option<&str>, name: &str) -> Option<Node<'t>> {
-        let of = &self.files[file];
-        let mut found = None;
-        for left in of.names.get(name).into_iter().flatten() {
-            let up = left.parent().filter(|up| {
-                matches!(up.kind(), "assignment" | "augmented_assignment")
-                    && up.child_by_field_name("left") == Some(*left)
-            });
-            let Some(node) = up else {
-                continue;
-            };
-            let owner = above(node, &["class_definition", "function_definition", "lambda"]);
-            let is_there = match (owner.map(|o| (o.kind(), o)), class) {
-                (None, None) => true,
-                (Some(("class_definition", owner)), Some(class)) => {
-                    owner.child_by_field_name("name").map(|n| of.text(n)) == Some(class)
-                }
-                // `global PAID` in a function may change it.
-                (Some(("function_definition", owner)), None) => is_global(of, owner, name),
-                _ => false,
-            };
-            if is_there {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(node.child_by_field_name("right")?);
-            }
-        }
-        found
-    }
-
     /// A constant whose every use was read as a name is no other text. Any other use of it may be
     /// another end.
     pub(super) fn mark_constants(&mut self) {
         for ((file, from, to), Constant { name, uses }) in std::mem::take(&mut self.constants) {
-            let is_use = |node: &Node<'t>| {
-                let up = node.parent().map_or("", |up| up.kind());
-                let is_definition = up == "assignment"
-                    && node.parent().and_then(|up| up.child_by_field_name("left")) == Some(*node);
-                let is_import = above(*node, &["import_from_statement", "import_statement"]);
-                !is_definition && is_import.is_none()
-            };
             let all_read = self.files.iter().enumerate().all(|(at, of)| {
                 of.names
                     .get(name.as_str())
                     .into_iter()
                     .flatten()
-                    .filter(|node| is_use(node))
+                    .filter(|node| of.may_be_constant(**node, at == file))
                     .all(|node| {
                         // `events.PAID` was read at its first letter.
                         let mut start = *node;
@@ -161,13 +123,30 @@ impl<'t> Walk<'t> {
     }
 }
 
-/// Whether a function says that a name is one of the whole file.
-pub(super) fn is_global(file: &File<'_>, function: Node<'_>, name: &str) -> bool {
-    descendants(function)
-        .into_iter()
-        .filter(|n| n.kind() == "global_statement")
-        .flat_map(named_children)
-        .any(|n| file.text(n) == name)
+impl<'t> File<'t> {
+    /// Whether an identifier may be a use of the constant of its name, which stands in this file or
+    /// in another one.
+    fn may_be_constant(&self, node: Node<'t>, is_here: bool) -> bool {
+        let Some(up) = node.parent() else {
+            return false;
+        };
+        let is_field = |field: &str| up.child_by_field_name(field) == Some(node);
+        if up.kind() == "attribute" && is_field("attribute") {
+            return true;
+        }
+        let is_said = matches!(up.kind(), "global_statement" | "nonlocal_statement");
+        if !is_name(node) || is_said || up.kind() == "assignment" && is_field("left") {
+            return false;
+        }
+        let name = self.text(node);
+        match self.scopes.around(node, name) {
+            Some(scope) => {
+                let is_class = scope.kind() == "class_definition";
+                is_class || !self.scopes.is_own(Some(scope.start_byte()), name)
+            }
+            None => is_here || !self.scopes.is_own(None, name),
+        }
+    }
 }
 
 /// The text of a string: `"paid"`, `f"order:{kind}"`.

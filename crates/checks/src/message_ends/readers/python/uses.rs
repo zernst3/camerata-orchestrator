@@ -1,6 +1,5 @@
 //! Every use of a server or a client in Python.
 
-use super::names::is_global;
 use super::*;
 
 /// What a server or a client does that sends and receives no message of the app.
@@ -64,22 +63,29 @@ impl<'t> Walk<'t> {
                     continue;
                 }
                 let of = self.files[at].outside(node);
-                let Some((module, name)) = of.filter(|(module, _)| is_library(module)) else {
-                    continue;
-                };
-                let is_flask = module == "flask_socketio";
-                self.library(at, node, name, is_flask);
+                let of = of.filter(|(module, ..)| is_library(module));
+                if let Some((module, name, is_sure)) = of {
+                    let is_flask = module == "flask_socketio";
+                    self.library(at, node, name, is_flask, !is_sure);
+                }
             }
         }
     }
 
-    fn library(&mut self, at: usize, node: Node<'t>, name: &'t str, is_flask: bool) {
+    fn library(
+        &mut self,
+        at: usize,
+        node: Node<'t>,
+        name: &'t str,
+        is_flask: bool,
+        is_hidden: bool,
+    ) {
         let Some(up) = node.parent() else {
             return;
         };
         let is_called = up.kind() == "call" && up.child_by_field_name("function") == Some(node);
         if is_flask && matches!(name, "emit" | "send") {
-            let conn = Conn::sure(Part::Server);
+            let conn = Conn::sure(Part::Server).hidden_if(is_hidden);
             if !is_called {
                 return self.lost(at, node, conn);
             }
@@ -92,6 +98,7 @@ impl<'t> Walk<'t> {
         let Some(conn) = made_by(name).map(Conn::sure) else {
             return;
         };
+        let conn = conn.hidden_if(is_hidden);
         if self.files[at].is_broken() {
             self.lost(at, node, conn);
         }
@@ -113,7 +120,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Where an expression goes that stands for the server or the client.
-    fn goes_to(&mut self, at: usize, node: Node<'t>, conn: Conn) {
+    pub(super) fn goes_to(&mut self, at: usize, node: Node<'t>, conn: Conn) {
         let Some(up) = node.parent() else {
             return;
         };
@@ -123,19 +130,14 @@ impl<'t> Walk<'t> {
                 match left.map(|l| (l.kind(), l)) {
                     Some(("identifier", left)) => {
                         let name = self.files[at].text(left).to_string();
-                        let function = above(up, &["function_definition"]);
-                        let function = function
-                            .filter(|f| !is_global(&self.files[at], *f, &name))
-                            .map(|f| f.start_byte());
-                        let class = above(up, &["class_definition", "function_definition"]);
-                        let class = class.filter(|c| c.kind() == "class_definition");
-                        self.hold(
-                            conn,
-                            match class {
-                                Some(class) => By::Key(Owner::Class(at, class.start_byte()), name),
-                                None => By::Name(at, function, name),
-                            },
-                        );
+                        let scope = self.files[at].scopes.around(left, &name);
+                        let start = scope.map(|scope| scope.start_byte());
+                        let class = scope.filter(|scope| scope.kind() == "class_definition");
+                        let by = match class {
+                            Some(class) => By::Key(Owner::Class(at, class.start_byte()), name),
+                            None => By::Name(at, start, name),
+                        };
+                        self.hold(conn, by);
                     }
                     Some(("attribute", left)) => {
                         let key = left.child_by_field_name("attribute");
@@ -183,8 +185,7 @@ impl<'t> Walk<'t> {
             return self.lost(at, node, conn);
         };
         // `ASGIApp(sio)`, `AsyncServer(client_manager=manager)`
-        let of = self.files[at].outside(function);
-        if of.is_some_and(|(module, _)| is_library(module)) {
+        if self.files[at].is_of_library(function, |_| true) {
             return;
         }
         let index = Arguments::of(&self.files[at], call);
@@ -276,15 +277,23 @@ impl<'t> Walk<'t> {
                     self.each(at, conn, all);
                 }
             }
-            By::Name(at, function, name) => {
+            By::Name(at, scope, name) => {
                 let file = &self.files[*at];
                 let named = file.names.get(name.as_str()).into_iter().flatten();
-                let named = named.filter(|n| is_name(**n) && is_in(file, **n, *function, name));
-                let named = named.map(|node| (*node, true)).collect();
-                self.each(*at, conn, named);
-                if function.is_some() {
+                let named = named.filter(|n| is_name(**n)).map(|node| {
+                    let around = file.scopes.around(*node, name);
+                    (*node, around.map(|around| around.start_byte()))
+                });
+                let (own, others): (Vec<_>, Vec<_>) = named.partition(|(_, of)| of == scope);
+                self.each(*at, conn, own.into_iter().map(|(n, _)| (n, true)).collect());
+                if scope.is_some() {
                     return;
                 }
+                let hidden = others.into_iter().map(|(node, around)| {
+                    let by = By::Name(*at, around, name.clone());
+                    (by, node, conn)
+                });
+                self.hidden.extend(hidden);
                 // Who imports it.
                 let importers = self.importers.get(at).cloned().unwrap_or_default();
                 for from in importers {
@@ -293,27 +302,31 @@ impl<'t> Walk<'t> {
                         .stars
                         .iter()
                         .any(|m| self.file_of(from, m) == Some(*at));
-                    let aliases = file.imports.iter().filter(|(_, (module, of))| {
+                    let aliases = file.scopes.imports().filter(|(_, _, (module, of))| {
                         *of == Some(name.as_str())
                             && self.imported(from, module, name) == Some((*at, false))
                     });
-                    let mut names: Vec<String> =
-                        aliases.map(|(local, _)| (*local).to_string()).collect();
-                    names.extend(stars.then(|| name.clone()));
+                    let mut names: Vec<(Scope, String)> = aliases
+                        .map(|(scope, local, _)| (scope, local.to_string()))
+                        .collect();
+                    names.extend(stars.then(|| (None, name.clone())));
                     names.sort();
-                    for local in names {
-                        self.hold(conn, By::Name(from, None, local));
+                    for (scope, local) in names {
+                        self.hold(conn, By::Name(from, scope, local));
                     }
                     // `core.sio`
                     let named = self.files[from].names.get(name.as_str());
                     let members = named.into_iter().flatten().filter_map(|key| {
                         let up = key.parent()?;
-                        let is_it = up.child_by_field_name("attribute") == Some(*key)
-                            && self.names_in(from, up) == Some((*at, name.as_str()));
-                        is_it.then_some((up, true))
+                        (up.child_by_field_name("attribute") == Some(*key)).then_some(())?;
+                        let (file, of, is_sure) = self.may_be_in(from, up)?;
+                        ((file, of) == (*at, name.as_str())).then_some((up, is_sure))
                     });
-                    let members = members.collect();
-                    self.each(from, conn, members);
+                    let members: Vec<(Node<'t>, bool)> = members.collect();
+                    for (member, is_sure) in members {
+                        let conn = conn.hidden_if(!is_sure);
+                        self.each(from, conn, vec![(member, true)]);
+                    }
                 }
             }
         }
@@ -455,10 +468,8 @@ impl<'t> Walk<'t> {
                 .map(named_children)?
                 .into_iter();
             // A class of our own in between may do anything.
-            let is_plain = bases.all(|base| {
-                let base = of.outside(base);
-                base.is_some_and(|(module, name)| is_library(module) && name.ends_with("Namespace"))
-            });
+            let is_plain =
+                bases.all(|base| of.is_of_library(base, |name| name.ends_with("Namespace")));
             is_plain.then_some((made, file, *class))
         });
         let Some((made, file, class)) = class else {
@@ -561,7 +572,7 @@ fn every(name: Pattern) -> Pattern {
 }
 
 /// Whether an identifier stands for a value, and is no key of something else.
-fn is_name(node: Node<'_>) -> bool {
+pub(super) fn is_name(node: Node<'_>) -> bool {
     let Some(up) = node.parent().filter(|_| node.kind() == "identifier") else {
         return false;
     };
@@ -573,34 +584,4 @@ fn is_name(node: Node<'_>) -> bool {
         "default_parameter" | "typed_default_parameter" => is_field("value"),
         _ => above(node, &["import_from_statement", "import_statement"]).is_none(),
     }
-}
-
-/// Whether a name at a place is the one of `function`, or that of the whole file.
-fn is_in(file: &File<'_>, node: Node<'_>, function: Option<usize>, name: &str) -> bool {
-    let mut at = above(node, &["function_definition"]);
-    while let Some(around) = at {
-        if Some(around.start_byte()) == function {
-            return true;
-        }
-        if function.is_none() && !is_global(file, around, name) && gets(file, around, name) {
-            return false;
-        }
-        at = around
-            .parent()
-            .and_then(|up| above(up, &["function_definition"]));
-    }
-    function.is_none()
-}
-
-/// Whether a function has a parameter of this name.
-fn gets(file: &File<'_>, function: Node<'_>, name: &str) -> bool {
-    let all = function.child_by_field_name("parameters");
-    let mut all = all.into_iter().flat_map(named_children);
-    all.any(|p| {
-        let of = p.child_by_field_name("name");
-        let of = of
-            .or_else(|| named_children(p).first().copied())
-            .unwrap_or(p);
-        file.text(of) == name
-    })
 }

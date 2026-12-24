@@ -4,6 +4,7 @@ mod bullmq;
 mod compare;
 mod handed_on;
 mod inngest;
+mod last_look;
 mod mentions;
 mod nest;
 mod notes;
