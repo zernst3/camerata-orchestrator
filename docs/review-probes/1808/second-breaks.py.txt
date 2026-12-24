@@ -1,0 +1,23 @@
+import re
+S='./'  # a folder with the two branches checked out as msg/ and set/; run the tests with MUT=1 to 8
+def sub(f,a,b):
+    p=S+f; t=open(p).read(); assert t.count(a)==1,(f,a,t.count(a)); open(p,'w').write(t.replace(a,b))
+M=lambda n:f'std::env::var("MUT").is_ok_and(|v| v == "{n}")'
+m='msg/crates/checks/src/message_ends/'
+sub(m+'code/uses.rs','&& self.elsewhere.reaches(self.program, function).is_none()',f'&& ({M(1)} || self.elsewhere.reaches(self.program, function).is_none())')
+sub(m+'compare.rs','self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)',f'!{M(2)} && self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)')
+sub(m+'readers/inngest.rs','if !may_be_sent && !sent',f'if (!may_be_sent || {M(3)}) && !sent')
+sub(m+'readers/bullmq.rs','if is_for_failed_jobs(code, *call) {',f'if !{M(4)} && is_for_failed_jobs(code, *call) {{')
+sub(m+'compare.rs','} else if !self.all.contains_key(&(end.road.name, end.side.other())) {',f'}} else if !{M(5)} && !self.all.contains_key(&(end.road.name, end.side.other())) {{')
+sub(m+'branches.rs','LOGS.contains(&method) || self.value',f'(!{M(6)} && LOGS.contains(&method)) || self.value')
+sub(m+'code/mod.rs','Some(only) if found.is_empty() => only,',f'Some(only) if found.is_empty() || {M(7)} => only,')
+s='set/crates/checks/src/setting_ends/'; c='set/crates/checks/src/schedule_ends/'
+sub(s+'writes.rs','module.tree.text(function) != "Object.assign"',f'{M(1)} || module.tree.text(function) != "Object.assign"')
+sub(s+'compare.rs','} else if !self.ends.not_read.is_empty() {',f'}} else if !{M(2)} && !self.ends.not_read.is_empty() {{')
+sub(s+'compare.rs','let is_only = fits.len() == 1 && others == 1;',f'let is_only = {M(3)} || (fits.len() == 1 && others == 1);')
+sub(s+'compare.rs','filter(|s| s.unit == unit)',f'filter(|s| {M(4)} || s.unit == unit)')
+sub(c+'compare.rs','.or_else(|| in_front(app, inner))',f'.or_else(|| if {M(5)} {{ None }} else {{ in_front(app, inner) }})')
+sub(c+'compare.rs','if call.follows_redirects != Some(false)',f'if !{M(6)} && call.follows_redirects != Some(false)')
+sub(c+'vercel.rs','None => Some("POST".to_string()),',f'None => Some(if {M(7)} {{ "GET" }} else {{ "POST" }}.to_string()),')
+sub(c+'compare.rs','&& !gate.except.iter()',f'&& !(!{M(8)} && gate.except.iter()')
+t=open(S+c+'compare.rs').read(); t=t.replace('.any(|e| path.starts_with(e.as_str()))\n','.any(|e| path.starts_with(e.as_str())))\n',1); open(S+c+'compare.rs','w').write(t)

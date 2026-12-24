@@ -1,0 +1,444 @@
+
+=== GOOD A01 C# client listens
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); });
+export const paid = () => { io.emit("order:paid"); io.emit("stock:low"); };
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("join"); s.on("stock:low", show);
+--- kiosk/Live.cs
+using SocketIOClient;
+class Live { public async Task Run() { var client = new SocketIOClient.SocketIO("https://api"); client.On("order:paid", r => Show(r)); await client.ConnectAsync(); } }
+=== GOOD A02 PHP server sends through the redis store
+--- server/io.ts
+import { Server } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
+const io = new Server(3000, { adapter: createAdapter(pub, sub) });
+io.on("connection", (socket) => { socket.on("join", join); socket.emit("version"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("join"); s.on("version", check); s.on("order:paid", show);
+--- shop/pay.php
+<?php
+$emitter = new SocketIO\Emitter($redis);
+$emitter->emit('order:paid', ['id' => $id]);
+=== GOOD A03 Ruby server sends through the redis store
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); socket.emit("version"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("join"); s.on("version", check); s.on("order:paid", show);
+--- shop/pay.rb
+require 'socket.io-emitter'
+emitter = SocketIO::Emitter.new
+emitter.emit('order:paid', id)
+=== GOOD A04 listener through the package socket.io-react-hook
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); });
+export const paid = () => { io.emit("order:paid"); io.emit("version"); };
+--- web/socket.ts
+import { io } from "socket.io-client";
+export const socket = io();
+socket.emit("join"); socket.on("version", check);
+--- web/Order.tsx
+import { useSocketEvent } from "socket.io-react-hook";
+import { socket } from "./socket";
+export function Order() { const { lastMessage } = useSocketEvent(socket, "order:paid"); return <p>{lastMessage}</p>; }
+=== GOOD A05 global socket over two script tags
+--- index.js
+const io = require("socket.io")(http);
+io.on("connection", (socket) => { socket.on("chat", (m) => io.emit("chat", m)); socket.on("typing", () => socket.broadcast.emit("typing")); });
+--- public/socket.js
+const socket = io();
+socket.on("chat", add);
+socket.emit("chat", "hi");
+--- public/typing.js
+input.oninput = () => socket.emit("typing");
+socket.on("typing", showTyping);
+--- public/index.html
+<script src="/socket.io/socket.io.js"></script><script src="/socket.js"></script><script src="/typing.js"></script>
+=== GOOD A06 handlers in modules, as in the library's own guide
+--- server/index.js
+const { Server } = require("socket.io");
+const io = new Server(3000);
+const registerOrder = require("./orderHandler");
+const registerUser = require("./userHandler");
+const onConnection = (socket) => { registerOrder(io, socket); registerUser(io, socket); };
+io.on("connection", onConnection);
+--- server/orderHandler.js
+module.exports = (io, socket) => { const create = (p) => { io.emit("order:created", p); }; socket.on("order:create", create); };
+--- server/userHandler.js
+module.exports = (io, socket) => { socket.on("user:rename", (p) => socket.emit("user:renamed", p)); };
+--- web/a.js
+import { io } from "socket.io-client";
+const s = io();
+s.emit("order:create", 1); s.emit("user:rename", "x"); s.on("order:created", show); s.on("user:renamed", show);
+=== GOOD A07 table of handlers, on and off in a loop
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("cart:added"); s.emit("cart:removed"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("hi");
+const handlers = { "cart:added": add, "cart:removed": remove };
+for (const [name, run] of Object.entries(handlers)) s.on(name, run);
+=== GOOD A08 inngest event sent by a workflow file
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/a" }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/deployed" }, w);
+export const go = () => inngest.send({ name: "shop/a", data: {} });
+--- .github/workflows/deploy.yml
+jobs:
+  tell:
+    steps:
+      - run: curl -X POST "https://inn.gs/e/$INNGEST_EVENT_KEY" -d '{"name":"shop/deployed","data":{}}'
+=== GOOD A09 inngest event sent by an npm script
+--- package.json
+{"name":"shop","scripts":{"reindex":"curl -X POST https://inn.gs/e/$KEY -d '{\"name\":\"shop/reindex\",\"data\":{}}'"}}
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/a" }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/reindex" }, w);
+export const go = () => inngest.send({ name: "shop/a", data: {} });
+=== GOOD A10 broadcast sent by SQL that TypeScript holds
+--- lib/s.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+--- app/live.ts
+import { supabase } from "../lib/s";
+supabase.channel("orders").on("broadcast", { event: "paid" }, show).on("broadcast", { event: "seen" }, show).subscribe();
+supabase.channel("orders").send({ type: "broadcast", event: "seen", payload: {} });
+--- server/pay.ts
+import { sql } from "drizzle-orm";
+import { db } from "./db";
+export const pay = (id: string) => db.execute(sql`select realtime.send(jsonb_build_object('id', ${id}), 'paid', 'orders', true)`);
+=== GOOD A11 bullmq own worker class with another name for the library's
+--- src/base.ts
+import { Worker as BullWorker, Job } from "bullmq";
+export abstract class BaseWorker extends BullWorker { constructor(name: string) { super(name, (job: Job) => this.handle(job)); } abstract handle(job: Job): Promise<void>; }
+--- src/mail.ts
+import { BaseWorker } from "./base";
+export class MailWorker extends BaseWorker { constructor() { super("mail"); } async handle(job) { await send(job.data); } }
+--- src/stock.ts
+import { Worker } from "bullmq";
+export const w = new Worker("stock", async (job) => { await count(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); const stock = new Queue("stock");
+export const go = async () => { await mail.add("welcome", {}); await stock.add("count", {}); };
+=== GOOD A12 bullmq as a namespace, class made from it
+--- src/mail.js
+const bullmq = require("bullmq");
+class MailWorker extends bullmq.Worker { constructor() { super("mail", async (job) => send(job.data)); } }
+new MailWorker();
+new bullmq.Worker("stock", async (job) => { await count(job.data); });
+const mail = new bullmq.Queue("mail"); const stock = new bullmq.Queue("stock");
+mail.add("welcome", {}); stock.add("count", {});
+=== GOOD A13 bullmq handlers registered in a table
+--- src/jobs.ts
+const handlers: Record<string, (d: unknown) => Promise<void>> = {};
+export const register = (name: string, run: (d: unknown) => Promise<void>) => { handlers[name] = run; };
+export const find = (name: string) => handlers[name];
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { find, register } from "./jobs";
+register("welcome", sendWelcome); register("receipt", sendReceipt);
+new Worker("mail", async (job) => { const run = find(job.name); if (!run) throw new Error("unknown"); await run(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("welcome", {}); mail.add("receipt", {});
+=== GOOD A14 bullmq table filled after it is made
+--- src/worker.ts
+import { Worker } from "bullmq";
+const handlers = { welcome: sendWelcome };
+handlers.receipt = sendReceipt;
+Object.assign(handlers, { refund: sendRefund });
+new Worker("mail", async (job) => { const run = handlers[job.name]; if (!run) throw new Error("unknown"); await run(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("welcome", {}); mail.add("receipt", {}); mail.add("refund", {});
+=== GOOD A15 bullmq dead letter queue, handler in a function of its own
+--- src/worker.ts
+import { Worker, Queue } from "bullmq";
+const dead = new Queue("mail-dead");
+async function putAside(job, err) { await dead.add("failed", { id: job.id, reason: err.message }); }
+const w = new Worker("mail", async (job) => { await send(job.data); });
+w.on("failed", putAside);
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("welcome", {});
+=== GOOD A16 bullmq dead letter queue inside catch
+--- src/worker.ts
+import { Worker, Queue } from "bullmq";
+const dead = new Queue("mail-dead");
+new Worker("mail", async (job) => { try { await send(job.data); } catch (e) { await dead.add("failed", job.data); throw e; } });
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("welcome", {});
+=== GOOD A17 bullmq worker with ts-pattern
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { match } from "ts-pattern";
+new Worker("mail", (job) => match(job.name).with("welcome", () => a(job)).with("receipt", () => b(job)).otherwise(() => { throw new Error("x"); }));
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("welcome", {}); mail.add("receipt", {});
+=== GOOD A18 bullmq worker, one name first and the rest in a second function
+--- src/worker.ts
+import { Worker } from "bullmq";
+new Worker("mail", async (job) => {
+  if (job.name === "welcome") { await a(job.data); return; }
+  const result = other(job);
+  return result;
+});
+function other(job) { switch (job.name) { case "receipt": return b(job.data); default: return null; } }
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("welcome", {}); mail.add("receipt", {});
+=== GOOD A19 bullmq names by a regular expression and by an index
+--- src/worker.ts
+import { Worker } from "bullmq";
+new Worker("mail", async (job) => { if (/^mail:/.test(job.name)) await a(job.data); else if (["stock"].indexOf(job.name) >= 0) await b(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+const mail = new Queue("mail"); mail.add("mail:welcome", {}); mail.add("stock", {});
+=== GOOD A20 bullmq pro worker beside the free one
+--- src/worker.ts
+import { WorkerPro } from "@taskforcesh/bullmq-pro";
+import { Worker } from "bullmq";
+new WorkerPro("mail", async (job) => { await send(job.data); });
+new Worker("stock", async (job) => { await count(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+new Queue("mail").add("welcome", {}); new Queue("stock").add("count", {});
+=== GOOD A21 bullmq queues and workers made in a loop
+--- src/queues.ts
+import { Queue, Worker } from "bullmq";
+export const NAMES = ["mail", "stock"] as const;
+export const queues = Object.fromEntries(NAMES.map((n) => [n, new Queue(n)]));
+const runs = { mail: send, stock: count };
+for (const [name, run] of Object.entries(runs)) new Worker(name, run);
+--- src/a.ts
+import { queues } from "./queues";
+queues.mail.add("welcome", {}); queues.stock.add("count", {});
+=== GOOD A22 bullmq worker in a folder called build
+--- src/a.ts
+import { Queue } from "bullmq";
+new Queue("mail").add("welcome", {}); new Queue("image").add("bake", {});
+--- src/w.ts
+import { Worker } from "bullmq";
+new Worker("mail", async (job) => { await send(job.data); });
+--- services/build/index.ts
+import { Worker } from "bullmq";
+new Worker("image", async (job) => { await bake(job.data); });
+=== GOOD A23 socket.io second server in a folder called build
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("version"); });
+--- services/build/io.ts
+import { Server } from "socket.io";
+const io = new Server(3001);
+io.on("connection", (s) => { s.emit("build:done"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const main = io(); main.emit("hi"); main.on("version", check);
+const builds = io("https://build.acme.test"); builds.on("build:done", show);
+=== GOOD A24 event name from a wire map in a JSON file
+--- shared/events.json
+{"paid":"order:paid"}
+--- server/io.ts
+import { Server } from "socket.io";
+import events from "../shared/events.json";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit(events.paid); s.emit("version"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("hi"); s.on("order:paid", show); s.on("version", check);
+=== GOOD A25 helper given as a property to a component in a page
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("tick"); s.emit("price"); });
+--- web/live.ts
+import { io } from "socket.io-client";
+const socket = io(); socket.emit("hi");
+export default { listen(name: string, run: () => void) { socket.on(name, run); } };
+--- web/a.ts
+import live from "./live";
+live.listen("tick", tick);
+--- web/B.vue
+<script>
+import bus from "./live";
+export default { mounted() { bus.listen("price", this.show); } };
+</script>
+=== GOOD A26 plugin puts the helper on every component
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("tick"); s.emit("price"); });
+--- web/main.ts
+import { io } from "socket.io-client";
+const socket = io(); socket.emit("hi");
+const onLive = (name: string, run: () => void) => socket.on(name, run);
+onLive("tick", tick);
+app.config.globalProperties.$live = onLive;
+--- web/B.vue
+<script>
+export default { mounted() { this.$live("price", this.show); } };
+</script>
+=== GOOD A27 bullmq flow and repeat job names through an enum
+--- src/names.ts
+export enum Jobs { Welcome = "welcome", Report = "report" }
+--- src/w.ts
+import { Worker } from "bullmq";
+import { Jobs } from "./names";
+const run = { [Jobs.Welcome]: a, [Jobs.Report]: b } satisfies Record<Jobs, unknown>;
+new Worker("mail", async ({ name, data }) => run[name as Jobs](data));
+--- src/a.ts
+import { Queue, FlowProducer } from "bullmq";
+import { Jobs } from "./names";
+new Queue("mail").upsertJobScheduler("nightly", { pattern: "0 3 * * *" }, { name: Jobs.Report });
+new FlowProducer().add({ name: Jobs.Welcome, queueName: "mail", data: {} });
+=== BAD A01 bullmq queue spelled another way in the worker
+--- src/w.ts
+import { Worker } from "bullmq";
+new Worker("mails", async (job) => { await send(job.data); });
+new Worker("stock", async (job) => { await count(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+new Queue("mail").add("welcome", {}); new Queue("stock").add("count", {});
+=== BAD A02 bullmq worker misses one of three names, table by name
+--- src/w.ts
+import { Worker } from "bullmq";
+const run = { welcome: a, receipt: b };
+new Worker("mail", async (job) => { const f = run[job.name]; if (!f) throw new Error("no"); await f(job.data); });
+--- src/a.ts
+import { Queue } from "bullmq";
+const q = new Queue("mail"); q.add("welcome", {}); q.add("receipt", {}); q.add("refund", {});
+=== BAD A03 helper with a wrong name, vue file beside it does not use it
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("order:paid"); s.emit("version"); });
+--- web/live.ts
+import { io } from "socket.io-client";
+const socket = io(); socket.emit("hi"); socket.on("version", check);
+export const useEvent = (name: string, run: () => void) => socket.on(name, run);
+--- web/a.ts
+import { useEvent } from "./live";
+useEvent("order.payed", show);
+--- web/B.vue
+<template><p>Order</p></template>
+=== BAD A04 python bullmq absent, job added on wrong queue variable
+--- src/q.ts
+import { Queue, Worker } from "bullmq";
+const mail = new Queue("mail"); const stock = new Queue("stock");
+mail.add("welcome", {}); mail.add("count", {}); stock.add("other", {});
+new Worker("mail", async (job) => { if (job.name === "welcome") return send(job.data); throw new Error("x"); });
+new Worker("stock", async (job) => { switch (job.name) { case "count": return a(job.data); case "other": return b(job.data); } });
+=== BAD A05 inngest function waits for an event under another name
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/a" }, async ({ step }) => { await step.waitForEvent("w", { event: "shop/order.approved", timeout: "1d" }); });
+export const go = () => { inngest.send({ name: "shop/a", data: {} }); inngest.send({ name: "shop/order.aproved", data: {} }); };
+=== BAD A06 pusher event nobody binds (another tool)
+--- server/a.ts
+import Pusher from "pusher";
+const pusher = new Pusher({ appId, key, secret, cluster });
+pusher.trigger("orders", "order-paid", {});
+--- web/a.ts
+import Pusher from "pusher-js";
+new Pusher(key, { cluster }).subscribe("orders").bind("order-payed", show);
+=== BAD A07 plain web socket (another tool)
+--- server/a.ts
+import { WebSocketServer } from "ws";
+new WebSocketServer({ port: 1 }).on("connection", (ws) => ws.send(JSON.stringify({ type: "paid" })));
+--- web/a.ts
+const ws = new WebSocket("wss://x"); ws.onmessage = (e) => { if (JSON.parse(e.data).type === "payed") show(); };
+=== BAD A08 socket.io main app right, admin namespace misspelled
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("version"); });
+io.of("/admin").on("connection", (s) => { s.on("ban", b); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("hi"); s.on("version", check);
+const a = io("/admins"); a.emit("ban", 1);
+=== BAD A09 old Bull package, job without a handler
+--- a.js
+const Bull = require("bull");
+const q = new Bull("mail"); q.add("welcom", {});
+q.process("welcome", async (job) => send(job.data));
+=== BAD A10 supabase event in capitals and one that nobody hears
+--- a.ts
+import { createClient } from "@supabase/supabase-js";
+const s = createClient(u, k);
+const c = s.channel("orders");
+c.on("broadcast", { event: "PAID" }, f).on("broadcast", { event: "seen" }, f).subscribe();
+export const go = () => { c.send({ type: "broadcast", event: "paid", payload: {} }); c.send({ type: "broadcast", event: "shipped", payload: {} }); };
+=== GOOD A28 bullmq worker whose default keeps a history with a method called log
+--- src/w.ts
+import { Worker } from "bullmq";
+import { history } from "./history";
+new Worker("audit", async (job) => { switch (job.name) { case "login": await mark(job.data); break; default: await history.log(job.name, job.data); } });
+--- src/history.ts
+export const history = { async log(name: string, data: unknown) { await db.insert("history", { name, data }); } };
+--- src/a.ts
+import { Queue } from "bullmq";
+const q = new Queue("audit"); q.add("login", {}); q.add("export", {});
+=== GOOD A29 bullmq worker with a module as its table
+--- src/handlers.ts
+export const welcome = async (d) => send(d);
+export const receipt = async (d) => print(d);
+--- src/w.ts
+import { Worker } from "bullmq";
+import * as handlers from "./handlers";
+new Worker("mail", async (job) => handlers[job.name](job.data));
+--- src/a.ts
+import { Queue } from "bullmq";
+const q = new Queue("mail"); q.add("welcome", {}); q.add("receipt", {});
+=== GOOD A30 bullmq worker, own table first and else a general function
+--- src/w.ts
+import { Worker } from "bullmq";
+const own = { welcome: send };
+new Worker("mail", async (job) => { const run = own[job.name] ?? general; await run(job); });
+--- src/a.ts
+import { Queue } from "bullmq";
+const q = new Queue("mail"); q.add("welcome", {}); q.add("receipt", {});
+=== GOOD A31 socket.io python worker sends through the store, TypeScript server beside
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("version"); });
+--- jobs/a.py
+from emitter import Emitter
+Emitter({"client": redis}).Emit("order:paid", 1)
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("hi"); s.on("version", check); s.on("order:paid", show);
+=== BAD A11 version 4 client listens to reconnect on the socket, and to its own ping that nobody sends
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.emit("version"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("hi"); s.on("version", check); s.on("reconnect", reload); s.on("ping", answer);
+=== BAD A12 supabase app and a server-sent event nobody hears
+--- api/a.ts
+export const GET = () => new Response(stream("event: progress\n"), { headers: { "content-type": "text/event-stream" } });
+--- web/a.ts
+new EventSource("/api/a").addEventListener("progres", show);

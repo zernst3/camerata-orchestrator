@@ -1,0 +1,206 @@
+
+=== GOOD B01 monorepo, one example at the top
+--- package.json
+{"name":"shop","workspaces":["apps/*"]}
+--- .env.example
+MAIL_API_KEY=
+API_URL=
+--- apps/web/package.json
+{"name":"web"}
+--- apps/web/src/a.ts
+go(process.env.MAIL_API_KEY!, process.env.API_URL!);
+=== GOOD B02 example names what mlflow reads, code reads the page for people
+--- .env.example
+MLFLOW_TRACKING_URI=
+API_URL=
+--- requirements.txt
+mlflow
+--- jobs/train.py
+import mlflow
+mlflow.log_metric("a", 1)
+--- src/a.ts
+link(process.env.MLFLOW_TRACKING_URL!); go(process.env.API_URL!);
+=== GOOD B03 Deno code sets it itself
+--- .env.example
+A_KEY=
+CACHE_URI=
+--- supabase/functions/x/index.ts
+Deno.env.set("CACHE_URL", await find());
+go(Deno.env.get("CACHE_URL")!, Deno.env.get("A_KEY")!);
+=== GOOD B04 commented optional name in the example
+--- .env.example
+API_URL=
+REDIS_URI=
+# REDIS_URL=redis://localhost
+--- src/a.ts
+go(process.env.API_URL!, process.env.REDIS_URL!);
+=== GOOD B05 two example files in one package
+--- .env.example
+API_URL=
+--- .env.test.example
+MAIL_API_KEY=
+--- src/a.ts
+go(process.env.API_URL!, process.env.MAIL_API_KEY!);
+=== GOOD B06 Nuxt puts NUXT_ settings into its own config
+--- package.json
+{"dependencies":{"nuxt":"4"}}
+--- .env.example
+NUXT_CACHE_URI=
+API_URL=
+--- nuxt.config.ts
+export default defineNuxtConfig({ runtimeConfig: { cacheUri: "" } });
+--- server/a.ts
+export default () => go(useRuntimeConfig().cacheUri, process.env.API_URL!, process.env.NUXT_CACHE_URL!);
+=== GOOD B07 Java service reads its own by another form
+--- .env.example
+SHOP_CACHE_URI=
+API_URL=
+--- api/src/App.java
+@ConfigurationProperties(prefix = "shop.cache") class Cache { String uri; }
+--- src/a.ts
+go(process.env.API_URL!, process.env.SHOP_CACHE_URL!);
+=== GOOD B08 parent sets it for a child in another package
+--- apps/a/package.json
+{"name":"a"}
+--- apps/a/.env.example
+A_KEY=
+--- apps/a/src/a.ts
+import { spawn } from "node:child_process";
+spawn("node", ["../b/src/b.js"], { env: { ...process.env, JOB_ROLE: "mail" } }); go(process.env.A_KEY!);
+--- apps/b/package.json
+{"name":"b"}
+--- apps/b/.env.example
+B_KEY=
+--- apps/b/src/b.ts
+go(process.env.JOB_ROLE!, process.env.B_KEY!);
+=== GOOD B09 settings by an own helper with a prefix
+--- .env.example
+SHOP_MAIL_KEY=
+SHOP_API_URL=
+--- src/env.ts
+export const env = (name: string) => process.env[`SHOP_${name}`]!;
+--- src/a.ts
+import { env } from "./env";
+go(env("MAIL_KEY"), env("API_URL"));
+=== GOOD B10 dynaconf in python with a prefix
+--- .env.example
+SHOP_CACHE_URI=
+API_URL=
+--- jobs/conf.py
+from dynaconf import Dynaconf
+settings = Dynaconf(envvar_prefix="SHOP")
+go(settings.CACHE_URI)
+--- src/a.ts
+go(process.env.API_URL!, process.env.SHOP_CACHE_URL!);
+=== GOOD B11 vite reads by prefix and by mode
+--- .env.example
+VITE_API_URL=
+VITE_TITLE=
+--- vite.config.ts
+import { defineConfig, loadEnv } from "vite";
+export default defineConfig(({ mode }) => { const env = loadEnv(mode, process.cwd(), ""); return { server: { proxy: { "/api": env.VITE_API_URL } } }; });
+--- src/a.ts
+document.title = import.meta.env.VITE_TITLE;
+=== GOOD B12 set in a test setup only used by tests
+--- .env.example
+API_URL=
+--- vitest.setup.ts
+process.env.API_URL ??= "http://x";
+--- src/a.ts
+go(process.env.API_URL!);
+=== GOOD B13 a Python file with decouple beside
+--- .env.example
+CACHE_URI=
+API_URL=
+--- jobs/a.py
+from decouple import config
+name = "CACHE_" + "URI"
+go(config(name))
+--- src/a.ts
+go(process.env.API_URL!, process.env.CACHE_URL!);
+=== GOOD B14 two real settings a letter apart, one read by a package
+--- package.json
+{"dependencies":{"modal":"1"}}
+--- .env.example
+MODAL_TOKEN_ID=
+API_URL=
+--- src/a.ts
+import { ModalClient } from "modal";
+new ModalClient(); go(process.env.API_URL!, process.env.MODEL_TOKEN_ID ?? "none");
+=== BAD B01 spelling in the example of the package
+--- .env.example
+MAIL_API_KYE=
+API_URL=
+--- src/a.ts
+go(process.env.MAIL_API_KEY!, process.env.API_URL!);
+=== BAD B02 monorepo, the example at the top spells it another way
+--- package.json
+{"workspaces":["apps/*"]}
+--- .env.example
+CACHE_URI=
+API_URL=
+--- apps/web/package.json
+{"name":"web"}
+--- apps/web/src/a.ts
+go(process.env.CACHE_URL!, process.env.API_URL!);
+=== BAD B03 types file still declares the old name
+--- .env.example
+CACHE_URI=
+API_URL=
+--- src/env.d.ts
+declare namespace NodeJS { interface ProcessEnv { CACHE_URI: string; API_URL: string } }
+--- src/a.ts
+go(process.env.CACHE_URL!, process.env.API_URL!);
+=== BAD B04 a program started with all settings hides the other spelling
+--- .env.example
+CACHE_URI=
+API_URL=
+--- scripts/a.ts
+import { spawn } from "node:child_process";
+spawn("tsc", [], { env: process.env });
+--- src/a.ts
+go(process.env.CACHE_URL!, process.env.API_URL!);
+=== BAD B05 one app sets a name for its child, another app needs it and has none
+--- apps/a/package.json
+{"name":"a"}
+--- apps/a/.env.example
+A_KEY=
+--- apps/a/src/a.ts
+Sentry.init({ env: { SHOP_REGION: "eu" } }); go(process.env.A_KEY!);
+--- apps/b/package.json
+{"name":"b"}
+--- apps/b/.env.example
+B_KEY=
+SHOP_REIGON=
+--- apps/b/src/b.ts
+go(process.env.SHOP_REGION!, process.env.B_KEY!);
+=== BAD B06 zod schema, letter swapped
+--- .env.example
+SESSION_SERCET=
+API_URL=
+--- src/env.ts
+import { z } from "zod";
+export const env = z.object({ SESSION_SECRET: z.string(), API_URL: z.string() }).parse(process.env);
+=== BAD B07 an object called env that has nothing to do with settings
+--- .env.example
+API_URL=
+--- src/a.ts
+trackers.init({ env: { SHOP_REGION: "eu" } });
+go(process.env.SHOP_REGION!, process.env.API_URL!);
+=== BAD B08 vite reads a name through loadEnv that the example spells another way
+--- .env.example
+CACHE_URI=
+VITE_TITLE=
+--- vite.config.ts
+import { defineConfig, loadEnv } from "vite";
+export default defineConfig(({ mode }) => { const e = loadEnv(mode, ".", ""); return { server: { proxy: { "/api": e.CACHE_URL } } }; });
+--- src/a.ts
+document.title = import.meta.env.VITE_TITLE;
+=== GOOD B15 the name stands in a compose file of another folder, which gives it to an image
+--- .env.example
+API_URL=
+CACHE_URI=
+--- infra/compose.yml
+services: { cache: { image: acme/cache, env_file: ../.env } }
+--- src/a.ts
+go(process.env.API_URL!, process.env.CACHE_URL!);

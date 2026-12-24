@@ -1,0 +1,248 @@
+
+=== GOOD C01 proxy.ts rewrites the address to the route
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- proxy.ts
+import { NextResponse } from "next/server";
+export function proxy(req) { const u = req.nextUrl.clone(); u.pathname = u.pathname.replace("/api/", "/api/v2/"); return NextResponse.rewrite(u); }
+export const config = { matcher: ["/api/clean"] };
+--- app/api/v2/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== GOOD C02 middleware answers the schedule itself
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/warm","schedule":"0 3 * * *"}]}
+--- middleware.ts
+import { NextResponse } from "next/server";
+export function middleware(req) { if (req.nextUrl.pathname === "/api/warm") return NextResponse.json({ ok: true }); return NextResponse.next(); }
+--- app/api/x/route.ts
+export async function GET() { return new Response("ok"); }
+=== GOOD C03 proxy.ts sends a POST on to the route with GET
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"schedules":{"a":{"path":"/api/clean","schedule":"0 3 * * *"}}}
+--- proxy.ts
+import { NextResponse } from "next/server";
+export function proxy(req) { if (req.method === "POST") return NextResponse.rewrite(new URL("/api/jobs/clean", req.url)); return NextResponse.next(); }
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+--- app/api/jobs/clean/route.ts
+export async function POST() { return new Response("ok"); }
+=== GOOD C04 pageExtensions for pages/api
+--- package.json
+{"dependencies":{"next":"16"}}
+--- next.config.js
+module.exports = { pageExtensions: ["page.tsx", "api.ts"] };
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- pages/api/clean.api.ts
+export default function handler(req, res) { res.json({}); }
+--- pages/api/x.api.ts
+export default function handler(req, res) { res.json({}); }
+=== GOOD C05 schedules with GET, function entry, and a cron beside
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/a","schedule":"0 3 * * *"}],"schedules":{"b":{"path":"/api/b","requestMethod":"GET","schedule":"0 3 * * *","timezone":"Europe/Vienna"}}}
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+--- app/api/b/route.ts
+export const GET = async () => new Response("x");
+=== UNSURE C06 static file in public asked by a cron
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/warm","schedule":"0 3 * * *"}],"cleanUrls":true}
+--- public/warm.html
+<p>ok</p>
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+=== GOOD C07 inngest handler with destructured exports and a cron on a job by name
+--- package.json
+{"dependencies":{"next":"16","inngest":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/cron/clean","schedule":"0 3 * * *"},{"path":"/api/inngest","schedule":"0 3 * * *"}]}
+--- app/api/cron/[job]/route.ts
+export async function GET() { return new Response("x"); }
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+export const { GET, POST, PUT } = serve({ client, functions });
+=== GOOD C08 express app on the host, sub router
+--- package.json
+{"dependencies":{"express":"5"}}
+--- vercel.json
+{"crons":[{"path":"/jobs/clean/","schedule":"0 3 * * *"}]}
+--- src/index.ts
+import express from "express"; import { jobs } from "./jobs";
+const app = express(); app.use("/jobs", jobs); export default app;
+--- src/jobs.ts
+import { Router } from "express"; export const jobs = Router(); jobs.get("/clean", (q, r) => r.end());
+=== GOOD C09 next app with a second app of another framework (python flask in api)
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"schedules":{"a":{"path":"/api/py/clean","schedule":"0 3 * * *"}}}
+--- api/index.py
+from flask import Flask
+app = Flask(__name__)
+@app.post("/api/py/clean")
+def clean(): return "ok"
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+=== GOOD C10 locale folder with proxy from a package
+--- package.json
+{"dependencies":{"next":"16","next-intl":"4"}}
+--- vercel.json
+{"crons":[{"path":"/pricing","schedule":"0 3 * * *"}]}
+--- proxy.ts
+import createMiddleware from "next-intl/middleware";
+export default createMiddleware({ locales: ["en", "de"], defaultLocale: "en", localePrefix: "as-needed" });
+export const config = { matcher: ["/((?!api|_next).*)"] };
+--- app/[locale]/pricing/page.tsx
+export default () => null;
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+=== BAD C01 proxy.ts redirects under another name for NextResponse
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- proxy.ts
+import { NextResponse as Answer } from "next/server";
+export function proxy(req) { if (!req.cookies.get("s")) return Answer.redirect(new URL("/login", req.url)); return Answer.next(); }
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD C02 proxy.ts rewrites by next() with a header only, route gone
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- proxy.ts
+import { NextResponse } from "next/server";
+export function proxy(req) { if (req.nextUrl.pathname.startsWith("/account")) return NextResponse.redirect(new URL("/login", req.url)); return NextResponse.next(); }
+export const config = { matcher: ["/account/:path*"] };
+--- app/api/cleanup/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD C03 newer schedule without a method, route takes only GET
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"schedules":{"a":{"path":"/api/clean","schedule":"0 3 * * *"}}}
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD C04 newer schedule in vercel.ts
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.ts
+export const config = { schedules: { a: { path: "/api/clean", schedule: "0 3 * * *" } } };
+--- app/api/cleanup/route.ts
+export async function POST() { return new Response("ok"); }
+=== BAD C05 cron to an address with a wrong slash in the src folder
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean/","schedule":"0 3 * * *"}]}
+--- src/app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD C06 both keys call one address
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}],"schedules":{"a":{"path":"/api/clean","requestMethod":"GET","schedule":"0 3 * * *"}}}
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }
+=== BAD C07 route behind a page folder, only a page there
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"schedules":{"a":{"path":"/jobs/clean","schedule":"0 3 * * *"}}}
+--- app/jobs/clean/page.tsx
+export default () => null;
+=== BAD C08 cron in a workflow file with curl, route renamed
+--- package.json
+{"dependencies":{"next":"16"}}
+--- .github/workflows/clean.yml
+on: { schedule: [{ cron: "0 3 * * *" }] }
+jobs: { a: { steps: [{ run: "curl https://shop.acme.test/api/clean" }] } }
+--- app/api/cleanup/route.ts
+export async function GET() { return new Response("ok"); }
+=== GOOD C11 pages handler takes only POST, but lets the schedule through
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- pages/api/clean.ts
+export default function handler(req, res) { const isCron = req.headers["x-vercel-cron"]; if (req.method !== "POST" && !isCron) return res.status(405).end(); res.json({}); }
+=== GOOD C12 pages handler, POST has a branch of its own and the rest cleans
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- pages/api/clean.ts
+export default async function handler(req, res) { if (req.method === "POST") { await one(req.body); return res.end(); } await all(); res.end(); }
+=== GOOD C13 pages handler with a switch and a default that works
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- pages/api/clean.ts
+export default async function handler(req, res) { switch (req.method) { case "POST": await one(req.body); break; default: await all(); } res.end(); }
+=== GOOD C14 file without an ending in public
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/warm","schedule":"0 3 * * *"}]}
+--- public/warm
+ok
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+=== GOOD C15 picture that Next.js makes from a file
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/opengraph-image","schedule":"0 3 * * *"}]}
+--- app/opengraph-image.tsx
+export default function Image() { return new ImageResponse(<p>x</p>); }
+--- app/api/a/route.ts
+export async function GET() { return new Response("x"); }
+=== GOOD C16 express with a package that answers an address
+--- package.json
+{"dependencies":{"express":"5"}}
+--- vercel.json
+{"crons":[{"path":"/healthz","schedule":"0 3 * * *"}]}
+--- src/index.ts
+import express from "express"; import health from "express-healthcheck";
+const app = express(); app.use(health({ path: "/healthz" })); app.get("/a", (q, r) => r.end()); export default app;
+=== GOOD C17 hono with a base path
+--- package.json
+{"dependencies":{"hono":"4"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- src/index.ts
+import { Hono } from "hono";
+const app = new Hono().basePath("/api"); app.get("/clean", (c) => c.text("ok")); export default app;
+=== GOOD C18 fastify with folders loaded by themselves
+--- package.json
+{"dependencies":{"fastify":"5","@fastify/autoload":"6"}}
+--- vercel.json
+{"crons":[{"path":"/clean","schedule":"0 3 * * *"}]}
+--- src/index.ts
+import Fastify from "fastify"; import autoload from "@fastify/autoload";
+const app = Fastify(); app.get("/a", async () => "a"); app.register(autoload, { dir: "routes" }); export default app;
+--- src/routes/clean/index.ts
+export default async (app) => { app.get("/", async () => "ok"); };
+=== BAD C09 proxy.ts takes redirect out of the answer class
+--- package.json
+{"dependencies":{"next":"16"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 3 * * *"}]}
+--- proxy.ts
+import { NextResponse } from "next/server";
+const Answer = NextResponse;
+export function proxy(req) { if (!req.cookies.get("s")) return Answer.redirect(new URL("/login", req.url)); return Answer.next(); }
+--- app/api/clean/route.ts
+export async function GET() { return new Response("ok"); }

@@ -1,0 +1,35 @@
+use super::{compared, lines};
+use crate::schedule_ends::tests::probed;
+fn apps() -> Vec<(String, Vec<(String, String)>)> {
+    let text = std::fs::read_to_string(std::env::var("PROBES").unwrap()).unwrap();
+    text.split("\n=== ").skip(1).map(|app| {
+        let (name, body) = app.split_once('\n').unwrap();
+        let files = format!("\n{body}").split("\n--- ").skip(1).map(|f| {
+            let (p, c) = f.split_once('\n').unwrap();
+            (p.to_string(), c.to_string())
+        }).collect();
+        (name.to_string(), files)
+    }).collect()
+}
+#[test]
+fn probe() {
+    for (name, files) in apps() {
+        let f: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let c = compared(&f);
+        println!("=== {name}: SETTINGS names {} agree {} other {}", c.names, c.agree, c.other_names.len());
+        for l in lines(&c) { println!("   {l}"); }
+        for n in &c.set_and_not_used { println!("   unused {} @ {}:{}", n.name.as_str(), n.place.file, n.place.line); }
+        for n in &c.not_read { println!("   notread {}:{} {}", n.place.file, n.place.line, n.why.words()); }
+        for l in probed(&f) { println!("   SCHED {l}"); }
+    }
+}
+
+// This belongs at the end of schedule_ends/tests/mod.rs:
+//
+// pub(crate) fn probed(files: &[(&str, &str)]) -> Vec<String> {
+//     let found = compared(files);
+//     let mut out = vec![format!("calls {} agree {}", found.calls, found.agree)];
+//     out.extend(lines(&found));
+//     out.extend(found.not_read.iter().map(|n| format!("notread {n:?}")));
+//     out
+// }
