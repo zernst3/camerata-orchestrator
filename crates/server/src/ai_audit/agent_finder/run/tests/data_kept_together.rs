@@ -372,7 +372,7 @@ const OVERLAPS: [(&str, &str, &str, &str, &str); 5] = [
     (
         "ARCH-WEBHOOK-EVENT-DEDUP-1",
         ATOMIC_UPDATE,
-        "payment provider's event that is delivered twice",
+        "belongs to ARCH-WEBHOOK-EVENT-DEDUP-1 alone",
         "src/webhooks/payments.ts",
         "export async function onPaid(event: PaymentEvent) {\n  const seen = await db.event.findFirst({ where: { eventId: event.id } });\n  if (seen) return;\n  await db.event.create({ data: { eventId: event.id } });\n  await addCredits(event);\n}\n",
     ),

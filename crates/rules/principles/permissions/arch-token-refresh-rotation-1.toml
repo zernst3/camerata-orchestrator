@@ -1,5 +1,5 @@
 id = "ARCH-TOKEN-REFRESH-ROTATION-1"
-version = 11
+version = 12
 title = "A login can be ended on the server, and a stolen token doesn't keep working for weeks"
 domain = "permissions"
 layer = "universal"
@@ -68,8 +68,9 @@ remediation = """
 In a Supabase project, set `enable_refresh_token_rotation = true` and a `jwt_expiry` of a day at
 most (the default is 3600 seconds) in the settings file, leave the reuse interval at its default of
 10 seconds and check that the hosted project has the same settings. Look first for a script, a job
-or an older app that uses one refresh token twice or never renews its access token, because its
-login ends then.
+or an older app that uses one refresh token again outside Supabase's two exceptions (within the
+reuse interval, or the parent of the active token) or never renews its access token, because it can
+lose its login.
 Nothing else has to be built. In a project that issues its own tokens, start with the smallest
 change at <path>: put a session id or a version number into the token, keep the same value with the
 user in the database, compare them on each request and refuse the request when they differ. Logging
@@ -106,8 +107,9 @@ remediation = """
 In a Supabase project, set `enable_refresh_token_rotation = true` and a `jwt_expiry` of a day at
 most (the default is 3600 seconds) in the settings file, leave the reuse interval at its default of
 10 seconds and check that the hosted project has the same settings. Look first for a script, a job
-or an older app that uses one refresh token twice or never renews its access token, because its
-login ends then.
+or an older app that uses one refresh token again outside Supabase's two exceptions (within the
+reuse interval, or the parent of the active token) or never renews its access token, because it can
+lose its login.
 Nothing else has to be built. In a project that issues its own tokens, start with the smallest
 change at <path>: put a session id or a version number into the token, keep the same value with the
 user in the database, compare them on each request and refuse the request when they differ. Logging
@@ -143,8 +145,9 @@ remediation = """
 In a Supabase project, set `enable_refresh_token_rotation = true` and a `jwt_expiry` of a day at
 most (the default is 3600 seconds) in the settings file, leave the reuse interval at its default of
 10 seconds and check that the hosted project has the same settings. Look first for a script, a job
-or an older app that uses one refresh token twice or never renews its access token, because its
-login ends then.
+or an older app that uses one refresh token again outside Supabase's two exceptions (within the
+reuse interval, or the parent of the active token) or never renews its access token, because it can
+lose its login.
 Nothing else has to be built. In a project that issues its own tokens, start with the smallest
 change at <path>: put a session id or a version number into the token, keep the same value with the
 user in the database, compare them on each request and refuse the request when they differ. Logging

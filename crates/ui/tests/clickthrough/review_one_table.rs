@@ -636,7 +636,7 @@ fn save_the_scale_inspection(project: &SeededProject) {
         "recommendations": {},
     });
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report }),
     );
 }

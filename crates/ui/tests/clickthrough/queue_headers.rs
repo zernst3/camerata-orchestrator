@@ -164,7 +164,7 @@ fn save_the_inspection(project: &SeededProject) {
         },
     });
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report }),
     );
 }

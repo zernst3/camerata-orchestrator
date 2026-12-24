@@ -30,7 +30,7 @@ fn save_a_draft_that_names_the_rule(project: &SeededProject) {
         "recommendations": {},
     });
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report }),
     );
 }

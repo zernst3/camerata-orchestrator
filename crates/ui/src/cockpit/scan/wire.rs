@@ -963,6 +963,9 @@ pub(in crate::cockpit) async fn load_onboarding_draft(
         })
 }
 
+/// Why nothing is sent while [`Line::holds`](crate::server_line::Line::holds).
+const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
+
 /// The decision store over HTTP: the one place the UI talks to the decision routes.
 pub(super) struct HttpDecisions {
     pub(super) project_id: String,
@@ -975,6 +978,22 @@ impl HttpDecisions {
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .unwrap_or_default()
+    }
+
+    /// Send `request`. Nothing goes to a server that is not known to be this app's: it may be one of
+    /// another build on the same address, or one the app has just started.
+    async fn sent(
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, camerata_ui_core::decision_sync::OpError> {
+        use camerata_ui_core::decision_sync::OpError;
+        if crate::server_line::LINE.holds() {
+            return Err(OpError::Unreachable(NOT_KNOWN.to_string()));
+        }
+        let answer = request.send().await;
+        answer.map_err(|e| {
+            crate::server_line::LINE.lost_a_request();
+            OpError::Unreachable(e.to_string())
+        })
     }
 
     fn url(&self, tail: &str) -> String {
@@ -1021,7 +1040,7 @@ pub(super) async fn refusal_of(
 
 impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     async fn fetch(&self) -> Option<camerata_api_types::decisions::DecisionsResp> {
-        let resp = Self::client().get(self.url("")).send().await.ok()?;
+        let resp = Self::sent(Self::client().get(self.url(""))).await.ok()?;
         if !resp.status().is_success() {
             return None;
         }
@@ -1032,13 +1051,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
         &self,
         req: &camerata_api_types::decisions::MigrateDraftReq,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
-        use camerata_ui_core::decision_sync::OpError;
-        let resp = Self::client()
-            .post(self.url(""))
-            .json(req)
-            .send()
-            .await
-            .map_err(|e| OpError::Unreachable(e.to_string()))?;
+        let resp = Self::sent(Self::client().post(self.url("")).json(req)).await?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -1052,12 +1065,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     ) -> Result<camerata_ui_core::decision_sync::Stored, camerata_ui_core::decision_sync::OpError>
     {
         use camerata_ui_core::decision_sync::OpError;
-        let resp = Self::client()
-            .post(self.url(""))
-            .json(req)
-            .send()
-            .await
-            .map_err(|e| OpError::Unreachable(e.to_string()))?;
+        let resp = Self::sent(Self::client().post(self.url("")).json(req)).await?;
         if !resp.status().is_success() {
             return Err(refusal_of(resp).await);
         }
@@ -1076,12 +1084,8 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
         &self,
         decision_id: &str,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
-        use camerata_ui_core::decision_sync::OpError;
-        let resp = Self::client()
-            .post(self.url(&format!("/{decision_id}/revoke")))
-            .send()
-            .await
-            .map_err(|e| OpError::Unreachable(e.to_string()))?;
+        let revoke = self.url(&format!("/{decision_id}/revoke"));
+        let resp = Self::sent(Self::client().post(revoke)).await?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -1160,15 +1164,25 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
 /// server's own words when it refused (a draft over the route's body limit names its size and
 /// the limit, #1579), else the status, else why the server could not be reached. The screen
 /// shows it; a failed save is never dropped silently.
+///
+/// It names the project it belongs to: a server that has another one open does not take it.
 pub(in crate::cockpit) async fn save_onboarding_draft(
+    project_id: &str,
     draft: &OnboardingDraft,
-) -> Result<(), String> {
+) -> Result<(), DraftNotSaved> {
+    if crate::server_line::LINE.holds() {
+        return Err(DraftNotSaved::Waits(format!("{NOT_KNOWN}.")));
+    }
     let resp = reqwest::Client::new()
         .post(format!("{}/api/onboard/draft", crate::bff_base()))
+        .query(&[("project_id", project_id)])
         .json(draft)
         .send()
         .await
-        .map_err(|e| format!("the server could not be reached ({e})."))?;
+        .map_err(|e| {
+            crate::server_line::LINE.lost_a_request();
+            DraftNotSaved::Waits(format!("the server could not be reached ({e})."))
+        })?;
     let status = resp.status();
     let answer = resp.json::<serde_json::Value>().await.ok();
     let message = answer
@@ -1184,27 +1198,54 @@ pub(in crate::cockpit) async fn save_onboarding_draft(
     if status.is_success() && !refused {
         return Ok(());
     }
-    Err(message.unwrap_or_else(|| format!("the server answered {status}.")))
+    let why = message.unwrap_or_else(|| format!("the server answered {status}."));
+    let code = answer.as_ref().and_then(|a| a["code"].as_str());
+    if code == Some(camerata_api_types::DRAFT_OF_ANOTHER_PROJECT) {
+        return Err(DraftNotSaved::Waits(why));
+    }
+    Err(DraftNotSaved::Refused(why))
+}
+
+/// Why a draft was not saved, in one line for the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cockpit) enum DraftNotSaved {
+    /// No server that has its project open took it. It is sent again.
+    Waits(String),
+    /// The server answered and will not save it.
+    Refused(String),
 }
 
 /// Save the draft through `queue` so saves cannot cross: the server replaces the whole blob on
 /// every save, so with two in flight an older draft could land after a newer one and undo a
 /// decision. Only one save is out at a time; a draft submitted while one is out replaces any
 /// older one waiting, and the newest is sent when the save finishes. `after_each` runs after each
-/// completed request with its outcome. THE one way the draft is auto-saved.
+/// completed request with its outcome. A draft no server took is sent again every few seconds,
+/// unless a newer one waits. `project_id` is asked before each request. THE one way the draft is
+/// auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     queue: &DraftSaves,
+    project_id: impl AsyncFn() -> String,
     draft: OnboardingDraft,
     mut after_each: impl FnMut(Result<(), String>),
 ) {
     let first = queue.borrow_mut().submit(draft);
     let Some(mut next) = first else { return };
     loop {
-        let outcome = save_onboarding_draft(&next).await;
-        after_each(outcome);
-        let following = queue.borrow_mut().complete();
+        let outcome = save_onboarding_draft(&project_id().await, &next).await;
+        let again = matches!(outcome, Err(DraftNotSaved::Waits(_)));
+        after_each(outcome.map_err(|why| match why {
+            DraftNotSaved::Waits(why) | DraftNotSaved::Refused(why) => why,
+        }));
+        if again {
+            tokio::time::sleep(DECISION_RETRY).await;
+        }
+        let mut queue = queue.borrow_mut();
+        let following = match queue.complete() {
+            None if again => queue.submit(next),
+            following => following,
+        };
         match following {
-            Some(newer) => next = newer,
+            Some(following) => next = following,
             None => break,
         }
     }
@@ -1215,16 +1256,34 @@ pub(in crate::cockpit) type DraftSaves =
     std::rc::Rc<std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>>;
 
 /// Wait until the server has the newest draft. It completes onboarding and accepts alternatives by
-/// the draft it holds, so the last tick and the last pick have to be in it.
-pub(in crate::cockpit) async fn draft_is_saved(saves: &DraftSaves) {
+/// the draft it holds, so the last tick and the last pick have to be in it. `too_long` is true from
+/// [`SAY_THE_WAIT`] on, for the screen to say [`WAITS_FOR_THE_DRAFT`].
+pub(in crate::cockpit) async fn draft_is_saved(saves: &DraftSaves, mut too_long: Signal<bool>) {
+    let since = std::time::Instant::now();
     while !saves.borrow().is_idle() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        if since.elapsed() >= SAY_THE_WAIT && !*too_long.peek() {
+            too_long.set(true);
+        }
     }
+    too_long.set(false);
 }
+
+/// How long the draft may be on its way before the screen says that something waits for it.
+const SAY_THE_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 500 } else { 10_000 });
+
+/// What the screen says beside a button that waits for the draft.
+pub(in crate::cockpit) const WAITS_FOR_THE_DRAFT: &str =
+    "This waits until a server has saved the draft of this screen, and then goes on by itself. \
+     Keep this window open.";
 
 /// Drop the saved draft (a fresh scan starts a new session; clearing avoids re-seeding the
 /// previous run's audit/dispositions onto it).
 pub(in crate::cockpit) async fn clear_onboarding_draft() {
+    if crate::server_line::LINE.holds() {
+        return;
+    }
     let _ = reqwest::Client::new()
         .post(format!("{}/api/onboard/draft/clear", crate::bff_base()))
         .send()

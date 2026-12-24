@@ -1249,6 +1249,11 @@ pub struct SeededProject<'a> {
 
 #[allow(dead_code)]
 impl SeededProject<'_> {
+    /// Where the project's onboarding draft is saved, for [`Self::post`].
+    pub fn draft_path(&self) -> String {
+        format!("/api/onboard/draft?project_id={}", self.project)
+    }
+
     /// POST `body` to `path` (`/api/...`) on the server, which must answer 200. Its JSON body.
     pub fn post(&self, path: &str, body: &Value) -> Value {
         // #887: a made-up Anthropic key is safe only where a call that got past the recorded

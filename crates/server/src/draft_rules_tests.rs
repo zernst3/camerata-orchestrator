@@ -50,7 +50,12 @@ impl Rig {
     }
 
     async fn save_draft(&self, draft: Value) {
-        let (_, answer) = self.post("/api/onboard/draft", draft).await;
+        let (_, answer) = self
+            .post(
+                &format!("/api/onboard/draft?project_id={}", self.project),
+                draft,
+            )
+            .await;
         assert_eq!(answer["ok"], true, "{answer}");
     }
 
@@ -124,6 +129,28 @@ fn lines(list: &[RuleSelection]) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// A screen may hold a draft of a project this server does not have, or does not have open: it was
+/// made for a server that was on this address before.
+#[tokio::test]
+async fn a_draft_of_another_project_is_refused_and_replaces_nothing() {
+    let rig = rig(&["me/api"]);
+    let other = rig.state.projects.create("Other", vec![]).expect("one");
+    rig.state.projects.set_active(&rig.project);
+    let ours = json!({ "viewed_repo": "ours" });
+    rig.save_draft(ours.clone()).await;
+    for id in ["nobody-has-this-one", &other.id, ""] {
+        let uri = format!("/api/onboard/draft?project_id={id}");
+        let (status, answer) = rig.post(&uri, json!({ "viewed_repo": "theirs" })).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{id}: {answer}");
+        assert_eq!(answer["code"], camerata_api_types::DRAFT_OF_ANOTHER_PROJECT);
+        assert_eq!(rig.state.draft.load(&rig.project), Some(ours.clone()));
+        assert_eq!(rig.state.draft.load(id).filter(|_| id != rig.project), None);
+    }
+    let (status, _) = rig.post("/api/onboard/draft", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the project is not named");
+    assert_eq!(rig.state.draft.load(&rig.project), Some(ours));
 }
 
 #[tokio::test]

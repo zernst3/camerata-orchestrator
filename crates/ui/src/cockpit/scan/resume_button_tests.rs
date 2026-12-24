@@ -632,10 +632,32 @@ async fn three_failed_polls_keep_the_job_and_never_invite_a_second_paid_run() {
         Some("job-9"),
         "the job id is kept so the scan can be picked up again"
     );
-    assert!(!*sig.auditing.peek());
+    assert!(*sig.auditing.peek(), "a second run cannot be started");
     // The banner carries no "retry the scan" hint either.
     assert_eq!(job_failure_kind(&message), JobFailureKind::LostContact);
     assert_eq!(JobFailureKind::LostContact.hint(), None);
+
+    // The server is back (the app starts one that is gone again) and the scan goes on: the message
+    // leaves, and the end of the scan is seen.
+    server.reset().await;
+    let answers = |state: &str, times: u64| {
+        Mock::given(method("GET"))
+            .and(path("/api/onboard/audit/job/job-9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
+                state,
+                &serde_json::Value::Null,
+                None,
+            )))
+            .up_to_n_times(times)
+    };
+    answers("running", 1).mount(&server).await;
+    answers("done", 9).mount(&server).await;
+    pump(&mut vdom, 2_000).await;
+    assert_eq!(sig.failed.peek().clone(), None, "contact is not lost now");
+    assert!(*sig.auditing.peek());
+    pump(&mut vdom, 2_000).await;
+    assert!(!*sig.auditing.peek(), "it ended");
+    assert_eq!(sig.active.peek().clone(), None);
 }
 
 #[test]

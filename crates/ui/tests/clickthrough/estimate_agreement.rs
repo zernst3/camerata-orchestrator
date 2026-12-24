@@ -44,7 +44,10 @@ fn estimate_agreement_seed(project: &SeededProject) {
 /// the repository sizes.
 fn save_the_draft(stack: &Stack) {
     let (status, text) = post_json(
-        &format!("{}/api/onboard/draft", stack.server),
+        &format!(
+            "{}/api/onboard/draft?project_id={}",
+            stack.server, stack.project
+        ),
         &json!({
             "scan": {
                 "repos": ["acme/portal"],

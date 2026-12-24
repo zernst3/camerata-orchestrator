@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
-version = 9
+version = 10
 title = "A server that reads, writes, lists or deletes files with a secret key first checks that the caller may do that with this file"
 domain = "supabase:storage"
 layer = "platform"
@@ -54,8 +54,9 @@ First find out who else uses this route, such as support staff, a share link or 
 give each a check of its own, so that they aren't locked out. The other way is to drop the secret
 key here and use a client with the caller's own session, so that the policies on `storage.objects`
 decide. Create and test every policy that this operation needs before the switch, because without
-them each call fails. A move, a copy, a delete and an upload that replaces a file need more
-than one. Files that a server uploaded with a secret key have no `owner_id`, so a policy on
+them each call fails. A move, a copy, a delete and an upload that replaces a file need permission
+for more than one SQL command. Files that a server uploaded with a secret key have no `owner_id`, so
+a policy on
 the owner doesn't find them: decide by the folder or by your own table for those. Signed links that
 were already handed out work until they expire. Verify on a test project with two users: each can
 still do this with their own file, and a request with the other one's id or path is refused.
@@ -78,8 +79,9 @@ First find out who else uses this route, such as support staff, a share link or 
 give each a check of its own, so that they aren't locked out. The other way is to drop the secret
 key here and use a client with the caller's own session, so that the policies on `storage.objects`
 decide. Create and test every policy that this operation needs before the switch, because without
-them each call fails. A move, a copy, a delete and an upload that replaces a file need more
-than one. Files that a server uploaded with a secret key have no `owner_id`, so a policy on
+them each call fails. A move, a copy, a delete and an upload that replaces a file need permission
+for more than one SQL command. Files that a server uploaded with a secret key have no `owner_id`, so
+a policy on
 the owner doesn't find them: decide by the folder or by your own table for those. Signed links that
 were already handed out work until they expire. Verify on a test project with two users: each can
 still do this with their own file, and a request with the other one's id or path is refused.

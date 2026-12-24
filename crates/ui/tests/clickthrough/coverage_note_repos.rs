@@ -31,7 +31,7 @@ fn save_two_repo_scan(project: &SeededProject) {
         .expect("a note serializes")
     };
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({
             "scan": {
                 "repos": ["acme/portal", "acme/api"],

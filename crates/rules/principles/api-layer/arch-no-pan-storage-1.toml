@@ -1,5 +1,5 @@
 id = "ARCH-NO-PAN-STORAGE-1"
-version = 10
+version = 11
 title = "Full card numbers, security codes and track data are never stored or logged, and the app's server doesn't receive them"
 domain = "api-layer"
 layer = "universal"
@@ -54,14 +54,15 @@ remediation = """
 Take the card at <path> through the payment provider's own fields (such as Stripe Elements) or its
 script in the browser, so that the server gets only a token or a payment method id for the charge.
 Stop logging request bodies on every address that a card form can reach. Then remove the security
-codes and track data that are already stored, from tables and logs. Take a new backup and check
-that it can be restored. Only then delete the older backups that still hold them, and until then
-limit who can reach those. For stored card numbers, first move the cards to the provider (ask it
-for a protected transfer) and switch renewals to its tokens. Confirm that every running
-subscription has a token and that a renewal works with it. Only then delete the numbers, or running
-subscriptions stop. After that take a new backup, check it and delete the older ones, because they
-still hold the numbers. Verify with the provider's test card that a payment and a renewal work and
-that no log, column or request to the app's server holds the full number or the code.
+codes and track data that are already stored, from tables and logs. Take a new full backup and check
+that it can be restored without the older ones. Only then delete the older backups that still hold them, and until then limit
+who can reach those. For stored card numbers, first move the cards to the provider (ask it for a
+protected transfer) and switch renewals to its tokens. Confirm that every running subscription has a
+token and that a renewal works with it. Only then delete the numbers, or running subscriptions stop.
+After that take a new full backup, check that it can be restored without the older ones, and delete
+those, because they still hold the numbers. Verify with the provider's test card that a payment and
+a renewal work and that no log, column or request to the app's server holds the full number or the
+code.
 """
 effort = "medium"
 why = "What the server never receives can't be stolen from it, end up in a log or bring it under the full set of card data controls."
@@ -76,13 +77,14 @@ remediation = """
 Take the card at <path> through the payment provider's own fields (such as Stripe Elements) or its
 script in the browser, so that the server gets only a token or a payment method id for the charge.
 Stop logging request bodies on every address that a card form can reach. Then remove the security
-codes and track data that are already stored, from tables and logs. Take a new backup and check
-that it can be restored. Only then delete the older backups that still hold them, and until then
-limit who can reach those. For stored card numbers, first move the cards to the provider (ask it
-for a protected transfer) and switch renewals to its tokens. Confirm that every running
-subscription has a token and that a renewal works with it. Only then delete the numbers, or running
-subscriptions stop. After that take a new backup, check it and delete the older ones, because they
-still hold the numbers. Verify with the provider's test card that a payment and a renewal work and
-that no log, column or request to the app's server holds the full number or the code.
+codes and track data that are already stored, from tables and logs. Take a new full backup and check
+that it can be restored without the older ones. Only then delete the older backups that still hold them, and until then limit
+who can reach those. For stored card numbers, first move the cards to the provider (ask it for a
+protected transfer) and switch renewals to its tokens. Confirm that every running subscription has a
+token and that a renewal works with it. Only then delete the numbers, or running subscriptions stop.
+After that take a new full backup, check that it can be restored without the older ones, and delete
+those, because they still hold the numbers. Verify with the provider's test card that a payment and
+a renewal work and that no log, column or request to the app's server holds the full number or the
+code.
 """
 effort = "medium"

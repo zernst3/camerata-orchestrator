@@ -427,6 +427,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut save_error = use_signal(|| Option::<String>::None);
     let mut restart_arm = use_signal(|| false);
     let mut finishing = use_signal(|| false);
+    let finish_waits = use_signal(|| false);
     // Why **Complete onboarding** was refused, with the rules it asks one option for.
     let mut complete_refusal = use_signal(|| Option::<CompleteRefusal>::None);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
@@ -829,21 +830,28 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             };
             if save_draft {
                 let queue = save_queue.clone();
+                let desk = desk.clone();
                 spawn(async move {
-                    save_onboarding_draft_ordered(&queue, draft, |outcome| match outcome {
-                        Ok(()) => {
-                            // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
-                            last_saved.set(Some(
-                                chrono::Local::now().format("%-I:%M:%S %p").to_string(),
-                            ));
-                            save_error.set(None);
-                        }
-                        Err(reason) => {
-                            // Not saved: no check, and the reason on screen.
-                            last_saved.set(None);
-                            save_error.set(Some(reason));
-                        }
-                    })
+                    let project_id = async || desk.project_id().await;
+                    save_onboarding_draft_ordered(
+                        &queue,
+                        project_id,
+                        draft,
+                        |outcome| match outcome {
+                            Ok(()) => {
+                                // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
+                                last_saved.set(Some(
+                                    chrono::Local::now().format("%-I:%M:%S %p").to_string(),
+                                ));
+                                save_error.set(None);
+                            }
+                            Err(reason) => {
+                                // Not saved: no check, and the reason on screen.
+                                last_saved.set(None);
+                                save_error.set(Some(reason));
+                            }
+                        },
+                    )
                     .await;
                 });
             }
@@ -1456,6 +1464,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 } else if let Some(ts) = last_saved() {
                     span { class: "onboard-saved", "✓ Auto-saved at {ts}" }
                 }
+                if finish_waits() {
+                    span { class: "onboard-save-error", role: "status", {WAITS_FOR_THE_DRAFT} }
+                }
                 div { class: "onboard-actionbar-spacer" }
                 button {
                     class: "btn-secondary danger",
@@ -1481,7 +1492,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
-                            draft_is_saved(&saves).await;
+                            draft_is_saved(&saves, finish_waits).await;
                             match complete_onboarding().await {
                                 Ok(()) => {
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");

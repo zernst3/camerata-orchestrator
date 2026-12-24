@@ -260,7 +260,7 @@ fn inspect(server: &str, id: &str) {
     );
     post(
         server,
-        "/api/onboard/draft",
+        &format!("/api/onboard/draft?project_id={id}"),
         &json!({ "scan": scan, "audit": report }),
     );
 }

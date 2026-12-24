@@ -45,7 +45,7 @@ pub fn latest_inspection(project: &SeededProject) -> Value {
 fn save_the_latest_inspection(project: &SeededProject) {
     let report = latest_inspection(project);
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report }),
     );
 }

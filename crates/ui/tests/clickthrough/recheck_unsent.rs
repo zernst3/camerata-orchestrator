@@ -22,7 +22,7 @@ fn save_the_decided_inspection(project: &SeededProject) {
         &json!({ "migrated_from_draft": true, "dispositions": {} }),
     );
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report, "triage_view": "Confirmed" }),
     );
 }

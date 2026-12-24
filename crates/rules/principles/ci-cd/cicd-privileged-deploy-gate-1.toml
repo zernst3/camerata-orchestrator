@@ -1,5 +1,5 @@
 id = "CICD-PRIVILEGED-DEPLOY-GATE-1"
-version = 9
+version = 10
 title = "Production changes only through code that is merged and has passed its checks, and a step that deletes production data waits for a person"
 domain = "ci-cd"
 layer = "universal"
@@ -56,21 +56,20 @@ For the job at <path>, first close the way by which it runs too early. Limit it 
 the release branch or version tags, and check beforehand which branch really deploys today, so the
 next release isn't cut off. Let it wait for the tests (`needs: test`) and take out `if: always()`,
 `continue-on-error` or `|| true`. A `workflow_run` start needs the condition that the run before it
-succeeded and was a push to the release branch, and it has to deploy the commit which that run
-tested (`github.event.workflow_run.head_sha`), because it takes the newest commit otherwise. Replace
-a command that resets the database or accepts data loss with one that only
+succeeded and was a push to the release branch or of an authorized version tag, and it has to deploy
+the commit which that run tested (`github.event.workflow_run.head_sha`), because it takes the newest
+commit otherwise. Replace a command that resets the database or accepts data loss with one that only
 applies the migrations. The migration files have to match the live database first: compare the two.
 When everything in a first migration exists already, mark it as applied, because otherwise it tries
 to create the tables again. When a part is missing, add that part first. Take a backup before that.
-When a deletion is really wanted, start it by hand,
-after a backup. If you want an approval as well, set required reviewers in the settings of the
-environment. The name in the file alone protects nothing, and on GitHub a private repository needs
-the Enterprise plan for reviewers. Without it, on GitHub Pro and Team limit the environment to the
-protected main branch and start the workflow by hand. A condition in the workflow file isn't enough,
-because a branch can change that file. A private repository on GitHub Free has neither. Verify with
-a job that only prints a line, in a test repository or against a test environment, that it doesn't
-run for an unmerged branch or after a failed test. Never push to the live branch or tag as a test,
-because an open gate would deploy.
+When a deletion is really wanted, start it by hand, after a backup. If you want an approval as well,
+set required reviewers in the settings of the environment. The name in the file alone protects
+nothing, and on GitHub a private repository needs the Enterprise plan for reviewers. Without it, on
+GitHub Pro and Team limit the environment to the protected main branch and start the workflow by
+hand. A condition in the workflow file isn't enough, because a branch can change that file. A
+private repository on GitHub Free has neither. Verify with a job that only prints a line, in a test
+repository or against a test environment, that it doesn't run for an unmerged branch or after a
+failed test. Never push to the live branch or tag as a test, because an open gate would deploy.
 """
 effort = "medium"
 why = "A person decides about the moment and can stop a change that is hard to undo. It costs waiting time and needs someone who is there."
@@ -83,18 +82,18 @@ remediation = """
 Limit the production job at <path> to the main branch, let it wait for the tests (`needs: test`),
 take out `if: always()` on that job and `continue-on-error` or `|| true` on the tests, and require
 the same tests before a merge in the settings of the repository host. A `workflow_run` start needs
-the condition that the run before it succeeded and was a push to the release branch, and it has to
-deploy the commit which that run tested (`github.event.workflow_run.head_sha`), because it takes the
-newest commit otherwise. Replace a command that resets the database or
-accepts data loss with one that only applies the migrations. Before that, take a backup, compare the
-migration files with the live database and mark a first migration as applied once everything in it
-exists there. When a deletion is really wanted, `terraform destroy` included, start it by hand,
-after a
-backup. Check beforehand which branch really deploys today, so the next release isn't cut off. Write
-down how to go back to the last version, and keep each migration compatible with the version that is
-still running, because both run for a moment. Verify with a job that only prints a line, in a test
-repository or against a test environment, that it doesn't run after a failed test. Don't break a
-test on the live main branch to try this.
+the condition that the run before it succeeded and was a push to the release branch or of an
+authorized version tag, and it has to deploy the commit which that run tested
+(`github.event.workflow_run.head_sha`), because it takes the newest commit otherwise. Replace a
+command that resets the database or accepts data loss with one that only applies the migrations.
+Before that, take a backup, compare the migration files with the live database and mark a first
+migration as applied once everything in it exists there. When a deletion is really wanted,
+`terraform destroy` included, start it by hand, after a backup. Check beforehand which branch really
+deploys today, so the next release isn't cut off. Write down how to go back to the last version, and
+keep each migration compatible with the version that is still running, because both run for a
+moment. Verify with a job that only prints a line, in a test repository or against a test
+environment, that it doesn't run after a failed test. Don't break a test on the live main branch to
+try this.
 """
 effort = "medium"
 why = "Changes go out in small steps soon after they are written. It fits a team with tests that it trusts and a quick way back."
@@ -109,15 +108,15 @@ remediation = """
 Limit the job at <path> to the main branch, the release branch or version tags, and check beforehand
 which branch really deploys today, so the next release isn't cut off. Let it wait for the tests
 (`needs: test`) and take out `if: always()`, `continue-on-error` or `|| true`. A `workflow_run`
-start needs the condition that the run before it succeeded and was a push to the release branch, and
-it has to deploy the commit which that run tested (`github.event.workflow_run.head_sha`), because it
-takes the newest commit otherwise. Replace a command that resets the
-database or accepts data loss with one that only applies the migrations. The migration files have to
-match the live database first: compare the two. When everything in a first migration exists already,
-mark it as applied, because otherwise it tries to create the tables again. When a part is missing,
-add that part first. Take a backup before that. When a
-deletion is really wanted, start it by hand, after a backup. Verify with a job that only prints a line,
-in a test repository or against a test environment, that it doesn't run for an unmerged branch or
-after a failed test. Never push to the live branch or tag as a test, because an open gate would deploy.
+start needs the condition that the run before it succeeded and was a push to the release branch or
+of an authorized version tag, and it has to deploy the commit which that run tested
+(`github.event.workflow_run.head_sha`), because it takes the newest commit otherwise. Replace a
+command that resets the database or accepts data loss with one that only applies the migrations. The
+migration files have to match the live database first: compare the two. When everything in a first
+migration exists already, mark it as applied, because otherwise it tries to create the tables again.
+When a part is missing, add that part first. Take a backup before that. When a deletion is really
+wanted, start it by hand, after a backup. Verify with a job that only prints a line, in a test
+repository or against a test environment, that it doesn't run for an unmerged branch or after a
+failed test. Never push to the live branch or tag as a test, because an open gate would deploy.
 """
 effort = "medium"
