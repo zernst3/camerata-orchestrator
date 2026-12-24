@@ -1,7 +1,6 @@
 //! The line over every screen that says why there is no server and what to do.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use dioxus::prelude::*;
 use tokio::sync::{watch, Notify};
@@ -22,8 +21,27 @@ pub struct Line {
     news: watch::Sender<Option<News>>,
     /// The person pressed Start again.
     pub start: Notify,
+    hold: Mutex<Hold>,
+}
+
+/// Whether what a person decided waits.
+#[derive(Default)]
+struct Hold {
     /// The server on the address is not known to be one of this app's build and folders.
-    unknown_server: AtomicBool,
+    held: bool,
+    /// A watch looks at the server. Without one nobody would let go of a hold again.
+    watched: bool,
+    /// How many requests did not reach a server.
+    lost: u64,
+}
+
+/// A watch looks at the server for as long as this lives.
+pub struct Watched<'a>(&'a Line);
+
+impl Drop for Watched<'_> {
+    fn drop(&mut self) {
+        self.0.held().watched = false;
+    }
 }
 
 /// The line of this app.
@@ -34,7 +52,7 @@ impl Line {
         Self {
             news: watch::channel(None).0,
             start: Notify::new(),
-            unknown_server: AtomicBool::new(false),
+            hold: Mutex::default(),
         }
     }
 
@@ -66,15 +84,43 @@ impl Line {
         }));
     }
 
-    /// Whether the server that answers from now on may take nothing: one that was just started and
-    /// not compared yet, or one of another build or on other folders.
+    fn held(&self) -> MutexGuard<'_, Hold> {
+        self.hold.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the server that answers from now on may take nothing: the last one is gone and
+    /// another may be on its address next, or this one was not compared yet, or it is one of another
+    /// build or on other folders.
     pub fn hold(&self, hold: bool) {
-        self.unknown_server.store(hold, Ordering::SeqCst);
+        self.held().held = hold;
     }
 
     /// Whether what a person decided waits, although a server may answer.
     pub fn holds(&self) -> bool {
-        self.unknown_server.load(Ordering::SeqCst)
+        self.held().held
+    }
+
+    pub fn watched(&self) -> Watched<'_> {
+        self.held().watched = true;
+        Watched(self)
+    }
+
+    /// A request did not reach the server: hold until the watch has looked again.
+    pub fn lost_a_request(&self) {
+        let mut hold = self.held();
+        hold.lost += 1;
+        hold.held |= hold.watched;
+    }
+
+    pub fn lost(&self) -> u64 {
+        self.held().lost
+    }
+
+    /// The server was seen to be this app's. `lost` is [`Self::lost`] from before that look: a
+    /// request that failed since says that it may be gone again.
+    pub fn let_go(&self, lost: u64) {
+        let mut hold = self.held();
+        hold.held &= hold.lost != lost;
     }
 
     /// Whether the line waits for the person.
@@ -131,6 +177,26 @@ mod tests {
         rsx! {
             ServerLine {}
         }
+    }
+
+    #[test]
+    fn a_lost_request_holds_until_a_look_that_began_after_it() {
+        let line = Line::new();
+        line.lost_a_request();
+        assert!(!line.holds(), "nobody would let go again");
+
+        let watched = line.watched();
+        let before = line.lost();
+        line.lost_a_request();
+        assert!(line.holds());
+        line.let_go(before);
+        assert!(line.holds(), "the look is older than the loss");
+        line.let_go(line.lost());
+        assert!(!line.holds());
+
+        drop(watched);
+        line.lost_a_request();
+        assert!(!line.holds());
     }
 
     #[tokio::test]

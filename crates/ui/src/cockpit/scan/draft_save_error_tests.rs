@@ -144,7 +144,8 @@ async fn heard_of_a_save(queue: &DraftSaves, mark: &str) -> Vec<Result<(), Strin
     }))
     .expect("draft");
     let mut heard = Vec::new();
-    save_onboarding_draft_ordered(queue, draft, |outcome| heard.push(outcome)).await;
+    let p1 = async || "p1".to_string();
+    save_onboarding_draft_ordered(queue, p1, draft, |outcome| heard.push(outcome)).await;
     heard
 }
 
@@ -237,4 +238,50 @@ async fn no_decision_goes_to_a_server_that_is_not_known_to_be_the_apps() {
 
     let _ = store.post(&decision).await;
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+/// A request that reaches nobody says at once that the server is gone, without waiting for the
+/// next look at it: the one that answers next may be anybody's.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_lost_draft_or_decision_holds_everything_until_the_server_was_looked_at() {
+    use crate::server_line::LINE;
+    use camerata_ui_core::decision_sync::DecisionTransport;
+    let gone = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
+    let _watched = LINE.watched();
+    let draft: OnboardingDraft = serde_json::from_value(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])),
+    }))
+    .unwrap();
+    let store = HttpDecisions {
+        project_id: "p1".to_string(),
+    };
+    assert!(save_onboarding_draft("p1", &draft).await.is_err());
+    let after_the_draft = LINE.holds();
+    LINE.hold(false);
+    assert!(store.revoke("d1").await.is_err());
+    let after_the_decision = LINE.holds();
+    drop(gone);
+
+    let server = taking_server(200).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let held = save_onboarding_draft("p1", &draft).await;
+    clear_onboarding_draft().await;
+    LINE.hold(false);
+    assert!(after_the_draft && after_the_decision);
+    assert!(matches!(held, Err(DraftNotSaved::Waits(_))), "{held:?}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+/// Save a draft of `project` as the results screen does, over and over until a server takes it.
+pub(crate) async fn save_until_taken(project: &str, mark: &str) -> Vec<Result<(), String>> {
+    let draft: OnboardingDraft = serde_json::from_value(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])), "viewed_repo": mark,
+    }))
+    .expect("draft");
+    let mut heard = Vec::new();
+    let project = async || project.to_string();
+    let queue = DraftSaves::default();
+    save_onboarding_draft_ordered(&queue, project, draft, |outcome| heard.push(outcome)).await;
+    heard
 }

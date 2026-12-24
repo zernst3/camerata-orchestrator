@@ -583,7 +583,7 @@ pub(crate) async fn try_to_start(
             return Ok(Started::No);
         }
         // Two copies of the app start one together, and the other one's server is on its way.
-        line.say(server_is_silent(None));
+        line.say(server_is_silent(None, when));
         found = wait_for_answer(cfg, false).await;
     }
     match found {
@@ -613,11 +613,19 @@ pub(crate) async fn try_to_start(
     }
 }
 
+/// Why the window must stay open while no server answers.
+pub(crate) const KEEP_OPEN: &str =
+    "Keep this window open: decisions that are not stored yet are only kept here.";
+
 /// What the screen says while the app waits for a server that does not answer.
-fn server_is_silent(server: Option<&Listener>) -> String {
-    let after = server.map_or(String::new(), |s| {
-        format!(" If it never answers, quit {} yourself.", s.name())
-    });
+fn server_is_silent(server: Option<&Listener>, when: When) -> String {
+    let mut after = String::new();
+    if when == When::WhileOpen {
+        after = format!(" {KEEP_OPEN}");
+    }
+    if let Some(server) = server {
+        after += &format!(" If it never answers, quit {} yourself.", server.name());
+    }
     format!(
         "The Camerata server does not answer yet. It may be busy with an inspection, so the app \
          waits for it and does not stop it while it works.{after}"
@@ -628,20 +636,20 @@ fn server_is_silent(server: Option<&Listener>) -> String {
 fn server_is_not_ours(server: &Listener) -> String {
     format!(
         "{} does not answer. It was not started by a Camerata app of this version, so the app does \
-         not stop it. Quit it, then press Start again.",
+         not stop it. {KEEP_OPEN} Quit it, then press Start again.",
         server.name()
     )
 }
 
-/// Whether the lock on the data folder says that an app started `server`, from this app's build and
-/// on its folders.
-fn an_app_started(server: &Listener, expected: &ExpectedServer) -> bool {
+/// Whether the lock on the data folder says that an app started the server with the process id
+/// `server`, from this app's build and on its folders.
+pub(crate) fn an_app_started(server: u32, expected: &ExpectedServer) -> bool {
     use camerata_api_types::server_lock;
     server_lock::path()
         .and_then(|path| server_lock::holder(&path))
         .is_some_and(|holder| {
             holder.app.is_some()
-                && holder.server == server.pid
+                && holder.server == server
                 && holder.commit == expected.ui_build
                 && holder.state_dir == expected.folders.state_dir
         })
@@ -684,7 +692,7 @@ async fn make_room(
         if holder.is_some_and(|l| !l.is_server()) {
             return Err(address_is_taken(&cfg.addr, holder));
         }
-        line.say(server_is_silent(holder));
+        line.say(server_is_silent(holder, when));
         let before = holder.and_then(Listener::work);
         found = wait_for_answer(cfg, true).await;
         if found != LaunchDecision::SpawnNew || !is_held(&cfg.addr) {
@@ -695,7 +703,7 @@ async fn make_room(
         };
         if let (Some(before), Some(now)) = (before, server.work()) {
             if now.is_idle_since(&before, cfg.patience) {
-                if when == When::WhileOpen && !an_app_started(server, &cfg.expected) {
+                if when == When::WhileOpen && !an_app_started(server.pid, &cfg.expected) {
                     return Err(server_is_not_ours(server));
                 }
                 server.stop(&cfg.addr);

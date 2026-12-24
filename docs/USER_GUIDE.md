@@ -195,8 +195,10 @@ going on:
   server at a time. Quit the other one, then press **Start again**.
 
 **When the server stops while the app is open.** Keep the window open: what you decided and the
-server has not stored is only kept there, and it is sent when a server answers again. The line at
-the bottom of the window says what happens:
+server has not stored is only kept there, and it is sent when a server answers again. While no
+server of this app is there, the screen sends nothing, so nothing lands in another data folder.
+**Complete onboarding** and **Accept alternatives** wait for the saved draft and say so after ten
+seconds. The line at the bottom of the window says what happens:
 
 - **The server crashed.** The app starts it again by itself, on the same data folder and address. It
   tries five times with growing pauses, and at most ten times within an hour. If the server still does

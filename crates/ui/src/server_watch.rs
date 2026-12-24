@@ -25,7 +25,7 @@ use crate::port_holder;
 use crate::server_line::Line;
 use crate::server_process::{
     decide_reuse_or_spawn, ensure_server_running, is_held, try_to_start, LaunchDecision,
-    ServerGuard, ServerLaunchConfig, Started, When,
+    ServerGuard, ServerLaunchConfig, Started, When, KEEP_OPEN,
 };
 
 /// How many starts in a row, with no steady run in between, before the app stops trying.
@@ -57,7 +57,8 @@ const STOPPED: &str =
                        decisions that are not stored yet are only kept here. Press Start again to \
                        go on.";
 const OTHER_COPY: &str = "The Camerata server is gone. The other open copy of Camerata started it \
-                          and starts it again. If this line stays, press Start again.";
+                          and starts it again. Keep this window open: decisions that are not \
+                          stored yet are only kept here. If this line stays, press Start again.";
 const OTHER_SERVER: &str = "A Camerata server of another version or on another data folder is on \
                             this app's address now. Decide nothing here until it is gone: quit it, \
                             then press Start again.";
@@ -87,6 +88,7 @@ impl Pace {
 /// The module docs have the rules. It ends only when the app opened onto a server it refuses:
 /// `BuildGuard` shows that one, and the app has to be opened again.
 pub async fn keep_server_running(cfg: &ServerLaunchConfig, line: &Line, pace: &Pace) {
+    let _watched = line.watched();
     let started = ensure_server_running(cfg, line).await;
     // The last start of this app failed, so the next one is this app's too.
     let mut failed = started.is_err();
@@ -111,6 +113,7 @@ pub async fn keep_server_running(cfg: &ServerLaunchConfig, line: &Line, pace: &P
         let asked = tokio::time::timeout(pace.look, line.start.notified())
             .await
             .is_ok();
+        let lost = line.lost();
         match decide_reuse_or_spawn(&cfg.base_url(), &cfg.expected).await {
             LaunchDecision::ReuseExisting => {
                 if guard.child_exited() {
@@ -120,7 +123,7 @@ pub async fn keep_server_running(cfg: &ServerLaunchConfig, line: &Line, pace: &P
                     starts = 0;
                 }
                 (failed, silent) = (false, 0);
-                line.hold(false);
+                line.let_go(lost);
                 line.clear();
                 continue;
             }
@@ -139,8 +142,8 @@ pub async fn keep_server_running(cfg: &ServerLaunchConfig, line: &Line, pace: &P
             if let Some(pid) = guard.pid().filter(|_| silent >= SILENT_LOOKS) {
                 line.say(format!(
                     "The Camerata server does not answer. It may be busy with an inspection, so \
-                     the app waits for it and does not stop it. If it never answers, quit {} \
-                     (process {pid}) yourself.",
+                     the app waits for it and does not stop it. {KEEP_OPEN} If it never answers, \
+                     quit {} (process {pid}) yourself.",
                     crate::server_process::SERVER_BIN_NAME
                 ));
             }
@@ -167,6 +170,8 @@ pub async fn keep_server_running(cfg: &ServerLaunchConfig, line: &Line, pace: &P
                 continue;
             }
         }
+        // It is gone, and the next one on its address may be anybody's.
+        line.hold(true);
         silent = 0;
         let pause = pace.pause * 2_u32.pow(starts) / 2;
         by_itself.retain(|start| start.elapsed() < pace.hour);

@@ -37,7 +37,20 @@ fn stand_in() {
     };
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         if role == "app" {
-            return keep_server_running(&place.launch(), &LINE, &FAST).await;
+            LINE.say("not up yet");
+            let is_up = async {
+                while !LINE.text().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                std::fs::write(place.copy_mark(std::process::id()), "").unwrap();
+                std::future::pending::<()>().await;
+            };
+            let cfg = place.launch();
+            tokio::select! {
+                () = keep_server_running(&cfg, &LINE, &FAST) => {}
+                () = is_up => {}
+            }
+            return;
         }
         use std::io::Write;
         let mut log = std::fs::File::options()
@@ -96,6 +109,11 @@ impl Place {
     /// Each server that was started writes its process id and the time here.
     fn log(&self) -> PathBuf {
         self.dir.join("servers")
+    }
+
+    /// A copy of the app writes this file once it uses a server.
+    fn copy_mark(&self, copy: u32) -> PathBuf {
+        self.dir.join(format!("copy-{copy}"))
     }
 
     /// The process id and the start, in milliseconds, of each server. It is read when a test is
@@ -278,6 +296,14 @@ impl Scene {
         pid
     }
 
+    /// Wait until each of `copies` uses the server.
+    async fn copies_up(&self, copies: &[u32]) {
+        self.until("the copies", || {
+            copies.iter().all(|c| self.place.copy_mark(*c).exists())
+        })
+        .await;
+    }
+
     /// Close a copy the hard way, as a quit does: no destructor runs.
     fn close(&mut self, pid: u32) {
         let at = self.apps.iter().position(|a| a.id() == pid).unwrap();
@@ -359,6 +385,7 @@ async fn a_server_a_person_stopped_comes_back_only_when_asked() {
     let (server, task) = scene.watched().await;
     signal("-TERM", scene.place.running()[0]);
     scene.until("the line", || server.text() == STOPPED).await;
+    assert!(server.holds(), "the next one there may be anybody's");
     a_while().await;
     assert_eq!(scene.place.started().len(), 1, "not started by itself");
     server.start.notify_one();
@@ -366,6 +393,7 @@ async fn a_server_a_person_stopped_comes_back_only_when_asked() {
     scene
         .until("the line leaves", || server.text().is_empty())
         .await;
+    assert!(!server.holds());
     task.abort();
 }
 
@@ -642,9 +670,11 @@ async fn a_server_that_dies_after_each_steady_run_is_given_up_within_the_hour() 
 async fn the_other_copy_goes_on_when_the_one_with_the_server_is_closed() {
     let mut scene = Scene::new();
     let copies = [scene.open_a_copy(), scene.open_a_copy()];
-    scene.server_up().await;
-    a_while().await;
-    assert_eq!(scene.place.running().len(), 1, "one server for both");
+    scene.copies_up(&copies).await;
+    // When both start one, the second ends by itself.
+    scene
+        .until("one server for both", || scene.place.running().len() == 1)
+        .await;
     let first = scene.starter().expect("a copy started it");
     let other = copies[usize::from(first == copies[0])];
 
@@ -657,6 +687,164 @@ async fn the_other_copy_goes_on_when_the_one_with_the_server_is_closed() {
     scene.server_up().await;
 }
 
+/// The copy that started the server is still open: it starts the next one, however long it takes.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn the_server_of_another_open_copy_is_left_to_that_copy() {
+    let mut scene = Scene::new();
+    let copy = scene.open_a_copy();
+    scene.copies_up(&[copy]).await;
+    let (server, task) = scene.watched().await;
+    signal("-STOP", copy);
+    signal("-KILL", scene.place.running()[0]);
+    scene
+        .until("the line", || server.text() == OTHER_COPY)
+        .await;
+    assert!(server.holds());
+    a_while().await;
+    assert_eq!(scene.place.started().len(), 1, "it is not this app's turn");
+    signal("-CONT", copy);
+    scene
+        .until("the line leaves", || server.text().is_empty())
+        .await;
+    assert_eq!(scene.starter(), Some(copy));
+    assert_eq!(scene.place.started().len(), 2);
+    task.abort();
+}
+
+/// What lets the open app stop a silent server. One detail that differs makes it somebody else's.
+#[test]
+#[serial(process_env)]
+fn only_the_very_server_in_the_lock_counts_as_started_by_an_app() {
+    let scene = Scene::new();
+    let expected = scene.place.launch().expected;
+    let ours = server_lock::Holder {
+        app: Some(1),
+        server: 7,
+        commit: expected.ui_build.clone(),
+        state_dir: expected.folders.state_dir.clone(),
+    };
+    let counts = |holder: &server_lock::Holder| {
+        let lock = server_lock::take(&server_lock::path().unwrap(), holder).unwrap();
+        assert!(lock.is_some());
+        crate::server_process::an_app_started(7, &expected)
+    };
+    assert!(!crate::server_process::an_app_started(7, &expected));
+    assert!(counts(&ours));
+    let other = || Some("other".to_string());
+    for theirs in [
+        server_lock::Holder {
+            app: None,
+            ..ours.clone()
+        },
+        server_lock::Holder {
+            server: 8,
+            ..ours.clone()
+        },
+        server_lock::Holder {
+            commit: other(),
+            ..ours.clone()
+        },
+        server_lock::Holder {
+            state_dir: other(),
+            ..ours.clone()
+        },
+    ] {
+        assert!(!counts(&theirs), "{theirs:?}");
+    }
+}
+
+async fn ask(url: String, body: Option<serde_json::Value>) -> serde_json::Value {
+    let http = reqwest::Client::new();
+    let request = match body {
+        Some(body) => http.post(url).json(&body),
+        None => http.get(url),
+    };
+    let answer = request.send().await.unwrap();
+    assert!(answer.status().is_success(), "{answer:?}");
+    answer.json().await.unwrap()
+}
+
+/// Make a project on the server at `base` and open it.
+async fn open_a_project(base: &str) -> String {
+    let body = serde_json::json!({ "name": "Acme", "repos": ["me/api"] });
+    let made = ask(format!("{base}/api/projects"), Some(body)).await;
+    let id = made["project"]["id"].as_str().unwrap().to_string();
+    let body = serde_json::json!({ "id": id });
+    ask(format!("{base}/api/projects/active"), Some(body)).await;
+    id
+}
+
+/// The server was stopped while a draft waits, and a server of the same build on another data folder
+/// comes up on the address. It keeps its own draft, and this one goes to the app's own server.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_waiting_draft_does_not_replace_the_draft_of_another_folder() {
+    let scene = Scene::new();
+    let base = scene.place.launch().base_url();
+    let _bff = EnvGuard::set("CAMERATA_BFF_URL", &base);
+    let draft = format!("{base}/api/onboard/draft");
+    let folder = tempfile::tempdir().unwrap();
+    let other = Place {
+        dir: folder.path().canonicalize().unwrap(),
+        addr: scene.place.addr.clone(),
+    };
+    let start_other = || {
+        let cfg = other.launch();
+        let mut command = Command::new(&cfg.bin);
+        command.args(&cfg.args).envs(cfg.extra_env.clone());
+        command.env(crate::server_process::SERVER_ADDR_ENV, &cfg.addr);
+        ByHand(command.spawn().unwrap())
+    };
+    let other_is_up = || async {
+        let since = Instant::now();
+        while !other.answers().await {
+            assert!(since.elapsed() < Duration::from_secs(30), "never up");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let mut first = start_other();
+    other_is_up().await;
+    let theirs = open_a_project(&base).await;
+    let body = serde_json::json!({ "viewed_repo": "theirs" });
+    ask(format!("{draft}?project_id={theirs}"), Some(body)).await;
+    signal("-TERM", first.0.id());
+    first.0.wait().unwrap();
+
+    // Far fewer looks than tries to save, as in the app.
+    let look = Duration::from_secs(2);
+    LINE.say("not up yet");
+    let cfg = scene.place.launch();
+    let task = tokio::spawn(async move {
+        keep_server_running(&cfg, &LINE, &Pace { look, ..FAST }).await;
+    });
+    scene.until("the server", || LINE.text().is_empty()).await;
+    let ours = open_a_project(&base).await;
+    signal("-TERM", scene.place.running()[0]);
+    scene.until("the line", || LINE.text() == STOPPED).await;
+
+    let saves = crate::cockpit::scan::draft_save_error_tests::save_until_taken(&ours, "ours");
+    let (heard, ()) = tokio::join!(saves, async {
+        let mut second = start_other();
+        other_is_up().await;
+        scene
+            .until("the line", || LINE.text() == OTHER_SERVER)
+            .await;
+        a_while().await;
+        assert_eq!(ask(draft.clone(), None).await["viewed_repo"], "theirs");
+        signal("-TERM", second.0.id());
+        second.0.wait().unwrap();
+        scene.until("the line", || LINE.text() == STOPPED).await;
+        LINE.start.notify_one();
+    });
+    assert_eq!(heard.last(), Some(&Ok(())), "{heard:?}");
+    assert_eq!(ask(draft, None).await["viewed_repo"], "ours");
+    task.abort();
+    let _ = task.await;
+    LINE.hold(false);
+    LINE.clear();
+}
+
 /// Two copies are left when the one with the server is closed, and both notice at the same time.
 #[tokio::test(flavor = "multi_thread")]
 #[serial(process_env)]
@@ -665,8 +853,7 @@ async fn two_copies_that_notice_together_get_one_server() {
     let first = scene.open_a_copy();
     scene.server_up().await;
     let left = [scene.open_a_copy(), scene.open_a_copy()];
-    // Both have looked at the server and use it.
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    scene.copies_up(&left).await;
     assert_eq!(scene.place.started().len(), 1);
 
     scene.close(first);
