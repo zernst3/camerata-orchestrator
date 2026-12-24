@@ -30,7 +30,7 @@ pub const SEVERAL: usize = 2;
 pub const ONE_IN: usize = 4;
 
 mod reasons {
-    pub(super) const NO_SCHEMA: &str = "its repository holds no schema files";
+    pub(super) const NO_SCHEMA: &str = "its repo holds no schema files";
     pub(super) const NOT_DESCRIBED: &str =
         "the schema files don't make several of the tables the app uses, so the database is \
          changed outside of them";
