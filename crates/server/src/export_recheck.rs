@@ -24,7 +24,9 @@
 //!   is. A deterministic row on the same file keeps today's behavior.
 //! * The clone is a precondition, never a skip. A repository with no recorded commit, whose
 //!   inspected tree had uncommitted changes, with no clone on this machine or whose clone is at a
-//!   different commit than the one inspected, refuses the export with a named reason.
+//!   different commit than the one inspected, refuses the export with a named reason. For an
+//!   EARLIER inspection ([`RepoClones::holding_the_commit`]) the clone has moved on by design, so it
+//!   must hold the inspected commit and may stand at another.
 //!
 //! A row is never dropped and its line, quote and text are never changed: the only thing added is
 //! the hold mark. Files are read at the commit (`git ls-tree`, `git cat-file`), never from the working tree, so a
@@ -40,6 +42,11 @@
 //! AFTER that time ([`crate::release_gate::evidence`]): a decision made earlier was made without
 //! knowing the file is not in the code. An export attempt that records a NEW hold refuses, so the
 //! reviewer sees it, decides and exports again.
+//!
+//! The recorded holds are the latest inspection's. An earlier inspection exported again (#1189)
+//! is checked the same way, and its holds are marked on that export's report only
+//! ([`mark_rows_of_earlier`]): it neither writes nor reads the store, and it stays refused, since
+//! no decision can be made on it any more.
 //!
 //! # Model-written rows
 //!
@@ -72,12 +79,17 @@ pub use store::{HoldRecord, RecheckHoldStore, SyncOutcome};
 /// (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`).
 pub const RECHECK_SINCE_CAPTURE: &str = "evidence_recheck_since";
 
+/// The `captures` key of a row the re-check held in the export of an earlier inspection, beside
+/// [`RECHECK_SINCE_CAPTURE`]: no decision releases it, and the refusal says so. A bookkeeping key.
+pub const RECHECK_EARLIER_CAPTURE: &str = "evidence_recheck_earlier";
+
 /// Where each repository's clone is on this machine, for the repositories that have one, and why
 /// the others do not.
 #[derive(Debug, Default, Clone)]
 pub struct RepoClones {
     dirs: BTreeMap<String, PathBuf>,
     missing: BTreeMap<String, String>,
+    may_stand_elsewhere: bool,
 }
 
 impl RepoClones {
@@ -93,8 +105,16 @@ impl RepoClones {
     {
         Self {
             dirs: sources.into_iter().collect(),
-            missing: BTreeMap::new(),
+            ..Self::default()
         }
+    }
+
+    /// Accept a clone that stands at another commit when it holds the inspected one: what an
+    /// earlier inspection needs. The files are read from git at the inspected commit either way.
+    #[must_use]
+    pub fn holding_the_commit(mut self) -> Self {
+        self.may_stand_elsewhere = true;
+        self
     }
 
     /// Also record why `repo` has no clone, so the refusal says so.
@@ -332,6 +352,19 @@ async fn prepare_repo(
             dir.display()
         ));
     }
+    if clones.may_stand_elsewhere {
+        if !holds_commit(dir, &sha).await {
+            return Err(format!(
+                "{repo}: the clone at {} does not hold the commit {} that the inspection read",
+                dir.display(),
+                short(&sha)
+            ));
+        }
+        return Ok(ReadyRepo {
+            dir: dir.to_path_buf(),
+            sha,
+        });
+    }
     let head = git_out(dir, &["rev-parse", "HEAD"]).await.map_err(|e| {
         format!(
             "{repo}: could not read the commit of the clone at {} ({e})",
@@ -350,6 +383,23 @@ async fn prepare_repo(
         dir: dir.to_path_buf(),
         sha,
     })
+}
+
+/// Whether the clone at `dir` holds the commit with the id `sha`. A branch name, an option or a
+/// shortened id is not a commit's own id, so it is never found.
+async fn holds_commit(dir: &Path, sha: &str) -> bool {
+    sha.bytes().all(|b| b.is_ascii_hexdigit())
+        && git_out(
+            dir,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{sha}^{{commit}}"),
+            ],
+        )
+        .await
+        .is_ok_and(|found| found.trim() == sha)
 }
 
 /// Run `git <args>` in `dir`, isolated from the operator's git configuration; stdout on success.
@@ -782,6 +832,18 @@ pub fn mark_rows(findings: &mut [Finding], holds: &BTreeMap<String, HoldRecord>)
         }
         f.captures
             .insert(RECHECK_SINCE_CAPTURE.to_string(), hold.since.clone());
+    }
+}
+
+/// [`mark_rows`] for the export of an earlier inspection: each held row also says that no decision
+/// can release it ([`RECHECK_EARLIER_CAPTURE`]).
+pub fn mark_rows_of_earlier(findings: &mut [Finding], holds: &BTreeMap<String, HoldRecord>) {
+    mark_rows(findings, holds);
+    for f in findings {
+        if holds.contains_key(&finding_key(f)) {
+            f.captures
+                .insert(RECHECK_EARLIER_CAPTURE.to_string(), "1".to_string());
+        }
     }
 }
 

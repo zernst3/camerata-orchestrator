@@ -1,0 +1,194 @@
+//! #1188 (Inspection ready A7): the offer to **Run what remains** is on the Inspection screen
+//! while the restored draft is open. After a crash the saved draft (the proposed rules) comes back
+//! with the screen, and the interrupted inspection the app lost is the first thing to finish: the
+//! offer used to be drawn only while no rules were proposed, so a restored draft hid it.
+//!
+//! The real screen (`OnboardView`, with `ScanResults` inside it) over a stub server, the way
+//! `inspection_screen_tests` mounts it: once with rules proposed and an inspection the server lists
+//! as interrupted, once with the rules proposed and no such inspection.
+
+use dioxus::prelude::*;
+use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::inspection_screen_tests::{rules_proposed, Screen};
+
+/// The server's listing of the project's saved inspections, one of them in `status`.
+async fn listing(server: &MockServer, status: &str) {
+    Mock::given(method("GET"))
+        .and(path("/api/inspections"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "project_id": "p1",
+            "inspections": [{
+                "id": "r1", "started": "2026-12-15T10:00:00Z", "repos": ["me/api"],
+                "status": status, "origin": "cockpit", "remaining_parts": 6,
+                "estimate_usd": 0.4, "resumable_here": true, "reasons": []
+            }]
+        })))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_interrupted_inspection_is_offered_with_the_restored_draft_open() {
+    let server = MockServer::start().await;
+    listing(&server, "interrupted").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(700).await;
+    let html = screen.html();
+    assert!(
+        html.contains("Inspect code against selected rules"),
+        "the restored draft's results are on screen, with its Inspect button: {html}"
+    );
+    assert!(html.contains("saved-inspection-offer"), "{html}");
+    assert!(html.contains("This inspection was interrupted"), "{html}");
+    assert_eq!(html.matches("Run what remains").count(), 1, "{html}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_finished_inspection_is_not_offered_over_the_restored_draft() {
+    let server = MockServer::start().await;
+    listing(&server, "complete").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(700).await;
+    let html = screen.html();
+    assert!(!html.contains("Run what remains"), "{html}");
+    assert!(!html.contains("saved-inspection-offer"), "{html}");
+}
+
+/// The Inspection screen with rules proposed and a job running (`job-9`).
+fn running_inspection() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| Signal::new(Some(super::inspection_screen_tests::the_report())));
+    use_context_provider(|| Signal::new(crate::cockpit::CockpitView::Stories));
+    use_context_provider(|| Signal::new(Some("job-9".to_string())));
+    use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    rsx! { super::OnboardView { connection: None } }
+}
+
+/// "Stop scan" reads "Stop inspection" wherever the operator sees it (#1188, one word per
+/// concept): the button while the inspection works.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_stop_button_of_a_running_inspection_reads_stop_inspection() {
+    let server = MockServer::start().await;
+    super::inspection_screen_tests::mount_job(&server, "running").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(running_inspection);
+    screen.pump(1_500).await;
+    let html = screen.html();
+    assert!(
+        html.contains("btn-stop"),
+        "a running inspection has its Stop button: {html}"
+    );
+    assert!(html.contains("Stop inspection"), "{html}");
+    assert!(!html.contains("Stop scan"), "{html}");
+}
+
+/// A restored draft whose last result is an incomplete one (a failed pass, saved as run `r1`).
+async fn draft_with_an_incomplete_result(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "scan": {
+                "repos": ["me/api"], "files_scanned": 1, "findings": [],
+                "proposed_rules": [], "gated": false
+            },
+            "audit": {
+                "repos": ["me/api"], "files_scanned": 1, "findings": [],
+                "proposed_rules": [], "gated": false, "run_id": "r1",
+                "failed_passes": [{
+                    "repo": "me/api", "pass": "fix-specific generation",
+                    "reason": "the run stopped", "class": "spend_limit"
+                }]
+            }
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(server)
+        .await;
+}
+
+/// One button to finish an inspection, not two (#1188): the incomplete result on screen carries
+/// its own **Run what remains**, so the saved inspections panel, which lists the same run as
+/// interrupted, does not draw a second one beside it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_incomplete_result_on_screen_and_an_unfinished_saved_run_draw_one_run_what_remains() {
+    let server = MockServer::start().await;
+    listing(&server, "interrupted").await;
+    draft_with_an_incomplete_result(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(1_500).await;
+    let html = screen.html();
+    assert!(
+        html.contains("Inspect code against selected rules"),
+        "the restored draft is open: {html}"
+    );
+    assert!(
+        html.contains("the run stopped") || html.contains("fix-specific generation"),
+        "the incomplete result is on screen: {html}"
+    );
+    assert_eq!(
+        html.matches("scan-run-what-remains").count(),
+        1,
+        "exactly one Run what remains button: {html}"
+    );
+}
+
+/// After a Stop the worker still holds the run's lock for a moment, so the first listing shows the
+/// run as live; the screen reads the list again and draws the offer once the run lists as
+/// interrupted, in the same session, with no restart (#1188).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_run_that_lists_as_live_is_offered_once_it_lists_as_interrupted() {
+    let server = MockServer::start().await;
+    let body = |status: &str| {
+        json!({
+            "project_id": "p1",
+            "inspections": [{
+                "id": "r1", "started": "2026-12-15T10:00:00Z", "repos": ["me/api"],
+                "status": status, "origin": "cockpit", "remaining_parts": 6,
+                "estimate_usd": 0.4, "resumable_here": false, "reasons": ["a process works on it"]
+            }]
+        })
+    };
+    // The first listing: the worker has not let go of the lock yet.
+    Mock::given(method("GET"))
+        .and(path("/api/inspections"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body("live")))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let mut interrupted = body("interrupted");
+    interrupted["inspections"][0]["resumable_here"] = json!(true);
+    interrupted["inspections"][0]["reasons"] = json!([]);
+    Mock::given(method("GET"))
+        .and(path("/api/inspections"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(interrupted))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(300).await;
+    assert!(
+        !screen.html().contains("Run what remains"),
+        "no offer while the run lists as live"
+    );
+    screen.pump(3_500).await;
+    let html = screen.html();
+    assert_eq!(
+        html.matches("Run what remains").count(),
+        1,
+        "the offer is drawn once the run lists as interrupted: {html}"
+    );
+}

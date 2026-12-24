@@ -3,25 +3,6 @@
 
 use super::*;
 
-/// Feature B — the compliance-safety gate (backend-safety-and-live-models design doc):
-/// BACK-COMPAT FALLBACK ONLY. The server now sets an explicit `ScanReport.blocked` flag on a
-/// `Blocked` resolution (API-only project, no Anthropic key), which the caller keys off
-/// directly. This shape-inference remains solely for reports serialized before that flag
-/// existed. It detects the zero-stats-plus-message shape a block leaves behind — but excludes
-/// any `⚠ COMPLIANCE:`-prefixed message, since that marks a `CliFallbackWarn` scan (which DID
-/// run, just on the CLI) and could otherwise be mistaken for a block when it happened to scan
-/// an empty repo.
-pub(super) fn scan_report_looks_blocked(report: &ScanReportView) -> bool {
-    !report.gated
-        && report.files_scanned == 0
-        && report.findings.is_empty()
-        && report.proposed_rules.is_empty()
-        && report
-            .message
-            .as_deref()
-            .is_some_and(|m| !m.trim().is_empty() && !m.contains(COMPLIANCE_NOTE_PREFIX))
-}
-
 /// The exact prefix `audit_repos` (crates/server/src/onboard.rs) attaches to a
 /// `CliFallbackWarn` resolution's message before folding it into the report's joined-by-
 /// " · " `notes` -> `message`. Kept as a single constant so the UI-side split below and any

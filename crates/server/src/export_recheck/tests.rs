@@ -13,6 +13,8 @@ use crate::release_gate::tests::scan_report;
 use crate::report_export::{finding_key, DispositionWire, ReportOptions, ReviewedReport};
 use crate::scan_ledger::{FinderPieceCoverage, RuleTier};
 
+mod earlier;
+
 const REPO: &str = "acme/portal";
 /// When the holds of these tests were first recorded.
 const HOLD_TIME: &str = "2026-11-26T09:00:00Z";
@@ -1094,7 +1096,7 @@ async fn the_pdf_route_records_a_new_hold_then_holds_it_at_the_gate_until_decide
 }
 
 fn reviewed_of(state: &crate::AppState, id: &str, sealed: &SealedReport) -> ReviewedReport {
-    crate::reviewed_for_export(state, id, sealed, &HashMap::new())
+    crate::reviewed_for_export(state, id, sealed, &HashMap::new()).expect("readable stamps")
 }
 
 fn audit_req(internal: bool) -> crate::AuditReportReq {
@@ -1118,7 +1120,7 @@ async fn an_internal_export_is_not_rechecked() {
     let (state, id) = route_state(sealed.as_scan_report().clone(), None);
     let reviewed = reviewed_of(&state, &id, &sealed);
     let before = serde_json::to_value(&reviewed.report().findings).unwrap();
-    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(true))
+    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(true), false)
         .await
         .expect("an internal export needs no clone");
     assert_eq!(
@@ -1143,9 +1145,16 @@ async fn a_client_export_is_rechecked_and_a_state_with_the_check_off_is_not() {
     let (state, id) = route_state(sealed.as_scan_report().clone(), None);
     let reviewed = reviewed_of(&state, &id, &sealed);
     assert!(
-        crate::recheck_reviewed(&state, &id, &sealed, reviewed.clone(), &audit_req(false))
-            .await
-            .is_err(),
+        crate::recheck_reviewed(
+            &state,
+            &id,
+            &sealed,
+            reviewed.clone(),
+            &audit_req(false),
+            false
+        )
+        .await
+        .is_err(),
         "no clone refuses a client export"
     );
     assert!(crate::recheck_reviewed(
@@ -1153,7 +1162,8 @@ async fn a_client_export_is_rechecked_and_a_state_with_the_check_off_is_not() {
         &id,
         &sealed,
         reviewed,
-        &audit_req(false)
+        &audit_req(false),
+        false
     )
     .await
     .is_ok());
@@ -1184,7 +1194,7 @@ async fn a_hold_recorded_by_a_concurrent_export_is_marked_on_the_report_this_one
     assert_eq!(first.newly_held.len(), 1);
     // Export B syncs the same hold: nothing new and nothing released, yet its report must carry
     // the hold the store now holds.
-    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(false))
+    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(false), false)
         .await
         .expect("no new hold refuses this attempt");
     let held = row(out.report(), "src/gone.ts", "AI-RAW-SQL");
@@ -2119,7 +2129,7 @@ async fn a_row_added_after_the_recheck_started_is_not_in_the_report_it_returns()
             },
         )
         .expect("the finding is stored");
-    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(false))
+    let out = crate::recheck_reviewed(&state, &id, &sealed, reviewed, &audit_req(false), false)
         .await
         .expect("the row that was checked is fine");
     let paths: Vec<&str> = out

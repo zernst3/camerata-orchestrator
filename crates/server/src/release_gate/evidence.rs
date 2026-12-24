@@ -91,13 +91,25 @@ pub fn unverified_without_decision(
                 .map(String::as_str)
                 .unwrap_or("unverified");
             if let Some(since) = f.captures.get(crate::export_recheck::RECHECK_SINCE_CAPTURE) {
+                let way_on = if f
+                    .captures
+                    .contains_key(crate::export_recheck::RECHECK_EARLIER_CAPTURE)
+                {
+                    "It cannot be released: an earlier inspection cannot be decided any more. \
+                     Export the latest inspection instead"
+                        .to_string()
+                } else {
+                    format!(
+                        "It was first held at {since}, and no reviewer decision has been \
+                         recorded since. Open it, then confirm it, correct it or mark it a \
+                         false positive"
+                    )
+                };
                 return Problem::new(
                     INSPECTION_JSON,
                     format!("{} line {}", f.path, f.line),
                     format!(
-                        "the re-check at export held this finding: {reason}{}. It was first \
-                         held at {since}, and no reviewer decision has been recorded since. \
-                         Open it, then confirm it, correct it or mark it a false positive",
+                        "the re-check at export held this finding: {reason}{}. {way_on}",
                         f.captures
                             .get(EVIDENCE_UNVERIFIED_SITES_CAPTURE)
                             .map(|sites| format!("; places held: {}", sites.replace('\n', ", ")))

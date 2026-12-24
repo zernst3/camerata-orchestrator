@@ -27,7 +27,7 @@ With the default settings the project menu is: Projects (back), Inspection, Rule
 
 ## Rules
 
-1. **Four levels at most:** Projects, project menu, console main screen, sub-screen. Anything deeper is a pane, a tab inside the screen, or an overlay.
+1. **Four levels at most:** Projects, project menu, console main screen, sub-screen. Anything deeper is a pane or a tab inside the screen or an overlay.
 2. **Back and Esc go up one level** and return you to exactly where you left: search, filters, page, scroll and the selected row.
 3. **One table per console.** List sub-screens show the console's one table in a different view. Lists that can pass a screen get a count, search, filters and paging (DEVELOPMENT_PROCESS section 16 in the internal repo).
 4. **Always visible on every screen:** the breadcrumb, a running inspection's status, the usage meter, chat and the terminal. Docs and Settings are not on every screen; they live on the menus.
@@ -67,7 +67,7 @@ Routines is not on the menu (retired; removal is #288).
 | Inspection | main screen | Tiles: Project, Rules (shows the selected count and opens the Rules console), Models, Start. Estimate and preflight. Run progress, the spend checkpoint and Stop. A summary of the last inspection. | The top of the long Inspection page and "2. Inspect" | planned (#1178) |
 | Review findings | sub-screen | The one table in its findings views (Tree, Escalations, Engine check, Flat), triage filters, Patterns across services, the detail pane with "Ask about this finding", conventions and not-assessed panels. | The "Findings" block and the Review shell | planned (#1178) |
 | Client package | sub-screen | Client name (required), title, prepared by, summary override, the export (PDF, workbook, JSON), remediation plan, the advisory Deep security review report, operator files. | Export panels at the bottom of the page | planned (#1178) |
-| Saved inspections | sub-screen | Run what remains, run only these parts, start again on this build, import into a project. | Saved inspections panel | planned (#1178) |
+| Saved inspections | sub-screen | Every inspection of the project, complete ones included, newest first, with a count, search, state and repository filters and paging. Each row: date, state (complete, stopped, failed, running now), repositories, major problems. Open shows one read only with its findings and exports it again with the rules and decisions it had. Also: run what remains, run only these parts, start again on this build, import into a project. | Saved inspections panel, and a list of every inspection under it | component built (#1189), mounted under the Inspection page until #1178 moves it here |
 | Schedule | sub-screen | Schedule health now; scheduled changed-code inspections later (Govern tier). | "Schedule health" toggle | planned |
 | Inspection settings | overlay | Opened from the Models tile: finder and models, where it runs, engagement, each run (checks to run, run mode, spend limit, Deep security review). | "Inspection settings" and "This run" | planned (#1178) |
 | Project quick settings | overlay | Opened from the Project tile: project and source, engagement type, exclusions. | Spread across the page | planned (#1178) |
@@ -100,7 +100,7 @@ Every inspection runs the project's selected rules and keeps a frozen copy of th
 
 | Screen | Kind | Holds | Today | Status |
 |---|---|---|---|---|
-| Repository Workspace | main screen | Choose the project's repos and their local folders (used by Rules and Inspection), the repo table with checkout status and health, detected stacks, workspace folder, clone or update all. | Workspace tab, plus the repo picker inside Inspection | planned (#1180) |
+| Repository Workspace | main screen | Choose the project's repos and their local folders (used by Rules and Inspection), the repo table with checkout status and health, detected stacks, workspace folder, clone or update all. | Workspace tab, plus the repo picker inside Inspection, which adds a repo from a local folder or by its GitHub address (#1186) | planned (#1180) |
 | Repository | sub-screen | One repo's git: branches, commit, recent commits, cherry-pick, start branch, opened PR. | Repo cards and the git panel | planned |
 
 #### Design Canvas
@@ -132,6 +132,7 @@ Every inspection runs the project's selected rules and keeps a frozen copy of th
 | 2026-12-14 | Docs and Settings live on the menus only, not on every screen. |
 | 2026-12-14 | Reopening: after a crash, where you were; after Exit, Projects. Revisit once in use. |
 | 2026-12-14 | Remediation is planned under Governed Development. |
+| 2026-12-15 | Saved inspections lists every inspection of the project, not only the ones left unfinished, and opens any of them read only. A new Propose rules never removes one from the list (#1189). |
 
 ## Open questions
 

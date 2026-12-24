@@ -41,7 +41,7 @@ use camerata_ui_core::tree::batch::{
 };
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::keys::{
-    claimed_keys, keys_hint, tree_command, tree_keys_armed, TreeCommand,
+    claimed_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
 };
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
@@ -386,12 +386,7 @@ pub(crate) fn TreeScreen(
                         }
                         }
                     }
-                    div { class: "pane-actions tree-keys",
-                        span {
-                            class: if armed { "pane-keys armed" } else { "pane-keys off" },
-                            "{keys_hint(armed, prompt_open)}"
-                        }
-                    }
+                    super::keys_hint::KeysHint { armed, text: keys_hint(armed, prompt_open), texts: keys_hint_texts() }
                 }
             }
             div { class: "tree-right",

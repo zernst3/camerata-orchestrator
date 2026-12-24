@@ -24,6 +24,13 @@ use super::{AuditModelsResp, RepoSizeView};
 #[derive(Clone, Copy)]
 pub(crate) struct LiveProject(pub Signal<Option<ProjectView>>);
 
+/// Whether the Inspection screen shows an inspection's result (#1188). The results set it while
+/// they hold one and clear it when they go. With a result on screen the result's own banner carries
+/// **Run what remains** for the run it shows; with none (the proposed rules of a restored draft, a
+/// run that died before it wrote a report) the screen offers the saved inspection itself.
+#[derive(Clone, Copy)]
+pub(crate) struct ResultOnScreen(pub Signal<bool>);
+
 /// Present below the Inspection screen, which shows the Inspection settings at its top. A second
 /// copy (Review > Settings) would repeat every control id on the page, so it points to the top
 /// panel instead.

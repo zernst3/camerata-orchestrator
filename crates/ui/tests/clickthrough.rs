@@ -65,6 +65,11 @@ mod full_app;
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 
+/// #1186: add a repository by its GitHub address; the app clones it with the token saved in
+/// Settings, and each way it can fail says so and leaves nothing behind.
+#[path = "clickthrough/add_by_url.rs"]
+mod add_by_url;
+
 /// #788: a folder inside a repository is refused; a saved folder never changes silently.
 #[path = "clickthrough/subfolder_refuse.rs"]
 mod subfolder_refuse;
@@ -87,6 +92,9 @@ mod deep_tier_label;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
+// #1189: the saved inspections of a project, opened after the app was quit and opened again.
+#[path = "clickthrough/inspection_history.rs"]
+mod inspection_history;
 
 /// #1005: a saved inspection with no key-value record, checked from the export refusal.
 #[path = "clickthrough/key_value_check.rs"]
@@ -174,6 +182,18 @@ mod framework_refs_detail;
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
+
+/// #1187: a failed Propose rules says why and offers Retry; the rules chosen before it are kept.
+#[path = "clickthrough/propose_retry.rs"]
+mod propose_retry;
+
+/// #1193: the Inspection ready click-throughs, steps A2 to A9 (epic #1190).
+#[path = "clickthrough/inspection_ready.rs"]
+mod inspection_ready;
+
+/// #1550: the key hint under Escalations and Engine Check keeps one height, armed or off.
+#[path = "clickthrough/key_hint_height.rs"]
+mod key_hint_height;
 
 /// The Queue and Review over one decision store: a visit to Review, a server that goes away, a
 /// restart with a decision waiting.
@@ -461,16 +481,19 @@ fn liveview_serves_only_the_review_lanes() {
     stack.assert_no_model_calls();
 }
 
+/// The chevron of a tree node: the table's own (chorale's group toggle), on the node's header row.
+fn node_chevron(node: &str) -> String {
+    format!(
+        "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+        token(node)
+    )
+}
+
 /// Open the tree down to the sub-group of `rule` under `category`, with a real click on each
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        // The chevron is the table's own (chorale's group toggle), on the node's header row.
-        let sel = format!(
-            "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
-            token(node)
-        );
-        stack.click(&sel, "");
+        stack.click(&node_chevron(node), "");
         // The next node (or the sites) draws once this one is open.
     }
     stack.wait_for(

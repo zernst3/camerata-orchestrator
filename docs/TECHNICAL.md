@@ -2727,6 +2727,178 @@ override, else `<workspace_root>/<owner>/<repo>`); a repo with no local clone su
 resolved `(spec, dir)` sources and need **no GitHub token** — the token is only used later for
 arm-push and PR.
 
+### A failed Propose rules: the cause and Retry (#1187)
+
+`POST /api/onboard/scan` reads the repositories and proposes rules; it makes no model call. The
+desktop used to drop every failure of it (`scan_repos` returned `None` and the handler cleared the
+saved draft first), so the operator saw nothing and lost the chosen rules. Now
+`cockpit/scan/propose.rs::propose_rules` returns `Result<ScanReportView, ProposeFailure>`, and the
+mapping lives in `camerata_ui_core::propose_failure::ProposeFailure` (pure, no rendering framework):
+
+| What the desktop got | Cause (`data-cause`) |
+|---|---|
+| HTTP 401 or 403 | `no_key` |
+| HTTP 422 | `model_refused` |
+| HTTP 408 or 504, or a client timeout (`reqwest::Error::is_timeout`) | `timeout` |
+| HTTP 502 or 503, or a refused or dropped connection (`is_connect`, `is_request`, `is_body`) | `network` |
+| An HTTP 200 report with `blocked` set (the server refused before it read anything, for example because a folder is gone) | `refused`, carrying the server's own message |
+| An HTTP 200 report that names no repository when some were asked for, and is neither `blocked` nor `gated` | `repo_unreadable`, carrying the server's own message (`scan_repos` puts "<repo>: scan failed (...)" there) |
+| Any other status, or a body that is not a report | `unknown`, carrying the status and the body, or "the answer was not a report" |
+
+The statuses of the first four rows follow the failure classes of a model call
+(`camerata_llm::failure::FailureClass`: `AuthOrBilling`, `Content`, `Transport`). The route itself
+returns none of them today, because it calls no model, so the first four rows are a contract the
+desktop honours for whatever answers in front of it (a proxy answers 502, 503 or 504) or a later
+model step, and the click-through forces each one. Only the transport, `repo_unreadable` and
+`unknown` rows come from what the route really does now. A `gated` report (GitHub not connected) is
+not a failure: it keeps its own "Scan not run" banner. The old "Scan blocked" banner and its API key
+hint are gone: a blocked report is now the `refused` failure above, and the draft is saved only from
+the result view, so a blocked report never reaches the screen through a restored draft. Every failure has a sentence (`ProposeFailure::message`, which says "inspection", never
+"scan") and the red `.propose-failure` notice (`ProposeFailureNotice`, `role="alert"`) with a
+**Retry** button, so an unplaced cause is shown, never silent.
+
+A proposal can also succeed in part: asked for two repositories, the report names one and its message
+says why the other failed. That is not a failure (the rules shown are real), so there is no Retry; the
+amber `.propose-partial` note (`ProposePartialNotice`, `role="status"`) names each repository the
+report left out (`propose_failure::missing_repos`, a plain difference of what was asked and what the
+report names, which the server echoes as asked) and the server's own words
+(`propose_failure::partial_message`). A new attempt clears it.
+
+The resume path ("Run what remains" in `onboard.rs`) fetches the same report through
+`propose::show_resumed_report`, which puts the result on the screen with the same
+`ProposeState::show` the button uses. Before this round it dropped a failure silently
+(`scan_repos(..).ok()`); now a refusal or an unreadable repository shows its sentence and Retry, and a
+partial report shows the note. `OnboardView` hands `show_resumed_report` its own `ProposeState`
+(`resume_state`, whose failure signal is `resume_attempt`) and moves a failure from there into
+`resume_failure`, so the sentence and Retry are the resume notice that also hands the running job back
+(section 14, #1188), not the one under **Propose rules**. `scan_repos` in `wire.rs`
+is gone: every caller goes through `propose_rules`.
+
+A failure changes nothing else: the `scan` signal and the saved onboarding draft are left as they
+were, so every rule chosen before it is still chosen. The one `start_propose` handler serves both
+**Propose rules** and **Retry**; a press that follows a failure skips `clear_onboarding_draft`, so
+the draft that holds the choices is what the retried proposal rehydrates from. A plain press with no
+failure before it clears the draft first, as before.
+
+Tests: `ui-core` `propose_failure::tests` (the mapping and the sentences), `cockpit/scan/propose_tests.rs`
+(the real request against a stand-in server, a closed port and a short client timeout, the real
+notice component, and the resume path's fetch rendered with the real notices) and the click-through `crates/ui/tests/clickthrough/propose_retry.rs`. The
+click-through waits on the request log, never on a stretch of time: it takes a mark before each
+press, waits for the save that holds the proposal, and counts `POST /api/onboard/draft/clear` calls
+since the press (a failed press and a Retry must make none). It forces each failure with `ScanFaults` in `clickthrough/app_server.rs`: the app
+server answers the next `POST /api/onboard/scan` with a queued status and body, and answers for
+real once the queue is empty. The model seams (`core::AgentDriver`, the finder and batch fakes)
+are not in this path, because Propose rules reaches none of them; `assert_no_model_calls` still
+holds.
+
+### Adding a repository by GitHub address (`add_by_url`, #1186)
+
+`crates/server/src/add_by_url/` clones a repository the operator names by its https address, in
+process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is needed. Modules:
+
+- `address.rs`: `parse_github_address` accepts only `https://github.com/<owner>/<repo>[.git][/]`
+  (and `www.github.com`). An address with a user part is refused before the host is looked at. The
+  sentences of `AddressError::message` never echo the input.
+- `clone.rs`: `clone_repo(CloneJob)` checks the destination `<parent>/<owner>/<repo>` (an existing
+  one is refused before any request and never touched), clones the full history into a hidden
+  `.camerata-clone-*` folder inside the parent, then renames it into place, so a failure leaves no
+  folder. A parent folder is made only when the job says the operator accepted it (`create_parent`)
+  and is removed again (`remove_dir`, empty folders only) if the clone fails. The saved workspace
+  folder is made when it is missing and is never removed (`keep_parent`): the setting still names it,
+  so the next press clones into it. `CloneError` has one
+  fixed sentence per case (`message`) and a stable `code`.
+- `update.rs` (#1197): `fetch_all_branches` brings an existing clone up to date the same way the clone
+  is made: in process, against the plain address, every branch into `refs/remotes/origin/*`, the
+  token answering the credential request from memory. The fetch also reports the branches the
+  remote advertised in this fetch (`fetch_all_branches_reporting`), not the clone's leftover
+  `refs/remotes/origin/*` refs (nothing prunes them). A failed fetch is one of three fixed sentences
+  (token not accepted, no such repository, not reached or not saved here), chosen from
+  `classify_git_failure` of the scrubbed message, so no text of the library reaches the caller (the
+  scrubbed text is logged). Moving a remote branch writes a reflog entry, which needs a committer,
+  so the handle gets gitoxide's generic fallback identity in memory when the machine has none
+  (never written to `.git/config`); `update_tests.rs` opens the clone
+  with no git configuration at all to prove it. After a fetch the clone's `.git` folder (except
+  `objects`) is searched for the token; a clone that already holds it (an old hand-made clone with
+  the token in `.git/config`) is not moved forward and the sentence says `{repo} was not updated`
+  and why.
+- `token_guard.rs`: `Token` (its `Debug` prints `Token([hidden])`, it has no `Display`), `scrub` (masks
+  the token raw, percent-encoded and base64 forms, plus `camerata_secrets::redact_str`) and
+  `contains_token`.
+- `progress.rs`: a `NestedProgress` implementation feeding `CloneProgress` with fixed stage labels.
+- `jobs.rs`: `CloneJobs`, the in-memory list of running clones. A job ended and read is dropped;
+  one ended and never read expires after ten minutes; the same repository cannot run twice.
+- `routes.rs`: `POST /api/git/clone` (body `{url, folder?, create_folder?}`; answers
+  `{ok, id, repo}` or a refusal code: `bad_address`, `already_onboarded`, `needs_folder` with a
+  `suggested_folder`, `bad_folder`, `already_running`) and `GET /api/git/clone/{id}` (progress, then
+  the result). Nothing about the clone is saved: no saved-data shape changed, and where a repository
+  came from is not recorded.
+- `test_remote.rs` (built for tests and the `test-support` feature only): a loopback HTTP server that
+  runs `git http-backend`, with public or token access, recorded requests (the `Authorization`
+  header kept apart), and faults. Tests clone from it; no test reaches github.com.
+
+**Token handling.** The token is only ever the answer to gix's credential request (user
+`x-access-token`, in memory); the remote address is the plain address, so it is never in a URL, in
+`.git/config` or in a reflog. gix refuses a password over plain http, so the token is offered only to
+https (`token_may_travel`) and, in tests, to a loopback remote (the `test-support` feature turns on
+`gix-transport`'s `http-client-insecure-credentials`). Every message passes through `scrub`, a panic or
+join failure message too, and after the clone the `.git` folder (except `objects`) is searched for the
+token: a clone that holds it is discarded.
+
+**The token is for one server.** `credentials_from(token, remote_url)` is the one place that answers a
+credential request. It answers only the scheme, host and port of `remote_url` (`same_server`) and gives
+any other server nothing, however the request got there; the log says so. The clone, the update and the
+three steps of a re-fetch (`client_source/remote.rs`: clone, probe and commit fetch) all use it. The
+steps that work in a clone that is already there also leave out that clone's own network settings
+(`update::leave_out_own_network_settings`), and the fast-forward runs none of its hooks. The operator's
+own git settings still apply.
+
+`workspace::clone_or_pull` (the readiness gate's clone, and the one behind Clone / update all repos
+and the apply step) uses this module since #1197: a repository that is not on disk goes through
+`clone_repo`, one that is goes through `workspace::update_existing_clone`, which runs
+`update::fetch_all_branches_reporting` and then `fast_forward_current_branch` (`git merge --ff-only
+refs/remotes/origin/<branch>`, local, given no token). `workspace::refresh_resolved`, which Clone /
+update all repos runs for a repository that is already linked (an override path or the standard
+layout), goes through the same `update_existing_clone`, so that half of the button keeps the token
+off the command line too and says `not updated` and why instead of keeping `clean`. So the token is on no command line, in no environment variable and in no URL on this path. A
+failed update is said in the checkout's status line (`... not updated`) and its line never keeps
+`clean`. The fast-forward follows the checked-out branch's namesake on `origin`; the old command
+followed the remote's default branch. A branch `origin` did not advertise in this fetch is left as
+it is and the status says `not updated: origin has no branch <name>`, even when an old
+`refs/remotes/origin/<name>` ref is still on disk. A detached HEAD says `not updated: HEAD is
+detached`, and a branch git cannot name says `not updated: the checked-out branch could not be
+read`. A refused fast-forward (a diverged branch or a dirty working tree) leaves the folder as it
+is and the status says `not updated: <reason>`: divergence is decided by `git merge-base
+--is-ancestor`, never by searching git's message, which lists the paths it would overwrite (a file
+named `docs/divergence.md` is reported as uncommitted changes). Any other refusal shows git's first
+line after it is scrubbed of the token. The other network steps of
+`workspace.rs` (`pull_branch` behind the git pull route, `fetch_branch`, `fetch_all`, push) still put
+the token in the address of the one `git` command. In a test build `github_remote_url` maps the plain
+address through `workspace::test_seams::rewrite_remote` to a `TestRemote`;
+`test_seams::started_commands` records every command line and environment value `workspace::git`
+set, so a test can search them.
+
+**UI.** `crates/ui/src/cockpit/scan/repo_address.rs` is the address row under the folder picker. It polls
+the job every 300 ms through `crates/ui-core/src/add_by_address.rs` (the readers, the progress line and
+the toast), and a failure coded `no_token` or `token_rejected` (`fixed_in_settings`) adds a **Go to the GitHub Token** button that opens Settings and asks for the row through `CredentialFocus`, as the pre-flight's missing-key link does. With no workspace folder it shows the offer and saves the suggestion through the existing
+workspace setting only when accepted. A clone that ends adds the repository through the same
+`/api/repo-path` save as a picked folder, so its notices (inside a repository, a changed shared folder)
+apply unchanged.
+
+**Tests.** `workspace_token_tests.rs` (#1197: the made-up token searched for in every command line
+and environment, in the requests, in the clone's files, in the log and in each failure's text, for the
+clone, the pull, a bad address, refused credentials, an unreachable host, an existing folder, a
+branch with no namesake on origin, a detached HEAD, a branch that cannot be read, a diverged branch,
+uncommitted changes to a file named `docs/divergence.md`, a refused merge that falls back to git's
+first line, each return of `fast_forward_failure_reason`, an old clone whose `.git/config` holds the
+token and a repository the remote answers 404 for; `workspace_refresh_token_tests.rs` searches the same
+places after `refresh_resolved` updates a linked clone, is refused the token and finds the host
+unreachable, with every other https address sent to a closed local port),
+`add_by_url/*_tests.rs` (engine, store, routes, and `other_host_tests.rs`: no step gives the token to
+another server and each still signs in to its own), the component tests in
+`repo_address_tests.rs` and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
+a local test remote, a second press after a failed first clone, then each error, each checked for a left-behind folder and for the made-up token in
+files, page text and request addresses).
+
 ### Gitignore-aware file walking
 
 `read_local_repo_files` is a dispatcher. When the target directory is a git repo (`.git` is present),
@@ -6325,6 +6497,15 @@ a precondition, never a skip: a repository with no recorded commit, whose inspec
 uncommitted changes at scan time, with no local clone or whose clone is at another commit refuses
 the export with a named reason. An internal export (the operator's own review) is not re-checked.
 
+An earlier inspection exported again (#1189) is re-checked too, at its own commit. Its clone has moved
+on by design, so it is enough that the clone holds that commit (`RepoClones::holding_the_commit`); a
+clone that does not hold it refuses the export with the repository and the commit named. The recorded
+holds below are the latest inspection's. An earlier one neither writes nor reads them, in an export or
+on a screen: the holds its export finds are marked on that export's report only
+(`mark_rows_of_earlier`), every time it is exported, and the release gate refuses them. The refusal
+names each row and says that an earlier inspection cannot be decided any more, so no ruling it had
+releases them.
+
 An untracked file the inspection did not read does not count as an uncommitted change: once the
 inspection has read its files, `settle_dirty` (`onboard.rs`) records the tree as clean when no tracked
 file has changes and no untracked file is among the files read. The report, the workbook and "Rescan
@@ -8319,17 +8500,15 @@ list of routes, and what each does with an earlier inspection, is one table:
   inspection's Engine Check lane records no second look draw: draws are recorded on the latest
   inspection only.
 * **Writes to an earlier inspection** (`Access::Write`): every decision, standard, edit, added
-  finding, merge, Engine Check verdict, escalation budget, sample size and the product export answer
+  finding, merge, Engine Check verdict, escalation budget and sample size answer
   409 `{"ok":false,"code":"read_only","message":"This is an earlier inspection. It is read only."}`
   (`EARLIER_INSPECTION_READ_ONLY`). The check runs before the handler reads its body and before it
   writes anything.
 * **The deep report** (`Access::LatestOnly`): only the latest inspection's deep report is kept, so an
   earlier one answers 409 `not_kept`.
-* **The audit report** (`Access::ClientReport`, `POST audit-report`): a client-facing PDF of an
-  earlier inspection would carry today's decisions, not what was delivered then, so it answers 409
-  `{"ok":false,"code":"not_rebuilt","message":"A client report is built from the latest inspection
-  only: this earlier inspection's report would carry today's decisions, not what was delivered
-  then."}` (`NOT_REBUILT`) until #416 records what was compared and delivered.
+* **The exports** (`Access::Export`, `POST product-export` and `POST audit-report`): built again from
+  the earlier inspection's own report, with the rules and the decisions it had then (#1189, "An
+  earlier inspection exported again").
 * **Another project's inspection.** An id is looked up in the asking project's own list
   (`InspectionStore::get`), never across projects: project A given project B's id answers
   `no_such_inspection`, on every route.
@@ -8367,7 +8546,8 @@ one project with another project's ids. UI: `crates/ui/src/cockpit/review_shell/
 `an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest`
 (`crates/ui/tests/clickthrough/earlier_inspection.rs`), on the `moved-clean` seed: the clean project,
 then the rerun after the code moved, so the earlier inspection holds nothing and its page shows
-**Export product**, which the test presses and the server refuses.
+**Export product**, which the test presses and which saves that inspection's package. The project is a
+client's, so the evidence is checked again, at the earlier commit of a clone that stands at the newer.
 
 ### Nothing arrives or leaves under the pointer after a round trip (#799)
 
@@ -12992,9 +13172,11 @@ workspace root. Each repo clones to `<workspace_root>/<owner>/<repo>`. Git is
 driven by shelling out to the system `git` binary (gets the user's credentials
 and SSH config for free).
 
-Token safety: `authed_url` (for transient clone/fetch/push) embeds the
+Token safety: `authed_url` (for transient branch fetch, pull and push) embeds the
 `x-access-token` in the URL but is never written to `.git/config`. `clean_url`
-(the token-free HTTPS remote) is what persists on disk.
+(the token-free HTTPS remote) is what persists on disk. `clone_or_pull` and `refresh_resolved` do not use
+`authed_url`: they clone and fetch in process and hand the token over in memory (#1197, see
+"Adding a repository by GitHub address").
 
 Key functions:
 - `repo_dir(root, repo)` — `root.join(repo)` (so `<root>/owner/repo`).
@@ -13085,9 +13267,9 @@ the workspace's 0.12) with `rustls-no-provider`, and `remote.rs` installs rustls
 once (`ensure_tls_provider`), the provider the 0.12 client already compiles. No aws-lc and no
 system TLS library come in. Certificates are checked against the operating system's trust store
 (`rustls-platform-verifier`), and proxies follow the usual `HTTPS_PROXY` variables. A step never
-prompts and never runs a credential helper: every credential request is answered with none
-(`no_credentials`), so the token travels in the URL or not at all. gitoxide refuses to send URL
-credentials over plain HTTP, which is why the token can only ever reach an HTTPS remote. A blocking
+prompts and never runs a credential helper: the address holds no token, and a credential request is
+answered from memory for the address's own server over HTTPS only (`credentials_from`, see "Adding a
+repository by GitHub address"). A blocking
 gitoxide step runs on `spawn_blocking` with a stop flag set when the calling future is dropped
 (`StopOnDrop` in `remote.rs`, `client_source::git::blocking_until_dropped` for the reads of an
 inspected repository: the counterpart of `kill_on_drop`). Every failure message is the full gitoxide
@@ -15387,7 +15569,28 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   and checks that nothing started: no resume, restart or inspection start was sent, the run's folder
   is byte for byte as it was, no other run was saved, the run still lists as incomplete and no model
   was asked. It then follows the way out the refusal names up to the pre-flight of a new
-  inspection, whose Start is on, and does not press it. A watchdog
+  inspection, whose Start is on, and does not press it.
+  The crash and Stop resume (#1188) has its own test binary too,
+  `crates/ui/tests/clickthrough_crash_resume.rs` (target `clickthrough_crash_resume`). Its server is
+  a process of its own: the test binary started again with one environment variable
+  (`clickthrough/app_process.rs`; the recorded judgments are test support that never exists in the
+  server binary, so the server binary cannot stand in). Its tests seed a repository the finder cuts
+  into six pieces, start an inspection by clicks, let two pieces run and be stored, and hold the
+  rest. `Stack::crash` then sends the server process SIGKILL, so no destructor runs, and the test
+  reads from disk what a kill leaves: the run still says `running`, its `lock.json` names a holder
+  that is gone (`run_store::liveness_of` says stale), its open segment ends at its last save, and no
+  scan mirror is left. `Stack::close` is the other end, for the Stop test: the process exits on its
+  own after **Stop inspection**, and the run says it did not finish, the lock is let go and the
+  segment is closed. `Crashed::reopen` starts a new server process, liveview build and Chrome over
+  the same folders. The tests then open the project, continue where it left off, read that **Run
+  what remains** is on screen (not hidden), run it and compare what the screen shows (the findings,
+  the Queue rows, the banner of parts that did not run), the saved inspection's end state, the
+  exported CSV rows and the finder's piece count to an uninterrupted inspection of the same seed:
+  none lost, none doubled, and the reopened server sent only the pieces that were not stored. A
+  third test arms a one-shot 503 on Propose rules (`ScanFaults`, #1187) and reads the notice with
+  its Retry. The cut lands inside the finder, after the deterministic tools: those run on a
+  scan mirror, which only exists while they run, and the harness's fake tools finish at once, so a
+  kill during the tools (which does leave a mirror, swept later) is not exercised. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -15789,6 +15992,30 @@ win because the lock is one system call. The file's content (process id, heartbe
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
 that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted.
 
+**The offer after a crash or a Stop (#1188).** The Inspection screen (`scan/onboard.rs`) draws
+`SavedInspectionsPanel` (the newest unfinished inspection with **Run what remains**) while no rules
+are proposed, and also while the restored draft is open and the results hold no report. A restored
+draft holds the proposed rules (`OnboardingDraft.scan`) and, only when the run had ended, its report
+(`audit`); a run killed mid-way has no report, so before this change the `scan().is_none()` condition
+hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardView` provides and
+`ScanResults` sets from an effect, cleared when the results go) says whether the results hold a
+report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
+stays away, so one screen never has two. The panel is also kept away while a job runs
+(`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
+`propose::show_resumed_report` (the same fetch as `propose_rules`, with a partial report's note), not
+`scan_repos(..).ok()`: a failure is kept with its repositories in
+`resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,
+`camerata_ui_core::propose_failure`) with a **Retry** that asks again; the job runs on meanwhile and
+ends in the saved inspection either way. With the failure still up when the job ends, nothing is
+mounted to follow the job, so the screen lets it go (`resume_job`, so it is not left "running" for
+good when Retry is never pressed) and **Retry** gives it back to the results it brings. A Stop marks the
+job stopped at once while the worker still holds the run's lock until its piece winds down, so the list
+read when the job clears lists the run as `live` and draws no offer. While a run lists as live and no job
+is in flight on the screen, the saved list is read again every `LIVE_REREAD_EVERY` (2 s), at most
+`LIVE_REREADS` (90) times per run that ended, so the offer appears in the same session once the run
+lists as interrupted. **Stop inspection** is the one word for the button (and the
+stall warning's), `scan_results.rs`.
+
 *Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,
 `open_for_rerun`, the recheck, `record_release_from_app` and the cleanup) takes the lock first
 and only then reads `run.json`, and its checks are made on that record: a record read before the
@@ -16152,6 +16379,56 @@ with the agent runs under `/api/runs`; the first cockpit build called `/api/runs
 release (the cockpit itself now calls the new ones). The scan screen offers the newest unfinished
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
+
+**Every inspection of a project, opened again (#1189).** `GET /api/projects/:id/inspection-history`
+(`inspection_history.rs`) answers one page of the project's inspections, newest first: the rows of the
+inspection store (one per run; a resumed run records its report again and the newest record is the
+row) and the saved runs of the project that never produced a report (the run store's rows that are
+not complete, which cannot be opened and say why). Query: `q` (the repository, state word, date or
+id), `state` (`complete`, `stopped`, `failed`, `running`; any other word is a 400 with one
+sentence), `repo`, `page` (from 1; past the last is the last) and `per_page` (20, at most 100). The
+answer carries `total`, `matching`, `page`, `pages`, the count per state and every repository, for
+the filters. A row's state is read from its report alone (`state_of_report`): complete when
+`incomplete_reasons()` is empty; stopped when the only holds are the spend limit or an outage;
+failed otherwise. The major-problem count is the rows `severity_bounds::bounded_severity` rates
+critical or high, as the exports count them (#1133). The route reads the stores only (never the
+autosaved draft or the current scan) and writes nothing. No saved format changed.
+
+*An earlier inspection exported again.* `product-export` and `audit-report` (access `Export` in
+`served_inspection::INSPECTION_ROUTES`; they were `Write` and `ClientReport`, refused for an earlier
+inspection in #790) take `?inspection=<id>` and build the package from that entry's report, with the
+rules frozen with it (`export_rules`, #560) and the decisions, edits and added findings it had
+when the next inspection replaced it (`earlier_export::AsOf`). The cutoff is the `recorded_at` of
+the next newer entry, which `InspectionStore::append` stamps: until then the earlier one is the
+latest and the reviewer rules on it, and an imported run can be recorded days after it finished. An
+entry saved before the field existed has none. Then the export goes on only when nothing was ruled,
+edited, added, revoked or discarded after that entry's `finished_at`, and is refused with a sentence
+otherwise. A decision or edit stamped after it is left out; one revoked or discarded after
+it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
+A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
+guess. A client export then checks the evidence again at the earlier commit ("The export re-check"). The stamps are checked when the cutoff is read and again when the export filters the
+decisions, edits and added findings: a record written with an unreadable stamp between those two
+reads refuses the export too, instead of being dropped from the overlay as an empty one. The package
+is recorded on the entry exported (`InspectionStore::set_package_of`), a
+record already there moves to `earlier_packages`. The export options still come from today's
+project (client name, repositories): a project that gained a repository since refuses the export of
+an earlier inspection with the repositories sentence. Every other write to an earlier inspection is
+still refused as read only.
+
+*Propose rules.* `POST /api/onboard/scan` (a floor-only scan) used to replace the project's current
+scan in memory, so the exports and the review read the floor scan instead of the inspection until
+a restart. It now leaves the current scan alone when the project already has an inspection.
+
+*The screen.* `cockpit/inspection_history.rs` (`SavedInspectionsScreen`, takes the project id only)
+owns the list, its search and filters, its page and the open inspection; `inspection_history/opened.rs`
+provides the contexts the review lanes and the export panel read (the open inspection, the viewer,
+the stack, the palette, the door, the shell counter, the held rows) so the component works wherever
+it is mounted. The pure text and the wire types are in `ui-core/src/inspection_history.rs`.
+Tests: `server/src/inspection_history/tests*`, `earlier_export/tests.rs`,
+`ui/src/cockpit/inspection_history/tests.rs` and the click-through
+`tests/clickthrough/inspection_history.rs` (two inspections, quit and open again, open each, export
+the older). The click-through restarts the whole-app server over the same folders with
+`Stack::quit_and_reopen_app`.
 
 **The diagnostic bundle from the app (#567).** `POST /api/inspections/:id/diagnostic-bundle` (also
 under `/api/runs/:id/`, `routes/diagnostic_bundle_route.rs`) makes the bundle `camerata diagnose

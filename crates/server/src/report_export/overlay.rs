@@ -210,15 +210,34 @@ impl ReviewedReport {
     /// exclusion and the gate all see the same holds.
     #[must_use]
     pub fn with_recheck_holds(
+        self,
+        holds: &std::collections::BTreeMap<String, crate::export_recheck::HoldRecord>,
+    ) -> Self {
+        self.marked_with(holds, crate::export_recheck::mark_rows)
+    }
+
+    /// [`Self::with_recheck_holds`] for the export of an earlier inspection: the holds that export
+    /// found, which no decision releases ([`crate::export_recheck::mark_rows_of_earlier`]).
+    #[must_use]
+    pub fn with_recheck_holds_of_earlier(
+        self,
+        holds: &std::collections::BTreeMap<String, crate::export_recheck::HoldRecord>,
+    ) -> Self {
+        self.marked_with(holds, crate::export_recheck::mark_rows_of_earlier)
+    }
+
+    fn marked_with(
         mut self,
         holds: &std::collections::BTreeMap<String, crate::export_recheck::HoldRecord>,
+        mark: fn(
+            &mut [Finding],
+            &std::collections::BTreeMap<String, crate::export_recheck::HoldRecord>,
+        ),
     ) -> Self {
         if holds.is_empty() {
             return self;
         }
-        self.report = self
-            .report
-            .overlaid(|r| crate::export_recheck::mark_rows(&mut r.findings, holds));
+        self.report = self.report.overlaid(|r| mark(&mut r.findings, holds));
         // Worked out from the rows, which change here.
         self.rule_outcomes = std::sync::OnceLock::new();
         self.levels = compute_levels(

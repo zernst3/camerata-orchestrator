@@ -183,6 +183,8 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects/:id/reviewed-report", Part::V1),
     ("/api/inspections/:id/delete-source", Part::V1),
     ("/api/inspections/outside", Part::V1),
+    // Every inspection of the project, the earlier ones included.
+    ("/api/projects/:id/inspection-history", Part::V1),
     ("/api/inspections/:id/import", Part::V1),
     ("/api/inspections/:id/figures", Part::V1),
     ("/api/inspections/:id/plan", Part::V1),
@@ -197,6 +199,9 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/onboard/symbol-refs", Part::V1),
     ("/api/onboard/finding-fix", Part::V1),
     ("/api/git/detect-repo", Part::V1),
+    // Adding a repository by its GitHub address: it clones, it writes nothing to GitHub.
+    ("/api/git/clone", Part::V1),
+    ("/api/git/clone/:id", Part::V1),
     ("/api/onboard/draft", Part::V1),
     ("/api/onboard/draft/clear", Part::V1),
     ("/api/projects/:id/repo-health", Part::V1),

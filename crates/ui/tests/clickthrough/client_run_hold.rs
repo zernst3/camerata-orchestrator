@@ -50,12 +50,12 @@ fn a_client_engagement_refuses_begin_investigation_and_starts_nothing() {
         "!!document.querySelector(\"[data-control='begin-investigation']:not([disabled])\")",
     );
 
+    let expected = notice(HeldRun::Investigation, HoldCause::ClientEngagement);
     let before = stack.mark();
     stack.click(
         "[data-control='begin-investigation']",
         "Begin investigation",
     );
-    let expected = notice(HeldRun::Investigation, HoldCause::ClientEngagement);
     stack.wait_text(
         "[data-control='run-hold-notice:begin-investigation']",
         &expected,

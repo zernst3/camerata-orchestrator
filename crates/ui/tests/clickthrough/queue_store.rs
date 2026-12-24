@@ -251,6 +251,37 @@ fn a_decision_waits_for_a_server_that_goes_away() {
     stack.assert_no_model_calls();
 }
 
+/// The server goes away with a decision waiting and **Propose rules** fails for it. The results and
+/// the decision stay on the screen through the failure and through **Retry**, and the decision is
+/// stored once.
+#[test]
+fn a_decision_waits_through_a_failed_propose_rules_and_its_retry() {
+    let stack = open_queue(SAVED);
+    let (before, held) = (undecided(&stack), records(&stack));
+    go_to_the_row(&stack);
+    stack.server_away(true);
+    stack.click(".pane-dispose", "Confirmed");
+    stack.wait_for("the line", &screen_says(NOT_STORED));
+    wait_undecided(&stack, before - 1);
+
+    stack.press_propose_rules();
+    stack.wait_for("the failure", "T.count('.propose-failure') === 1");
+    wait_undecided(&stack, before - 1);
+    assert_eq!(records(&stack), held, "nothing reached the server");
+
+    stack.server_away(false);
+    stack.click(".propose-failure .propose-retry", "Retry");
+    stack.wait_for("the failure leaves", "T.count('.propose-failure') === 0");
+    stack.wait_for_propose_on();
+    stack.wait_for_store("the decision", "decisions", |held| {
+        on_the_row(held).len() == 1
+    });
+    stack.wait_for("the line leaves", &format!("!{}", screen_says(NOT_STORED)));
+    wait_undecided(&stack, before - 1);
+    assert_eq!(records(&stack), held + 1, "stored once");
+    stack.assert_no_model_calls();
+}
+
 /// The app was closed with a decision waiting: opening the inspection again stores it.
 #[test]
 fn a_restart_stores_the_decision_that_waited() {
