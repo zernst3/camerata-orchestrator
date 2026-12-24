@@ -34,6 +34,8 @@ pub mod highlight_budget;
 pub mod nesting;
 pub mod paths;
 pub mod python;
+#[allow(dead_code)] // Its first reader comes with the next step of #1808.
+pub(crate) mod python_program;
 pub mod resolver;
 pub mod rust_syn;
 
