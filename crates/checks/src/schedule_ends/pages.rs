@@ -25,6 +25,7 @@ pub(super) fn read(files: &[(String, String)], folder: &str) -> Vec<Route> {
                 methods: Methods::of(["GET"]),
                 pattern,
                 place: Place::top(path),
+                only_html: false,
             })
         })
         .collect()

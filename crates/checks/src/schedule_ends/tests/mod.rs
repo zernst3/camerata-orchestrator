@@ -2,6 +2,7 @@
 
 mod differences;
 mod doubt;
+mod last_look;
 pub(crate) mod proof_apps;
 mod review;
 mod second_review;
@@ -59,6 +60,7 @@ pub(crate) fn lines(found: &Comparison) -> Vec<String> {
             Kind::Redirected(Again::SlashMissing) => "redirected to the slash".to_string(),
             Kind::Redirected(Again::SlashTooMany) => "redirected without the slash".to_string(),
             Kind::Redirected(Again::Rule) => "redirected by a rule".to_string(),
+            Kind::OnlyPage => "only a page".to_string(),
             Kind::PrefixLeftOut { prefix } => format!("without {prefix}"),
         };
         format!(

@@ -11,8 +11,8 @@ use crate::client_server::Place;
 /// What comes out for one call.
 enum Outcome {
     Agree,
-    /// It agrees, and a person should know what stands in front of the route.
-    AgreeBehind(Place),
+    /// It agrees, and a person should know what else may answer.
+    AgreeBeside(Vec<(Why, Place)>),
     Differ(Kind, Option<Place>),
     Not(Why, Option<Place>),
 }
@@ -30,7 +30,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
             Outcome::Differ(Kind::Redirected(_), at) if call.follows_redirects != Some(false) => {
                 Outcome::Not(Why::RedirectMayBeFollowed, at)
             }
-            agrees @ (Outcome::Agree | Outcome::AgreeBehind(_)) => {
+            agrees @ (Outcome::Agree | Outcome::AgreeBeside(_)) => {
                 match twin(call, &ends.calls[..i]) {
                     Some(other) => Outcome::Not(Why::CalledTwice, Some(other.place.clone())),
                     None => agrees,
@@ -40,14 +40,15 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         };
         match outcome {
             Outcome::Agree => found.agree += 1,
-            Outcome::AgreeBehind(front) => {
+            Outcome::AgreeBeside(others) => {
                 found.agree += 1;
-                found.beside.push(NotCompared {
+                let beside = others.into_iter().map(|(why, other)| NotCompared {
                     address: call.address.as_ref().map(Address::shown),
-                    why: Why::MayAnswerFirst,
+                    why,
                     at: call.place.clone(),
-                    because_of: Some(front),
+                    because_of: Some(other),
                 });
+                found.beside.extend(beside);
             }
             Outcome::Differ(kind, other) => found.differences.push(Difference {
                 kind,
@@ -153,10 +154,16 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
         Methods::Of(names) => names.contains(method),
         Methods::NotShown => false,
     };
-    if !whole.iter().any(|r| answers(r)) {
-        let hidden = |r: &&&Route| r.methods == Methods::NotShown;
+    let page = whole.iter().find(|r| r.only_html && answers(r));
+    if !whole.iter().any(|r| !r.only_html && answers(r)) {
+        let hidden = |r: &&&Route| !r.only_html && r.methods == Methods::NotShown;
         if let Some(route) = whole.iter().find(hidden) {
             return Outcome::Not(Why::MethodNotShown, Some(route.place.clone()));
+        }
+        if let Some(page) = page {
+            let server = whole.iter().find(|r| !r.only_html).unwrap_or(page);
+            let only_page = || Outcome::Differ(Kind::OnlyPage, Some(server.place.clone()));
+            return doubt.map_or_else(only_page, not);
         }
         // The app may hand the method on to the route that takes everything.
         if let Some(route) = rest.iter().find(|r| answers(r) || hidden(r)) {
@@ -164,9 +171,24 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
         }
         return doubt.map_or_else(|| wrong_method(&whole), not);
     }
-    ending(app, address)
-        .or_else(|| in_front(app, inner))
-        .unwrap_or(Outcome::Agree)
+    // Where the files decide, the nearest route gets the request, whatever its method.
+    let is_exact = |r: &&&Route| r.pattern.0.iter().all(|p| matches!(p, Part::Text(_)));
+    let mut exact = whole.iter().filter(is_exact).peekable();
+    let nearest = exact.peek().map(|r| r.place.clone());
+    if !app.any_case && nearest.is_some() && !exact.any(|r| answers(r)) {
+        return Outcome::Not(Why::AnotherIsNearer, nearest);
+    }
+    if let Some(other) = ending(app, address) {
+        return other;
+    }
+    let front = in_front(app, inner).map(|place| (Why::MayAnswerFirst, place));
+    let page = page.map(|page| (Why::PageAnswersToo, page.place.clone()));
+    let beside: Vec<(Why, Place)> = front.into_iter().chain(page).collect();
+    if beside.is_empty() {
+        Outcome::Agree
+    } else {
+        Outcome::AgreeBeside(beside)
+    }
 }
 
 fn fits(app: &App, route: &Route, segments: &[String]) -> bool {
@@ -211,7 +233,7 @@ fn ending(app: &App, address: &Address) -> Option<Outcome> {
 }
 
 /// Code that may answer the address before the route does.
-fn in_front(app: &App, segments: &[String]) -> Option<Outcome> {
+fn in_front(app: &App, segments: &[String]) -> Option<Place> {
     let path = segments.join("/");
     let front = app.fronts.iter().find(|front| {
         front.gates.iter().any(|gate| {
@@ -219,7 +241,7 @@ fn in_front(app: &App, segments: &[String]) -> Option<Outcome> {
                 && !gate.except.iter().any(|e| path.starts_with(e.as_str()))
         })
     })?;
-    Some(Outcome::AgreeBehind(front.place.clone()))
+    Some(front.place.clone())
 }
 
 enum Taken {
@@ -255,12 +277,11 @@ fn rules(app: &App, segments: &[String]) -> Taken {
 /// The part of the app that may answer the address without a route saying so.
 fn open(app: &App, segments: &[String]) -> Option<(Why, Option<Place>)> {
     let written = Pattern(segments.iter().cloned().map(Part::Text).collect());
+    let path = segments.join("/");
     app.opens
         .iter()
         .find(|o| {
-            let left_out = segments
-                .first()
-                .is_some_and(|s| o.except.iter().any(|e| s.starts_with(e.as_str())));
+            let left_out = o.except.iter().any(|e| path.starts_with(e.as_str()));
             !left_out && written.may_lie_below(&o.below)
         })
         .map(|o| (o.why, o.place.clone()))

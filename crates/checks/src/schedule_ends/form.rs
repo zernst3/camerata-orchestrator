@@ -78,6 +78,8 @@ pub struct Route {
     pub methods: Methods,
     pub pattern: Pattern,
     pub place: Place,
+    /// Another route has the same address, and this one answers only who asks for HTML.
+    pub only_html: bool,
 }
 
 /// What a rule does with the addresses it takes.
@@ -119,7 +121,7 @@ pub enum Ending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Open {
     pub below: Pattern,
-    /// Starts of first segments that are left out.
+    /// Starts of addresses, without the first slash, that are left out.
     pub except: Vec<String>,
     pub why: Why,
     pub place: Option<Place>,
@@ -203,6 +205,8 @@ pub enum Why {
     CalledTwice,
     FrameworkNotRead,
     MadeInBuild,
+    PageAnswersToo,
+    AnotherIsNearer,
 }
 
 impl Why {
@@ -236,6 +240,11 @@ impl Why {
             Why::MadeInBuild => {
                 "the answer may be made when the app is built, so a schedule starts nothing"
             }
+            Why::PageAnswersToo => "a page at the same address answers whoever asks for HTML",
+            Why::AnotherIsNearer => {
+                "the route with this very address doesn't take the method, and one for many \
+                 addresses does"
+            }
             Why::MayAnswerFirst => "code in front of the routes may answer the address first",
         }
     }
@@ -264,6 +273,9 @@ pub enum Kind {
     /// The address fits a route once the app's prefix is put in front. Whether the host does that
     /// itself is not shown, so this is a question and no certain fault.
     PrefixLeftOut { prefix: String },
+    /// A page and a server file share the address, and only the page would answer the method. It
+    /// answers whoever asks for HTML, and nothing shows how a schedule asks.
+    OnlyPage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,6 +288,33 @@ pub struct Difference {
     /// The other end. `None` when no line stands for it, such as a missing route with no other
     /// near it.
     pub other: Option<Place>,
+}
+
+impl Difference {
+    /// Whether a person has to look, because the files alone do not decide it.
+    pub fn is_held(&self) -> bool {
+        matches!(self.kind, Kind::PrefixLeftOut { .. } | Kind::OnlyPage)
+    }
+
+    /// The difference in words. Always a fixed text.
+    pub fn words(&self) -> &'static str {
+        match &self.kind {
+            Kind::NoRoute => "no route has the address of the schedule",
+            Kind::Method { .. } => "the route doesn't take the method of the schedule",
+            Kind::Redirected(_) => {
+                "the address is redirected, and the schedule doesn't follow that"
+            }
+            Kind::PrefixLeftOut { .. } => {
+                "the address fits a route only behind the prefix of the app, and nothing shows \
+                 whether the host puts it in front"
+            }
+            Kind::OnlyPage => {
+                "the server file at the address doesn't take the method of the schedule, and the \
+                 page beside it answers only who asks for HTML; nothing shows whether the \
+                 schedule does"
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,7 +333,8 @@ pub struct Comparison {
     pub agree: usize,
     pub differences: Vec<Difference>,
     pub not_compared: Vec<NotCompared>,
-    /// What a person should know about calls that agree: code in front that may refuse them.
+    /// What a person should know about calls that agree: code in front that may refuse them, or a
+    /// page that may answer instead.
     pub beside: Vec<NotCompared>,
     pub not_read: Vec<NotRead>,
 }

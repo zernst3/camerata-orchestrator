@@ -6,8 +6,10 @@ use super::super::form::Why;
 use super::{folders, lists, File, Found, Project};
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::Methods;
-use crate::client_server::syntax::is_ecma;
+use crate::client_server::syntax::{is_ecma, At, Value};
 use crate::extract::resolver::directory_of;
+
+const PLAIN: &str = "defineEventHandler";
 
 /// Settings that move a folder or change what an address does.
 const CHANGES: [&str; 13] = [
@@ -24,6 +26,46 @@ const CHANGES: [&str; 13] = [
     "serverDir",
     "serverHandlers",
     "srcDir",
+];
+
+/// Folders whose code no handler hands a request to.
+pub(super) const NO_HELPERS: [&str; 10] = [
+    "app/",
+    "components/",
+    "composables/",
+    "pages/",
+    "plugins/",
+    "server/api/",
+    "server/middleware/",
+    "server/plugins/",
+    "server/routes/",
+    "stores/",
+];
+
+/// Functions of h3 that get the request and refuse no method (<https://h3.dev/utils/request>).
+pub(super) const READS: [&str; 22] = [
+    "deleteCookie",
+    "getCookie",
+    "getHeader",
+    "getHeaders",
+    "getQuery",
+    "getRequestHeader",
+    "getRequestHeaders",
+    "getRequestIP",
+    "getRequestURL",
+    "getRouterParam",
+    "getRouterParams",
+    "getValidatedQuery",
+    "parseCookies",
+    "readBody",
+    "readValidatedBody",
+    "sendNoContent",
+    "sendRedirect",
+    "setCookie",
+    "setHeader",
+    "setResponseHeader",
+    "setResponseStatus",
+    "useRuntimeConfig",
 ];
 
 pub(super) fn read(project: &Project<'_>) -> Found {
@@ -49,9 +91,9 @@ pub(super) fn read(project: &Project<'_>) -> Found {
         if file.inner.starts_with("server/middleware/") && is_ecma(file.inner) {
             found.front(file);
         } else if let Some(inner) = file.inner.strip_prefix("server/api/") {
-            handler(&mut found, file, inner, &["api"]);
+            handler(project, &mut found, file, inner, &["api"]);
         } else if let Some(inner) = file.inner.strip_prefix("server/routes/") {
-            handler(&mut found, file, inner, &[]);
+            handler(project, &mut found, file, inner, &[]);
         } else {
             page(&mut found, file);
         }
@@ -59,7 +101,39 @@ pub(super) fn read(project: &Project<'_>) -> Found {
     found
 }
 
-fn handler(found: &mut Found, file: &File<'_>, inner: &str, above: &[&str]) {
+/// The methods of a file without one in its name. Only the plain `defineEventHandler` is known to
+/// take every request; a helper of the app may refuse some.
+fn methods(project: &Project<'_>, file: &File<'_>) -> Methods {
+    let program = &project.program;
+    let Some(id) = project.file(file) else {
+        return Methods::NotShown;
+    };
+    let Value::Code(call) = program.exported(id, "default") else {
+        return Methods::NotShown;
+    };
+    let Some(module) = program.module(call.file) else {
+        return Methods::NotShown;
+    };
+    let here = |node| At {
+        file: call.file,
+        node,
+    };
+    let is_call = module.tree.is(call.node, "call_expression");
+    let callee = module.tree.child(call.node, "function");
+    let is_plain = match callee.filter(|_| is_call).map(|f| program.value(here(f))) {
+        Some(Value::Global(path)) => path == [PLAIN] && !project.is_own(PLAIN),
+        Some(Value::Outside(o)) => {
+            matches!(o.specifier, "h3" | "#imports") && o.members() == [PLAIN]
+        }
+        _ => false,
+    };
+    match module.arguments(call.node).as_slice() {
+        [handler] if is_plain => project.of_every(program.value(here(*handler))),
+        _ => Methods::NotShown,
+    }
+}
+
+fn handler(project: &Project<'_>, found: &mut Found, file: &File<'_>, inner: &str, above: &[&str]) {
     let Some((stem, _)) = inner.rsplit_once('.').filter(|_| is_ecma(inner)) else {
         return;
     };
@@ -83,20 +157,10 @@ fn handler(found: &mut Found, file: &File<'_>, inner: &str, above: &[&str]) {
             return;
         }
         // `feed.xml.ts`, and a handler that may ask for the method itself.
-        _ => {
-            let asks = ["assertMethod", "isMethod", "getMethod", ".method"]
-                .iter()
-                .any(|w| file.text.contains(w));
-            let all = if asks {
-                Methods::NotShown
-            } else {
-                Methods::Any
-            };
-            (
-                last.map_or(stem.to_string(), |l| format!("{stem}.{l}")),
-                all,
-            )
-        }
+        _ => (
+            last.map_or(stem.to_string(), |l| format!("{stem}.{l}")),
+            methods(project, file),
+        ),
     };
     // Whether a folder in round brackets is left out depends on the version.
     let read = if stem.contains('(') {

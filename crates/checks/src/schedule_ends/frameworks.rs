@@ -15,7 +15,9 @@ use super::{pages, unread_servers};
 use crate::client_server::server::packages::{below, within, Packages};
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::{BasePath, Methods};
-use crate::client_server::syntax::{is_ecma, FileId, Program};
+use crate::client_server::syntax::module::{is_function, Module};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{is_ecma, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::model_calls::skipped;
 
@@ -95,6 +97,8 @@ struct File<'f> {
 struct Project<'f> {
     files: Vec<File<'f>>,
     program: Program<'f>,
+    /// Code beside the routes looks at the method of a request.
+    helpers_ask: bool,
 }
 
 /// What the files of an app show.
@@ -131,16 +135,27 @@ impl<'f> Project<'f> {
         };
         let is_route = |path: &str| below(path, folder).is_some_and(|i| i.starts_with(routes));
         let (program, _) = Program::read(files, |path| is_own(path) && is_route(path));
-        Project {
-            files: own
-                .filter_map(|(path, text)| {
-                    Some(File {
-                        inner: below(path, folder)?,
-                        path,
-                        text,
-                    })
+        let files: Vec<File<'f>> = own
+            .filter_map(|(path, text)| {
+                Some(File {
+                    inner: below(path, folder)?,
+                    path,
+                    text,
                 })
-                .collect(),
+            })
+            .collect();
+        // Routes, and code that no route hands a request to.
+        let apart: &[&str] = match known {
+            Known::Nuxt => &nuxt::NO_HELPERS,
+            Known::Functions => &[],
+            _ => &[routes],
+        };
+        let is_helper = |f: &&File<'_>| {
+            is_ecma(f.inner) && !apart.iter().any(|folder| f.inner.starts_with(folder))
+        };
+        Project {
+            helpers_ask: files.iter().filter(is_helper).any(|f| asks(f.text)),
+            files,
             program,
         }
     }
@@ -155,13 +170,16 @@ impl<'f> Project<'f> {
     }
 
     /// The methods that a file exports by name. `any` is the export that takes the rest.
-    fn exported(&self, file: &File<'_>, any: &str) -> Methods {
+    fn exported(&self, file: &File<'_>, any: &'static str) -> Methods {
         let module = self.file(file).and_then(|id| self.program.module(id));
         let Some(module) = module.filter(|m| !m.tree.damaged() && m.star_exports.is_empty()) else {
             return Methods::NotShown;
         };
         if module.exports.contains_key(any) {
-            return Methods::Any;
+            let id = self.file(file);
+            return id.map_or(Methods::NotShown, |id| {
+                self.of_every(self.program.exported(id, any))
+            });
         }
         let names: BTreeSet<String> = METHODS
             .iter()
@@ -173,6 +191,90 @@ impl<'f> Project<'f> {
         }
         Methods::Of(names)
     }
+
+    /// The methods of `handler`, which gets every request: all of them, when it is a function that
+    /// neither asks for the method nor hands the request to code of the app that may do so.
+    fn of_every(&self, handler: Value<'f>) -> Methods {
+        let Value::Code(at) = handler else {
+            return Methods::NotShown;
+        };
+        let module = self.program.module(at.file);
+        let Some(module) = module.filter(|_| is_function(self.program.kind(at))) else {
+            return Methods::NotShown;
+        };
+        let tree = &module.tree;
+        let takes_method = tree.subtree(at.node).any(|node| {
+            matches!(
+                tree.kind(node),
+                "shorthand_property_identifier_pattern" | "pair_pattern"
+            ) && tree.text(node).split(':').next() == Some("method")
+        });
+        if asks(tree.text(tree.root())) || takes_method {
+            return Methods::NotShown;
+        }
+        if self.helpers_ask && self.hands_on(module, at.node) {
+            return Methods::NotShown;
+        }
+        Methods::Any
+    }
+
+    /// Whether `function` gives what it gets to code that no known package holds.
+    fn hands_on(&self, module: &Module<'_>, function: NodeId) -> bool {
+        let tree = &module.tree;
+        let gets = ["parameters", "parameter"];
+        let Some(gets) = gets.iter().find_map(|field| tree.child(function, field)) else {
+            return false;
+        };
+        let is_name = |node: &NodeId| {
+            matches!(
+                tree.kind(*node),
+                "identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            )
+        };
+        let names: BTreeSet<&str> = tree
+            .subtree(gets)
+            .filter(is_name)
+            .map(|node| tree.text(node))
+            .collect();
+        let declared: BTreeSet<NodeId> = tree.subtree(gets).collect();
+        tree.subtree(function)
+            .filter(|node| is_name(node) && !declared.contains(node))
+            .filter(|node| names.contains(tree.text(*node)))
+            .any(|node| {
+                let mut node = node;
+                // `event.node.req` is still the request, and `event.context.user` isn't.
+                while tree.child(tree.parent(node), "object") == Some(node) {
+                    let up = tree.parent(node);
+                    let key = tree.child(up, "property").map_or("", |p| tree.text(p));
+                    if !matches!(key, "node" | "raw" | "req" | "request" | "web") {
+                        return false;
+                    }
+                    node = up;
+                }
+                let up = tree.parent(node);
+                let callee = tree
+                    .is(up, "arguments")
+                    .then(|| tree.child(tree.parent(up), "function"))
+                    .flatten()
+                    .map_or("", |f| tree.text(f));
+                !nuxt::READS.contains(&callee) || self.is_own(callee)
+            })
+    }
+
+    /// Whether the app itself gives something out under `name`.
+    fn is_own(&self, name: &str) -> bool {
+        let mut files = self.program.files();
+        files.any(|(_, module)| module.exports.contains_key(name))
+    }
+}
+
+/// Whether the code looks at the method of a request.
+fn asks(text: &str) -> bool {
+    ["assertMethod", "getMethod", "isMethod", ".method"]
+        .iter()
+        .any(|word| text.contains(word))
 }
 
 impl Found {
@@ -197,6 +299,7 @@ impl Found {
             methods,
             pattern,
             place: Place::top(file.path),
+            only_html: false,
         });
     }
 

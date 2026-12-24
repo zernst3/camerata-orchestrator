@@ -41,6 +41,9 @@ pub(super) fn read(repo: &RepoView<'_>, ends: &Ends) -> Vec<App> {
         let host = |f: &String| f == folder;
         let rules = ends.host_rules.iter().filter(|(f, _)| host(f));
         app.rules = rules.map(|(_, rule)| rule.clone()).collect();
+        let fronts = in_front::of_host(repo.files, folder, false);
+        app.opens.extend(in_front::opens(&fronts));
+        app.fronts.extend(fronts);
         let of_host = ends.host_endings.iter().find(|(f, _)| host(f));
         app.ending = both(app.ending, of_host.map(|(_, ending)| ending));
         found.push(app);
@@ -59,6 +62,7 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
             methods: r.methods.clone(),
             pattern: r.pattern.clone(),
             place: r.place.clone(),
+            only_html: false,
         })
         .collect();
     if is_next {
@@ -103,6 +107,12 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
             }
         })
         .collect();
+    // `client_server` knows what Next.js itself runs in front, and nothing of the host.
+    let mut fronts = in_front::of_host(files, &service.folder, is_next);
+    opens.extend(in_front::opens(&fronts));
+    if is_next {
+        fronts.extend(in_front::of_next(files, &service.folder));
+    }
     let host = |folder: &String| *folder == service.folder;
     rules.extend(
         ends.host_rules
@@ -122,11 +132,7 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
         routes,
         rules,
         opens,
-        fronts: if is_next {
-            in_front::read(files, &service.folder)
-        } else {
-            Vec::new()
-        },
+        fronts,
         prefix: service.base_path.clone(),
         ending: both(own, of_host.map(|(_, ending)| ending)),
         any_case: !only_next,

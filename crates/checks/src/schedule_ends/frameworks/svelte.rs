@@ -16,6 +16,7 @@ pub(super) fn read(project: &Project<'_>) -> Found {
         return Found::not_read(file);
     }
     let mut found = Found::default();
+    let mut servers = Vec::new();
     found.files_of(project, "static/");
     for file in &project.files {
         if is_code(file.inner, "src/hooks.server") {
@@ -37,12 +38,21 @@ pub(super) fn read(project: &Project<'_>) -> Found {
         match folders(directory_of(inner), true) {
             Err(start) => found.open(start, Why::PartNotRead, file),
             Ok(pattern) if is_page => found.page(pattern, file),
-            Ok(pattern) if built(file.text) => found.open(pattern, Why::MadeInBuild, file),
+            Ok(pattern) if built(file.text) => {
+                servers.push(pattern.clone());
+                found.open(pattern, Why::MadeInBuild, file);
+            }
             Ok(pattern) => {
+                servers.push(pattern.clone());
                 let methods: Methods = project.exported(file, "fallback");
                 found.route(pattern, methods, file);
             }
         }
+    }
+    // `GET` goes to the page only when the caller asks for HTML first
+    // (<https://svelte.dev/docs/kit/routing>, content negotiation).
+    for page in &mut found.routes {
+        page.only_html = page.place.file.ends_with(".svelte") && servers.contains(&page.pattern);
     }
     found
 }

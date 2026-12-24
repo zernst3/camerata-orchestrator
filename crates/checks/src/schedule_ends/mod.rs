@@ -11,7 +11,7 @@
 //! | [`routes`] | the servers of [`crate::client_server::server_routes`] |
 //! | [`next_settings`], [`pages`] | what Next.js adds: redirects, the slash at the end, pages |
 //! | [`frameworks`] | SvelteKit, Nuxt, Astro and the functions of Vercel, by the places of their files |
-//! | [`in_front`] | `middleware.ts` and `proxy.ts`, which may answer before a route does |
+//! | [`in_front`] | `middleware.ts`, `proxy.ts` and the proxy of the host, which may answer before a route does |
 //! | [`unread_servers`] | servers in the same app that are seen and not read |
 //!
 //! # The rule when in doubt
