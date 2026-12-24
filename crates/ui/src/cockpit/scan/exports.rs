@@ -495,6 +495,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                         let inspection = opened.clone();
                         let disp_snapshot = dispositions.read().clone();
                         let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
+                        let gate_refresh = try_consume_context::<crate::cockpit::tree::ShellRefresh>();
                         let pt = project_title();
                         let pb = prepared_by();
                         let so = summary_override();
@@ -536,10 +537,19 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product export saved.");
                                     }
                                 }
-                                Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
                                 Err(r) => {
-                                    export_refusal.set(Some(r.message.clone()));
-                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message);
+                                    if r.key_value_check {
+                                        needs_check.set(Some(r.message));
+                                    } else {
+                                        export_refusal.set(Some(r.message.clone()));
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message);
+                                    }
+                                    // The export checks the evidence again and may have recorded
+                                    // holds the gate did not have (#559): read it again, so the
+                                    // panel and the table show them.
+                                    if let Some(mut refresh) = gate_refresh {
+                                        refresh.0 += 1;
+                                    }
                                 }
                             }
                             loading.set(false);

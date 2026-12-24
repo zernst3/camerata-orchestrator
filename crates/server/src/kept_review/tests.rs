@@ -757,6 +757,57 @@ async fn a_review_built_before_a_write_is_never_served_after_it() {
     assert_eq!(new.reviewed().records().len(), 1);
 }
 
+/// #559: a client export that finds the quoted code gone records a hold and changes nothing else.
+/// The next read of every screen shows it, and shows it gone once a later export no longer finds
+/// it. An export that finds the same holds again costs no build.
+#[tokio::test]
+async fn a_hold_the_export_recheck_records_shows_on_the_next_read() {
+    let mut on = Screens::open(Saved::of(FEW)).await;
+    let key = on.keys()[0].clone();
+    let found = vec![crate::export_recheck::FoundHold {
+        key: key.clone(),
+        path: "src/a.rs".to_string(),
+        reason: "the quoted code is not near its line".to_string(),
+        sites: Vec::new(),
+    }];
+    let (holds, id) = (
+        on.saved.state.recheck_holds().clone(),
+        on.saved.project_id.clone(),
+    );
+
+    holds
+        .sync(&id, &found, "2026-12-20T10:00:00Z")
+        .expect("recorded");
+    on.follow("a hold found at export", "review/export-gate")
+        .await;
+    let held = |shown: &BTreeMap<String, Value>| {
+        shown["review/export-gate"]["held"]
+            .as_array()
+            .expect("the held rows")
+            .iter()
+            .any(|h| h["key"] == key.as_str() && h["reason"] == "evidence_unverified")
+    };
+    assert!(held(&on.shown), "the gate holds the row");
+
+    let builds = on.saved.state.kept_reviews.builds();
+    holds
+        .sync(&id, &found, "2026-12-20T11:00:00Z")
+        .expect("nothing new");
+    everything(&on.saved, &on.saved.app).await;
+    assert_eq!(
+        on.saved.state.kept_reviews.builds(),
+        builds,
+        "the same holds again change nothing"
+    );
+
+    holds
+        .sync(&id, &[], "2026-12-20T12:00:00Z")
+        .expect("released");
+    on.follow("a hold no longer found", "review/export-gate")
+        .await;
+    assert!(!held(&on.shown), "the gate lets the row go");
+}
+
 /// Nothing of a deleted project stays in memory, and no more than [`super::KEPT`] reviews do.
 #[tokio::test]
 async fn a_deleted_project_is_forgotten_and_old_reviews_give_way() {

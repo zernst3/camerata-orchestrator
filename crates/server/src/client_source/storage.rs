@@ -119,6 +119,9 @@ pub const DATA_DIR_ENTRIES: &[(&str, Treatment)] = &[
     // The Engine Check's verdicts: site keys (repo, path, fingerprint), Yes or No and what was
     // wrong from a closed list, no excerpts. Review state, like the decisions.
     ("engine-check", Treatment::Kept),
+    // The export re-check's holds: site keys, cited paths and line numbers, the reason and when
+    // each hold was first recorded, no excerpts. Review state, like the decisions.
+    ("recheck-holds", Treatment::Kept),
     // A copy of client excerpts the engine used to skip unchanged files. PURGED per repo.
     ("scan-cache.json", Treatment::Purged),
     // Identity, paths, ids, descriptions and rule ids only.

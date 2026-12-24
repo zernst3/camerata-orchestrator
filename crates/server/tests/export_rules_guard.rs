@@ -53,7 +53,9 @@ const EXPORT_AND_REVIEW_FUNCTIONS: &[(&str, &[&str])] = &[
             "export_triage_log",
             "gated_release",
             "prepare_export_options",
-            "reviewed_for_export",
+            "recheck_reviewed",
+            "reviewed_before_recheck",
+            "reviewed_for_export_of",
         ],
     ),
     (

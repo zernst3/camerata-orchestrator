@@ -1101,6 +1101,14 @@ pub(crate) fn deselected_rules_listed(report: &crate::onboard::ScanReport) -> bo
     })
 }
 
+/// What no inspection covers, in the same words in the PDF and on the workbook's Not checked sheet
+/// (owner, 2026-12-23).
+/// The release gate refuses the word "compliance" in any client file, so the line says "requirements".
+pub(crate) const OUTSIDE_THE_INSPECTION: [&str; 2] = [
+    "No penetration testing or live exploitation was performed.",
+    "Legal and regulatory requirements, such as HIPAA, were not assessed.",
+];
+
 /// The line every method text ends its list of what was not done with: what an inspection of the
 /// code does not cover.
 pub(crate) const NOT_ASSESSED_LINE: &str =

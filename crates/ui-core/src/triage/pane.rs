@@ -224,6 +224,23 @@ pub const GROUP_ALL_NEED_OWN_DECISION: &str = "Each of these findings needs a de
      (it is a major problem, rated critical or high, or it is marked unsure). Open one and decide \
      it, or decide its Fix. Nothing was decided.";
 
+/// What the findings table says when `n` held rows are given the answer they already have (#559).
+/// The store keeps what changed, so the same answer would store nothing and the hold, which only a
+/// decision made after it releases, would stand.
+pub fn held_same_answer_message(state: TriageState, n: usize) -> String {
+    let (rows, them) = if n == 1 {
+        ("This finding was".to_string(), "it")
+    } else {
+        (format!("{n} of these findings were"), "them")
+    };
+    let was_held = if n == 1 { "it was" } else { "they were" };
+    format!(
+        "{rows} already {} when {was_held} held, so the same answer records nothing and the hold \
+         stands. Move {them} to Unresolved, then decide {them} again. Nothing was decided.",
+        state.label()
+    )
+}
+
 /// Whether a group action leaves `f` alone: the gate lists it as needing a decision of its own
 /// (`needs_decision`, the server's set), or `f` itself shows it is a major problem (critical or
 /// high) or unsure.

@@ -971,7 +971,8 @@ fn fold_runtime_audit(
         report.findings.extend(mine);
         rows = rest;
     }
-    // A row for a repo not among the sources cannot be opened; it is kept unchecked.
+    // A row for a repo not among the sources cannot be opened here; it is kept unchecked. A client
+    // export checks it against that repository's clone, or refuses (`export_recheck`, #559).
     report.findings.extend(rows);
     report.coverage_notes.extend(outcome.notes);
     // A TOML file the pass refused for its depth is named as not read (#990), with its size.

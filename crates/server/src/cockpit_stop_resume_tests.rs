@@ -579,6 +579,87 @@ fn an_app_inspection_stopped_for_credit_resumes_only_the_unfinished_parts() {
     });
 }
 
+/// A part that is run again and fails again is still not checked, on every surface: "Run what
+/// remains" never turns a part into a checked one by having tried it. The run stays unfinished,
+/// the part is named on the review's export panel, the rule the model reads for it stays "not
+/// fully checked" in the package's rule results, the list of saved inspections does not call the
+/// inspection complete and the operator's own package names the part.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_part_that_fails_again_after_run_what_remains_stays_not_checked_everywhere() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for("a_part_that_fails_again_after_run_what") {
+            return;
+        }
+        let rig = rig();
+        *rig.agent.credit_out_for.lock().unwrap() = Some("beta".to_string());
+        assert_eq!(rig.start(None).await.status, "done");
+        let first = rig.last_scan();
+        let run_id = first.run_id.clone().expect("a saved run");
+        let parts = |r: &crate::onboard::ScanReport| -> Vec<String> {
+            r.failed_passes
+                .iter()
+                .filter(|f| !f.scope_note)
+                .map(|f| format!("{}, {}", f.repo, f.pass))
+                .collect()
+        };
+        assert!(!parts(&first).is_empty(), "the stop left parts not run");
+
+        // The same part is refused again.
+        let job = rig
+            .resume(&run_id, None)
+            .await
+            .unwrap_or_else(|(s, why)| panic!("{s} {why}"));
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        let seen = rig.agent.seen();
+        assert_eq!(pieces_of(&seen, "beta"), 2, "beta was retried: {seen:?}");
+
+        let last = rig.last_scan();
+        assert!(
+            !parts(&last).is_empty(),
+            "the part that failed again is named"
+        );
+        assert!(!last.incomplete_reasons().is_empty());
+        assert!(client_export_locked(&last), "the export stays locked");
+        assert_ne!(
+            crate::inspection_history::state_of_report(&last),
+            crate::inspection_history::HistoryState::Complete
+        );
+
+        // The rule results every surface of the package reads.
+        let sealed = last.clone().seal();
+        let none = std::collections::HashMap::new();
+        let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &none);
+        let outcomes = reviewed.rule_outcomes();
+        let rule = outcomes
+            .get("unchecked-input")
+            .expect("the rule was selected");
+        assert_ne!(rule.result.word(), "clean", "{rule:?}");
+        assert!(
+            outcomes
+                .listed()
+                .iter()
+                .any(|gap| gap.rule_id == "unchecked-input"),
+            "the rule is on the Not checked list"
+        );
+
+        // The review's export panel and the operator's own package name it.
+        let gate = crate::release_gate::holds::gate_holds(&reviewed);
+        assert_eq!(gate.incomplete_run, last.incomplete_reasons());
+        let marking = crate::report_export::internal_incomplete_marking(
+            &sealed,
+            &crate::report_export::ReportOptions {
+                internal: true,
+                ..Default::default()
+            },
+        )
+        .expect("the package says it is incomplete");
+        for part in parts(&last) {
+            assert!(marking.contains(&part), "{part} in {marking}");
+        }
+    });
+}
+
 /// `POST` `uri` through the app's router; the status and the JSON body.
 async fn post_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
     use tower::ServiceExt;

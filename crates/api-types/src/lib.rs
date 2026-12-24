@@ -107,6 +107,7 @@ pub mod rewrite_advisory;
 pub mod run;
 pub mod run_figures;
 pub mod scheduler_entry;
+pub mod server_lock;
 pub mod site_key;
 pub mod snippet;
 pub mod state_dir;

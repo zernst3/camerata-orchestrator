@@ -39,8 +39,17 @@ use crate::app_server::AppServer;
 #[path = "../common/watchdog.rs"]
 pub(crate) mod watchdog;
 use watchdog::{watchdog, Killed};
+#[path = "app_lifecycle.rs"]
+mod app_lifecycle;
+#[path = "app_process.rs"]
+pub mod app_process;
+#[path = "inspection_steps.rs"]
+mod inspection_steps;
 #[path = "press.rs"]
 mod press;
+#[path = "site_detail.rs"]
+mod site_detail;
+use app_lifecycle::Crashed;
 use press::{Unpressed, PRESS_JS};
 #[path = "../common/wait.rs"]
 pub(crate) mod wait;
@@ -814,7 +823,13 @@ struct Proxy {
     late: Late,
     /// The write whose answer never comes, when a test has asked for one.
     lost: Lost,
+    /// How the path ends of the writes that are cut off, while a test has asked for it.
+    cut: Cut,
 }
+
+/// How the path ends of every write that is cut off before it reaches the server, while anything
+/// else is answered ([`Stack::cut_writes`]).
+type Cut = Arc<Mutex<Option<String>>>;
 
 /// How the path ends of the next write whose ANSWER is lost: the server does it and the app never
 /// hears of it ([`Stack::lose_answer`]).
@@ -866,6 +881,8 @@ impl Proxy {
         let late_all = late.clone();
         let lost = Lost::default();
         let lost_all = lost.clone();
+        let cut = Cut::default();
+        let cut_all = cut.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -892,6 +909,7 @@ impl Proxy {
                     late: late_all.clone(),
                     answer_wait: answer_wait.clone(),
                     lost: lost_all.clone(),
+                    cut: cut_all.clone(),
                     answer_lost: Arc::new(AtomicBool::new(false)),
                 };
                 let answer_lost = hooks.answer_lost.clone();
@@ -944,6 +962,7 @@ impl Proxy {
             away,
             late,
             lost,
+            cut,
         }
     }
 }
@@ -963,11 +982,21 @@ struct Hooks {
     /// How long this connection's next answer waits.
     answer_wait: Arc<Mutex<Duration>>,
     lost: Lost,
+    cut: Cut,
     /// This connection ends in place of its next answer.
     answer_lost: Arc<AtomicBool>,
 }
 
 impl Hooks {
+    /// Whether this request is a write that must not reach the server.
+    fn cuts(&self, req: &Req) -> bool {
+        let cut = self.cut.lock().unwrap_or_else(PoisonError::into_inner);
+        req.method == "POST"
+            && cut
+                .as_ref()
+                .is_some_and(|ending| req.path().ends_with(ending.as_str()))
+    }
+
     /// A request goes up: when it is the one whose answer comes late or never, say so to the way
     /// down.
     fn sent(&self, req: &Req) {
@@ -1060,6 +1089,10 @@ fn pump_requests(
             } else {
                 heads.push(req);
             }
+        }
+        // The end of a cut write never goes up, so the server drops what it has of it.
+        if heads.iter().any(|req| hooks.cuts(req)) {
+            break;
         }
         // A read told to fail once is answered here and never reaches the server.
         if let Some((needle, delay, _)) = hold {
@@ -1336,6 +1369,9 @@ impl InspectionPlace {
 const SCHEDULE_SHOWS: &str = "[data-control='scheduler-entry-sentence']";
 const SCHEDULE_TOGGLE: &str = "[data-control='inspection-view-schedule-health']";
 const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
+
+/// The **Propose rules** button.
+const PROPOSE_RULES: &str = ".onboard-cta";
 /// The pre-flight's **Start inspection**, for a test that reads how it looks or what it says. A
 /// test presses it with [`Stack::press_start`].
 #[allow(dead_code)]
@@ -1358,6 +1394,17 @@ enum Mount {
     ReviewStreaming,
     /// The whole app, from the Projects home (`--app`).
     App,
+    /// The whole app, as `App`, with the server as a process of its own that the test can kill
+    /// with SIGKILL (#1188, `app_process.rs`).
+    AppProcess,
+}
+
+impl Mount {
+    /// Whether this mounts the whole app, from the Projects home, on the test rig's server (the
+    /// recorded judgments in scope, the dead API address): in this process or in its own.
+    fn is_app(self) -> bool {
+        matches!(self, Self::App | Self::AppProcess)
+    }
 }
 
 /// The server a stack's liveview build reads through the proxy.
@@ -1366,6 +1413,10 @@ enum Server {
     Process(Killed),
     /// The router in this process, with the recorded judgments in scope (the whole app).
     InProcess(Box<AppServer>),
+    /// The same server as a process of its own, started again from this test binary (#1188).
+    Child(app_process::ProcessServer),
+    /// The whole app's server, quit and not yet started again ([`Stack::quit_and_reopen_app`]).
+    Stopped,
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
@@ -1442,6 +1493,14 @@ impl Stack {
     /// Chrome. Waits until the Projects home has drawn and its first reads have landed.
     pub fn open_app(seed: Seed) -> Self {
         Self::open_with(seed, None, |_| {}, Mount::App)
+    }
+
+    /// [`Self::open_app`] with the server as a process of its own (the test binary started again,
+    /// `app_process.rs`), which [`Self::crash`] kills with SIGKILL. The binary defines the entry
+    /// test [`app_process::ENTRY`].
+    #[allow(dead_code)]
+    pub fn open_app_process(seed: Seed) -> Self {
+        Self::open_with(seed, None, |_| {}, Mount::AppProcess)
     }
 
     /// [`Self::open_app`], with `prepare` run over the seeded data folder before the server starts:
@@ -1574,63 +1633,85 @@ impl Stack {
     }
 
     fn open_with(seed: Seed, hold: Hold, prepare: impl FnOnce(&Path), mount: Mount) -> Self {
-        let serial = serial();
+        Self::open_over(seed, hold, prepare, mount, None)
+    }
+
+    /// [`Self::open_with`], or, with `again`, the app opened a second time over the folders a
+    /// crashed stack left behind (#1188): nothing is seeded, prepared or set up again, and the
+    /// server reads the state the crash left.
+    fn open_over(
+        seed: Seed,
+        hold: Hold,
+        prepare: impl FnOnce(&Path),
+        mount: Mount,
+        again: Option<Crashed>,
+    ) -> Self {
+        let reopened = again.is_some();
+        let (serial, data, left) = match again {
+            Some(c) => (c.serial, c.data, Some((c.project, c.clone))),
+            None => (serial(), test_folder("data"), None),
+        };
         // Chrome and its watchdog are up before anything else is written to the run's scratch
         // folder, so every exit path removes it.
         let _ = shared_chrome();
         let (camerata, server_bin) = binaries();
         let work = test_folder("work");
-        let data = test_folder("data");
         let logs = test_folder("logs");
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        // A seed with rules of its own is not one of the kept templates (#1105): it runs here.
-        let stdout = if let Some(write) = seed.rules {
-            // No test downloads (#587): every Camerata binary a test starts runs offline. The
-            // shared helper sets the switch, so the command can be built over several statements.
-            let mut seed_command = camerata_test_env::offline_command(camerata);
-            let rules = work.path().join("rules");
-            write(&rules);
-            seed_command.env("CAMERATA_CORPUS_PATH", &rules);
-            let seeded = seed_command
-                .args(["seed-review"])
-                .arg(fixture_dir())
-                .arg("--data-dir")
-                .arg(&data_dir)
-                .args(["--variant", seed.variant])
-                .current_dir(work.path())
-                .env("CAMERATA_NO_KEYCHAIN", "1")
-                // Every spawned binary gets a temp state folder: it never resolves (or moves) the
-                // real state folders of the machine running the tests (issue 342).
-                .env("CAMERATA_STATE_DIR", &state_dir)
-                .output()
-                .expect("the seed command runs");
-            let said = String::from_utf8_lossy(&seeded.stdout).into_owned();
-            assert!(
-                seeded.status.success(),
-                "seed-review failed: {said}{}",
-                String::from_utf8_lossy(&seeded.stderr)
-            );
-            said
-        } else {
-            seeded_copy(seed.variant, &data_dir)
-        };
-        let project = stdout
-            .split("Seeded project ")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .expect("the seed names the project")
-            .to_string();
-        let clone = PathBuf::from(
-            stdout
-                .split("code: a git repo at ")
-                .nth(1)
-                .and_then(|s| s.split(" (the commit").next())
-                .expect("the seed names its clone"),
-        );
+        let (project, clone) = match left {
+            Some(left) => left,
+            None => {
+                // A seed with rules of its own is not one of the kept templates (#1105): it runs here.
+                let stdout = if let Some(write) = seed.rules {
+                    // No test downloads (#587): every Camerata binary a test starts runs offline. The
+                    // shared helper sets the switch, so the command can be built over several statements.
+                    let mut seed_command = camerata_test_env::offline_command(camerata);
+                    let rules = work.path().join("rules");
+                    write(&rules);
+                    seed_command.env("CAMERATA_CORPUS_PATH", &rules);
+                    let seeded = seed_command
+                        .args(["seed-review"])
+                        .arg(fixture_dir())
+                        .arg("--data-dir")
+                        .arg(&data_dir)
+                        .args(["--variant", seed.variant])
+                        .current_dir(work.path())
+                        .env("CAMERATA_NO_KEYCHAIN", "1")
+                        // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+                        // real state folders of the machine running the tests (issue 342).
+                        .env("CAMERATA_STATE_DIR", &state_dir)
+                        .output()
+                        .expect("the seed command runs");
+                    let said = String::from_utf8_lossy(&seeded.stdout).into_owned();
+                    assert!(
+                        seeded.status.success(),
+                        "seed-review failed: {said}{}",
+                        String::from_utf8_lossy(&seeded.stderr)
+                    );
+                    said
+                } else {
+                    seeded_copy(seed.variant, &data_dir)
+                };
+                let project = stdout
+                    .split("Seeded project ")
+                    .nth(1)
+                    .and_then(|s| s.split_whitespace().next())
+                    .expect("the seed names the project")
+                    .to_string();
+                let clone = PathBuf::from(
+                    stdout
+                        .split("code: a git repo at ")
+                        .nth(1)
+                        .and_then(|s| s.split(" (the commit").next())
+                        .expect("the seed names its clone"),
+                );
 
-        prepare(&data_dir);
+                prepare(&data_dir);
+                (project, clone)
+            }
+        };
 
         let (server_guard, server_port) = match mount {
             Mount::Review | Mount::ReviewStreaming => {
@@ -1642,6 +1723,12 @@ impl Stack {
                 let server = AppServer::start(&data_dir, &state_dir);
                 let port = server.port;
                 (Server::InProcess(Box::new(server)), port)
+            }
+            Mount::AppProcess => {
+                let server =
+                    app_process::ProcessServer::start(data.path(), logs.path(), app_process::ENTRY);
+                let port = server.port;
+                (Server::Child(server), port)
             }
         };
         let server = format!("http://127.0.0.1:{server_port}");
@@ -1656,14 +1743,28 @@ impl Stack {
             )
         });
         let api = format!("{server}/api/projects/{project}");
-        if let Some(setup) = seed.setup {
+        // A reopened app has its seed's state already: setup would write it a second time. The one
+        // thing a restart loses is the key: a whole-app server keeps its credentials in this
+        // process's memory (no keychain under CAMERATA_NO_KEYCHAIN), and a real app's keychain
+        // keeps them, so the made-up key the seed saved is saved again before the page opens.
+        if reopened && mount.is_app() {
+            let (status, body) = post_json(
+                &format!("{server}/api/credentials/anthropic_api_key"),
+                &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
+            );
+            assert_eq!(
+                status, 200,
+                "saving the key again after the restart: {body}"
+            );
+        }
+        if let Some(setup) = seed.setup.filter(|_| !reopened) {
             setup(&SeededProject {
                 server: &server,
                 api: &api,
                 project: &project,
                 data: data.path(),
                 clone: &clone,
-                in_process: matches!(mount, Mount::App),
+                in_process: mount.is_app(),
             });
         }
 
@@ -1677,7 +1778,7 @@ impl Stack {
             Mount::Review | Mount::ReviewStreaming => {
                 liveview.args(["liveview", "--project", &project, "--port", "0"]);
             }
-            Mount::App => {
+            Mount::App | Mount::AppProcess => {
                 // The app's build guard compares the server's data folder with its own.
                 liveview
                     .args(["liveview", "--app", "--port", "0"])
@@ -1737,8 +1838,10 @@ impl Stack {
         // Chrome: the run's one, and a browser context of this test's own in it.
         let (tab, context) = open_page();
         let mut pids = vec![lv_guard.0.id()];
-        if let Server::Process(child) = &server_guard {
-            pids.push(child.0.id());
+        match &server_guard {
+            Server::Process(child) => pids.push(child.0.id()),
+            Server::Child(server) => pids.push(server.pid()),
+            Server::InProcess(_) | Server::Stopped => {}
         }
         // The watchdog of this test's processes (Chrome has its own, for the whole run).
         let watch = watchdog(
@@ -1772,8 +1875,10 @@ impl Stack {
             _serial: serial,
         };
         stack.load_page();
-        if let Server::InProcess(server) = &stack._server {
-            server.opened();
+        match &stack._server {
+            Server::InProcess(server) => server.opened(),
+            Server::Child(server) => server.opened(),
+            Server::Process(_) | Server::Stopped => {}
         }
         stack
     }
@@ -1795,7 +1900,7 @@ impl Stack {
             Mount::ReviewStreaming => {
                 self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
             }
-            Mount::App => {
+            Mount::App | Mount::AppProcess => {
                 self.wait_for_screen(&PROJECTS_HOME);
                 self.settle(before, PROJECTS_HOME.boot_reads);
             }
@@ -1924,14 +2029,59 @@ impl Stack {
     /// proposed rules.
     #[allow(dead_code)]
     pub fn propose_rules(&self) {
-        self.script_platform(&json!({ "folders": [self.clone] }));
-        self.click("[data-tour='repo-add']", "");
-        self.wait_text(".onboard-repo-chip-name", "acme/portal");
-        self.click(".onboard-cta", "Propose rules");
+        self.add_repository();
+        self.press_propose_rules();
         self.wait_for(
             "the rules to be proposed",
             "T.has('[data-tour=\\'run-inspection\\']', 'Inspect code against selected rules')",
         );
+    }
+
+    /// Browse to the seeded repository's folder (the folder dialog answers with the seed's clone)
+    /// and wait for the repository to be listed: the first half of [`Self::propose_rules`].
+    #[allow(dead_code)]
+    pub fn add_repository(&self) {
+        self.script_platform(&json!({ "folders": [self.clone] }));
+        self.click("[data-tour='repo-add']", "");
+        self.wait_text(".onboard-repo-chip-name", "acme/portal");
+    }
+
+    /// Press **Propose rules** and wait for nothing: for a test whose proposal fails.
+    #[allow(dead_code)]
+    pub fn press_propose_rules(&self) {
+        self.click(PROPOSE_RULES, "Propose rules");
+    }
+
+    /// Wait for **Propose rules** to be there and switched on: no proposal is running.
+    #[allow(dead_code)]
+    pub fn wait_for_propose_on(&self) {
+        self.wait_for(
+            "Propose rules to be offered",
+            &format!("T.has('{PROPOSE_RULES}:not([disabled])', 'Propose rules')"),
+        );
+    }
+
+    /// Whether proposed rules are on screen: **Inspect code against selected rules** comes with
+    /// them.
+    #[allow(dead_code)]
+    pub fn rules_are_proposed(&self) -> bool {
+        self.js_bool(&format!("T.count({}) > 0", js_str(RUN_INSPECTION)))
+    }
+
+    /// Mark the findings table's **Export CSV** as `[data-test='<mark>']` for a click, and say
+    /// whether it is there. The proposed rules above it have an Export CSV of their own, in the
+    /// toolbar that holds the Inspect button.
+    #[allow(dead_code)]
+    pub fn mark_findings_export(&self, mark: &str) -> bool {
+        self.js_bool(&format!(
+            "(() => {{ const bar = [...document.querySelectorAll('.findings-toolbar')]\
+             .find(b => !b.querySelector({})); if (!bar) return false; \
+             const btn = [...bar.querySelectorAll('button')]\
+             .find(b => b.textContent.trim() === 'Export CSV'); if (!btn) return false; \
+             btn.setAttribute('data-test', {}); return true; }})()",
+            js_str(RUN_INSPECTION),
+            js_str(mark)
+        ))
     }
 
     /// Press **Inspect code against selected rules** and wait for the pre-flight to show its
@@ -1974,7 +2124,21 @@ impl Stack {
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
             Server::InProcess(server) => server,
-            Server::Process(_) => panic!("only a whole-app stack (Stack::open_app) has one"),
+            Server::Process(_) | Server::Child(_) | Server::Stopped => {
+                panic!("only a whole-app stack (Stack::open_app) has one")
+            }
+        }
+    }
+
+    /// The server process of a stack opened with [`Self::open_app_process`]: the test's hand on
+    /// the finder gate and the finder's counts.
+    #[allow(dead_code)]
+    pub fn app_process(&self) -> &app_process::ProcessServer {
+        match &self._server {
+            Server::Child(server) => server,
+            Server::InProcess(_) | Server::Process(_) | Server::Stopped => {
+                panic!("only a stack opened with Stack::open_app_process has one")
+            }
         }
     }
 
@@ -2447,8 +2611,11 @@ impl Stack {
                         Ok(verdict) if verdict.starts_with("blocked:") => panic!(
                             "the press on {what} would have landed on {}: the page moved under it \
                              after the last check, and the press was stopped before the app saw \
-                             it, so the test cannot go on",
-                            &verdict["blocked:".len()..]
+                             it, so the test cannot go on. How the detail pane and its decision \
+                             buttons moved, in milliseconds from the first frame (left, top, \
+                             width, height): {}",
+                            &verdict["blocked:".len()..],
+                            self.layout_timeline()
                         ),
                         // Something else that acts had it: the app may have acted on it.
                         Ok(verdict) if verdict.starts_with("stray:") => panic!(
@@ -2571,6 +2738,16 @@ impl Stack {
         self._proxy.away.store(away, Ordering::SeqCst);
     }
 
+    /// Cut off every write to a path that ends with `ending` before it reaches the server, or let
+    /// them through again (`None`). Reads and other writes are answered meanwhile.
+    pub fn cut_writes(&self, ending: Option<&str>) {
+        *self
+            ._proxy
+            .cut
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = ending.map(str::to_string);
+    }
+
     /// Every request the liveview build made of the server so far.
     pub fn requests(&self) -> Vec<Req> {
         self.log
@@ -2686,7 +2863,8 @@ impl Stack {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .len()
             }
-            Server::Process(_) => 0,
+            Server::Child(s) => s.recorded_answers(),
+            Server::Process(_) | Server::Stopped => 0,
         };
         let usage = get_json(&format!("{}/api/usage", self.server));
         assert_eq!(
@@ -2702,8 +2880,12 @@ impl Stack {
                 "tokens were spent: {usage}"
             );
         }
-        if let Server::InProcess(server) = &self._server {
-            let (after_open, during_seed) = server.provider_connections();
+        let connections = match &self._server {
+            Server::InProcess(server) => Some(server.provider_connections()),
+            Server::Child(server) => Some(server.model_calls()),
+            Server::Process(_) | Server::Stopped => None,
+        };
+        if let Some((after_open, during_seed)) = connections {
             assert!(
                 after_open.is_empty(),
                 "a model provider was asked for something after the stack opened: {after_open:?} \

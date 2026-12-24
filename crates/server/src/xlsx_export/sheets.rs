@@ -1932,6 +1932,11 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_FILE_NOT_READ, &note.text, "", &note.repo, "", "", "");
     }
     table.empty_note = Some("Everything in scope was checked.".into());
+    // Above the table and not rows of it: Start here prints how many rows this sheet has, and what
+    // no inspection covers is not something this one left out.
+    table.notes_above = crate::report_export::OUTSIDE_THE_INSPECTION
+        .map(str::to_string)
+        .to_vec();
     table
 }
 

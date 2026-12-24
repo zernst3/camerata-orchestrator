@@ -169,7 +169,7 @@ pub(crate) fn overlay_of(
     inspection: &str,
     sealed: &SealedReport,
 ) -> ReviewedReport {
-    apply_overlay_with_standards(
+    let reviewed = apply_overlay_with_standards(
         sealed,
         &state.decisions.list(id),
         &state.edits.list(id),
@@ -180,7 +180,15 @@ pub(crate) fn overlay_of(
         state
             .engine_check
             .evidence_for(id, inspection, state.edits.active(id)),
-    )
+    );
+    // The holds the export re-check recorded, so the screen shows what the export refuses. They
+    // are the latest inspection's: an earlier one is shown without them.
+    let latest = state.inspections.named(id, None);
+    if latest.is_some_and(|latest| latest.id == inspection) {
+        reviewed.with_recheck_holds(&state.recheck_holds().get(id))
+    } else {
+        reviewed
+    }
 }
 
 /// The row with `key` in the latest inspection as the engine sealed it (the fingerprint an edit

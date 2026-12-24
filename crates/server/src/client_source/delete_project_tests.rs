@@ -188,6 +188,19 @@ fn seed(
             NOW,
         )
         .unwrap();
+    state
+        .recheck_holds()
+        .sync(
+            pid,
+            &[crate::export_recheck::FoundHold {
+                key: format!("key-{tag}"),
+                path: format!("src/{sentinel}.rs"),
+                reason: format!("held for {sentinel}"),
+                sites: Vec::new(),
+            }],
+            NOW,
+        )
+        .unwrap();
 
     // Stray leftovers beside the inspection file.
     let insp = state.inspections.file_for(pid).unwrap();
@@ -448,6 +461,7 @@ async fn deleting_a_project_removes_every_copy_of_its_data_and_nothing_of_the_ot
     assert!(fx.state.decisions.list(&fx.project_id).is_empty());
     assert!(fx.state.edits.list(&fx.project_id).is_empty());
     assert!(fx.state.engine_check.list(&fx.project_id).is_empty());
+    assert!(fx.state.recheck_holds().get(&fx.project_id).is_empty());
     assert!(fx.state.draft.load(&fx.project_id).is_none());
     assert!(fx.state.get_last_scan(&fx.project_id).is_none());
     assert_eq!(fx.state.scan_cache.project_bytes(&fx.project_id), 0);
@@ -473,6 +487,7 @@ async fn deleting_a_project_removes_every_copy_of_its_data_and_nothing_of_the_ot
     assert_eq!(fx.state.decisions.list(&w.b_id).len(), 1);
     assert_eq!(fx.state.edits.list(&w.b_id).len(), 1);
     assert_eq!(fx.state.engine_check.list(&w.b_id).len(), 1);
+    assert_eq!(fx.state.recheck_holds().get(&w.b_id).len(), 1);
     assert!(fx.state.draft.load(&w.b_id).is_some());
     assert!(fx.state.scan_cache.project_bytes(&w.b_id) > 0);
 

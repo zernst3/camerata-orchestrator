@@ -75,6 +75,11 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # ring provider, the one the 0.12 client above already compiles, so no second TLS stack (and no
 # aws-lc C build) comes in. Certificates are checked against the operating system's trust store.
 gix = { workspace = true, features = ["blocking-http-transport-reqwest", "worktree-mutation"] }
+# #1186: gitoxide refuses to send a password over plain http. The click-through and the unit tests
+# serve a test remote on a loopback http port, so a test-support build (and only that: the product
+# build never has the feature) lets the made-up token travel to it. The product reaches GitHub over
+# https, and `add_by_url::clone::token_may_travel` offers the token only to https or to loopback.
+gix-transport = { version = "0.63", optional = true, features = ["http-client-insecure-credentials"] }
 reqwest-gix = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # Arm: the GitHub Contents API requires file content base64-encoded.
@@ -156,7 +161,7 @@ sha2 = { workspace = true }
 # the shared fixtures in `test_support` (the re-inspection sample repository). Enabled only from
 # dev-dependencies; never in production. It adds no dependency: camerata-test-env stays a
 # dev-dependency only, so the crate graph has no arrow from the server into it.
-test-support = ["camerata-llm/test-support"]
+test-support = ["camerata-llm/test-support", "dep:gix-transport"]
 
 [dev-dependencies]
 # The crate's own integration tests (tests/*.rs) build it with its test seams, as the CLI's and the

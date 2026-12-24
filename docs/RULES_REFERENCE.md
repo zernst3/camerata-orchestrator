@@ -285,7 +285,8 @@ fastest way to predict what changing it does.
     `STANCE_LAYER_DOMAINS` (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`) + an
     absence-type finding (`located == false`) at medium-or-below routes the finding to the
     informational appendix (`is_informational` in `report_export/classification.rs`). Every other
-    kind names a fault, so what is missing in the whole app stays an action item.
+    kind names a fault, so what is missing in the whole app stays an action item. The
+    `ARCH-OBSERVABILITY-*` rules stay informational by their own cap, whatever their kind.
   - **Build gates.** `mechanical_rules_missing_detector` only inspects `Mechanical` rules
     (`mechanical_gate.rs:144-157`); the effort-band gate only inspects CI-tier rules
     (`lib.rs:4270-4300`).

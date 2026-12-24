@@ -160,9 +160,9 @@ fn the_remote_and_checkout_entry_points_work_after_the_current_folder_is_removed
     let unreachable = "http://127.0.0.1:1/acme/portal.git";
     let original = remove_the_current_folder(root.path());
 
-    let cloned = remote::clone_blocking(unreachable, &target, &stop);
-    let probed = remote::probe_blocking(unreachable).map(|_| ());
-    let fetched = remote::fetch_blocking(&repo_dir, unreachable, &second.to_string(), &stop);
+    let cloned = remote::clone_blocking(unreachable, &target, None, &stop);
+    let probed = remote::probe_blocking(unreachable, None).map(|_| ());
+    let fetched = remote::fetch_blocking(&repo_dir, unreachable, &second.to_string(), None, &stop);
     let checked_out = refetch::checkout_detached_blocking(&repo_dir, &first.to_string());
 
     std::env::set_current_dir(&original).unwrap();

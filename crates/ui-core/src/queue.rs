@@ -808,5 +808,15 @@ pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     }
 }
 
+/// Every text [`keys_hint`] can show, each with whether it is drawn armed (#1550, see
+/// [`crate::tree::keys::keys_hint_texts`]).
+pub fn keys_hint_texts() -> Vec<(bool, &'static str)> {
+    vec![
+        (true, keys_hint(true, false)),
+        (false, keys_hint(false, true)),
+        (false, keys_hint(false, false)),
+    ]
+}
+
 #[cfg(test)]
 mod tests;
