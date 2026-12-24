@@ -49,12 +49,12 @@ fn only_this_rule_on_a_held_carrier_is_a_ruling_on_that_row_by_name() {
 fn a_place_says_how_many_of_its_records_the_view_hides_for_either_answer() {
     let mut head = carrier();
     head.severity = "medium".to_string();
-    let mut carried = head.clone();
-    // Not the high one: a ruling on the whole place leaves that one open.
-    let ruled = head.carries.iter().find(|c| c.severity != "high").unwrap();
-    carried.site_key = ruled.site_key.clone();
-    carried.rule_id = ruled.rule_id.clone();
-    let place = [head.clone(), carried];
+    let mut place = vec![head.clone()];
+    place.extend(head.carries.iter().map(|c| SiteRow {
+        site_key: c.site_key.clone(),
+        rule_id: c.rule_id.clone(),
+        ..head.clone()
+    }));
     let view = ViewState {
         query: head.rule_id.clone(),
         ..ViewState::default()
@@ -66,7 +66,33 @@ fn a_place_says_how_many_of_its_records_the_view_hides_for_either_answer() {
     let mut ruling = ruling.expect("the question is asked");
     ruling.pick(&mut plan, true);
     let sentence = place_sentence(&plan);
-    assert!(sentence.contains("The view hides 1 of them."), "{sentence}");
+    // Not the high one: a ruling on the whole place leaves that one open.
+    let closed = head.carries.iter().filter(|c| c.severity != "high").count();
+    let hidden = format!("The view hides {closed} of them.");
+    assert!(sentence.contains(&hidden), "{sentence}");
+}
+
+/// A record whose row was not found is counted as hidden: the reviewer cannot see it either. With no
+/// filter on, nothing is hidden and no row has to be read.
+#[test]
+fn a_record_of_a_place_whose_row_is_not_found_counts_as_hidden() {
+    let mut head = carrier();
+    head.severity = "medium".to_string();
+    let state = DecisionState::Confirmed;
+    let (plan, _) = place_ruling(&head, &state, &BTreeSet::new());
+    let carried = plan.keys.iter().filter(|k| **k != head.site_key).count();
+    assert!(carried > 0, "{plan:?}");
+    let hidden = |view: &ViewState| {
+        let mut plan = plan.clone();
+        note_place_hidden_by_view(&mut plan, None, std::slice::from_ref(&head), view);
+        plan.hidden_by_view
+    };
+    let filtered = ViewState {
+        query: head.rule_id.clone(),
+        ..ViewState::default()
+    };
+    assert_eq!(hidden(&filtered), carried);
+    assert_eq!(hidden(&ViewState::default()), 0);
 }
 
 /// A carrier the gate does not hold keeps the place record, as before: the server's refusal of a

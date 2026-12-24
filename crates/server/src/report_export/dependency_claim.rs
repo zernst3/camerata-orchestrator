@@ -24,29 +24,15 @@ pub(crate) fn audit_ran(report: &ScanReport) -> bool {
             .is_some_and(|s| matches!(s.osv, FeedStamp::NotChecked { .. }))
 }
 
-/// Whether the audit ran and no coverage note says it left something out (M11).
-fn fully_checked(report: &ScanReport) -> bool {
+/// Whether the audit ran and no coverage note says it left something out (M11). A report with no
+/// record of an audit does not show that it ran.
+pub(crate) fn fully_checked(report: &ScanReport) -> bool {
     audit_ran(report)
         && report
             .coverage_notes
             .iter()
             .filter(|n| n.tool == "osv-scanner")
             .all(note_proves_clean)
-}
-
-/// Whether the record says that the audit did not run or left something out. A report that records
-/// nothing about it says neither.
-pub(crate) fn audit_left_out(report: &ScanReport) -> bool {
-    let turned_off = matches!(
-        report
-            .provenance
-            .vulnerability_data
-            .as_ref()
-            .map(|s| &s.osv),
-        Some(FeedStamp::NotChecked { .. })
-    );
-    let mut notes = report.coverage_notes.iter();
-    turned_off || notes.any(|n| n.tool == "osv-scanner" && !note_proves_clean(n))
 }
 
 /// "Clean" means checked in full and nothing found, not "nothing left after the review": a report

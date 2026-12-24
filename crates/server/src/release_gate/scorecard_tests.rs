@@ -57,10 +57,11 @@ fn advisory(severity: &str) -> Finding {
     }
 }
 
-/// A report whose selected rules all ran, with these findings.
+/// A report whose selected rules and dependency check all ran, with these findings.
 fn report(rules: &[&str], findings: Vec<Finding>) -> ScanReport {
     let mut report = scan_report();
     report.provenance.audited_rule_ids = rules.iter().map(|r| r.to_string()).collect();
+    report.provenance.osv_scanner_version = Some("2.4.0".to_string());
     for rule in rules {
         let found = findings.iter().filter(|f| f.rule_id == *rule).count();
         let ledger = &mut report.ledger;
@@ -138,7 +139,7 @@ fn a_vulnerable_package_counts_in_the_security_row() {
             .report_json
             .scorecard
             .footnote
-            .contains("vulnerable package"),
+            .contains("every known vulnerability in a package you use"),
         "the line under the scorecard says what Security counts"
     );
 }
@@ -215,6 +216,20 @@ fn security_is_not_clean_when_the_dependency_check_did_not_run() {
     let stamp = crate::vuln_intel::VulnDataStamp::all_not_checked("it was turned off");
     quiet.provenance.vulnerability_data = Some(stamp);
     let (_, rows) = scorecard(quiet, "Confirmed");
+    assert_eq!(rows["Security"].1, "Partly checked");
+    assert_eq!(rows["Database"].1, "Clean");
+}
+
+/// An old inspection kept no word about a dependency check. Its Dependencies section cannot say that
+/// no package is vulnerable, so its Security row does not say that all is well.
+#[test]
+fn security_is_not_clean_in_an_inspection_with_no_record_of_a_dependency_check() {
+    let mut old = report(&[CLEAN_SECURITY, RULES[2].1], Vec::new());
+    old.provenance.osv_scanner_version = None;
+    assert!(old.provenance.vulnerability_data.is_none() && old.coverage_notes.is_empty());
+    let (package, rows) = scorecard(old, "Confirmed");
+    let dependencies = &package.report_json.dependency_snapshot.empty_line;
+    assert!(dependencies.contains("not fully checked"), "{dependencies}");
     assert_eq!(rows["Security"].1, "Partly checked");
     assert_eq!(rows["Database"].1, "Clean");
 }

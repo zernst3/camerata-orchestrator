@@ -11886,8 +11886,9 @@ The status of a scorecard area reads the same outcomes. An area with an open pro
 (critical or high) or `Attention` (medium or low, or a rule of the area whose open problem is listed under
 another area). It is `Clean` only when its rules were checked and no
 problem in it is open (an accepted one is not); else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
-check`. Security is not `Clean` either when the record says that the dependency audit did not run or left
-something out (`dependency_claim::audit_left_out`). The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
+check`. Security is not `Clean` either unless the record shows that the dependency audit ran and left nothing out
+(`dependency_claim::fully_checked`, which the Dependencies section reads too), so an old inspection with no
+word about an audit reads `Partly checked`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
 problem was found, the first sentence of the summary is followed by the number of rules that were not
 fully checked.
 

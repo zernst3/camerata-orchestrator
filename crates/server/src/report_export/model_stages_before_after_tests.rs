@@ -140,10 +140,10 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             );
             assert_eq!(row.remove("rules_line"), Some(line.into()), "{name}");
         }
-        // #1789: the line under the scorecard says that Security counts the vulnerable packages.
+        // #1789: the line under the scorecard says that Security counts the known vulnerabilities.
         let footnote = &mut after["pdf"]["scorecard"]["footnote"];
         let said = footnote.as_str().expect("the footnote").to_string();
-        let new = " Security also counts every known vulnerable package.";
+        let new = " Security also counts every known vulnerability in a package you use.";
         assert!(said.contains(new), "{name}: {said}");
         *footnote = said.replace(new, "").into();
         let empty_line = after["pdf"]["dependency_snapshot"]

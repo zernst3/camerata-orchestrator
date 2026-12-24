@@ -2386,7 +2386,8 @@ pub(crate) async fn plan_batch(
 }
 
 /// The rows of the place `carrier` heads: itself and every row it carries. Those not in `loaded`,
-/// which the tree has read, are read now.
+/// which the tree has read, are read now. A row that is not found is left out here and counts as
+/// hidden (`note_place_hidden_by_view`).
 async fn place_rows(
     reads: &dyn camerata_ui::review_source::ReviewSource,
     loaded: Vec<SiteRow>,

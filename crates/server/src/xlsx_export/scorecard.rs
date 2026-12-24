@@ -36,7 +36,7 @@ fn still_open(disposition: Option<Disposition>) -> bool {
     }
 }
 
-/// How many vulnerable packages there are by severity: each row of the Dependencies sheet once.
+/// How many known vulnerabilities there are by severity: each row of the Dependencies sheet once.
 pub(super) fn advisory_counts(deps: &[DepRow]) -> [usize; 4] {
     let mut counts = [0; 4];
     for d in deps {
@@ -126,7 +126,7 @@ fn status_word(
 /// The rows of the scorecard, the areas that need the reader first.
 ///
 /// Problems are counted as the All problems sheet lists them ([`super::sheets::problem_counts`]) and
-/// every vulnerable package counts once in the area of the dependency check.
+/// every known vulnerability counts once in the area of the dependency check.
 pub(super) fn scorecard_rows(
     reviewed: &ReviewedReport,
     rows: &[FindingRow],
@@ -194,7 +194,7 @@ pub(super) fn scorecard_rows(
         // rule only.
         let others = facts.fired.iter().filter(|r| !of_area.contains(r.as_str()));
         let checked = tally.checked + others.count();
-        let left_out = *area == dependency_area && dependency_claim::audit_left_out(report);
+        let left_out = *area == dependency_area && !dependency_claim::fully_checked(report);
         let [critical, high, medium, low] = facts.problems;
         out.push(CategoryRowJson {
             category: area.clone(),

@@ -775,8 +775,8 @@ pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize)
 pub fn scorecard_footnote() -> String {
     format!(
         "Each count is the number of problems in that area. A problem with rules from several \
-         areas is counted in each. Security also counts every known vulnerable package. The cover counts {TASKS}: one thing to do, however many places \
-         it covers."
+         areas is counted in each. Security also counts every known vulnerability in a package \
+         you use. The cover counts {TASKS}: one thing to do, however many places it covers."
     )
 }
 

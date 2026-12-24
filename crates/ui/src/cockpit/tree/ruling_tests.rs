@@ -12,7 +12,7 @@ use camerata_api_types::decisions::{DecisionState, RulingScope, Scope};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
-use camerata_ui_core::test_support::review_fixtures::dataset_base;
+use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations};
 use dioxus::html::{
@@ -27,6 +27,8 @@ thread_local! {
     static WRITES: RefCell<Option<Rc<RecordingWrites>>> = const { RefCell::new(None) };
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static LISTENERS: RefCell<Vec<(String, ElementId)>> = const { RefCell::new(Vec::new()) };
+    /// The key of a carried row that the reads do not have.
+    static GONE: RefCell<Option<String>> = const { RefCell::new(None) };
     static UNDO: RefCell<Option<ElementId>> = const { RefCell::new(None) };
 }
 
@@ -39,7 +41,7 @@ fn app() -> Element {
     use_context_provider(|| DoorRequest(door));
     let writes = WRITES.with(|w| w.borrow().clone().expect("a write side"));
     use_context_provider(move || ReviewApi {
-        reads: Rc::new(FixtureReviewSource::base()),
+        reads: Rc::new(FixtureReviewSource::new(base_without_the_gone_row())),
         writes,
     });
     use_context_provider(crate::cockpit::export_gate::HeldRows::new);
@@ -47,6 +49,15 @@ fn app() -> Element {
         crate::cockpit::export_gate::PackageHoldsAll {}
         TreeHost {}
     }
+}
+
+fn base_without_the_gone_row() -> ReviewDataSet {
+    let mut data = dataset_base();
+    if let Some(gone) = GONE.with(|g| g.borrow().clone()) {
+        let row = data.rows.iter_mut().find(|r| r.site_key == gone);
+        row.expect("the carried row").site_key = "another-row".to_string();
+    }
+    data
 }
 
 fn note(m: &Mutations) {
@@ -179,6 +190,21 @@ async fn a_place_decided_under_a_filter_says_how_many_of_its_rules_the_view_hide
     let page = confirm_the_place_with_a_search("").await;
     assert!(!page.contains("The view hides"), "nothing is hidden");
     assert!(!page.contains(whole), "no filter is on");
+}
+
+/// A carried row that is not found is one the reviewer cannot see: the prompt counts it as hidden.
+#[tokio::test(flavor = "current_thread")]
+async fn a_row_of_the_place_that_is_not_found_counts_as_hidden() {
+    let carrier = open_carrier();
+    let hidden = carrier.carries.len();
+    GONE.with(|g| *g.borrow_mut() = Some(carrier.carries[0].site_key.clone()));
+    let page = confirm_the_place_with_a_search(&carrier.rule_id).await;
+    GONE.with(|g| *g.borrow_mut() = None);
+    assert!(
+        page.contains(&format!("The view hides {hidden} of them.")),
+        "{}",
+        &page[page.find("batch-sentence").unwrap()..]
+    );
 }
 
 /// A row of the place that the tree has not read yet is read before the prompt counts.
