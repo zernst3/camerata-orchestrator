@@ -1,0 +1,145 @@
+ROUND 1
+('hard:', 'BAD') apps 6 before 12 after 10 {'person': 5, 'open': 1}
+     ('V18', 'person', 1, [])
+     ('V20', 'person', 2, ['disk_usage: the picked line does not lead from the name to code'])
+     ('V22', 'person', 1, [])
+     ('V24', 'person', 2, [])
+     ('V25', 'person', 2, [])
+     ('V27', 'open', 2, ['claim_state: nothing shows that lib/assistant.js:28 converts what the code gets', 'open_claim: nothing shows that lib/assistant.js:28 converts what the code gets'])
+('hard:', 'GOOD') apps 6 before 13 after 6 {'open': 6}
+     ('V17', ['open', 'open', 'open'], ['gift_coins: the picked line does not lead from the name to code', 'show_wallet: the picked line does not lead from the name to code', 'show_wallet: the picked line does not lead from the name to code', 'gift_coins: the picked line does not lead from the name to code'])
+     ('V19', ['open', 'open', 'open'], ['shift_plan: the picked line does not lead from the name to code', 'swap_shift: the picked line does not lead from the name to code', 'shift_plan: the picked line does not lead from the name to code', 'swap_shift: the picked line does not lead from the name to code'])
+('ordinary:', 'BAD') apps 8 before 12 after 8 {'CERTAIN': 5, 'person': 3}
+     ('V02', 'CERTAIN', 1, [])
+     ('V04', 'CERTAIN', 1, [])
+     ('V06', 'person', 1, [])
+     ('V08', 'person', 1, [])
+     ('V10', 'CERTAIN', 1, [])
+     ('V12', 'CERTAIN', 1, [])
+     ('V14', 'CERTAIN', 1, [])
+     ('V16', 'person', 1, [])
+('ordinary:', 'GOOD') apps 8 before 14 after 4 {'open': 4}
+     ('V01', ['open', 'open', 'open', 'open'], ['search_recipes: the called line calls nothing', 'save_recipe: the called line calls nothing', 'search_recipes: `ingredient` is not described in app/lib/tools.ts:9', 'save_recipe: `recipe_id` is not described in app/lib/tools.ts:16'])
+ROUND 2
+('hard:', 'BAD') apps 6 before 12 after 10 {'person': 5, 'open': 1}
+     ('V18', 'person', 1, [])
+     ('V20', 'person', 2, ['disk_usage: the picked line does not lead from the name to code'])
+     ('V22', 'person', 1, [])
+     ('V24', 'person', 2, [])
+     ('V25', 'person', 2, [])
+     ('V27', 'open', 2, ['claim_state: nothing shows that lib/assistant.js:28 converts what the code gets', 'open_claim: nothing shows that lib/assistant.js:28 converts what the code gets'])
+('hard:', 'GOOD') apps 6 before 13 after 6 {'open': 6}
+     ('V17', ['open', 'open', 'open'], ['gift_coins: the picked line does not lead from the name to code', 'show_wallet: the picked line does not lead from the name to code', 'show_wallet: the picked line does not lead from the name to code', 'gift_coins: the picked line does not lead from the name to code'])
+     ('V19', ['open', 'open', 'open'], ['shift_plan: the picked line does not lead from the name to code', 'swap_shift: the picked line does not lead from the name to code', 'shift_plan: the picked line does not lead from the name to code', 'swap_shift: the picked line does not lead from the name to code'])
+('ordinary:', 'BAD') apps 8 before 12 after 8 {'CERTAIN': 5, 'person': 3}
+     ('V02', 'CERTAIN', 1, [])
+     ('V04', 'CERTAIN', 1, [])
+     ('V06', 'person', 1, [])
+     ('V08', 'person', 1, [])
+     ('V10', 'CERTAIN', 1, [])
+     ('V12', 'CERTAIN', 1, [])
+     ('V14', 'CERTAIN', 1, [])
+     ('V16', 'person', 1, [])
+('ordinary:', 'GOOD') apps 8 before 14 after 4 {'open': 4}
+     ('V01', ['open', 'open', 'open', 'open'], ['save_recipe: the called line calls nothing', 'search_recipes: the called line calls nothing', 'search_recipes: the called line calls nothing', 'save_recipe: the called line calls nothing'])
+
+Lines after round 1 (round 2 is the same)
+=== GOOD V01 ordinary: recipes in Next.js, a switch
+    after: agree 0
+    after: Can't tell whether both ends of `search_recipes` (lib/tools.ts:4) say the same: the name also stands in lib/run-tool.ts:5, where nothing is seen to run it.
+    after: Can't tell whether both ends of `save_recipe` (lib/tools.ts:13) say the same: the name also stands in lib/run-tool.ts:11, where nothing is seen to run it.
+    after: Not read: a list of tools that the code does not show, in app/api/chat/route.ts:10.
+    after: Not read: a list of tools that the code does not show, in app/api/chat/route.ts:20.
+    refused: search_recipes: the called line calls nothing
+    refused: save_recipe: the called line calls nothing
+    refused: search_recipes: `ingredient` is not described in app/lib/tools.ts:9
+    refused: save_recipe: `recipe_id` is not described in app/lib/tools.ts:16
+=== BAD V02 ordinary: flights in Express, the date has another name in the code
+    after: agree 1
+    after: `search_flights` needs `date` in server.js:50. Its description in server.js:12 has no such field, but `departure_date`, which the code does not read.
+=== GOOD V03 ordinary: a shop in Flask, a dict of functions
+    after: agree 3
+=== BAD V04 ordinary: orders in FastAPI, a new tool has no function in the table
+    after: agree 2
+    after: `cancel_order` is described in tool_defs.py:14 and nothing runs it. agent.py:28 runs 2 other tools of its list.
+=== GOOD V05 ordinary: a Telegram bot, a class and if branches
+    after: agree 3
+=== BAD V06 ordinary: a Slack bot, one case has a dash in the name
+    after: agree 1
+    after: Likely a fault, for a person to check: `create_issue` (llm.js:15): the reviewer found no code that runs it.
+=== GOOD V07 ordinary: a package turns the keys into camel case
+    after: agree 2
+=== BAD V08 ordinary: a package turns the keys into camel case, one branch reads the old key
+    after: agree 1
+    after: Likely a fault, for a person to check: `send_confirmation` (src/tools.ts:16): the reviewer found that the code reads `booking_id` in src/chat.ts:23, and gets it as `bookingId` from src/chat.ts:16.
+=== GOOD V09 ordinary: a dict made from the names of the functions
+    after: agree 2
+=== BAD V10 ordinary: a dict made from the names, one parameter is written differently
+    after: agree 2
+    after: `get_neighborhood` needs `zipcode` in helpers/real_estate.py:11. Its description in tools.json:17 has no such field, but `postal_code`, which the code does not read.
+=== GOOD V11 ordinary: a list of tools with their handler beside the parameters
+    after: agree 2
+=== BAD V12 ordinary: a list of tools with their code, one reads a shorter field name
+    after: agree 1
+    after: `contact_sales` needs `mail` in lib/tools.js:24. Its description in lib/tools.js:15 has no such field, but `email`, which the code does not read.
+=== GOOD V13 ordinary: a streamed answer in Python, calls collected by index
+    after: agree 2
+=== BAD V14 ordinary: the final message of a stream, one branch asks for another field
+    after: agree 1
+    after: `search_faq` needs `query` in faq.py:31. Its description in faq.py:10 has no such field, but `question`, which the code does not read.
+=== GOOD V15 ordinary: all exports of a file are the functions
+    after: agree 2
+=== BAD V16 ordinary: all exports of a file are the functions, one has another name
+    after: agree 2
+    after: Likely a fault, for a person to check: `send_invoice` (src/tools.js:9): the reviewer found no code that runs it.
+=== GOOD V17 hard: classes with a definition inside and a method that runs
+    after: agree 0
+    after: Can't tell whether both ends of `show_wallet` (src/tools/wallet.ts:5) say the same: the name is compared with one the code does not show in src/npc.ts:18.
+    after: Can't tell whether both ends of `gift_coins` (src/tools/wallet.ts:16) say the same: the name is compared with one the code does not show in src/npc.ts:18.
+    after: Not read: a list of tools that the code does not show, in src/npc.ts:13.
+    refused: gift_coins: the picked line does not lead from the name to code
+    refused: show_wallet: the picked line does not lead from the name to code
+    refused: show_wallet: the picked line does not lead from the name to code
+    refused: gift_coins: the picked line does not lead from the name to code
+=== BAD V18 hard: a definition inside, and one object has its code under another key
+    after: agree 1
+    after: Likely a fault, for a person to check: `restore_backup` (src/tools/index.js:13): the reviewer found no code that runs it.
+=== GOOD V19 hard: a Python file for each tool, imported by its name
+    after: agree 0
+    after: Can't tell whether both ends of `shift_plan` (crew/skills/shift_plan.py:3) say the same: the arguments go to `load(block.name).run`, which is not read, in crew/agent.py:22.
+    after: Can't tell whether both ends of `swap_shift` (crew/skills/swap_shift.py:3) say the same: the arguments go to `load(block.name).run`, which is not read, in crew/agent.py:22.
+    after: Not read: a list of tools that the code does not show, in crew/agent.py:16.
+    refused: shift_plan: the picked line does not lead from the name to code
+    refused: swap_shift: the picked line does not lead from the name to code
+    refused: shift_plan: the picked line does not lead from the name to code
+    refused: swap_shift: the picked line does not lead from the name to code
+=== BAD V20 hard: a file for each tool, and one has no function of the name the loader calls
+    after: agree 0
+    after: Likely a fault, for a person to check: `restart_service` (definitions.py:10): the reviewer found no code that runs it.
+    after: Can't tell whether both ends of `disk_usage` (definitions.py:2) say the same: the code of a tool is loaded by its name in admin.py:14.
+    refused: disk_usage: the picked line does not lead from the name to code
+=== GOOD V21 hard: a bus with a word before each name
+    after: agree 2
+=== BAD V22 hard: a bus with a word before each name, one listener has another word
+    after: agree 1
+    after: Likely a fault, for a person to check: `pause_alarm` (src/home.js:8): the reviewer found no code that runs it.
+=== GOOD V23 hard: described in camel case, turned into snake case in Python
+    after: agree 2
+=== BAD V24 hard: keys are turned into camel case and every handler reads the old form
+    after: agree 0
+    after: Likely a fault, for a person to check: `locate_truck` (src/dispatcher.ts:7): the reviewer found that the code reads `truck_id` in src/handlers.ts:4, and gets it as `truckId` from src/dispatcher.ts:20.
+    after: Likely a fault, for a person to check: `assign_driver` (src/dispatcher.ts:8): the reviewer found that the code reads `truck_id` in src/handlers.ts:5, and gets it as `truckId` from src/dispatcher.ts:20.
+=== BAD V25 hard: a package turns keys into snake case and every handler reads the old form
+    after: agree 0
+    after: Likely a fault, for a person to check: `find_doctor` (clinic/schemas.py:2): the reviewer found that the code reads `fieldOfWork` in clinic/handlers.py:5, and gets it as `field_of_work` from clinic/assistant.py:16.
+    after: Likely a fault, for a person to check: `make_appointment` (clinic/schemas.py:10): the reviewer found that the code reads `doctorId` in clinic/handlers.py:9, and gets it as `doctor_id` from clinic/assistant.py:16.
+=== GOOD V26 hard: keys are turned into camel case, and every name is one word
+    after: agree 2
+=== BAD V27 hard: keys are turned into camel case, one handler takes one key in each form
+    after: agree 0
+    after: Can't tell whether both ends of `open_claim` (lib/assistant.js:7) say the same: the arguments go to `_.mapKeys`, which is not read, in lib/keys.js:2.
+    after: Can't tell whether both ends of `claim_state` (lib/assistant.js:15) say the same: the arguments go to `_.mapKeys`, which is not read, in lib/keys.js:2.
+    refused: claim_state: nothing shows that lib/assistant.js:28 converts what the code gets
+    refused: open_claim: nothing shows that lib/assistant.js:28 converts what the code gets
+=== GOOD V28 hard: only one of two branches gets the keys in camel case
+    after: agree 2

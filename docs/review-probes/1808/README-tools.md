@@ -101,3 +101,25 @@ gets a new difference.
 | Correct apps with a wrong certain difference | 0 of 15 |
 | Correct apps with lines left | 3 of 15: U13 (2), U17 (2), U23 (3) |
 | Faults: certain / for a person / only "can't tell" / hidden | 6 / 7 / 1 (U24) / 1 (U10) |
+
+## Second unseen set, at e8edb0b91
+
+28 new apps, 16 ordinary and 12 hard, half with one fault. They were pushed (a531b99ee) before the
+fix, its commit message or the decisions were read. 26 questions, two rounds, three fresh helpers
+each, about 509,000 tokens.
+
+- `fourth-apps-unseen.txt`: the apps. `fourth-answers-1.txt` and `-2.txt`: the answers.
+- `fourth-results.txt`: counts for each round, and the lines that are left.
+- `fourth-wrong-answers-by-hand.txt`: wrong answers for V16, V18, V20, V22 and V24, written by
+  hand to see what the check lets through. No helper gave them.
+- `fourth-extra-apps.txt`, `fourth-extra-answers.txt`: X1 and X2 (a file loaded by name that has no
+  function of the called name), Y1 to Y3 (a conversion in the same line as the call).
+- `fourth-stricter-check.diff.txt`: a trial of three stricter checks, switched by `PROTO`. It is
+  not a proposal for the code as it stands. Replayed on the kept answers: `a` (the object has to
+  have the called key) costs no line, `b` (a function found by its name has that name) costs 4 lines
+  in two apps, `c` (the called part is the name of the function) costs 4 lines in three apps.
+
+V01 has no `tsconfig.json`, so its `@/` paths lead nowhere. That is a gap in the app as written.
+With the usual file it agrees without a question. The four lines are still counted.
+
+Build the probe with `third-tool_trial.rs.txt` as `crates/checks/examples/tool_trial.rs`.

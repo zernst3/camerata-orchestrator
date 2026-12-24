@@ -1,0 +1,69 @@
+##### BAD X1 0
+TOOL disk
+PICKED AT src/tools/disk.js:1
+CALLED AT src/a.js:11
+NOT CONVERTED
+READS path needed AT src/tools/disk.js:1
+
+TOOL restart
+PICKED AT src/tools/restart.js:1
+CALLED AT src/a.js:11
+NOT CONVERTED
+READS service needed AT src/tools/restart.js:1
+##### GOOD X2 0
+TOOL disk
+PICKED AT src/tools/disk.js:1
+CALLED AT src/a.js:11
+NOT CONVERTED
+READS path needed AT src/tools/disk.js:1
+
+TOOL restart
+PICKED AT src/tools/restart.js:1
+CALLED AT src/a.js:11
+NOT CONVERTED
+READS service needed AT src/tools/restart.js:1
+##### GOOD Y1 0
+TOOL claim_state
+PICKED AT lib/claims.js:4
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM claim_number TO claimNumber
+READS claimNumber needed AT lib/claims.js:4
+
+TOOL open_claim
+PICKED AT lib/claims.js:3
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM policy_number TO policyNumber
+CONVERTED AT lib/assistant.js:28 FROM damage_text TO damageText
+READS policyNumber needed AT lib/claims.js:3
+READS damageText needed AT lib/claims.js:3
+
+##### GOOD Y2 0
+TOOL claim_state
+PICKED AT lib/claims.js:4
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM claim_number TO claimNumber
+READS claimNumber needed AT lib/claims.js:4
+
+TOOL open_claim
+PICKED AT lib/claims.js:3
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM policy_number TO policyNumber
+CONVERTED AT lib/assistant.js:28 FROM damage_text TO damageText
+READS policyNumber needed AT lib/claims.js:3
+READS damageText needed AT lib/claims.js:3
+
+##### BAD Y3 0
+TOOL claim_state
+PICKED AT lib/claims.js:4
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM claim_number TO claimNumber
+READS claimNumber needed AT lib/claims.js:4
+
+TOOL open_claim
+PICKED AT lib/claims.js:3
+CALLED AT lib/assistant.js:28
+CONVERTED AT lib/assistant.js:28 FROM policy_number TO policyNumber
+CONVERTED AT lib/assistant.js:28 FROM damage_text TO damageText
+READS policyNumber needed AT lib/claims.js:3
+READS damage_text needed AT lib/claims.js:3
+
