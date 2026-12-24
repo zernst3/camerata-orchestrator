@@ -1,0 +1,424 @@
+
+=== GOOD 01 express+socket.io JS, getIO singleton
+--- server/socket.js
+const { Server } = require("socket.io");
+let io;
+module.exports = {
+  init(server) { io = new Server(server); io.on("connection", (socket) => { socket.on("join", (r) => socket.join(r)); }); return io; },
+  getIO() { if (!io) throw new Error("no io"); return io; },
+};
+--- server/orders.js
+const { getIO } = require("./socket");
+exports.pay = (req, res) => { getIO().to(req.params.id).emit("order:paid", 1); res.end(); };
+--- client/a.js
+import { io } from "socket.io-client";
+const socket = io("http://localhost:3000");
+socket.emit("join", "a");
+socket.on("order:paid", show);
+=== GOOD 02 express app.set io, req.app.get
+--- server/index.js
+const express = require("express");
+const app = express();
+const http = require("http").createServer(app);
+const io = require("socket.io")(http);
+app.set("io", io);
+io.on("connection", (socket) => { socket.on("join", (r) => socket.join(r)); });
+app.post("/pay", (req, res) => { req.app.get("io").emit("order:paid", 1); res.end(); });
+--- client/a.js
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", "a");
+socket.on("order:paid", show);
+=== GOOD 03 vue composable used in .vue and .ts
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); });
+export const paid = () => io.emit("order:paid");
+export const low = () => io.emit("stock:low");
+--- web/socket.ts
+import { io } from "socket.io-client";
+export const socket = io();
+--- web/useEvent.ts
+import { onMounted, onUnmounted } from "vue";
+import { socket } from "./socket";
+export function useEvent(name: string, run: (x: unknown) => void) {
+  onMounted(() => socket.on(name, run));
+  onUnmounted(() => socket.off(name, run));
+}
+--- web/store.ts
+import { useEvent } from "./useEvent";
+import { socket } from "./socket";
+export function useStock() { useEvent("stock:low", warn); socket.emit("join", 1); }
+--- web/Order.vue
+<script setup lang="ts">
+import { useEvent } from "./useEvent";
+useEvent("order:paid", () => refresh());
+</script>
+<template><p>Order</p></template>
+=== GOOD 04 supabase helper used in svelte and ts
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+--- lib/live.ts
+import { supabase } from "./supabase";
+export function listen(event: string, run: (x: unknown) => void) {
+  return supabase.channel("kitchen").on("broadcast", { event }, run).subscribe();
+}
+export function tell(event: string, payload: unknown) {
+  return supabase.channel("kitchen").send({ type: "broadcast", event, payload });
+}
+--- src/stock.ts
+import { listen, tell } from "../lib/live";
+listen("sold_out", warn);
+export const ready = () => tell("meal_ready", {});
+export const sold = () => tell("sold_out", {});
+--- src/routes/+page.svelte
+<script lang="ts">
+  import { listen } from "../../lib/live";
+  listen("meal_ready", () => (ready = true));
+</script>
+=== GOOD 05 inngest helper with enum, sender in script folder
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+--- src/inngest/functions.ts
+import { inngest } from "./client";
+export const receipt = inngest.createFunction({ id: "receipt" }, { event: "shop/order.paid" }, async ({ event, step }) => { await step.run("mail", () => mail(event.data)); });
+export const backfill = inngest.createFunction({ id: "backfill" }, { event: "shop/backfill.requested" }, async () => {});
+--- src/pay.ts
+import { inngest } from "./inngest/client";
+export async function pay(id: string) { await inngest.send({ name: "shop/order.paid", data: { id } }); }
+--- scripts/backfill.ts
+import { inngest } from "../src/inngest/client";
+await inngest.send({ name: "shop/backfill.requested", data: {} });
+=== GOOD 06 inngest class wrapper with topic prefix
+--- src/events.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+class Events {
+  constructor(private client: Inngest) {}
+  publish(name: string, data: unknown) { return this.client.send({ name: `shop/${name}`, data }); }
+}
+export const events = new Events(inngest);
+--- src/pay.ts
+import { events } from "./events";
+export const pay = () => events.publish("order.paid", {});
+--- src/fn.ts
+import { inngest } from "./events";
+export const a = inngest.createFunction({ id: "a" }, { event: "shop/order.paid" }, async () => {});
+=== GOOD 07 react context + custom hook + admin namespace
+--- server/index.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.of("/admin").on("connection", (socket) => { socket.on("ban", (u) => { io.of("/").to(u).emit("banned"); }); });
+io.on("connection", (socket) => { socket.on("chat", (m) => socket.broadcast.emit("chat", m)); });
+--- web/ctx.tsx
+import { createContext, useContext, useMemo } from "react";
+import { io } from "socket.io-client";
+const Ctx = createContext(null);
+export const Provider = ({ children }) => { const s = useMemo(() => io(import.meta.env.VITE_WS), []); return <Ctx.Provider value={s}>{children}</Ctx.Provider>; };
+export const useSocket = () => useContext(Ctx);
+--- web/Chat.tsx
+import { useSocket } from "./ctx";
+export function Chat() { const s = useSocket(); s.on("chat", show); s.on("banned", bye); return <button onClick={() => s.emit("chat", "x")} />; }
+--- admin/ban.ts
+import { io } from "socket.io-client";
+const s = io("https://api.acme.test/admin");
+s.emit("ban", 7);
+=== GOOD 08 helper package in another repository, callers in both
+--- acme/live::package.json
+{"name":"@acme/live"}
+--- acme/live::src/index.ts
+import { io } from "socket.io-client";
+const socket = io();
+export function onEvent(name: string, run: () => void) { socket.on(name, run); }
+export function send(name: string) { socket.emit(name); }
+onEvent("version", reload);
+--- acme/web::src/a.ts
+import { onEvent, send } from "@acme/live";
+onEvent("order:paid", show);
+send("join");
+--- acme/api::src/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); socket.emit("version"); });
+export const paid = () => io.emit("order:paid");
+=== GOOD 09 fetchSockets, for of, once await
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("hello", hi); });
+export async function kick(room) { for (const s of await io.in(room).fetchSockets()) { s.emit("kicked"); s.disconnect(true); } }
+--- web/a.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("hello");
+socket.on("kicked", bye);
+=== GOOD 10 name converted by helper (wire name kebab)
+--- server/io.ts
+import { Server } from "socket.io";
+import { wire } from "../shared/wire";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); });
+export const paid = () => io.emit(wire("orderPaid"));
+export const low = () => io.emit("stock-low");
+--- shared/wire.ts
+export const wire = (name: string) => name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+--- web/a.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join");
+socket.on("order-paid", show);
+socket.on("stock-low", show);
+=== GOOD 11 inngest several functions from a list, onFailure, invoke, cron
+--- src/a.ts
+import { Inngest, cron } from "inngest";
+const inngest = new Inngest({ id: "s" });
+const EVENTS = ["shop/a", "shop/b"] as const;
+export const all = EVENTS.map((name) => inngest.createFunction({ id: name }, { event: name }, async ({ step }) => { await step.sendEvent("next", { name: "shop/done", data: {} }); }));
+export const done = inngest.createFunction({ id: "done", onFailure: async ({ step }) => { await step.sendEvent("x", { name: "shop/failed", data: {} }); } }, { event: "shop/done" }, work);
+export const failed = inngest.createFunction({ id: "failed" }, { event: "shop/failed" }, work);
+export const nightly = inngest.createFunction({ id: "n" }, { cron: "0 3 * * *" }, work);
+export const go = () => inngest.send([{ name: "shop/a", data: {} }, { name: "shop/b", data: {} }]);
+=== GOOD 12 python server, js client
+--- api/main.py
+import socketio
+sio = socketio.AsyncServer()
+@sio.on("join")
+async def join(sid, room):
+    await sio.emit("order:paid", room=room)
+--- web/a.js
+import { io } from "socket.io-client";
+const s = io();
+s.emit("join", 1);
+s.on("order:paid", show);
+=== GOOD 13 python inngest worker, ts sender
+--- worker/fn.py
+import inngest
+client = inngest.Inngest(app_id="shop")
+@client.create_function(fn_id="r", trigger=inngest.TriggerEvent(event="shop/order.paid"))
+async def r(ctx, step): pass
+--- web/a.ts
+import { Inngest } from "inngest";
+const c = new Inngest({ id: "shop" });
+await c.send({ name: "shop/order.paid", data: {} });
+=== GOOD 14 supabase: broadcast with self (cursor), edge function httpSend, enum type
+--- lib/s.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+--- app/Cursors.tsx
+import { useEffect } from "react";
+import { supabase } from "../lib/s";
+import { REALTIME_LISTEN_TYPES } from "@supabase/supabase-js";
+export function Cursors({ room }) {
+  useEffect(() => {
+    const ch = supabase.channel(`doc-${room}`, { config: { broadcast: { self: false } } });
+    ch.on(REALTIME_LISTEN_TYPES.BROADCAST, { event: "cursor" }, move).subscribe((st) => { if (st === "SUBSCRIBED") window.onmousemove = (e) => ch.send({ type: "broadcast", event: "cursor", payload: { x: e.x } }); });
+    return () => { supabase.removeChannel(ch); };
+  }, [room]);
+  return null;
+}
+=== GOOD 15 legacy alias: server still emits old name for old mobile app? receivers in Kotlin
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); });
+export const paid = () => { io.emit("order:paid"); io.emit("orderPaidPush"); };
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("join");
+s.on("order:paid", show);
+--- android/Live.kt
+import io.socket.client.IO
+val socket = IO.socket("https://api")
+socket.on("orderPaidPush") { notify() }
+=== GOOD 16 vue-socket.io options in component
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("join", join); });
+export const paid = () => { io.emit("order:paid"); io.emit("version"); };
+--- web/main.ts
+import VueSocketIO from "vue-socket.io";
+import { io } from "socket.io-client";
+const connection = io();
+connection.on("version", check);
+connection.emit("join");
+app.use(new VueSocketIO({ connection }));
+--- web/Order.vue
+<script>
+export default { sockets: { "order:paid"(o) { this.o = o; } } };
+</script>
+=== GOOD 17 two real names that look alike, both in order; tRPC ctx.inngest
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/cell.lock" }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/cell.unlock" }, w2);
+--- src/r.ts
+export const lock = p.mutation(async ({ ctx }) => { await ctx.inngest.send({ name: "shop/cell.lock", data: {} }); await ctx.inngest.send({ name: "shop/cell.unlock", data: {} }); });
+=== GOOD 18 typed emitter with map of events and Object.entries
+--- src/names.ts
+export const NAMES = { paid: "shop/order.paid", sent: "shop/order.sent" } as const;
+--- src/a.ts
+import { Inngest } from "inngest";
+import { NAMES } from "./names";
+export const inngest = new Inngest({ id: "s" });
+export const publish = (kind: keyof typeof NAMES, data: unknown) => inngest.send({ name: NAMES[kind], data });
+export const f = inngest.createFunction({ id: "f" }, { event: NAMES.paid }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/order.sent" }, w2);
+--- src/b.ts
+import { publish } from "./a";
+publish("paid", {}); publish("sent", {});
+=== GOOD 19 unreadable? jsx page uses helper from .mdx / .astro
+--- lib/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+export const on = (name: string, run: () => void) => socket.on(name, run);
+export const send = (name: string) => socket.emit(name);
+--- src/a.ts
+import { on, send } from "../lib/live";
+on("tick", tick); send("hi");
+--- src/pages/index.astro
+<div id="x"></div>
+<script>
+import { on, send } from "../../lib/live";
+on("price", show);
+send("subscribe");
+</script>
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", hi); s.on("subscribe", () => s.emit("price")); s.emit("tick"); });
+=== GOOD 20 inngest default parameter name
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const track = (data: unknown, name = "shop/tracked") => inngest.send({ name, data });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/tracked" }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/special" }, w2);
+--- src/b.ts
+import { track } from "./a";
+track({}); track({}, "shop/special");
+=== BAD 01 renamed inngest event
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/order.completed" }, w);
+export const h = inngest.createFunction({ id: "h" }, { event: "shop/user.created" }, w);
+export const go = () => { inngest.send({ name: "shop/order.finished", data: {} }); inngest.send({ name: "shop/user.created", data: {} }); };
+=== BAD 02 two separate faults that look alike (lock/unlock)
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/cell.lock" }, w);
+export const h = inngest.createFunction({ id: "h" }, { event: "shop/user.created" }, w);
+export const go = () => { inngest.send({ name: "shop/cell.unlock", data: {} }); inngest.send({ name: "shop/user.created", data: {} }); };
+=== BAD 03 socket.io: case differs orderPaid / order_paid
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("join", j); s.emit("order_paid"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("join"); s.on("orderPaid", show);
+=== BAD 04 inside React context both wrong
+--- server/index.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (socket) => { socket.on("chat:send", (m) => socket.broadcast.emit("chat:new", m)); });
+--- web/ctx.tsx
+import { createContext, useContext, useMemo } from "react";
+import { io } from "socket.io-client";
+const Ctx = createContext(null);
+export const Provider = ({ children }) => { const s = useMemo(() => io(), []); return <Ctx.Provider value={s}>{children}</Ctx.Provider>; };
+export const useSocket = () => useContext(Ctx);
+--- web/Chat.tsx
+import { useSocket } from "./ctx";
+export function Chat() { const s = useSocket(); s.on("message", show); s.emit("chat:send", 1); s.emit("typing:start"); return null; }
+=== BAD 05 supabase wrong channel name
+--- lib/s.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+--- app/a.ts
+import { supabase } from "../lib/s";
+supabase.channel("orders").send({ type: "broadcast", event: "paid", payload: {} });
+supabase.channel("room").send({ type: "broadcast", event: "x", payload: {} });
+--- app/b.ts
+import { supabase } from "../lib/s";
+supabase.channel("order-updates").on("broadcast", { event: "paid" }, show).subscribe();
+supabase.channel("room").on("broadcast", { event: "x" }, show).subscribe();
+=== BAD 06 express app.set io, wrong name
+--- server/index.js
+const express = require("express");
+const app = express();
+const io = require("socket.io")(http);
+app.set("io", io);
+io.on("connection", (socket) => { socket.on("join", (r) => socket.join(r)); });
+app.post("/pay", (req, res) => { io.emit("order:done", 1); res.end(); });
+--- client/a.js
+import { io } from "socket.io-client";
+const socket = io();
+socket.emit("join", "a");
+socket.on("order:paid", show);
+=== BAD 07 all supabase senders, listener only for presence (no receiver at all)
+--- lib/s.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(url, key);
+supabase.channel("orders").send({ type: "broadcast", event: "paid", payload: {} });
+=== BAD 08 inngest function not registered in serve
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/a" }, w);
+export const h = inngest.createFunction({ id: "h" }, { event: "shop/b" }, w);
+export const go = () => { inngest.send({ name: "shop/a", data: {} }); inngest.send({ name: "shop/b", data: {} }); };
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest, f } from "../../../src/a";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [f] });
+=== BAD 09 waitForEvent for an event nobody sends
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/a" }, async ({ step }) => { await step.waitForEvent("w", { event: "shop/approved", timeout: "1d" }); });
+export const go = () => { inngest.send({ name: "shop/a", data: {} }); };
+=== BAD 10 listener for app event on the client namespace missing
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.of("/admin").on("connection", (s) => { s.on("ban", b); });
+io.on("connection", (s) => { s.on("hi", b); });
+--- web/a.ts
+import { io } from "socket.io-client";
+const s = io(); s.emit("hi"); s.emit("ban");
+=== BAD 11 inngest first word differs (app/ vs shop/)
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/order.paid" }, w);
+export const h = inngest.createFunction({ id: "h" }, { event: "app/user.created" }, w);
+export const go = () => { inngest.send({ name: "app/order.paid", data: {} }); inngest.send({ name: "app/user.created", data: {} }); };
+=== BAD 12 listener only in a hook nobody calls
+--- server/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hi", b); s.emit("late"); });
+--- web/a.ts
+import { io } from "socket.io-client";
+export const socket = io();
+socket.emit("hi"); socket.on("lat", show);
+=== BAD 13 BullMQ, Pusher: other tools
+--- a.ts
+import { Queue, Worker } from "bullmq";
+const q = new Queue("mail"); q.add("send-reciept", {});
+new Worker("mail", async (job) => { switch (job.name) { case "send-receipt": return go(); default: throw new Error("x"); } });
+=== BAD 14 v1 v2 both faults
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/import.v1" }, w);
+export const h = inngest.createFunction({ id: "h" }, { event: "shop/user.created" }, w);
+export const go = () => { inngest.send({ name: "shop/import.v2", data: {} }); inngest.send({ name: "shop/user.created", data: {} }); };

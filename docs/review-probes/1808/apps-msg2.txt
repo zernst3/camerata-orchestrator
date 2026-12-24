@@ -1,0 +1,92 @@
+
+=== GOOD 21 monorepo workspace package in one repository
+--- packages/live/package.json
+{"name":"@acme/live","main":"src/index.ts"}
+--- packages/live/src/index.ts
+import { io } from "socket.io-client";
+const socket = io();
+export const on = (n: string, f: () => void) => socket.on(n, f);
+export const send = (n: string) => socket.emit(n);
+--- apps/web/package.json
+{"name":"web","dependencies":{"@acme/live":"*"}}
+--- apps/web/src/a.ts
+import { on, send } from "@acme/live";
+on("price", show); send("subscribe");
+--- apps/api/src/io.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("subscribe", () => s.emit("price")); });
+=== GOOD 22 helper called from a file that can't be parsed
+--- lib/live.ts
+import { io } from "socket.io-client";
+const socket = io();
+export const on = (n: string, f: () => void) => socket.on(n, f);
+--- a.ts
+import { on } from "./lib/live";
+on("tick", f);
+--- src/build/notify.ts
+import { on } from "../../lib/live";
+on("price", show);
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.emit("tick"); s.emit("price"); });
+=== GOOD 23 redux middleware, event names in actions
+--- server.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("cart:add", add); s.emit("cart:changed"); });
+--- mw.ts
+import { io } from "socket.io-client";
+const socket = io();
+export const mw = (store) => { socket.on("cart:changed", (c) => store.dispatch({ type: "cart", c })); return (next) => (a) => { if (a.meta?.socket) socket.emit(a.meta.socket, a.payload); return next(a); }; };
+=== GOOD 24 inngest sent through nest service, listeners in separate modules
+--- src/inngest.service.ts
+import { Injectable } from "@nestjs/common";
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+@Injectable()
+export class InngestService { readonly client = inngest; async emit(name: string, data: object) { await this.client.send({ name, data }); } }
+--- src/orders.ts
+export class Orders { constructor(private readonly inngest: InngestService) {} async pay() { await this.inngest.emit("shop/order.paid", {}); } }
+--- src/fn.ts
+import { inngest } from "./inngest.service";
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/order.paid" }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/x" }, w);
+export const go = () => inngest.send({ name: "shop/x", data: {} });
+=== GOOD 25 supabase in python sender, ts receiver
+--- api/a.py
+from supabase import create_client
+ch = sb.channel("orders")
+ch.send_broadcast("paid", {})
+--- web/a.ts
+import { createClient } from "@supabase/supabase-js";
+const s = createClient(u, k);
+s.channel("orders").on("broadcast", { event: "paid" }, f).on("broadcast", { event: "x" }, f).subscribe();
+s.channel("orders").send({ type: "broadcast", event: "x", payload: {} });
+=== GOOD 26 websocket sender by Inngest cloud / inngest CLI in shell file
+--- src/a.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "s" });
+export const f = inngest.createFunction({ id: "f" }, { event: "shop/a" }, w);
+export const g = inngest.createFunction({ id: "g" }, { event: "shop/reindex" }, w);
+export const go = () => inngest.send({ name: "shop/a", data: {} });
+--- ops/reindex.sh
+curl -X POST "https://inn.gs/e/$INNGEST_EVENT_KEY" -d '{"name":"shop/reindex","data":{}}'
+=== GOOD 27 socket stored in class map, broadcast by adapter, off by names
+--- server.js
+import { Server } from "socket.io";
+class Hub { constructor(http) { this.io = new Server(http); this.io.on("connection", this.onConnect); } onConnect = (socket) => { socket.on("move", (m) => socket.to("g").emit("moved", m)); }; }
+new Hub(http);
+--- web.js
+import { io } from "socket.io-client";
+const s = io(); s.emit("move", 1); s.on("moved", f);
+=== BAD 15 one name in one app fault with hook in vue only (no false)
+--- server.py
+import socketio
+sio = socketio.Server()
+@sio.on("jion")
+def j(sid): pass
+--- a.js
+import { io } from "socket.io-client";
+io().emit("join");

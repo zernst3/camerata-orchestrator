@@ -1,0 +1,21 @@
+use super::repos;
+#[test]
+fn probe() {
+    let text = std::fs::read_to_string(std::env::var("PROBES").unwrap()).unwrap();
+    for app in text.split("\n=== ").skip(1) {
+        let (name, body) = app.split_once('\n').unwrap();
+        let mut by: std::collections::BTreeMap<String, Vec<(String, String)>> = Default::default();
+        for f in format!("\n{body}").split("\n--- ").skip(1) {
+            let (path, code) = f.split_once('\n').unwrap();
+            let (r, p) = path.split_once("::").unwrap_or(("acme/shop", path));
+            by.entry(r.into()).or_default().push((p.into(), code.into()));
+        }
+        let v: Vec<(String, Vec<(&str, &str)>)> = by.iter().map(|(r, f)| (r.clone(), f.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect())).collect();
+        let w: Vec<(&str, &[(&str, &str)])> = v.iter().map(|(r, f)| (r.as_str(), f.as_slice())).collect();
+        let seen = repos(&w);
+        let met = seen.found.outcomes.iter().filter(|o| **o == super::Outcome::Met).count();
+        println!("=== {name}: ends {} met {met} gaps {}", seen.lists.ends.len(), seen.lists.gaps.len());
+        for d in seen.differences() { println!("   DIFF {d}"); }
+        for d in seen.not_compared() { println!("   open {d}"); }
+    }
+}

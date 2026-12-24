@@ -1,0 +1,24 @@
+use super::{compared, lines};
+fn apps() -> Vec<(String, Vec<(String, String)>)> {
+    let text = std::fs::read_to_string(std::env::var("PROBES").unwrap()).unwrap();
+    text.split("\n=== ").skip(1).map(|app| {
+        let (name, body) = app.split_once('\n').unwrap();
+        let files = format!("\n{body}").split("\n--- ").skip(1).map(|f| {
+            let (p, c) = f.split_once('\n').unwrap();
+            (p.to_string(), c.to_string())
+        }).collect();
+        (name.to_string(), files)
+    }).collect()
+}
+#[test]
+fn probe() {
+    for (name, files) in apps() {
+        let f: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let c = compared(&f);
+        println!("=== {name}: SETTINGS names {} agree {} quiet {:?} only-set {}", c.names, c.agree, c.quiet, c.set_and_not_read);
+        for l in lines(&c) { println!("   {l}"); }
+        for n in &c.not_read { println!("   notread {}:{} {} {:?}", n.place.file, n.place.line, n.why.words(), n.hides); }
+        let s = super::super::super::schedule_ends::tests::probed(&f);
+        for l in s { println!("   {l}"); }
+    }
+}
