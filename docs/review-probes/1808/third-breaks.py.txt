@@ -1,0 +1,39 @@
+# Third review of issue 1808: deliberate breaks (MUT=1..7) and possible repairs (TRY=job|pkg|doc|comment|chan).
+# Run it above two worktrees called msg and set. Never commit the result.
+S='./'
+def sub(f,a,b):
+    p=S+f; t=open(p).read(); assert t.count(a)==1,(f,a,t.count(a)); open(p,'w').write(t.replace(a,b))
+M=lambda n:f'std::env::var("MUT").is_ok_and(|v| v == "{n}")'
+HAS=lambda n:f'std::env::var("TRY").is_ok_and(|v| v.split(\',\').any(|x| x == "{n}"))'
+m='msg/crates/checks/src/message_ends/'
+# possible repairs, to measure them
+sub(m+'branches.rs','        is_lost: false,\n','        is_lost: false,\n        before: false,\n')
+sub(m+'branches.rs','    is_lost: bool,\n','    is_lost: bool,\n    before: bool,\n')
+sub(m+'branches.rs','    if walk.is_lost {',f'    let only_before = {HAS("job")} && walk.names.is_empty();\n    if walk.is_lost || (walk.before && !only_before) {{')
+sub(m+'branches.rs','self.is_lost |= is_awaited || !is_language;','self.before |= is_awaited || !is_language;')
+sub(m+'mentions.rs','    for other in others {\n        search.look',f'''    let (doc, comment, pkg) = ({HAS("doc")}, {HAS("comment")}, {HAS("pkg")});
+    for other in others {{
+        let is_page = other.kind == Kind::Prose && !crate::client_server::syntax::is_ecma(other.path);
+        if (doc && is_page) || (comment && other.kind == Kind::Prose && !is_page)
+            || (pkg && other.path.ends_with("package.json")) {{ continue; }}
+        search.look''')
+sub(m+'mentions.rs','        if let (true, Some(channel)) =',f'        if {HAS("chan")} {{ continue; }}\n        if let (true, Some(channel)) =')
+# breaks
+sub(m+'mentions.rs','            if other.kind == Kind::File {',f'            if other.kind == Kind::File && !{M(1)} {{')
+sub(m+'readers/unfollowed.rs','    if library.family.is_empty() ||',f'    if {M(2)} || library.family.is_empty() ||')
+sub(m+'constants.rs','    if texts.is_empty() {',f'    if {M(3)} || texts.is_empty() {{')
+sub(m+'mentions.rs','            other.kind == Kind::File && !one.is_channel && starts_built',f'            !{M(4)} && other.kind == Kind::File && !one.is_channel && starts_built')
+sub(m+'branches.rs','    fn may_get_more(&self, table: At) -> bool {\n',f'    fn may_get_more(&self, table: At) -> bool {{\n        if {M(5)} {{ return false; }}\n')
+sub(m+'mentions.rs','            Kind::Key => is_all && !one.is_channel,',f'            Kind::Key => is_all && !one.is_channel && !{M(6)},')
+s='set/crates/checks/src/setting_ends/'; c='set/crates/checks/src/schedule_ends/'
+sub(s+'compare.rs','} else if !self.ends.described.contains(unit) {',f'}} else if !{M(1)} && !self.ends.described.contains(unit) {{')
+sub(s+'form.rs','    pub fn is_held(&self) -> bool {\n        true',f'    pub fn is_held(&self) -> bool {{\n        !{M(2)}')
+sub(s+'writes.rs','            if starts_a_program(program, member)\n',f'            if {M(3)} || starts_a_program(program, member)\n')
+sub(s+'mentions.rs','files.iter().filter(|(path, _)| deploys(path));',f'files.iter().filter(|(path, _)| !{M(4)} && deploys(path));')
+sub(c+'compare.rs','        call.when.is_some()\n',f'        !{M(5)} && call.when.is_some()\n')
+sub(c+'in_front.rs','                is_answer_class(&program.value(At { file, node })) &&',f'                !{M(6)} && is_answer_class(&program.value(At {{ file, node }})) &&')
+sub(c+'pages.rs','                .or_else(|| inner.strip_prefix("public/").map(written))?;',f'                .or_else(|| inner.strip_prefix("public/").filter(|_| !{M(7)}).map(written))?;')
+sub(s+'form.rs','no file we read uses it; an installed \\\n',f'nothing uses it; an installed \\\n') if False else None
+# TRY=similar: a single name with a word more or less in the package's own example is held.
+sub(s+'compare.rs','Some((if is_only { near } else { Near::Similar }, set))','''let near = if std::env::var("TRY").is_ok_and(|v| v == "similar") { Near::Spelling } else { near };
+        Some((if is_only { near } else { Near::Similar }, set))''')

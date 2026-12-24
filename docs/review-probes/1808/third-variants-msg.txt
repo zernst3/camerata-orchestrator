@@ -1,0 +1,1322 @@
+The apps with a fault of third-apps-msg.txt, each with one ordinary addition. Made by a script.
+=== BAD D15-comment notes app: the page waits for note:delete, the server sends note:deleted
+--- package.json
+{"name":"shared-notes","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Shared notes
+
+Notes for a team, changes appear at once for everybody.
+--- server/sockets.ts
+import type { Server } from "socket.io";
+import { notes } from "./notes";
+
+export function setUpSockets(io: Server) {
+  io.on("connection", (socket) => {
+    socket.on("note:save", async (note) => {
+      const saved = await notes.save(note);
+      io.emit("note:saved", saved);
+    });
+    socket.on("note:remove", async (id: string) => {
+      await notes.remove(id);
+      // note:deleted tells the others about it
+io.emit("note:deleted", id);
+    });
+  });
+}
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { setUpSockets } from "./sockets";
+
+const server = createServer(express());
+setUpSockets(new Server(server));
+server.listen(3000);
+--- client/useNotes.ts
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+type Note = { id: string; text: string };
+const socket = io();
+
+export function useNotes(initial: Note[]) {
+  const [notes, setNotes] = useState(initial);
+  useEffect(() => {
+    socket.on("note:saved", (note: Note) => setNotes((all) => [...all.filter((n) => n.id !== note.id), note]));
+    socket.on("note:delete", (id: string) => setNotes((all) => all.filter((n) => n.id !== id)));
+    return () => {
+      socket.off("note:saved");
+      socket.off("note:delete");
+    };
+  }, []);
+  return {
+    notes,
+    save: (note: Note) => socket.emit("note:save", note),
+    remove: (id: string) => socket.emit("note:remove", id),
+  };
+}
+--- server/notes.ts
+const all = new Map<string, any>();
+export const notes = {
+  save: async (note: any) => { all.set(note.id, note); return note; },
+  remove: async (id: string) => { all.delete(id); },
+};
+
+=== BAD D15-readme notes app: the page waits for note:delete, the server sends note:deleted
+--- package.json
+{"name":"shared-notes","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Shared notes
+
+Notes for a team, changes appear at once for everybody.
+
+## Events
+
+| Event | When |
+| --- | --- |
+| `note:deleted` | after a change |
+--- server/sockets.ts
+import type { Server } from "socket.io";
+import { notes } from "./notes";
+
+export function setUpSockets(io: Server) {
+  io.on("connection", (socket) => {
+    socket.on("note:save", async (note) => {
+      const saved = await notes.save(note);
+      io.emit("note:saved", saved);
+    });
+    socket.on("note:remove", async (id: string) => {
+      await notes.remove(id);
+      io.emit("note:deleted", id);
+    });
+  });
+}
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { setUpSockets } from "./sockets";
+
+const server = createServer(express());
+setUpSockets(new Server(server));
+server.listen(3000);
+--- client/useNotes.ts
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+type Note = { id: string; text: string };
+const socket = io();
+
+export function useNotes(initial: Note[]) {
+  const [notes, setNotes] = useState(initial);
+  useEffect(() => {
+    socket.on("note:saved", (note: Note) => setNotes((all) => [...all.filter((n) => n.id !== note.id), note]));
+    socket.on("note:delete", (id: string) => setNotes((all) => all.filter((n) => n.id !== id)));
+    return () => {
+      socket.off("note:saved");
+      socket.off("note:delete");
+    };
+  }, []);
+  return {
+    notes,
+    save: (note: Note) => socket.emit("note:save", note),
+    remove: (id: string) => socket.emit("note:remove", id),
+  };
+}
+--- server/notes.ts
+const all = new Map<string, any>();
+export const notes = {
+  save: async (note: any) => { all.set(note.id, note); return note; },
+  remove: async (id: string) => { all.delete(id); },
+};
+
+=== BAD D15-changelog notes app: the page waits for note:delete, the server sends note:deleted
+--- package.json
+{"name":"shared-notes","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Shared notes
+
+Notes for a team, changes appear at once for everybody.
+--- server/sockets.ts
+import type { Server } from "socket.io";
+import { notes } from "./notes";
+
+export function setUpSockets(io: Server) {
+  io.on("connection", (socket) => {
+    socket.on("note:save", async (note) => {
+      const saved = await notes.save(note);
+      io.emit("note:saved", saved);
+    });
+    socket.on("note:remove", async (id: string) => {
+      await notes.remove(id);
+      io.emit("note:deleted", id);
+    });
+  });
+}
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { setUpSockets } from "./sockets";
+
+const server = createServer(express());
+setUpSockets(new Server(server));
+server.listen(3000);
+--- client/useNotes.ts
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+type Note = { id: string; text: string };
+const socket = io();
+
+export function useNotes(initial: Note[]) {
+  const [notes, setNotes] = useState(initial);
+  useEffect(() => {
+    socket.on("note:saved", (note: Note) => setNotes((all) => [...all.filter((n) => n.id !== note.id), note]));
+    socket.on("note:delete", (id: string) => setNotes((all) => all.filter((n) => n.id !== id)));
+    return () => {
+      socket.off("note:saved");
+      socket.off("note:delete");
+    };
+  }, []);
+  return {
+    notes,
+    save: (note: Note) => socket.emit("note:save", note),
+    remove: (id: string) => socket.emit("note:remove", id),
+  };
+}
+--- server/notes.ts
+const all = new Map<string, any>();
+export const notes = {
+  save: async (note: any) => { all.set(note.id, note); return note; },
+  remove: async (id: string) => { all.delete(id); },
+};
+--- CHANGELOG.md
+# Changes
+
+## 1.1.0
+- New event `note:deleted`.
+
+=== BAD D15-types notes app: the page waits for note:delete, the server sends note:deleted
+--- package.json
+{"name":"shared-notes","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Shared notes
+
+Notes for a team, changes appear at once for everybody.
+--- server/sockets.ts
+import type { Server } from "socket.io";
+import { notes } from "./notes";
+
+export function setUpSockets(io: Server) {
+  io.on("connection", (socket) => {
+    socket.on("note:save", async (note) => {
+      const saved = await notes.save(note);
+      io.emit("note:saved", saved);
+    });
+    socket.on("note:remove", async (id: string) => {
+      await notes.remove(id);
+      io.emit("note:deleted", id);
+    });
+  });
+}
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { setUpSockets } from "./sockets";
+
+const server = createServer(express());
+setUpSockets(new Server(server));
+server.listen(3000);
+--- client/useNotes.ts
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+type Note = { id: string; text: string };
+const socket = io();
+
+export function useNotes(initial: Note[]) {
+  const [notes, setNotes] = useState(initial);
+  useEffect(() => {
+    socket.on("note:saved", (note: Note) => setNotes((all) => [...all.filter((n) => n.id !== note.id), note]));
+    socket.on("note:delete", (id: string) => setNotes((all) => all.filter((n) => n.id !== id)));
+    return () => {
+      socket.off("note:saved");
+      socket.off("note:delete");
+    };
+  }, []);
+  return {
+    notes,
+    save: (note: Note) => socket.emit("note:save", note),
+    remove: (id: string) => socket.emit("note:remove", id),
+  };
+}
+--- server/notes.ts
+const all = new Map<string, any>();
+export const notes = {
+  save: async (note: any) => { all.set(note.id, note); return note; },
+  remove: async (id: string) => { all.delete(id); },
+};
+--- types/events.d.ts
+export interface Events { "note:deleted": string }
+
+=== BAD D17-comment CRM: the function waits for contact/imported, the import sends contacts/imported
+--- package.json
+{"name":"small-crm","dependencies":{"next":"15.1.0","inngest":"^3.27.0","papaparse":"^5.4.1"}}
+--- README.md
+# Small CRM
+
+Contacts can be imported from a CSV file. The enrichment runs in the background.
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "small-crm" });
+--- src/inngest/enrich.ts
+import { inngest } from "./client";
+import { enrichContacts } from "../enrichment";
+
+export const enrich = inngest.createFunction(
+  { id: "enrich-contacts" },
+  { event: "contact/imported" },
+  async ({ event, step }) => {
+    await step.run("enrich", () => enrichContacts(event.data.ids));
+  },
+);
+--- src/inngest/merge.ts
+import { inngest } from "./client";
+import { mergeContacts } from "../merge";
+
+export const merge = inngest.createFunction({ id: "merge" }, { event: "contact/merge.requested" }, async ({ event }) =>
+  mergeContacts(event.data.from, event.data.into),
+);
+--- src/app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../inngest/client";
+import { enrich } from "../../../inngest/enrich";
+import { merge } from "../../../inngest/merge";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [enrich, merge] });
+--- src/app/api/contacts/import/route.ts
+import Papa from "papaparse";
+import { inngest } from "../../../../inngest/client";
+import { saveContacts } from "../../../../contacts";
+
+export async function POST(req: Request) {
+  const { data } = Papa.parse(await req.text(), { header: true });
+  const ids = await saveContacts(data);
+// contacts/imported tells the others about it
+  await inngest.send({ name: "contacts/imported", data: { ids } });
+  return Response.json({ count: ids.length });
+}
+--- src/app/api/contacts/merge/route.ts
+import { inngest } from "../../../../inngest/client";
+
+export async function POST(req: Request) {
+  const { from, into } = await req.json();
+  await inngest.send({ name: "contact/merge.requested", data: { from, into } });
+  return new Response(null, { status: 202 });
+}
+--- src/contacts.ts
+export async function saveContacts(rows: any[]): Promise<string[]> { return rows.map(() => crypto.randomUUID()); }
+--- src/enrichment.ts
+export async function enrichContacts(ids: string[]) { console.log("enrich", ids.length); }
+--- src/merge.ts
+export async function mergeContacts(from: string, into: string) { console.log("merge", from, into); }
+
+=== BAD D17-readme CRM: the function waits for contact/imported, the import sends contacts/imported
+--- package.json
+{"name":"small-crm","dependencies":{"next":"15.1.0","inngest":"^3.27.0","papaparse":"^5.4.1"}}
+--- README.md
+# Small CRM
+
+Contacts can be imported from a CSV file. The enrichment runs in the background.
+
+## Events
+
+| Event | When |
+| --- | --- |
+| `contacts/imported` | after a change |
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "small-crm" });
+--- src/inngest/enrich.ts
+import { inngest } from "./client";
+import { enrichContacts } from "../enrichment";
+
+export const enrich = inngest.createFunction(
+  { id: "enrich-contacts" },
+  { event: "contact/imported" },
+  async ({ event, step }) => {
+    await step.run("enrich", () => enrichContacts(event.data.ids));
+  },
+);
+--- src/inngest/merge.ts
+import { inngest } from "./client";
+import { mergeContacts } from "../merge";
+
+export const merge = inngest.createFunction({ id: "merge" }, { event: "contact/merge.requested" }, async ({ event }) =>
+  mergeContacts(event.data.from, event.data.into),
+);
+--- src/app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../inngest/client";
+import { enrich } from "../../../inngest/enrich";
+import { merge } from "../../../inngest/merge";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [enrich, merge] });
+--- src/app/api/contacts/import/route.ts
+import Papa from "papaparse";
+import { inngest } from "../../../../inngest/client";
+import { saveContacts } from "../../../../contacts";
+
+export async function POST(req: Request) {
+  const { data } = Papa.parse(await req.text(), { header: true });
+  const ids = await saveContacts(data);
+  await inngest.send({ name: "contacts/imported", data: { ids } });
+  return Response.json({ count: ids.length });
+}
+--- src/app/api/contacts/merge/route.ts
+import { inngest } from "../../../../inngest/client";
+
+export async function POST(req: Request) {
+  const { from, into } = await req.json();
+  await inngest.send({ name: "contact/merge.requested", data: { from, into } });
+  return new Response(null, { status: 202 });
+}
+--- src/contacts.ts
+export async function saveContacts(rows: any[]): Promise<string[]> { return rows.map(() => crypto.randomUUID()); }
+--- src/enrichment.ts
+export async function enrichContacts(ids: string[]) { console.log("enrich", ids.length); }
+--- src/merge.ts
+export async function mergeContacts(from: string, into: string) { console.log("merge", from, into); }
+
+=== BAD D17-changelog CRM: the function waits for contact/imported, the import sends contacts/imported
+--- package.json
+{"name":"small-crm","dependencies":{"next":"15.1.0","inngest":"^3.27.0","papaparse":"^5.4.1"}}
+--- README.md
+# Small CRM
+
+Contacts can be imported from a CSV file. The enrichment runs in the background.
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "small-crm" });
+--- src/inngest/enrich.ts
+import { inngest } from "./client";
+import { enrichContacts } from "../enrichment";
+
+export const enrich = inngest.createFunction(
+  { id: "enrich-contacts" },
+  { event: "contact/imported" },
+  async ({ event, step }) => {
+    await step.run("enrich", () => enrichContacts(event.data.ids));
+  },
+);
+--- src/inngest/merge.ts
+import { inngest } from "./client";
+import { mergeContacts } from "../merge";
+
+export const merge = inngest.createFunction({ id: "merge" }, { event: "contact/merge.requested" }, async ({ event }) =>
+  mergeContacts(event.data.from, event.data.into),
+);
+--- src/app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../inngest/client";
+import { enrich } from "../../../inngest/enrich";
+import { merge } from "../../../inngest/merge";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [enrich, merge] });
+--- src/app/api/contacts/import/route.ts
+import Papa from "papaparse";
+import { inngest } from "../../../../inngest/client";
+import { saveContacts } from "../../../../contacts";
+
+export async function POST(req: Request) {
+  const { data } = Papa.parse(await req.text(), { header: true });
+  const ids = await saveContacts(data);
+  await inngest.send({ name: "contacts/imported", data: { ids } });
+  return Response.json({ count: ids.length });
+}
+--- src/app/api/contacts/merge/route.ts
+import { inngest } from "../../../../inngest/client";
+
+export async function POST(req: Request) {
+  const { from, into } = await req.json();
+  await inngest.send({ name: "contact/merge.requested", data: { from, into } });
+  return new Response(null, { status: 202 });
+}
+--- src/contacts.ts
+export async function saveContacts(rows: any[]): Promise<string[]> { return rows.map(() => crypto.randomUUID()); }
+--- src/enrichment.ts
+export async function enrichContacts(ids: string[]) { console.log("enrich", ids.length); }
+--- src/merge.ts
+export async function mergeContacts(from: string, into: string) { console.log("merge", from, into); }
+--- CHANGELOG.md
+# Changes
+
+## 1.1.0
+- New event `contacts/imported`.
+
+=== BAD D17-types CRM: the function waits for contact/imported, the import sends contacts/imported
+--- package.json
+{"name":"small-crm","dependencies":{"next":"15.1.0","inngest":"^3.27.0","papaparse":"^5.4.1"}}
+--- README.md
+# Small CRM
+
+Contacts can be imported from a CSV file. The enrichment runs in the background.
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "small-crm" });
+--- src/inngest/enrich.ts
+import { inngest } from "./client";
+import { enrichContacts } from "../enrichment";
+
+export const enrich = inngest.createFunction(
+  { id: "enrich-contacts" },
+  { event: "contact/imported" },
+  async ({ event, step }) => {
+    await step.run("enrich", () => enrichContacts(event.data.ids));
+  },
+);
+--- src/inngest/merge.ts
+import { inngest } from "./client";
+import { mergeContacts } from "../merge";
+
+export const merge = inngest.createFunction({ id: "merge" }, { event: "contact/merge.requested" }, async ({ event }) =>
+  mergeContacts(event.data.from, event.data.into),
+);
+--- src/app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../inngest/client";
+import { enrich } from "../../../inngest/enrich";
+import { merge } from "../../../inngest/merge";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [enrich, merge] });
+--- src/app/api/contacts/import/route.ts
+import Papa from "papaparse";
+import { inngest } from "../../../../inngest/client";
+import { saveContacts } from "../../../../contacts";
+
+export async function POST(req: Request) {
+  const { data } = Papa.parse(await req.text(), { header: true });
+  const ids = await saveContacts(data);
+  await inngest.send({ name: "contacts/imported", data: { ids } });
+  return Response.json({ count: ids.length });
+}
+--- src/app/api/contacts/merge/route.ts
+import { inngest } from "../../../../inngest/client";
+
+export async function POST(req: Request) {
+  const { from, into } = await req.json();
+  await inngest.send({ name: "contact/merge.requested", data: { from, into } });
+  return new Response(null, { status: 202 });
+}
+--- src/contacts.ts
+export async function saveContacts(rows: any[]): Promise<string[]> { return rows.map(() => crypto.randomUUID()); }
+--- src/enrichment.ts
+export async function enrichContacts(ids: string[]) { console.log("enrich", ids.length); }
+--- src/merge.ts
+export async function mergeContacts(from: string, into: string) { console.log("merge", from, into); }
+--- types/events.d.ts
+export interface Events { "contacts/imported": string }
+
+=== BAD D19-comment cinema: the seat page no longer listens to seat:released
+--- package.json
+{"name":"cinema","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Cinema
+
+Seat plan with live reservations.
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { hold, release } from "./seats";
+
+const http = createServer(express());
+const io = new Server(http);
+
+io.on("connection", (socket) => {
+  socket.on("show:open", (showId: string) => socket.join(showId));
+
+  socket.on("seat:hold", async (showId: string, seat: string) => {
+    await hold(showId, seat, socket.id);
+    socket.to(showId).emit("seat:held", seat);
+    setTimeout(async () => {
+      await release(showId, seat);
+// seat:released tells the others about it
+      io.to(showId).emit("seat:released", seat);
+    }, 5 * 60 * 1000);
+  });
+});
+
+http.listen(3000);
+--- web/SeatPlan.tsx
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+const socket = io();
+
+export function SeatPlan({ showId, seats }: { showId: string; seats: string[] }) {
+  const [held, setHeld] = useState<string[]>([]);
+  useEffect(() => {
+    socket.emit("show:open", showId);
+    const onHeld = (seat: string) => setHeld((h) => [...h, seat]);
+    socket.on("seat:held", onHeld);
+    return () => {
+      socket.off("seat:held", onHeld);
+    };
+  }, [showId]);
+  return (
+    <div>
+      {seats.map((seat) => (
+        <button key={seat} disabled={held.includes(seat)} onClick={() => socket.emit("seat:hold", showId, seat)}>
+          {seat}
+        </button>
+      ))}
+    </div>
+  );
+}
+--- server/seats.ts
+const held = new Map<string, string>();
+export async function hold(showId: string, seat: string, by: string) { held.set(`${showId}/${seat}`, by); }
+export async function release(showId: string, seat: string) { held.delete(`${showId}/${seat}`); }
+
+=== BAD D19-readme cinema: the seat page no longer listens to seat:released
+--- package.json
+{"name":"cinema","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Cinema
+
+Seat plan with live reservations.
+
+## Events
+
+| Event | When |
+| --- | --- |
+| `seat:released` | after a change |
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { hold, release } from "./seats";
+
+const http = createServer(express());
+const io = new Server(http);
+
+io.on("connection", (socket) => {
+  socket.on("show:open", (showId: string) => socket.join(showId));
+
+  socket.on("seat:hold", async (showId: string, seat: string) => {
+    await hold(showId, seat, socket.id);
+    socket.to(showId).emit("seat:held", seat);
+    setTimeout(async () => {
+      await release(showId, seat);
+      io.to(showId).emit("seat:released", seat);
+    }, 5 * 60 * 1000);
+  });
+});
+
+http.listen(3000);
+--- web/SeatPlan.tsx
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+const socket = io();
+
+export function SeatPlan({ showId, seats }: { showId: string; seats: string[] }) {
+  const [held, setHeld] = useState<string[]>([]);
+  useEffect(() => {
+    socket.emit("show:open", showId);
+    const onHeld = (seat: string) => setHeld((h) => [...h, seat]);
+    socket.on("seat:held", onHeld);
+    return () => {
+      socket.off("seat:held", onHeld);
+    };
+  }, [showId]);
+  return (
+    <div>
+      {seats.map((seat) => (
+        <button key={seat} disabled={held.includes(seat)} onClick={() => socket.emit("seat:hold", showId, seat)}>
+          {seat}
+        </button>
+      ))}
+    </div>
+  );
+}
+--- server/seats.ts
+const held = new Map<string, string>();
+export async function hold(showId: string, seat: string, by: string) { held.set(`${showId}/${seat}`, by); }
+export async function release(showId: string, seat: string) { held.delete(`${showId}/${seat}`); }
+
+=== BAD D19-changelog cinema: the seat page no longer listens to seat:released
+--- package.json
+{"name":"cinema","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Cinema
+
+Seat plan with live reservations.
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { hold, release } from "./seats";
+
+const http = createServer(express());
+const io = new Server(http);
+
+io.on("connection", (socket) => {
+  socket.on("show:open", (showId: string) => socket.join(showId));
+
+  socket.on("seat:hold", async (showId: string, seat: string) => {
+    await hold(showId, seat, socket.id);
+    socket.to(showId).emit("seat:held", seat);
+    setTimeout(async () => {
+      await release(showId, seat);
+      io.to(showId).emit("seat:released", seat);
+    }, 5 * 60 * 1000);
+  });
+});
+
+http.listen(3000);
+--- web/SeatPlan.tsx
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+const socket = io();
+
+export function SeatPlan({ showId, seats }: { showId: string; seats: string[] }) {
+  const [held, setHeld] = useState<string[]>([]);
+  useEffect(() => {
+    socket.emit("show:open", showId);
+    const onHeld = (seat: string) => setHeld((h) => [...h, seat]);
+    socket.on("seat:held", onHeld);
+    return () => {
+      socket.off("seat:held", onHeld);
+    };
+  }, [showId]);
+  return (
+    <div>
+      {seats.map((seat) => (
+        <button key={seat} disabled={held.includes(seat)} onClick={() => socket.emit("seat:hold", showId, seat)}>
+          {seat}
+        </button>
+      ))}
+    </div>
+  );
+}
+--- server/seats.ts
+const held = new Map<string, string>();
+export async function hold(showId: string, seat: string, by: string) { held.set(`${showId}/${seat}`, by); }
+export async function release(showId: string, seat: string) { held.delete(`${showId}/${seat}`); }
+--- CHANGELOG.md
+# Changes
+
+## 1.1.0
+- New event `seat:released`.
+
+=== BAD D19-types cinema: the seat page no longer listens to seat:released
+--- package.json
+{"name":"cinema","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Cinema
+
+Seat plan with live reservations.
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { hold, release } from "./seats";
+
+const http = createServer(express());
+const io = new Server(http);
+
+io.on("connection", (socket) => {
+  socket.on("show:open", (showId: string) => socket.join(showId));
+
+  socket.on("seat:hold", async (showId: string, seat: string) => {
+    await hold(showId, seat, socket.id);
+    socket.to(showId).emit("seat:held", seat);
+    setTimeout(async () => {
+      await release(showId, seat);
+      io.to(showId).emit("seat:released", seat);
+    }, 5 * 60 * 1000);
+  });
+});
+
+http.listen(3000);
+--- web/SeatPlan.tsx
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+const socket = io();
+
+export function SeatPlan({ showId, seats }: { showId: string; seats: string[] }) {
+  const [held, setHeld] = useState<string[]>([]);
+  useEffect(() => {
+    socket.emit("show:open", showId);
+    const onHeld = (seat: string) => setHeld((h) => [...h, seat]);
+    socket.on("seat:held", onHeld);
+    return () => {
+      socket.off("seat:held", onHeld);
+    };
+  }, [showId]);
+  return (
+    <div>
+      {seats.map((seat) => (
+        <button key={seat} disabled={held.includes(seat)} onClick={() => socket.emit("seat:hold", showId, seat)}>
+          {seat}
+        </button>
+      ))}
+    </div>
+  );
+}
+--- server/seats.ts
+const held = new Map<string, string>();
+export async function hold(showId: string, seat: string, by: string) { held.set(`${showId}/${seat}`, by); }
+export async function release(showId: string, seat: string) { held.delete(`${showId}/${seat}`); }
+--- types/events.d.ts
+export interface Events { "seat:released": string }
+
+=== BAD D20-comment blog: nothing handles post/published any more
+--- package.json
+{"name":"blog","dependencies":{"next":"15.1.0","inngest":"^3.27.0"}}
+--- README.md
+# Blog
+
+Our company blog with a small editor.
+--- lib/inngest.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "blog" });
+--- lib/functions.ts
+import { inngest } from "./inngest";
+import { indexPost } from "./search";
+
+export const reindex = inngest.createFunction({ id: "reindex" }, { event: "post/updated" }, async ({ event, step }) => {
+  await step.run("index", () => indexPost(event.data.id));
+});
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../lib/inngest";
+import { reindex } from "../../../lib/functions";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [reindex] });
+--- app/editor/actions.ts
+"use server";
+import { inngest } from "../../lib/inngest";
+import { posts } from "../../lib/posts";
+
+export async function publish(id: string) {
+  await posts.publish(id);
+// post/published tells the others about it
+  await inngest.send({ name: "post/published", data: { id } });
+}
+
+export async function update(id: string, body: string) {
+  await posts.update(id, body);
+  await inngest.send({ name: "post/updated", data: { id } });
+}
+--- lib/posts.ts
+const all = new Map<string, { body: string; published: boolean }>();
+export const posts = {
+  publish: async (id: string) => { all.get(id)!.published = true; },
+  update: async (id: string, body: string) => { all.get(id)!.body = body; },
+};
+--- lib/search.ts
+export async function indexPost(id: string) { console.log("index", id); }
+
+=== BAD D20-readme blog: nothing handles post/published any more
+--- package.json
+{"name":"blog","dependencies":{"next":"15.1.0","inngest":"^3.27.0"}}
+--- README.md
+# Blog
+
+Our company blog with a small editor.
+
+## Events
+
+| Event | When |
+| --- | --- |
+| `post/published` | after a change |
+--- lib/inngest.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "blog" });
+--- lib/functions.ts
+import { inngest } from "./inngest";
+import { indexPost } from "./search";
+
+export const reindex = inngest.createFunction({ id: "reindex" }, { event: "post/updated" }, async ({ event, step }) => {
+  await step.run("index", () => indexPost(event.data.id));
+});
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../lib/inngest";
+import { reindex } from "../../../lib/functions";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [reindex] });
+--- app/editor/actions.ts
+"use server";
+import { inngest } from "../../lib/inngest";
+import { posts } from "../../lib/posts";
+
+export async function publish(id: string) {
+  await posts.publish(id);
+  await inngest.send({ name: "post/published", data: { id } });
+}
+
+export async function update(id: string, body: string) {
+  await posts.update(id, body);
+  await inngest.send({ name: "post/updated", data: { id } });
+}
+--- lib/posts.ts
+const all = new Map<string, { body: string; published: boolean }>();
+export const posts = {
+  publish: async (id: string) => { all.get(id)!.published = true; },
+  update: async (id: string, body: string) => { all.get(id)!.body = body; },
+};
+--- lib/search.ts
+export async function indexPost(id: string) { console.log("index", id); }
+
+=== BAD D20-changelog blog: nothing handles post/published any more
+--- package.json
+{"name":"blog","dependencies":{"next":"15.1.0","inngest":"^3.27.0"}}
+--- README.md
+# Blog
+
+Our company blog with a small editor.
+--- lib/inngest.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "blog" });
+--- lib/functions.ts
+import { inngest } from "./inngest";
+import { indexPost } from "./search";
+
+export const reindex = inngest.createFunction({ id: "reindex" }, { event: "post/updated" }, async ({ event, step }) => {
+  await step.run("index", () => indexPost(event.data.id));
+});
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../lib/inngest";
+import { reindex } from "../../../lib/functions";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [reindex] });
+--- app/editor/actions.ts
+"use server";
+import { inngest } from "../../lib/inngest";
+import { posts } from "../../lib/posts";
+
+export async function publish(id: string) {
+  await posts.publish(id);
+  await inngest.send({ name: "post/published", data: { id } });
+}
+
+export async function update(id: string, body: string) {
+  await posts.update(id, body);
+  await inngest.send({ name: "post/updated", data: { id } });
+}
+--- lib/posts.ts
+const all = new Map<string, { body: string; published: boolean }>();
+export const posts = {
+  publish: async (id: string) => { all.get(id)!.published = true; },
+  update: async (id: string, body: string) => { all.get(id)!.body = body; },
+};
+--- lib/search.ts
+export async function indexPost(id: string) { console.log("index", id); }
+--- CHANGELOG.md
+# Changes
+
+## 1.1.0
+- New event `post/published`.
+
+=== BAD D20-types blog: nothing handles post/published any more
+--- package.json
+{"name":"blog","dependencies":{"next":"15.1.0","inngest":"^3.27.0"}}
+--- README.md
+# Blog
+
+Our company blog with a small editor.
+--- lib/inngest.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "blog" });
+--- lib/functions.ts
+import { inngest } from "./inngest";
+import { indexPost } from "./search";
+
+export const reindex = inngest.createFunction({ id: "reindex" }, { event: "post/updated" }, async ({ event, step }) => {
+  await step.run("index", () => indexPost(event.data.id));
+});
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../lib/inngest";
+import { reindex } from "../../../lib/functions";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [reindex] });
+--- app/editor/actions.ts
+"use server";
+import { inngest } from "../../lib/inngest";
+import { posts } from "../../lib/posts";
+
+export async function publish(id: string) {
+  await posts.publish(id);
+  await inngest.send({ name: "post/published", data: { id } });
+}
+
+export async function update(id: string, body: string) {
+  await posts.update(id, body);
+  await inngest.send({ name: "post/updated", data: { id } });
+}
+--- lib/posts.ts
+const all = new Map<string, { body: string; published: boolean }>();
+export const posts = {
+  publish: async (id: string) => { all.get(id)!.published = true; },
+  update: async (id: string, body: string) => { all.get(id)!.body = body; },
+};
+--- lib/search.ts
+export async function indexPost(id: string) { console.log("index", id); }
+--- types/events.d.ts
+export interface Events { "post/published": string }
+
+=== BAD D16-other-package-name newsletter: the job was renamed in the API and not in the worker
+--- package.json
+{"name":"acme-newsletter","dependencies":{"bullmq":"^5.12.0","express":"^4.19.2","nodemailer":"^6.9.14"}}
+--- README.md
+# Newsletter
+
+API and worker. Start both with `npm run dev`.
+--- src/queue.ts
+import { Queue } from "bullmq";
+export const connection = { host: "localhost", port: 6379 };
+export const queue = new Queue("newsletter", { connection });
+--- src/api.ts
+import express from "express";
+import { queue } from "./queue";
+import { subscribers } from "./subscribers";
+
+const app = express();
+app.use(express.json());
+
+app.post("/subscribe", async (req, res) => {
+  const person = await subscribers.add(req.body.email);
+  await queue.add("send-confirmation", { email: person.email, token: person.token });
+  res.sendStatus(204);
+});
+
+app.post("/issues/:id/send", async (req, res) => {
+  for (const person of await subscribers.all()) {
+    await queue.add("send-issue", { issueId: req.params.id, email: person.email });
+  }
+  res.sendStatus(202);
+});
+
+app.listen(3000);
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { connection } from "./queue";
+import { sendConfirmation, sendIssue } from "./mail";
+
+new Worker(
+  "newsletter",
+  async (job) => {
+    if (job.name === "confirm-email") {
+      await sendConfirmation(job.data.email, job.data.token);
+    } else if (job.name === "send-issue") {
+      await sendIssue(job.data.issueId, job.data.email);
+    }
+  },
+  { connection, limiter: { max: 10, duration: 1000 } },
+);
+--- src/subscribers.ts
+const all: { email: string; token: string }[] = [];
+export const subscribers = {
+  add: async (email: string) => { const person = { email, token: crypto.randomUUID() }; all.push(person); return person; },
+  all: async () => all,
+};
+--- src/mail.ts
+import nodemailer from "nodemailer";
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+export const sendConfirmation = (to: string, token: string) =>
+  transport.sendMail({ to, subject: "Please confirm", text: `https://news.example.com/confirm/${token}` });
+export const sendIssue = (id: string, to: string) => transport.sendMail({ to, subject: `Issue ${id}` });
+
+=== BAD D18-other-package-name parking spots: the API sends spot-update, the map listens to spot-updated
+--- package.json
+{"name":"acme-parking","dependencies":{"next":"15.0.3","@supabase/supabase-js":"^2.46.1","leaflet":"^1.9.4"}}
+--- README.md
+# Parking
+
+A map with the free spots behind the office.
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+--- lib/broadcast.ts
+import { supabase } from "./supabase";
+
+export async function sendSpot(spot: { id: number; free: boolean }) {
+  const channel = supabase.channel("parking");
+  await channel.send({ type: "broadcast", event: "spot-update", payload: spot });
+  await supabase.removeChannel(channel);
+}
+--- app/api/spots/[id]/route.ts
+import { sendSpot } from "../../../../lib/broadcast";
+import { setSpot } from "../../../../lib/spots";
+
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { free } = await req.json();
+  await setSpot(Number(id), free);
+  await sendSpot({ id: Number(id), free });
+  return new Response(null, { status: 204 });
+}
+--- components/SpotMap.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
+
+export function SpotMap({ initial }: { initial: Record<number, boolean> }) {
+  const [spots, setSpots] = useState(initial);
+  useEffect(() => {
+    const channel = supabase.channel("parking");
+    channel
+      .on("broadcast", { event: "spot-updated" }, ({ payload }) => setSpots((s) => ({ ...s, [payload.id]: payload.free })))
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+  return <pre>{JSON.stringify(spots)}</pre>;
+}
+--- lib/spots.ts
+import { supabase } from "./supabase";
+export async function setSpot(id: number, free: boolean) {
+  await supabase.from("spots").update({ free }).eq("id", id);
+}
+
+=== BAD D18-table-of-the-same-name parking spots: the API sends spot-update, the map listens to spot-updated
+--- package.json
+{"name":"acme-parking","dependencies":{"next":"15.0.3","@supabase/supabase-js":"^2.46.1","leaflet":"^1.9.4"}}
+--- README.md
+# Parking
+
+A map with the free spots behind the office.
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+--- lib/broadcast.ts
+import { supabase } from "./supabase";
+
+export async function sendSpot(spot: { id: number; free: boolean }) {
+  const channel = supabase.channel("parking");
+  await channel.send({ type: "broadcast", event: "spot-update", payload: spot });
+  await supabase.removeChannel(channel);
+}
+--- app/api/spots/[id]/route.ts
+import { sendSpot } from "../../../../lib/broadcast";
+import { setSpot } from "../../../../lib/spots";
+
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { free } = await req.json();
+  await setSpot(Number(id), free);
+  await sendSpot({ id: Number(id), free });
+  return new Response(null, { status: 204 });
+}
+--- components/SpotMap.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
+
+export function SpotMap({ initial }: { initial: Record<number, boolean> }) {
+  const [spots, setSpots] = useState(initial);
+  useEffect(() => {
+    const channel = supabase.channel("parking");
+    channel
+      .on("broadcast", { event: "spot-updated" }, ({ payload }) => setSpots((s) => ({ ...s, [payload.id]: payload.free })))
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+  return <pre>{JSON.stringify(spots)}</pre>;
+}
+--- lib/spots.ts
+import { supabase } from "./supabase";
+export async function setSpot(id: number, free: boolean) {
+  await supabase.from("parking").update({ free }).eq("id", id);
+}
+
+=== BAD D16-queue-name-in-a-log newsletter: the job was renamed in the API and not in the worker
+--- package.json
+{"name":"acme-newsletter","dependencies":{"bullmq":"^5.12.0","express":"^4.19.2","nodemailer":"^6.9.14"}}
+--- README.md
+# Newsletter
+
+API and worker. Start both with `npm run dev`.
+--- src/queue.ts
+import { Queue } from "bullmq";
+export const connection = { host: "localhost", port: 6379 };
+export const queue = new Queue("newsletter", { connection });
+--- src/api.ts
+import express from "express";
+import { createLogger } from "./log";
+import { queue } from "./queue";
+import { subscribers } from "./subscribers";
+
+const app = express();
+const log = createLogger("newsletter");
+app.use(express.json());
+
+app.post("/subscribe", async (req, res) => {
+  const person = await subscribers.add(req.body.email);
+  await queue.add("send-confirmation", { email: person.email, token: person.token });
+  res.sendStatus(204);
+});
+
+app.post("/issues/:id/send", async (req, res) => {
+  for (const person of await subscribers.all()) {
+    await queue.add("send-issue", { issueId: req.params.id, email: person.email });
+  }
+  res.sendStatus(202);
+});
+
+app.listen(3000);
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { connection } from "./queue";
+import { sendConfirmation, sendIssue } from "./mail";
+
+new Worker(
+  "newsletter",
+  async (job) => {
+    if (job.name === "confirm-email") {
+      await sendConfirmation(job.data.email, job.data.token);
+    } else if (job.name === "send-issue") {
+      await sendIssue(job.data.issueId, job.data.email);
+    }
+  },
+  { connection, limiter: { max: 10, duration: 1000 } },
+);
+--- src/subscribers.ts
+const all: { email: string; token: string }[] = [];
+export const subscribers = {
+  add: async (email: string) => { const person = { email, token: crypto.randomUUID() }; all.push(person); return person; },
+  all: async () => all,
+};
+--- src/mail.ts
+import nodemailer from "nodemailer";
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+export const sendConfirmation = (to: string, token: string) =>
+  transport.sendMail({ to, subject: "Please confirm", text: `https://news.example.com/confirm/${token}` });
+export const sendIssue = (id: string, to: string) => transport.sendMail({ to, subject: `Issue ${id}` });
+
+--- src/log.ts
+export const createLogger = (name: string) => (text: string) => console.log(name, text);
+
+=== BAD D16-queue-name-in-the-readme newsletter: the job was renamed in the API and not in the worker
+--- package.json
+{"name":"acme-newsletter","dependencies":{"bullmq":"^5.12.0","express":"^4.19.2","nodemailer":"^6.9.14"}}
+--- README.md
+# Newsletter
+
+API and worker. Start both with `npm run dev`.
+
+The jobs run in the queue `newsletter`.
+--- src/queue.ts
+import { Queue } from "bullmq";
+export const connection = { host: "localhost", port: 6379 };
+export const queue = new Queue("newsletter", { connection });
+--- src/api.ts
+import express from "express";
+import { queue } from "./queue";
+import { subscribers } from "./subscribers";
+
+const app = express();
+app.use(express.json());
+
+app.post("/subscribe", async (req, res) => {
+  const person = await subscribers.add(req.body.email);
+  await queue.add("send-confirmation", { email: person.email, token: person.token });
+  res.sendStatus(204);
+});
+
+app.post("/issues/:id/send", async (req, res) => {
+  for (const person of await subscribers.all()) {
+    await queue.add("send-issue", { issueId: req.params.id, email: person.email });
+  }
+  res.sendStatus(202);
+});
+
+app.listen(3000);
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { connection } from "./queue";
+import { sendConfirmation, sendIssue } from "./mail";
+
+new Worker(
+  "newsletter",
+  async (job) => {
+    if (job.name === "confirm-email") {
+      await sendConfirmation(job.data.email, job.data.token);
+    } else if (job.name === "send-issue") {
+      await sendIssue(job.data.issueId, job.data.email);
+    }
+  },
+  { connection, limiter: { max: 10, duration: 1000 } },
+);
+--- src/subscribers.ts
+const all: { email: string; token: string }[] = [];
+export const subscribers = {
+  add: async (email: string) => { const person = { email, token: crypto.randomUUID() }; all.push(person); return person; },
+  all: async () => all,
+};
+--- src/mail.ts
+import nodemailer from "nodemailer";
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+export const sendConfirmation = (to: string, token: string) =>
+  transport.sendMail({ to, subject: "Please confirm", text: `https://news.example.com/confirm/${token}` });
+export const sendIssue = (id: string, to: string) => transport.sendMail({ to, subject: `Issue ${id}` });
+
+=== BAD D18-channel-name-in-the-readme parking spots: the API sends spot-update, the map listens to spot-updated
+--- package.json
+{"name":"acme-parking","dependencies":{"next":"15.0.3","@supabase/supabase-js":"^2.46.1","leaflet":"^1.9.4"}}
+--- README.md
+# Parking
+
+A map with the free spots behind the office.
+
+The page listens to the channel `parking`.
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+--- lib/broadcast.ts
+import { supabase } from "./supabase";
+
+export async function sendSpot(spot: { id: number; free: boolean }) {
+  const channel = supabase.channel("parking");
+  await channel.send({ type: "broadcast", event: "spot-update", payload: spot });
+  await supabase.removeChannel(channel);
+}
+--- app/api/spots/[id]/route.ts
+import { sendSpot } from "../../../../lib/broadcast";
+import { setSpot } from "../../../../lib/spots";
+
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { free } = await req.json();
+  await setSpot(Number(id), free);
+  await sendSpot({ id: Number(id), free });
+  return new Response(null, { status: 204 });
+}
+--- components/SpotMap.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
+
+export function SpotMap({ initial }: { initial: Record<number, boolean> }) {
+  const [spots, setSpots] = useState(initial);
+  useEffect(() => {
+    const channel = supabase.channel("parking");
+    channel
+      .on("broadcast", { event: "spot-updated" }, ({ payload }) => setSpots((s) => ({ ...s, [payload.id]: payload.free })))
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+  return <pre>{JSON.stringify(spots)}</pre>;
+}
+--- lib/spots.ts
+import { supabase } from "./supabase";
+export async function setSpot(id: number, free: boolean) {
+  await supabase.from("spots").update({ free }).eq("id", id);
+}

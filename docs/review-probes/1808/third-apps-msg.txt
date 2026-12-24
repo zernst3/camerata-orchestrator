@@ -1,0 +1,1581 @@
+Ordinary small apps for the messages comparison, third review of issue 1808. All made up.
+
+=== GOOD D01 team chat, Express and React with Socket.IO
+--- package.json
+{"name":"team-chat","private":true,"scripts":{"dev":"concurrently \"tsx server/index.ts\" \"vite\""},"dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1","react-dom":"^18.3.1"},"devDependencies":{"vite":"^5.2.0","tsx":"^4.7.0","typescript":"^5.4.0"}}
+--- README.md
+# Team chat
+
+A small chat for the office. Run `npm install` and `npm run dev`, then open two browser windows.
+
+The server keeps the last 50 messages in memory.
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+
+const app = express();
+const http = createServer(app);
+const io = new Server(http, { cors: { origin: "http://localhost:5173" } });
+
+type Message = { id: string; author: string; text: string; at: number };
+const history: Message[] = [];
+
+io.on("connection", (socket) => {
+  socket.on("join", (name: string) => {
+    socket.data.name = name;
+    socket.emit("history", history);
+    socket.broadcast.emit("user joined", name);
+  });
+
+  socket.on("chat message", (text: string) => {
+    const message = { id: crypto.randomUUID(), author: socket.data.name, text, at: Date.now() };
+    history.push(message);
+    if (history.length > 50) history.shift();
+    io.emit("chat message", message);
+  });
+
+  // let the others see who is writing
+  socket.on("typing", () => {
+    socket.broadcast.emit("typing", socket.data.name);
+  });
+
+  socket.on("disconnect", () => {
+    if (socket.data.name) io.emit("user left", socket.data.name);
+  });
+});
+
+http.listen(3001, () => console.log("chat server on 3001"));
+--- src/socket.ts
+import { io } from "socket.io-client";
+
+export const socket = io("http://localhost:3001", { autoConnect: false });
+--- src/Chat.tsx
+import { useEffect, useState } from "react";
+import { socket } from "./socket";
+
+type Message = { id: string; author: string; text: string; at: number };
+
+export function Chat({ name }: { name: string }) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [typing, setTyping] = useState<string | null>(null);
+  const [text, setText] = useState("");
+
+  useEffect(() => {
+    socket.connect();
+    socket.emit("join", name);
+
+    socket.on("history", setMessages);
+    socket.on("chat message", (m: Message) => setMessages((old) => [...old, m]));
+    socket.on("typing", (who: string) => {
+      setTyping(who);
+      setTimeout(() => setTyping(null), 2000);
+    });
+    socket.on("user joined", (who: string) => console.log(who, "is here"));
+    socket.on("user left", (who: string) => console.log(who, "has gone"));
+
+    return () => {
+      socket.off("history");
+      socket.off("chat message");
+      socket.off("typing");
+      socket.off("user joined");
+      socket.off("user left");
+      socket.disconnect();
+    };
+  }, [name]);
+
+  function send(e: React.FormEvent) {
+    e.preventDefault();
+    if (!text.trim()) return;
+    socket.emit("chat message", text);
+    setText("");
+  }
+
+  return (
+    <form onSubmit={send}>
+      <ul>{messages.map((m) => <li key={m.id}><b>{m.author}</b> {m.text}</li>)}</ul>
+      {typing && <p>{typing} is typing</p>}
+      <input value={text} onChange={(e) => { setText(e.target.value); socket.emit("typing"); }} />
+    </form>
+  );
+}
+
+=== GOOD D02 onboarding mails, Next.js and Inngest
+--- package.json
+{"name":"onboarding","private":true,"scripts":{"dev":"next dev"},"dependencies":{"next":"15.1.0","react":"19.0.0","inngest":"^3.27.0","resend":"^4.0.1","@prisma/client":"^6.0.0"}}
+--- README.md
+# Onboarding
+
+Next.js app with background jobs in Inngest.
+
+    npm run dev
+    npx inngest-cli@latest dev
+
+Open http://localhost:8288 to see the runs.
+--- lib/inngest/client.ts
+import { Inngest } from "inngest";
+
+export const inngest = new Inngest({ id: "onboarding" });
+--- lib/inngest/functions.ts
+import { inngest } from "./client";
+import { sendMail } from "../mail";
+import { db } from "../db";
+
+export const welcome = inngest.createFunction(
+  { id: "send-welcome-email" },
+  { event: "user/created" },
+  async ({ event, step }) => {
+    await step.run("welcome mail", () => sendMail(event.data.email, "Welcome", "Good to have you."));
+    await step.sleep("wait three days", "3d");
+    const user = await step.run("load user", () => db.user.findUnique({ where: { id: event.data.userId } }));
+    if (!user?.projectCount) {
+      await step.run("reminder", () => sendMail(event.data.email, "Need a hand?", "Create your first project."));
+    }
+  },
+);
+
+export const cleanUp = inngest.createFunction(
+  { id: "delete-user-data", retries: 5 },
+  { event: "user/deleted" },
+  async ({ event, step }) => {
+    await step.run("files", () => db.file.deleteMany({ where: { ownerId: event.data.userId } }));
+    await step.run("projects", () => db.project.deleteMany({ where: { ownerId: event.data.userId } }));
+  },
+);
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "@/lib/inngest/client";
+import { cleanUp, welcome } from "@/lib/inngest/functions";
+
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [welcome, cleanUp] });
+--- app/signup/actions.ts
+"use server";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { inngest } from "@/lib/inngest/client";
+
+export async function signUp(form: FormData) {
+  const email = String(form.get("email"));
+  const user = await db.user.create({ data: { email } });
+  await inngest.send({ name: "user/created", data: { userId: user.id, email } });
+  redirect("/projects");
+}
+--- app/account/actions.ts
+"use server";
+import { db } from "@/lib/db";
+import { currentUser } from "@/lib/session";
+import { inngest } from "@/lib/inngest/client";
+
+export async function deleteAccount() {
+  const user = await currentUser();
+  await db.user.delete({ where: { id: user.id } });
+  await inngest.send({ name: "user/deleted", data: { userId: user.id } });
+}
+--- lib/db.ts
+import { PrismaClient } from "@prisma/client";
+export const db = new PrismaClient();
+--- lib/mail.ts
+import { Resend } from "resend";
+const resend = new Resend(process.env.RESEND_API_KEY);
+export const sendMail = (to: string, subject: string, text: string) =>
+  resend.emails.send({ from: "team@example.com", to, subject, text });
+--- tsconfig.json
+{"compilerOptions":{"baseUrl":".","paths":{"@/*":["./*"]}}}
+--- lib/session.ts
+import { cookies } from "next/headers";
+import { db } from "./db";
+export async function currentUser() {
+  const id = (await cookies()).get("user")?.value;
+  return db.user.findUniqueOrThrow({ where: { id } });
+}
+
+=== GOOD D03 invoice PDFs, Express API and BullMQ worker
+--- package.json
+{"name":"invoices-api","private":true,"scripts":{"api":"tsx src/server.ts","worker":"tsx src/worker.ts"},"dependencies":{"express":"^4.19.2","bullmq":"^5.12.0","ioredis":"^5.4.1","pdfkit":"^0.15.0","nodemailer":"^6.9.14"}}
+--- README.md
+# Invoices
+
+`npm run api` starts the API and `npm run worker` starts the background worker. Both need Redis:
+
+    docker compose up -d
+--- docker-compose.yml
+services:
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+--- src/redis.ts
+import IORedis from "ioredis";
+export const connection = new IORedis(process.env.REDIS_URL ?? "redis://localhost:6379", { maxRetriesPerRequest: null });
+--- src/queues.ts
+import { Queue } from "bullmq";
+import { connection } from "./redis";
+
+export const pdfQueue = new Queue("pdf", { connection });
+export const mailQueue = new Queue("mail", {
+  connection,
+  defaultJobOptions: { attempts: 5, backoff: { type: "exponential", delay: 1000 } },
+});
+--- src/server.ts
+import express from "express";
+import { pdfQueue } from "./queues";
+import { saveInvoice } from "./store";
+
+const app = express();
+app.use(express.json());
+
+app.post("/invoices", async (req, res) => {
+  const invoice = await saveInvoice(req.body);
+  await pdfQueue.add("render", { invoiceId: invoice.id });
+  res.status(201).json(invoice);
+});
+
+app.listen(4000);
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { connection } from "./redis";
+import { mailQueue } from "./queues";
+import { loadInvoice } from "./store";
+import { renderPdf } from "./pdf";
+import { sendInvoice } from "./mail";
+
+const pdf = new Worker(
+  "pdf",
+  async (job) => {
+    const invoice = await loadInvoice(job.data.invoiceId);
+    const file = await renderPdf(invoice);
+    await mailQueue.add("invoice", { to: invoice.email, file });
+  },
+  { connection, concurrency: 4 },
+);
+
+const mail = new Worker("mail", async (job) => sendInvoice(job.data.to, job.data.file), { connection });
+
+for (const worker of [pdf, mail]) {
+  worker.on("completed", (job) => console.log(`${worker.name} ${job.id} done`));
+  worker.on("failed", (job, err) => console.error(`${worker.name} ${job?.id} failed`, err));
+}
+--- src/store.ts
+const rows = new Map<string, any>();
+export async function saveInvoice(body: any) { const row = { ...body, id: String(rows.size + 1) }; rows.set(row.id, row); return row; }
+export async function loadInvoice(id: string) { return rows.get(id); }
+--- src/pdf.ts
+import PDFDocument from "pdfkit";
+import { createWriteStream } from "node:fs";
+
+export function renderPdf(invoice: any): Promise<string> {
+  return new Promise((resolve) => {
+    const file = `/tmp/${invoice.id}.pdf`;
+    const doc = new PDFDocument();
+    const out = createWriteStream(file);
+    out.on("finish", () => resolve(file));
+    doc.pipe(out);
+    doc.text(`Invoice ${invoice.id}`);
+    doc.end();
+  });
+}
+--- src/mail.ts
+import nodemailer from "nodemailer";
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+export async function sendInvoice(to: string, file: string) {
+  await transport.sendMail({ to, subject: "Your invoice", attachments: [{ path: file }] });
+}
+
+=== GOOD D04 shared whiteboard, Next.js and Supabase broadcast
+--- package.json
+{"name":"whiteboard","private":true,"dependencies":{"next":"15.0.3","react":"19.0.0","@supabase/supabase-js":"^2.46.1","perfect-freehand":"^1.2.2"}}
+--- README.md
+# Whiteboard
+
+Draw together. Rooms are Supabase Realtime channels, nothing is stored.
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+--- hooks/useRoom.ts
+import { useEffect, useRef, useState } from "react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { supabase } from "../lib/supabase";
+
+type Point = { x: number; y: number };
+type Stroke = { id: string; points: Point[] };
+
+export function useRoom(roomId: string, me: string) {
+  const channel = useRef<RealtimeChannel | null>(null);
+  const [cursors, setCursors] = useState<Record<string, Point>>({});
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+
+  useEffect(() => {
+    const room = supabase.channel(`room:${roomId}`, { config: { broadcast: { self: false } } });
+    room
+      .on("broadcast", { event: "cursor" }, ({ payload }) => {
+        setCursors((all) => ({ ...all, [payload.user]: payload.point }));
+      })
+      .on("broadcast", { event: "stroke" }, ({ payload }) => {
+        setStrokes((all) => [...all, payload.stroke]);
+      })
+      .on("broadcast", { event: "clear" }, () => setStrokes([]))
+      .subscribe();
+    channel.current = room;
+    return () => {
+      supabase.removeChannel(room);
+    };
+  }, [roomId]);
+
+  const moveCursor = (point: Point) =>
+    channel.current?.send({ type: "broadcast", event: "cursor", payload: { user: me, point } });
+
+  const addStroke = (stroke: Stroke) => {
+    setStrokes((all) => [...all, stroke]);
+    channel.current?.send({ type: "broadcast", event: "stroke", payload: { stroke } });
+  };
+
+  const clear = () => {
+    setStrokes([]);
+    channel.current?.send({ type: "broadcast", event: "clear", payload: {} });
+  };
+
+  return { cursors, strokes, moveCursor, addStroke, clear };
+}
+--- components/Board.tsx
+"use client";
+import { useRoom } from "../hooks/useRoom";
+
+export function Board({ roomId, me }: { roomId: string; me: string }) {
+  const { cursors, strokes, moveCursor, addStroke, clear } = useRoom(roomId, me);
+  return (
+    <div onPointerMove={(e) => moveCursor({ x: e.clientX, y: e.clientY })}>
+      <button onClick={clear}>Clear</button>
+      <button onClick={() => addStroke({ id: crypto.randomUUID(), points: [] })}>Dot</button>
+      <svg>{strokes.map((s) => <path key={s.id} />)}</svg>
+      {Object.entries(cursors).map(([user, p]) => <span key={user} style={{ left: p.x, top: p.y }}>{user}</span>)}
+    </div>
+  );
+}
+
+=== GOOD D05 kanban board with a shared file of event names
+--- package.json
+{"name":"kanban","private":true,"workspaces":["packages/*"]}
+--- README.md
+# Kanban
+
+Three packages: `server` (Fastify and Socket.IO), `web` (React) and `shared` (types and names).
+--- packages/shared/package.json
+{"name":"@kanban/shared","main":"src/index.ts"}
+--- packages/shared/src/index.ts
+export const EVENTS = {
+  boardJoin: "board:join",
+  boardState: "board:state",
+  cardCreate: "card:create",
+  cardCreated: "card:created",
+  cardMove: "card:move",
+  cardMoved: "card:moved",
+} as const;
+
+export interface Card { id: string; title: string; column: string }
+--- packages/server/package.json
+{"name":"@kanban/server","dependencies":{"@kanban/shared":"workspace:*","fastify":"^4.28.0","socket.io":"^4.7.5"}}
+--- packages/server/src/index.ts
+import Fastify from "fastify";
+import { Server } from "socket.io";
+import { EVENTS } from "@kanban/shared";
+import { boards } from "./boards";
+
+const app = Fastify({ logger: true });
+const io = new Server(app.server, { cors: { origin: true } });
+
+io.on("connection", (socket) => {
+  socket.on(EVENTS.boardJoin, (boardId: string) => {
+    socket.join(boardId);
+    socket.emit(EVENTS.boardState, boards.get(boardId));
+  });
+  socket.on(EVENTS.cardCreate, (boardId: string, title: string) => {
+    const card = boards.add(boardId, title);
+    io.to(boardId).emit(EVENTS.cardCreated, card);
+  });
+  socket.on(EVENTS.cardMove, (boardId: string, cardId: string, column: string) => {
+    const card = boards.move(boardId, cardId, column);
+    socket.to(boardId).emit(EVENTS.cardMoved, card);
+  });
+});
+
+app.listen({ port: 4000, host: "0.0.0.0" });
+--- packages/web/package.json
+{"name":"@kanban/web","dependencies":{"@kanban/shared":"workspace:*","react":"^18.3.1","socket.io-client":"^4.7.5","zustand":"^4.5.4"}}
+--- packages/web/src/store.ts
+import { create } from "zustand";
+import { io } from "socket.io-client";
+import { EVENTS, type Card } from "@kanban/shared";
+
+const socket = io(import.meta.env.VITE_API_URL);
+
+export const useBoard = create<{ cards: Card[]; open(id: string): void; add(id: string, title: string): void; move(id: string, card: string, to: string): void }>((set) => ({
+  cards: [],
+  open: (id) => socket.emit(EVENTS.boardJoin, id),
+  add: (id, title) => socket.emit(EVENTS.cardCreate, id, title),
+  move: (id, card, to) => {
+    set((s) => ({ cards: s.cards.map((c) => (c.id === card ? { ...c, column: to } : c)) }));
+    socket.emit(EVENTS.cardMove, id, card, to);
+  },
+}));
+
+socket.on(EVENTS.boardState, (cards: Card[]) => useBoard.setState({ cards }));
+socket.on(EVENTS.cardCreated, (card: Card) => useBoard.setState((s) => ({ cards: [...s.cards, card] })));
+socket.on(EVENTS.cardMoved, (card: Card) => useBoard.setState((s) => ({ cards: s.cards.map((c) => (c.id === card.id ? card : c)) })));
+--- packages/server/src/boards.ts
+import type { Card } from "@kanban/shared";
+const all = new Map<string, Card[]>();
+export const boards = {
+  get: (id: string) => all.get(id) ?? [],
+  add(id: string, title: string) {
+    const card = { id: crypto.randomUUID(), title, column: "todo" };
+    all.set(id, [...this.get(id), card]);
+    return card;
+  },
+  move(id: string, cardId: string, column: string) {
+    const card = this.get(id).find((c) => c.id === cardId)!;
+    card.column = column;
+    return card;
+  },
+};
+
+=== GOOD D06 image shop with one worker that switches on the job name
+--- package.json
+{"name":"photo-prints","private":true,"dependencies":{"bullmq":"^5.8.0","ioredis":"^5.4.1","hono":"^4.5.0","sharp":"^0.33.4","@bull-board/api":"^5.21.0","@bull-board/hono":"^5.21.0"}}
+--- README.md
+# Photo prints
+
+Uploads go to S3, a worker makes the thumbnails. The queue can be watched under `/admin/queues`.
+--- src/queue.ts
+import { Queue } from "bullmq";
+
+export const connection = { host: process.env.REDIS_HOST ?? "localhost", port: 6379 };
+export const images = new Queue("images", { connection });
+
+export async function schedule() {
+  // every night at three
+  await images.upsertJobScheduler("nightly-clean-up", { pattern: "0 3 * * *" }, { name: "clean-up" });
+}
+--- src/routes/uploads.ts
+import { Hono } from "hono";
+import { images } from "../queue";
+
+export const uploads = new Hono();
+
+uploads.post("/", async (c) => {
+  const { key, width, height } = await c.req.json();
+  await images.add("thumbnail", { key, size: 320 });
+  if (width > 6000 || height > 6000) {
+    await images.add("shrink", { key, max: 6000 });
+  }
+  return c.json({ ok: true });
+});
+--- src/admin.ts
+import { createBullBoard } from "@bull-board/api";
+import { BullMQAdapter } from "@bull-board/api/bullMQAdapter";
+import { HonoAdapter } from "@bull-board/hono";
+import { images } from "./queue";
+
+export const board = new HonoAdapter();
+createBullBoard({ queues: [new BullMQAdapter(images)], serverAdapter: board });
+--- src/worker.ts
+import { Worker, type Job } from "bullmq";
+import { connection, schedule } from "./queue";
+import { cleanUp, shrink, thumbnail } from "./images";
+
+const worker = new Worker(
+  "images",
+  async (job: Job) => {
+    switch (job.name) {
+      case "thumbnail":
+        return thumbnail(job.data.key, job.data.size);
+      case "shrink":
+        return shrink(job.data.key, job.data.max);
+      case "clean-up":
+        return cleanUp();
+      default:
+        throw new Error(`Unknown job ${job.name}`);
+    }
+  },
+  { connection },
+);
+
+worker.on("failed", (job, error) => console.error(job?.name, error.message));
+schedule();
+--- src/images.ts
+import sharp from "sharp";
+export async function thumbnail(key: string, size: number) { return sharp(key).resize(size).toFile(`${key}.thumb.jpg`); }
+export async function shrink(key: string, max: number) { return sharp(key).resize(max).toFile(key); }
+export async function cleanUp() { console.log("nothing to do"); }
+
+=== GOOD D07 course shop, Inngest with typed events and a wait
+--- package.json
+{"name":"courses","private":true,"dependencies":{"next":"14.2.5","inngest":"^3.22.0","stripe":"^16.2.0","zod":"^3.23.8"}}
+--- README.md
+# Courses
+
+Checkout with Stripe, everything after the payment runs in Inngest functions (see `src/inngest`).
+--- src/inngest/client.ts
+import { EventSchemas, Inngest } from "inngest";
+
+type Events = {
+  "shop/checkout.started": { data: { cartId: string; email: string } };
+  "shop/checkout.completed": { data: { cartId: string; email: string; courseId: string } };
+  "course/access.granted": { data: { email: string; courseId: string } };
+};
+
+export const inngest = new Inngest({ id: "courses", schemas: new EventSchemas().fromRecord<Events>() });
+--- src/inngest/functions/abandoned-cart.ts
+import { inngest } from "../client";
+import { mail } from "@/lib/mail";
+
+export default inngest.createFunction(
+  { id: "abandoned-cart" },
+  { event: "shop/checkout.started" },
+  async ({ event, step }) => {
+    const paid = await step.waitForEvent("wait for payment", {
+      event: "shop/checkout.completed",
+      timeout: "2h",
+      match: "data.cartId",
+    });
+    if (!paid) await step.run("remind", () => mail(event.data.email, "Your cart is waiting"));
+  },
+);
+--- src/inngest/functions/grant-access.ts
+import { inngest } from "../client";
+import { grant } from "@/lib/courses";
+
+export default inngest.createFunction(
+  { id: "grant-access" },
+  { event: "shop/checkout.completed" },
+  async ({ event, step }) => {
+    await step.run("grant", () => grant(event.data.email, event.data.courseId));
+    await step.sendEvent("tell the others", {
+      name: "course/access.granted",
+      data: { email: event.data.email, courseId: event.data.courseId },
+    });
+  },
+);
+--- src/inngest/functions/first-lesson.ts
+import { inngest } from "../client";
+import { mail } from "@/lib/mail";
+
+export default inngest.createFunction(
+  { id: "first-lesson-mail" },
+  { event: "course/access.granted" },
+  async ({ event, step }) => {
+    await step.sleep("a day", "1d");
+    await step.run("mail", () => mail(event.data.email, "Lesson one is ready"));
+  },
+);
+--- src/inngest/functions/weekly-report.ts
+import { inngest } from "../client";
+import { report } from "@/lib/courses";
+
+export default inngest.createFunction({ id: "weekly-report" }, { cron: "TZ=Europe/Berlin 0 8 * * 1" }, async ({ step }) => {
+  await step.run("report", report);
+});
+--- src/inngest/index.ts
+import abandonedCart from "./functions/abandoned-cart";
+import firstLesson from "./functions/first-lesson";
+import grantAccess from "./functions/grant-access";
+import weeklyReport from "./functions/weekly-report";
+
+export { inngest } from "./client";
+export const functions = [abandonedCart, firstLesson, grantAccess, weeklyReport];
+--- src/app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { functions, inngest } from "@/inngest";
+
+export const { GET, POST, PUT } = serve({ client: inngest, functions });
+--- src/app/api/checkout/route.ts
+import { NextResponse } from "next/server";
+import { inngest } from "@/inngest";
+import { openCheckout } from "@/lib/stripe";
+
+export async function POST(req: Request) {
+  const { cartId, email } = await req.json();
+  const url = await openCheckout(cartId);
+  await inngest.send({ name: "shop/checkout.started", data: { cartId, email } });
+  return NextResponse.json({ url });
+}
+--- src/app/api/webhooks/stripe/route.ts
+import { inngest } from "@/inngest";
+import { stripe } from "@/lib/stripe";
+
+export async function POST(req: Request) {
+  const event = stripe.webhooks.constructEvent(await req.text(), req.headers.get("stripe-signature")!, process.env.STRIPE_WEBHOOK_SECRET!);
+  if (event.type === "checkout.session.completed") {
+    const session = event.data.object;
+    await inngest.send({
+      name: "shop/checkout.completed",
+      data: { cartId: session.metadata!.cartId, email: session.customer_email!, courseId: session.metadata!.courseId },
+    });
+  }
+  return new Response("ok");
+}
+--- tsconfig.json
+{"compilerOptions":{"baseUrl":".","paths":{"@/*":["./src/*"]}}}
+--- src/lib/stripe.ts
+import Stripe from "stripe";
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+export async function openCheckout(cartId: string) {
+  const session = await stripe.checkout.sessions.create({ mode: "payment", metadata: { cartId }, success_url: "https://courses.example.com/thanks" });
+  return session.url;
+}
+--- src/lib/mail.ts
+export async function mail(to: string, subject: string) {
+  await fetch("https://mail.example.com/send", { method: "POST", body: JSON.stringify({ to, subject }) });
+}
+--- src/lib/courses.ts
+export async function grant(email: string, courseId: string) { console.log("grant", email, courseId); }
+export async function report() { console.log("report"); }
+
+=== GOOD D08 order status for a cafe, Supabase broadcast from a server route
+--- package.json
+{"name":"cafe-orders","private":true,"dependencies":{"next":"15.1.2","@supabase/supabase-js":"^2.47.0","@supabase/ssr":"^0.5.2"}}
+--- README.md
+# Cafe orders
+
+Guests see on their phone when the coffee is ready. The kitchen page changes the status, the API tells the guest's page.
+--- lib/admin.ts
+import { createClient } from "@supabase/supabase-js";
+export const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+--- lib/browser.ts
+import { createBrowserClient } from "@supabase/ssr";
+export const createClient = () => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+--- app/api/orders/[id]/status/route.ts
+import { NextResponse } from "next/server";
+import { admin } from "@/lib/admin";
+
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { status } = await req.json();
+  const { error } = await admin.from("orders").update({ status }).eq("id", id);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const channel = admin.channel(`order-${id}`);
+  await channel.send({ type: "broadcast", event: "status", payload: { status } });
+  await admin.removeChannel(channel);
+  return NextResponse.json({ ok: true });
+}
+--- app/orders/[id]/Status.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/browser";
+
+export function Status({ id, initial }: { id: string; initial: string }) {
+  const [status, setStatus] = useState(initial);
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`order-${id}`)
+      .on("broadcast", { event: "status" }, (message) => setStatus(message.payload.status))
+      .subscribe();
+    return () => void supabase.removeChannel(channel);
+  }, [id]);
+  return <p>Your order is {status}</p>;
+}
+--- tsconfig.json
+{"compilerOptions":{"baseUrl":".","paths":{"@/*":["./*"]}}}
+
+=== GOOD D09 taxi dispatch in two repositories
+--- acme/dispatch-api::package.json
+{"name":"dispatch-api","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","jsonwebtoken":"^9.0.2"}}
+--- acme/dispatch-api::README.md
+# Dispatch API
+
+Express and Socket.IO. The driver app and the office page both connect here.
+
+## Socket events
+
+| Event | Direction | Payload |
+| --- | --- | --- |
+| `driver:location` | driver to server | `{ lat, lng }` |
+| `ride:assigned` | server to driver | ride |
+| `ride:accept` | driver to server | ride id |
+| `ride:updated` | server to office | ride |
+| `location` | server to office | `{ driverId, lat, lng }` |
+--- acme/dispatch-api::src/index.js
+const http = require("http");
+const express = require("express");
+const { Server } = require("socket.io");
+const registerDriver = require("./sockets/driver");
+const registerOffice = require("./sockets/office");
+const auth = require("./auth");
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: process.env.OFFICE_URL } });
+
+io.use(auth);
+io.on("connection", (socket) => {
+  if (socket.user.role === "driver") registerDriver(io, socket);
+  else registerOffice(io, socket);
+});
+
+app.use("/rides", require("./routes/rides")(io));
+server.listen(process.env.PORT || 8080);
+--- acme/dispatch-api::src/sockets/driver.js
+const rides = require("../rides");
+
+module.exports = function registerDriver(io, socket) {
+  socket.join(`driver:${socket.user.id}`);
+
+  socket.on("driver:location", ({ lat, lng }) => {
+    io.to("office").emit("location", { driverId: socket.user.id, lat, lng });
+  });
+
+  socket.on("ride:accept", async (rideId) => {
+    const ride = await rides.accept(rideId, socket.user.id);
+    io.to("office").emit("ride:updated", ride);
+  });
+};
+--- acme/dispatch-api::src/sockets/office.js
+module.exports = function registerOffice(io, socket) {
+  socket.join("office");
+};
+--- acme/dispatch-api::src/routes/rides.js
+const { Router } = require("express");
+const rides = require("../rides");
+
+module.exports = (io) => {
+  const router = Router();
+  router.post("/:id/assign", async (req, res) => {
+    const ride = await rides.assign(req.params.id, req.body.driverId);
+    io.to(`driver:${req.body.driverId}`).emit("ride:assigned", ride);
+    io.to("office").emit("ride:updated", ride);
+    res.json(ride);
+  });
+  return router;
+};
+--- acme/dispatch-web::package.json
+{"name":"dispatch-web","dependencies":{"react":"^18.3.1","socket.io-client":"^4.7.5","react-router-dom":"^6.25.0"}}
+--- acme/dispatch-web::README.md
+# Dispatch web
+
+The page for the office and the small app for the drivers.
+--- acme/dispatch-web::src/api/socket.js
+import { io } from "socket.io-client";
+
+let socket;
+export function getSocket() {
+  if (!socket) {
+    socket = io(import.meta.env.VITE_API_URL, { auth: { token: localStorage.getItem("token") } });
+  }
+  return socket;
+}
+--- acme/dispatch-web::src/pages/Office.jsx
+import { useEffect, useState } from "react";
+import { getSocket } from "../api/socket";
+
+export default function Office() {
+  const [rides, setRides] = useState({});
+  const [drivers, setDrivers] = useState({});
+
+  useEffect(() => {
+    const socket = getSocket();
+    const onRide = (ride) => setRides((r) => ({ ...r, [ride.id]: ride }));
+    const onLocation = (l) => setDrivers((d) => ({ ...d, [l.driverId]: l }));
+    socket.on("ride:updated", onRide);
+    socket.on("location", onLocation);
+    return () => {
+      socket.off("ride:updated", onRide);
+      socket.off("location", onLocation);
+    };
+  }, []);
+
+  return <pre>{JSON.stringify({ rides, drivers }, null, 2)}</pre>;
+}
+--- acme/dispatch-web::src/pages/Driver.jsx
+import { useEffect, useState } from "react";
+import { getSocket } from "../api/socket";
+
+export default function Driver() {
+  const [ride, setRide] = useState(null);
+
+  useEffect(() => {
+    const socket = getSocket();
+    socket.on("ride:assigned", setRide);
+    const watch = navigator.geolocation.watchPosition(({ coords }) => {
+      socket.emit("driver:location", { lat: coords.latitude, lng: coords.longitude });
+    });
+    return () => {
+      socket.off("ride:assigned", setRide);
+      navigator.geolocation.clearWatch(watch);
+    };
+  }, []);
+
+  if (!ride) return <p>Waiting for a ride</p>;
+  return <button onClick={() => getSocket().emit("ride:accept", ride.id)}>Accept {ride.address}</button>;
+}
+--- acme/dispatch-api::src/auth.js
+const jwt = require("jsonwebtoken");
+module.exports = (socket, next) => {
+  try {
+    socket.user = jwt.verify(socket.handshake.auth.token, process.env.JWT_SECRET);
+    next();
+  } catch {
+    next(new Error("unauthorized"));
+  }
+};
+--- acme/dispatch-api::src/rides.js
+const rides = new Map();
+exports.assign = async (id, driverId) => {
+  const ride = { ...rides.get(id), id, driverId, status: "assigned" };
+  rides.set(id, ride);
+  return ride;
+};
+exports.accept = async (id, driverId) => {
+  const ride = { ...rides.get(id), driverId, status: "accepted" };
+  rides.set(id, ride);
+  return ride;
+};
+
+=== GOOD D10 quick poll in plain JavaScript with the page in public/
+--- package.json
+{"name":"quick-poll","version":"1.0.0","main":"server.js","scripts":{"start":"node server.js"},"dependencies":{"express":"^4.18.2","socket.io":"^4.7.2"}}
+--- README.md
+# Quick poll
+
+`npm start`, then open http://localhost:3000. Made for our Friday meetings.
+--- server.js
+const express = require('express');
+const app = express();
+const server = require('http').createServer(app);
+const io = require('socket.io')(server);
+
+app.use(express.static('public'));
+
+const votes = { yes: 0, no: 0 };
+
+io.on('connection', (socket) => {
+  socket.emit('votes', votes);
+
+  socket.on('vote', (answer) => {
+    if (!(answer in votes)) return;
+    votes[answer]++;
+    io.emit('votes', votes);
+  });
+
+  socket.on('reset', () => {
+    votes.yes = 0;
+    votes.no = 0;
+    io.emit('votes', votes);
+  });
+});
+
+server.listen(process.env.PORT || 3000);
+--- public/index.html
+<!doctype html>
+<html>
+<head><title>Quick poll</title></head>
+<body>
+  <button id="yes">Yes <span></span></button>
+  <button id="no">No <span></span></button>
+  <button id="reset">Start again</button>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
+--- public/app.js
+const socket = io();
+
+document.getElementById('yes').onclick = () => socket.emit('vote', 'yes');
+document.getElementById('no').onclick = () => socket.emit('vote', 'no');
+document.getElementById('reset').onclick = () => socket.emit('reset');
+
+socket.on('votes', (votes) => {
+  document.querySelector('#yes span').textContent = votes.yes;
+  document.querySelector('#no span').textContent = votes.no;
+});
+
+=== GOOD D11 booking API in NestJS with its BullMQ module
+--- package.json
+{"name":"booking-api","dependencies":{"@nestjs/common":"^10.3.0","@nestjs/core":"^10.3.0","@nestjs/bullmq":"^10.2.0","bullmq":"^5.12.0","@nestjs/schedule":"^4.1.0"}}
+--- README.md
+# Booking API
+
+NestJS. Mails go through a queue so that a slow mail server never blocks a booking.
+--- src/app.module.ts
+import { Module } from "@nestjs/common";
+import { BullModule } from "@nestjs/bullmq";
+import { BookingsModule } from "./bookings/bookings.module";
+
+@Module({
+  imports: [BullModule.forRoot({ connection: { host: process.env.REDIS_HOST, port: 6379 } }), BookingsModule],
+})
+export class AppModule {}
+--- src/bookings/bookings.module.ts
+import { Module } from "@nestjs/common";
+import { BullModule } from "@nestjs/bullmq";
+import { BookingsController } from "./bookings.controller";
+import { BookingsService } from "./bookings.service";
+import { MailProcessor } from "./mail.processor";
+
+@Module({
+  imports: [BullModule.registerQueue({ name: "mail" })],
+  controllers: [BookingsController],
+  providers: [BookingsService, MailProcessor],
+})
+export class BookingsModule {}
+--- src/bookings/bookings.service.ts
+import { Injectable } from "@nestjs/common";
+import { InjectQueue } from "@nestjs/bullmq";
+import { Queue } from "bullmq";
+
+@Injectable()
+export class BookingsService {
+  constructor(@InjectQueue("mail") private readonly mail: Queue) {}
+
+  async book(room: string, email: string) {
+    const booking = { id: Date.now(), room, email };
+    await this.mail.add("booking-confirmed", booking);
+    return booking;
+  }
+
+  async cancel(id: number, email: string) {
+    await this.mail.add("booking-cancelled", { id, email });
+  }
+}
+--- src/bookings/mail.processor.ts
+import { OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
+import { Logger } from "@nestjs/common";
+import { Job } from "bullmq";
+import { sendMail } from "../mail";
+
+@Processor("mail")
+export class MailProcessor extends WorkerHost {
+  private readonly log = new Logger(MailProcessor.name);
+
+  async process(job: Job) {
+    switch (job.name) {
+      case "booking-confirmed":
+        return sendMail(job.data.email, "Your room is booked");
+      case "booking-cancelled":
+        return sendMail(job.data.email, "Your booking is cancelled");
+    }
+  }
+
+  @OnWorkerEvent("failed")
+  onFailed(job: Job, error: Error) {
+    this.log.error(`${job.name} failed: ${error.message}`);
+  }
+}
+--- src/bookings/bookings.controller.ts
+import { Body, Controller, Delete, Param, Post } from "@nestjs/common";
+import { BookingsService } from "./bookings.service";
+
+@Controller("bookings")
+export class BookingsController {
+  constructor(private readonly bookings: BookingsService) {}
+  @Post() create(@Body() body: { room: string; email: string }) { return this.bookings.book(body.room, body.email); }
+  @Delete(":id") remove(@Param("id") id: string, @Body() body: { email: string }) { return this.bookings.cancel(Number(id), body.email); }
+}
+--- src/mail.ts
+export async function sendMail(to: string, subject: string) { console.log(to, subject); }
+
+=== GOOD D12 machine dashboard with a socket in a React context
+--- package.json
+{"name":"machine-dashboard","private":true,"dependencies":{"react":"^18.2.0","socket.io":"^4.7.4","socket.io-client":"^4.7.4","express":"^4.18.3","recharts":"^2.12.0"}}
+--- README.md
+# Machine dashboard
+
+Shows temperature and state of the machines in the hall. The server polls the PLC every second.
+--- CHANGELOG.md
+# Changes
+
+## 1.2.0
+- Alarms can be confirmed from the page (`alarm:confirm`).
+
+## 1.1.0
+- New event `machine:state`, sent when a machine starts or stops.
+--- server/index.ts
+import express from "express";
+import { createServer } from "node:http";
+import { Server, Socket } from "socket.io";
+import { readMachines } from "./plc";
+import { confirmAlarm } from "./alarms";
+
+const httpServer = createServer(express());
+const io = new Server(httpServer);
+
+io.on("connection", (socket: Socket) => {
+  socket.on("machine:watch", (id: string) => socket.join(id));
+  socket.on("machine:unwatch", (id: string) => socket.leave(id));
+  socket.on("alarm:confirm", async (id: string, done: (ok: boolean) => void) => {
+    await confirmAlarm(id);
+    done(true);
+  });
+});
+
+let last: Record<string, string> = {};
+setInterval(async () => {
+  for (const machine of await readMachines()) {
+    io.to(machine.id).emit("machine:temperature", { id: machine.id, value: machine.temperature, at: Date.now() });
+    if (last[machine.id] !== machine.state) {
+      last[machine.id] = machine.state;
+      io.emit("machine:state", { id: machine.id, state: machine.state });
+    }
+    if (machine.temperature > 90) io.emit("alarm", { id: machine.id, text: "Too hot" });
+  }
+}, 1000);
+
+httpServer.listen(3000);
+--- client/SocketProvider.tsx
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { io, type Socket } from "socket.io-client";
+
+const SocketContext = createContext<Socket | null>(null);
+
+export function SocketProvider({ children }: { children: ReactNode }) {
+  const [socket, setSocket] = useState<Socket | null>(null);
+  useEffect(() => {
+    const s = io();
+    setSocket(s);
+    return () => {
+      s.close();
+    };
+  }, []);
+  return <SocketContext.Provider value={socket}>{children}</SocketContext.Provider>;
+}
+
+export const useSocket = () => useContext(SocketContext);
+--- client/Machine.tsx
+import { useEffect, useState } from "react";
+import { useSocket } from "./SocketProvider";
+
+export function Machine({ id }: { id: string }) {
+  const socket = useSocket();
+  const [values, setValues] = useState<{ at: number; value: number }[]>([]);
+  const [state, setState] = useState("unknown");
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.emit("machine:watch", id);
+    const onTemperature = (t: { id: string; value: number; at: number }) => {
+      if (t.id === id) setValues((v) => [...v.slice(-59), t]);
+    };
+    const onState = (s: { id: string; state: string }) => s.id === id && setState(s.state);
+    socket.on("machine:temperature", onTemperature);
+    socket.on("machine:state", onState);
+    return () => {
+      socket.emit("machine:unwatch", id);
+      socket.off("machine:temperature", onTemperature);
+      socket.off("machine:state", onState);
+    };
+  }, [socket, id]);
+
+  return <section>{state} {values.at(-1)?.value}</section>;
+}
+--- client/Alarms.tsx
+import { useEffect, useState } from "react";
+import { useSocket } from "./SocketProvider";
+
+export function Alarms() {
+  const socket = useSocket();
+  const [alarms, setAlarms] = useState<{ id: string; text: string }[]>([]);
+  useEffect(() => {
+    socket?.on("alarm", (a) => setAlarms((all) => [...all, a]));
+    return () => {
+      socket?.off("alarm");
+    };
+  }, [socket]);
+  const confirm = (id: string) =>
+    socket?.emit("alarm:confirm", id, () => setAlarms((all) => all.filter((a) => a.id !== id)));
+  return <ul>{alarms.map((a) => <li key={a.id} onClick={() => confirm(a.id)}>{a.text}</li>)}</ul>;
+}
+--- server/plc.ts
+export type Machine = { id: string; temperature: number; state: "running" | "stopped" | "fault" };
+export async function readMachines(): Promise<Machine[]> {
+  const response = await fetch(`${process.env.PLC_URL}/machines`);
+  return response.json();
+}
+--- server/alarms.ts
+const open = new Set<string>();
+export async function confirmAlarm(id: string) { open.delete(id); }
+
+=== GOOD D13 quiz game with a Python server
+--- README.md
+# Quiz night
+
+The backend is FastAPI with python-socketio, the frontend is Vue.
+--- backend/requirements.txt
+fastapi==0.111.0
+uvicorn==0.30.1
+python-socketio==5.11.3
+--- backend/main.py
+import socketio
+from fastapi import FastAPI
+
+from game import Game
+
+sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
+app = FastAPI()
+asgi = socketio.ASGIApp(sio, app)
+games: dict[str, Game] = {}
+
+
+@sio.event
+async def connect(sid, environ):
+    print("connected", sid)
+
+
+@sio.on("game:join")
+async def join(sid, data):
+    game = games.setdefault(data["code"], Game(data["code"]))
+    game.add(sid, data["name"])
+    await sio.enter_room(sid, game.code)
+    await sio.emit("game:players", game.names(), room=game.code)
+
+
+@sio.on("game:start")
+async def start(sid, data):
+    game = games[data["code"]]
+    await sio.emit("question", game.next_question(), room=game.code)
+
+
+@sio.on("answer")
+async def answer(sid, data):
+    game = games[data["code"]]
+    game.answer(sid, data["choice"])
+    if game.everybody_answered():
+        await sio.emit("result", game.result(), room=game.code)
+--- frontend/package.json
+{"name":"quiz-frontend","dependencies":{"vue":"^3.4.30","socket.io-client":"^4.7.5"}}
+--- frontend/src/game.ts
+import { reactive } from "vue";
+import { io } from "socket.io-client";
+
+const socket = io(import.meta.env.VITE_BACKEND_URL ?? "http://localhost:8000");
+
+export const state = reactive({ players: [] as string[], question: null as any, result: null as any });
+
+socket.on("game:players", (names: string[]) => { state.players = names; });
+socket.on("question", (q) => { state.question = q; state.result = null; });
+socket.on("result", (r) => { state.result = r; });
+
+export const join = (code: string, name: string) => socket.emit("game:join", { code, name });
+export const start = (code: string) => socket.emit("game:start", { code });
+export const answer = (code: string, choice: number) => socket.emit("answer", { code, choice });
+
+=== GOOD D14 task tool that sends all events through one helper
+--- package.json
+{"name":"task-tool","private":true,"dependencies":{"next":"15.1.0","inngest":"^3.27.0","drizzle-orm":"^0.36.0","@slack/web-api":"^7.8.0"}}
+--- README.md
+# Task tool
+
+Jobs run in Inngest. Use `emit()` from `lib/events.ts` to start one.
+--- lib/events.ts
+import { Inngest } from "inngest";
+
+export const inngest = new Inngest({ id: "task-tool" });
+
+export async function emit(name: string, data: Record<string, unknown>) {
+  try {
+    await inngest.send({ name, data });
+  } catch (error) {
+    console.error("could not send event", name, error);
+  }
+}
+--- lib/jobs.ts
+import { inngest } from "./events";
+import { postToSlack } from "./slack";
+import { writeAudit } from "./audit";
+
+const tellSlack = inngest.createFunction(
+  { id: "tell-slack", concurrency: 2 },
+  [{ event: "task/completed" }, { event: "task/assigned" }],
+  async ({ event }) => postToSlack(event.data.channel, `${event.name} ${event.data.title}`),
+);
+
+const audit = inngest.createFunction({ id: "audit" }, { event: "task/deleted" }, async ({ event }) => writeAudit(event.data));
+
+export const jobs = [tellSlack, audit];
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "@/lib/events";
+import { jobs } from "@/lib/jobs";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: jobs });
+--- app/tasks/actions.ts
+"use server";
+import { revalidatePath } from "next/cache";
+import { emit } from "@/lib/events";
+import { tasks } from "@/lib/tasks";
+
+export async function complete(id: string) {
+  const task = await tasks.complete(id);
+  await emit("task/completed", { id, title: task.title, channel: task.channel });
+  revalidatePath("/tasks");
+}
+
+export async function assign(id: string, userId: string) {
+  const task = await tasks.assign(id, userId);
+  await emit("task/assigned", { id, title: task.title, channel: task.channel });
+  revalidatePath("/tasks");
+}
+
+export async function remove(id: string) {
+  await tasks.remove(id);
+  await emit("task/deleted", { id });
+  revalidatePath("/tasks");
+}
+--- lib/slack.ts
+import { WebClient } from "@slack/web-api";
+const slack = new WebClient(process.env.SLACK_BOT_TOKEN);
+export const postToSlack = (channel: string, text: string) => slack.chat.postMessage({ channel, text });
+--- tsconfig.json
+{"compilerOptions":{"baseUrl":".","paths":{"@/*":["./*"]}}}
+--- lib/tasks.ts
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { table } from "./schema";
+export const tasks = {
+  complete: async (id: string) => (await db.update(table).set({ status: "completed" }).where(eq(table.id, id)).returning())[0],
+  assign: async (id: string, userId: string) => (await db.update(table).set({ userId }).where(eq(table.id, id)).returning())[0],
+  remove: async (id: string) => { await db.delete(table).where(eq(table.id, id)); },
+};
+--- lib/audit.ts
+export async function writeAudit(data: unknown) { console.log("audit", data); }
+
+=== BAD D15 notes app: the page waits for note:delete, the server sends note:deleted
+--- package.json
+{"name":"shared-notes","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Shared notes
+
+Notes for a team, changes appear at once for everybody.
+--- server/sockets.ts
+import type { Server } from "socket.io";
+import { notes } from "./notes";
+
+export function setUpSockets(io: Server) {
+  io.on("connection", (socket) => {
+    socket.on("note:save", async (note) => {
+      const saved = await notes.save(note);
+      io.emit("note:saved", saved);
+    });
+    socket.on("note:remove", async (id: string) => {
+      await notes.remove(id);
+      io.emit("note:deleted", id);
+    });
+  });
+}
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { setUpSockets } from "./sockets";
+
+const server = createServer(express());
+setUpSockets(new Server(server));
+server.listen(3000);
+--- client/useNotes.ts
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+type Note = { id: string; text: string };
+const socket = io();
+
+export function useNotes(initial: Note[]) {
+  const [notes, setNotes] = useState(initial);
+  useEffect(() => {
+    socket.on("note:saved", (note: Note) => setNotes((all) => [...all.filter((n) => n.id !== note.id), note]));
+    socket.on("note:delete", (id: string) => setNotes((all) => all.filter((n) => n.id !== id)));
+    return () => {
+      socket.off("note:saved");
+      socket.off("note:delete");
+    };
+  }, []);
+  return {
+    notes,
+    save: (note: Note) => socket.emit("note:save", note),
+    remove: (id: string) => socket.emit("note:remove", id),
+  };
+}
+--- server/notes.ts
+const all = new Map<string, any>();
+export const notes = {
+  save: async (note: any) => { all.set(note.id, note); return note; },
+  remove: async (id: string) => { all.delete(id); },
+};
+
+=== BAD D16 newsletter: the job was renamed in the API and not in the worker
+--- package.json
+{"name":"newsletter","dependencies":{"bullmq":"^5.12.0","express":"^4.19.2","nodemailer":"^6.9.14"}}
+--- README.md
+# Newsletter
+
+API and worker. Start both with `npm run dev`.
+--- src/queue.ts
+import { Queue } from "bullmq";
+export const connection = { host: "localhost", port: 6379 };
+export const queue = new Queue("newsletter", { connection });
+--- src/api.ts
+import express from "express";
+import { queue } from "./queue";
+import { subscribers } from "./subscribers";
+
+const app = express();
+app.use(express.json());
+
+app.post("/subscribe", async (req, res) => {
+  const person = await subscribers.add(req.body.email);
+  await queue.add("send-confirmation", { email: person.email, token: person.token });
+  res.sendStatus(204);
+});
+
+app.post("/issues/:id/send", async (req, res) => {
+  for (const person of await subscribers.all()) {
+    await queue.add("send-issue", { issueId: req.params.id, email: person.email });
+  }
+  res.sendStatus(202);
+});
+
+app.listen(3000);
+--- src/worker.ts
+import { Worker } from "bullmq";
+import { connection } from "./queue";
+import { sendConfirmation, sendIssue } from "./mail";
+
+new Worker(
+  "newsletter",
+  async (job) => {
+    if (job.name === "confirm-email") {
+      await sendConfirmation(job.data.email, job.data.token);
+    } else if (job.name === "send-issue") {
+      await sendIssue(job.data.issueId, job.data.email);
+    }
+  },
+  { connection, limiter: { max: 10, duration: 1000 } },
+);
+--- src/subscribers.ts
+const all: { email: string; token: string }[] = [];
+export const subscribers = {
+  add: async (email: string) => { const person = { email, token: crypto.randomUUID() }; all.push(person); return person; },
+  all: async () => all,
+};
+--- src/mail.ts
+import nodemailer from "nodemailer";
+const transport = nodemailer.createTransport(process.env.SMTP_URL);
+export const sendConfirmation = (to: string, token: string) =>
+  transport.sendMail({ to, subject: "Please confirm", text: `https://news.example.com/confirm/${token}` });
+export const sendIssue = (id: string, to: string) => transport.sendMail({ to, subject: `Issue ${id}` });
+
+=== BAD D17 CRM: the function waits for contact/imported, the import sends contacts/imported
+--- package.json
+{"name":"small-crm","dependencies":{"next":"15.1.0","inngest":"^3.27.0","papaparse":"^5.4.1"}}
+--- README.md
+# Small CRM
+
+Contacts can be imported from a CSV file. The enrichment runs in the background.
+--- src/inngest/client.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "small-crm" });
+--- src/inngest/enrich.ts
+import { inngest } from "./client";
+import { enrichContacts } from "../enrichment";
+
+export const enrich = inngest.createFunction(
+  { id: "enrich-contacts" },
+  { event: "contact/imported" },
+  async ({ event, step }) => {
+    await step.run("enrich", () => enrichContacts(event.data.ids));
+  },
+);
+--- src/inngest/merge.ts
+import { inngest } from "./client";
+import { mergeContacts } from "../merge";
+
+export const merge = inngest.createFunction({ id: "merge" }, { event: "contact/merge.requested" }, async ({ event }) =>
+  mergeContacts(event.data.from, event.data.into),
+);
+--- src/app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../inngest/client";
+import { enrich } from "../../../inngest/enrich";
+import { merge } from "../../../inngest/merge";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [enrich, merge] });
+--- src/app/api/contacts/import/route.ts
+import Papa from "papaparse";
+import { inngest } from "../../../../inngest/client";
+import { saveContacts } from "../../../../contacts";
+
+export async function POST(req: Request) {
+  const { data } = Papa.parse(await req.text(), { header: true });
+  const ids = await saveContacts(data);
+  await inngest.send({ name: "contacts/imported", data: { ids } });
+  return Response.json({ count: ids.length });
+}
+--- src/app/api/contacts/merge/route.ts
+import { inngest } from "../../../../inngest/client";
+
+export async function POST(req: Request) {
+  const { from, into } = await req.json();
+  await inngest.send({ name: "contact/merge.requested", data: { from, into } });
+  return new Response(null, { status: 202 });
+}
+--- src/contacts.ts
+export async function saveContacts(rows: any[]): Promise<string[]> { return rows.map(() => crypto.randomUUID()); }
+--- src/enrichment.ts
+export async function enrichContacts(ids: string[]) { console.log("enrich", ids.length); }
+--- src/merge.ts
+export async function mergeContacts(from: string, into: string) { console.log("merge", from, into); }
+
+=== BAD D18 parking spots: the API sends spot-update, the map listens to spot-updated
+--- package.json
+{"name":"parking","dependencies":{"next":"15.0.3","@supabase/supabase-js":"^2.46.1","leaflet":"^1.9.4"}}
+--- README.md
+# Parking
+
+A map with the free spots behind the office.
+--- lib/supabase.ts
+import { createClient } from "@supabase/supabase-js";
+export const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
+--- lib/broadcast.ts
+import { supabase } from "./supabase";
+
+export async function sendSpot(spot: { id: number; free: boolean }) {
+  const channel = supabase.channel("parking");
+  await channel.send({ type: "broadcast", event: "spot-update", payload: spot });
+  await supabase.removeChannel(channel);
+}
+--- app/api/spots/[id]/route.ts
+import { sendSpot } from "../../../../lib/broadcast";
+import { setSpot } from "../../../../lib/spots";
+
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { free } = await req.json();
+  await setSpot(Number(id), free);
+  await sendSpot({ id: Number(id), free });
+  return new Response(null, { status: 204 });
+}
+--- components/SpotMap.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
+
+export function SpotMap({ initial }: { initial: Record<number, boolean> }) {
+  const [spots, setSpots] = useState(initial);
+  useEffect(() => {
+    const channel = supabase.channel("parking");
+    channel
+      .on("broadcast", { event: "spot-updated" }, ({ payload }) => setSpots((s) => ({ ...s, [payload.id]: payload.free })))
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+  return <pre>{JSON.stringify(spots)}</pre>;
+}
+--- lib/spots.ts
+import { supabase } from "./supabase";
+export async function setSpot(id: number, free: boolean) {
+  await supabase.from("spots").update({ free }).eq("id", id);
+}
+
+=== BAD D19 cinema: the seat page no longer listens to seat:released
+--- package.json
+{"name":"cinema","dependencies":{"express":"^4.19.2","socket.io":"^4.7.5","socket.io-client":"^4.7.5","react":"^18.3.1"}}
+--- README.md
+# Cinema
+
+Seat plan with live reservations.
+--- server/index.ts
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { hold, release } from "./seats";
+
+const http = createServer(express());
+const io = new Server(http);
+
+io.on("connection", (socket) => {
+  socket.on("show:open", (showId: string) => socket.join(showId));
+
+  socket.on("seat:hold", async (showId: string, seat: string) => {
+    await hold(showId, seat, socket.id);
+    socket.to(showId).emit("seat:held", seat);
+    setTimeout(async () => {
+      await release(showId, seat);
+      io.to(showId).emit("seat:released", seat);
+    }, 5 * 60 * 1000);
+  });
+});
+
+http.listen(3000);
+--- web/SeatPlan.tsx
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+
+const socket = io();
+
+export function SeatPlan({ showId, seats }: { showId: string; seats: string[] }) {
+  const [held, setHeld] = useState<string[]>([]);
+  useEffect(() => {
+    socket.emit("show:open", showId);
+    const onHeld = (seat: string) => setHeld((h) => [...h, seat]);
+    socket.on("seat:held", onHeld);
+    return () => {
+      socket.off("seat:held", onHeld);
+    };
+  }, [showId]);
+  return (
+    <div>
+      {seats.map((seat) => (
+        <button key={seat} disabled={held.includes(seat)} onClick={() => socket.emit("seat:hold", showId, seat)}>
+          {seat}
+        </button>
+      ))}
+    </div>
+  );
+}
+--- server/seats.ts
+const held = new Map<string, string>();
+export async function hold(showId: string, seat: string, by: string) { held.set(`${showId}/${seat}`, by); }
+export async function release(showId: string, seat: string) { held.delete(`${showId}/${seat}`); }
+
+=== BAD D20 blog: nothing handles post/published any more
+--- package.json
+{"name":"blog","dependencies":{"next":"15.1.0","inngest":"^3.27.0"}}
+--- README.md
+# Blog
+
+Our company blog with a small editor.
+--- lib/inngest.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "blog" });
+--- lib/functions.ts
+import { inngest } from "./inngest";
+import { indexPost } from "./search";
+
+export const reindex = inngest.createFunction({ id: "reindex" }, { event: "post/updated" }, async ({ event, step }) => {
+  await step.run("index", () => indexPost(event.data.id));
+});
+--- app/api/inngest/route.ts
+import { serve } from "inngest/next";
+import { inngest } from "../../../lib/inngest";
+import { reindex } from "../../../lib/functions";
+export const { GET, POST, PUT } = serve({ client: inngest, functions: [reindex] });
+--- app/editor/actions.ts
+"use server";
+import { inngest } from "../../lib/inngest";
+import { posts } from "../../lib/posts";
+
+export async function publish(id: string) {
+  await posts.publish(id);
+  await inngest.send({ name: "post/published", data: { id } });
+}
+
+export async function update(id: string, body: string) {
+  await posts.update(id, body);
+  await inngest.send({ name: "post/updated", data: { id } });
+}
+--- lib/posts.ts
+const all = new Map<string, { body: string; published: boolean }>();
+export const posts = {
+  publish: async (id: string) => { all.get(id)!.published = true; },
+  update: async (id: string, body: string) => { all.get(id)!.body = body; },
+};
+--- lib/search.ts
+export async function indexPost(id: string) { console.log("index", id); }

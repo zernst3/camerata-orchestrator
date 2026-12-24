@@ -1,0 +1,145 @@
+BullMQ workers that take every job and wait for a result first, third review of issue 1808. All made up.
+=== GOOD V1 block body, one call
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f, g } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { const i = await f(job.data.id); });
+--- f.ts
+export async function f(id: string) { return id; }
+=== GOOD V2 result handed on
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f, g } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { const i = await f(job.data.id); await g(i); });
+--- f.ts
+export async function f(id: string) { return id; }
+export async function g(id: string) { return id; }
+=== GOOD V3 second queue in the worker
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f, g } from "./f";
+const q = new Queue("pdf");
+const m = new Queue("mail");
+q.add("render", {});
+new Worker("pdf", async (job) => { await f(job.data.id); await m.add("invoice", { to: 1 }); });
+new Worker("mail", async (job) => { await f(job.data.id); });
+--- f.ts
+export async function f(id: string) { return id; }
+=== GOOD V4 result with a member handed on in an object
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+const m = new Queue("mail");
+q.add("render", {});
+new Worker("pdf", async (job) => { const i = await f(job.data.id); await m.add("invoice", { to: i.email }); });
+new Worker("mail", async (job) => { await f(job.data.id); });
+--- f.ts
+export async function f(id: string) { return { email: id }; }
+=== GOOD V5 no other queue, result with a condition on data
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { const u = await f(job.data.id); if (!u) return; await f(u.email); });
+--- f.ts
+export async function f(id: string) { return { email: id }; }
+=== GOOD V6 logs the name of the job
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { console.log(`start ${job.name}`); await f(job.data.id); });
+--- f.ts
+export async function f(id: string) { return { email: id }; }
+=== GOOD V7 updates the progress
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { await f(job.data.id); await job.updateProgress(50); await job.log("half"); });
+--- f.ts
+export async function f(id: string) { return { email: id }; }
+=== GOOD V8 destructures the data
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { const { id, to } = job.data; await f(id); return { to }; });
+--- f.ts
+export async function f(id: string) { return { email: id }; }
+=== GOOD V9 whole job handed to a function
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => f(job));
+--- f.ts
+export async function f(job: any) { return { email: job.data.id }; }
+=== GOOD V10 processor in its own function with a type
+--- a.ts
+import { Queue, Worker, type Job } from "bullmq";
+import { f } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+async function run(job: Job<{ id: string }>) { const x = await f(job.data.id); return x; }
+new Worker("pdf", run, { concurrency: 3 });
+--- f.ts
+export async function f(id: string) { return { email: id }; }
+=== GOOD W1 const result then another call without it
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f, g } from "./f";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { const i = await f(job.data.id); await g(2); });
+--- f.ts
+export async function f(id: string) { return id; }
+export async function g(id: number) { return id; }
+=== GOOD W2 the same with functions of a package
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { f, g } from "some-package";
+const q = new Queue("pdf");
+q.add("render", {});
+new Worker("pdf", async (job) => { const i = await f(job.data.id); await g(i); });
+=== GOOD W3 database and mail as in most workers
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { db } from "./db";
+import { sendMail } from "./mail";
+const q = new Queue("mail");
+q.add("welcome", { userId: "1" });
+new Worker("mail", async (job) => {
+  const user = await db.user.findUnique({ where: { id: job.data.userId } });
+  if (!user) return;
+  await sendMail(user.email, "Welcome");
+});
+--- db.ts
+import { PrismaClient } from "@prisma/client";
+export const db = new PrismaClient();
+--- mail.ts
+export async function sendMail(to: string, subject: string) { await fetch("https://mail.example.com", { method: "POST", body: to + subject }); }
+=== GOOD W4 data first, then the same
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { load, sendMail } from "./mail";
+const q = new Queue("mail");
+q.add("welcome", { userId: "1" });
+new Worker("mail", async (job) => {
+  const { userId } = job.data;
+  const user = await load(userId);
+  await sendMail(user.email, "Welcome");
+});
+--- mail.ts
+export async function load(id: string) { return { email: id }; }
+export async function sendMail(to: string, subject: string) { await fetch("https://mail.example.com", { method: "POST", body: to + subject }); }
