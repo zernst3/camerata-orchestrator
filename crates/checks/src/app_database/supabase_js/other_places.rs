@@ -7,7 +7,7 @@ use super::chain::chain;
 use super::{client, reasons, STARTS};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{is_ecma, At, Program, Value};
+use crate::client_server::syntax::{is_ecma, At, FileId, Program, Value};
 use crate::model_calls::skipped;
 
 type Files = [(String, String)];
@@ -276,6 +276,29 @@ pub(super) fn other_packages(program: &Program<'_>, found: &mut RepoDatabase) {
             }
         }
     }
+}
+
+/// The tags of a file that a package gives (`<Grid client={db} />`), each with its name and the
+/// values it gets.
+pub(super) fn parts_of_packages<'s>(
+    program: &Program<'s>,
+    file: FileId,
+) -> Vec<(&'s str, NodeId, Vec<NodeId>)> {
+    let Some(module) = program.module(file) else {
+        return Vec::new();
+    };
+    let tree = &module.tree;
+    let of = |tag: &NodeId| {
+        let name = tree.child(*tag, "name")?;
+        let from = package(program, At { file, node: name })?;
+        let is_silent = client::is_supabase(from) || ONLY_KEEP_IT.contains(&bare(from));
+        let attributes = tree.children(*tag).filter(|a| tree.is(*a, "jsx_attribute"));
+        let values = attributes.filter_map(|a| tree.child_of_kind(a, "jsx_expression"));
+        let values = values.flat_map(|v| tree.children(v));
+        let values = values.flat_map(|v| own_values(module, v)).collect();
+        (!is_silent).then(|| (tree.text(name), *tag, values))
+    };
+    module.tags.iter().filter_map(of).collect()
 }
 
 /// The function of a package that a call runs, as it is written. `None` for one that asks nothing

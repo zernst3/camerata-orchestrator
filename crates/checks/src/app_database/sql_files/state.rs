@@ -6,7 +6,7 @@ use camerata_api_types::app_database::{
     Column, ForeignKey, Function, Hides, Name, NotRead, Place, Removed, Schema, Table, View,
 };
 
-use super::super::words;
+use super::fills::{Filling, Fills};
 use super::statement::{NewColumn, NewFunction, NewKey, Part};
 
 /// A function, with the types that tell it from the others of its name and what it does.
@@ -31,6 +31,14 @@ pub(super) enum Sure {
     No,
 }
 
+/// A function that runs before a new row of a table is written.
+#[derive(Clone)]
+struct FillsRows {
+    table: Name,
+    function: Name,
+    place: Place,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     tables: BTreeMap<Name, Table>,
@@ -40,8 +48,9 @@ pub(super) struct State {
     /// What a statement takes away that nothing shows to have run last.
     may_be_gone: Vec<Removed>,
     not_read: Vec<NotRead>,
-    /// Tables, each with a function that runs before a new row of it is written.
-    fills_rows: Vec<(Name, Name)>,
+    fills_rows: Vec<FillsRows>,
+    /// The same on tables that the files do not name, with where that stands.
+    fills_some_rows: Vec<(Option<String>, Place)>,
     types_with_default: BTreeSet<String>,
     /// Whether the files run in the order they are read.
     pub(super) order_is_clear: bool,
@@ -64,36 +73,77 @@ impl State {
         }
     }
 
-    pub(super) fn fills_rows(&mut self, table: Name, function: Name) {
-        self.fills_rows.push((table, function));
+    pub(super) fn fills_rows(&mut self, table: Name, function: Name, place: Place) {
+        self.fills_rows.push(FillsRows {
+            table,
+            function,
+            place,
+        });
     }
 
     pub(super) fn type_with_default(&mut self, name: String) {
         self.types_with_default.insert(name);
     }
 
-    /// A column that a function before the write may fill needs no value from the app.
+    /// A trigger on a table that its script names while it runs. `None`: the function is not shown
+    /// either.
+    pub(super) fn fills_some_rows(&mut self, function: Option<String>, place: Place) {
+        self.fills_some_rows.push((function, place));
+    }
+
+    /// A column that a function before the write fills needs no value from the app. One that it may
+    /// fill stays open.
     fn fill_rows(&mut self) {
-        for (table, function) in &self.fills_rows {
-            let Some(table) = self.tables.get_mut(table) else {
+        let read = |m: &Made| (m.function.name.clone(), Filling::read(&m.text));
+        let runs = self.fills_rows.iter().map(|f| f.function.name.as_str());
+        let named = self.fills_some_rows.iter();
+        let runs: BTreeSet<&str> = runs
+            .chain(named.filter_map(|(f, _)| f.as_deref()))
+            .collect();
+        let made = self.functions.iter();
+        let made: Vec<(Name, Filling)> = made
+            .filter(|m| runs.contains(m.function.name.name.as_str()))
+            .map(read)
+            .collect();
+        let does = |column: &str, is_it: &dyn Fn(&Name) -> bool| {
+            let own = made.iter().filter(|(name, _)| is_it(name));
+            // What a function that no file makes does is not known.
+            own.map(|(_, f)| f.of(column))
+                .max()
+                .unwrap_or(Fills::MayFill)
+        };
+        let at = |place: &Place| format!("({} line {})", place.path, place.line);
+        for one in &self.fills_rows {
+            let Some(table) = self.tables.get_mut(&one.table) else {
                 continue;
             };
-            let made = self
-                .functions
-                .iter()
-                .filter(|m| m.function.name == *function);
-            let texts: Vec<String> = made.map(|m| m.text.to_lowercase()).collect();
-            // A function that no file makes, or one that writes the row as a whole.
-            let any = texts.is_empty()
-                || texts.iter().any(|t| {
-                    let bare: String = t.split_whitespace().collect();
-                    ["new:=", "new=", "_record(", "hstore", "intonew;"]
-                        .iter()
-                        .any(|w| bare.contains(w))
-                });
             for column in &mut table.columns {
-                let name = column.name.to_lowercase();
-                column.default |= any || texts.iter().any(|t| words(t).contains(&name));
+                match does(&column.name, &|name| *name == one.function) {
+                    Fills::Yes => column.default = true,
+                    Fills::MayFill => {
+                        column.may_be_filled = Some(format!(
+                            "a trigger runs `{}` before the row is written, and the files do not \
+                             show that it leaves the column alone {}",
+                            one.function,
+                            at(&one.place)
+                        ));
+                    }
+                    Fills::No => {}
+                }
+            }
+        }
+        for (function, place) in &self.fills_some_rows {
+            for column in self.tables.values_mut().flat_map(|t| &mut t.columns) {
+                let may = function.as_ref().is_none_or(|function| {
+                    does(&column.name, &|name| name.name == *function) != Fills::No
+                });
+                if may {
+                    column.may_be_filled = Some(format!(
+                        "a script puts a trigger on tables that it names while it runs, and that \
+                         may fill the column {}",
+                        at(place)
+                    ));
+                }
             }
         }
     }
@@ -249,6 +299,7 @@ impl State {
                 place: at,
                 required: new.required,
                 default,
+                may_be_filled: None,
                 unique: new.unique,
             });
         }
@@ -315,6 +366,7 @@ impl State {
             place: at.clone(),
             required: false,
             default: false,
+            may_be_filled: None,
             unique: false,
         });
         new.name.clone_from(&to);
@@ -464,8 +516,13 @@ impl State {
             self.table(to, place);
             return;
         }
-        let filled = self.fills_rows.iter().filter(|(table, _)| table == from);
-        let filled: Vec<(Name, Name)> = filled.map(|(_, f)| (to.clone(), f.clone())).collect();
+        let filled = self.fills_rows.iter().filter(|f| f.table == *from);
+        let filled: Vec<FillsRows> = filled
+            .map(|f| FillsRows {
+                table: to.clone(),
+                ..f.clone()
+            })
+            .collect();
         self.fills_rows.extend(filled);
         if sure == Sure::Yes {
             self.tables.remove(from);

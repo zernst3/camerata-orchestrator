@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::app_database::{ForeignKey, Name, Table};
 
-use super::Look;
+use super::{Database, Look};
 use crate::app_database::compare::reasons;
 
 impl Look<'_> {
@@ -12,7 +12,7 @@ impl Look<'_> {
     /// it says of the way. `is_key`: the query names the table by a key, so that is the way.
     pub(in crate::app_database::compare) fn no_way(
         &self,
-        database: Option<&str>,
+        database: Database<'_>,
         (from, to): (&Name, &Name),
         through: Option<&str>,
         is_key: bool,

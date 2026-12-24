@@ -88,6 +88,8 @@ pub(crate) struct Module<'s> {
     uses: HashMap<&'s str, Vec<NodeId>>,
     /// Every call and `new`, in document order.
     pub(crate) calls: Vec<NodeId>,
+    /// Every tag of JSX that opens an element, in document order.
+    pub(crate) tags: Vec<NodeId>,
     /// Every `this` and `super`, in document order.
     owns: Vec<NodeId>,
     /// Every place a member is read or written, by its key: `x.key` and `x["key"]`.
@@ -150,6 +152,7 @@ impl<'s> Module<'s> {
             star_exports: Vec::new(),
             uses: HashMap::new(),
             calls: Vec::new(),
+            tags: Vec::new(),
             owns: Vec::new(),
             members: HashMap::new(),
             taken: HashMap::new(),
@@ -199,6 +202,7 @@ impl<'s> Module<'s> {
                     self.uses.entry(name).or_default().push(id);
                 }
                 "call_expression" | "new_expression" => self.calls.push(id),
+                "jsx_opening_element" | "jsx_self_closing_element" => self.tags.push(id),
                 "this" | "super" => self.owns.push(id),
                 "member_expression" => {
                     if let Some(key) = self.tree.child(id, "property") {

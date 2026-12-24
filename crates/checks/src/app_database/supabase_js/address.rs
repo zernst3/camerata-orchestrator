@@ -3,17 +3,20 @@
 //!
 //! With one address in the whole app every client is the app's own. With more, these are known to
 //! be the project the files describe: the one that the command line tool itself names
-//! (`SUPABASE_URL`, with the prefix of any framework), the one on the developer's machine, a host
-//! that `supabase/config.toml` names by its `project_id`, and the one fixed address of an app
-//! beside its edge functions, which get `SUPABASE_URL` from the project they run in.
+//! (`SUPABASE_URL`, with the prefix of any framework), the one on the developer's machine and a
+//! host that a `supabase/config.toml` names by its `project_id`.
+//!
+//! A repository may hold more than one project, each in a `supabase` folder of its own. The host of
+//! a client then says which one it asks, and without a host the folder does that its code stands in.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::client::{is_maker, Client};
 use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::text::{plain, ParamRef, Piece, Reader};
+use crate::supabase::replay_files::series;
 
 /// The variable that holds the address of the project of a repository.
 const STANDARD: &str = "SUPABASE_URL";
@@ -45,8 +48,22 @@ pub(super) struct Addresses {
     of: HashMap<At, BTreeSet<Address>>,
     /// Whether a client may ask another project than the one of the files.
     may_differ: bool,
-    /// The hosts that are known to be the project of the files.
-    own: BTreeSet<String>,
+    /// The hosts that are known to be a project of the files, with the folders whose config names
+    /// it.
+    own: BTreeMap<String, BTreeSet<String>>,
+    /// The folders of the projects whose migrations the repository holds.
+    folders: BTreeSet<String>,
+}
+
+/// The project of the repository that a client asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Project {
+    /// The repository holds one project at most.
+    Only,
+    /// The one of this folder.
+    In(String),
+    /// Nothing shows which one.
+    NotShown,
 }
 
 impl Addresses {
@@ -71,40 +88,59 @@ impl Addresses {
         let is_open = |all: &&BTreeSet<Address>| all.contains(&Address::NotShown);
         let not_shown = of.values().filter(is_open).count();
         let projects = projects(files);
-        let is_known = |host: &&&String| project_of(host).is_some_and(|p| projects.contains(p));
-        let mut own: BTreeSet<String> = named
+        let own: BTreeMap<String, BTreeSet<String>> = named
             .iter()
-            .filter(is_known)
-            .map(|h| h.to_string())
+            .filter_map(|host| {
+                let folders = projects.get(project_of(host)?)?;
+                Some((host.to_string(), folders.clone()))
+            })
             .collect();
         // A project that is linked and that no host of the code is.
-        let names_another = own.is_empty() && projects.iter().any(|p| is_reference(p));
-        let is_beside_functions = || {
-            let mut hosts = named.iter().filter(|name| name.as_str() != STANDARD);
-            let (Some(host), None) = (hosts.next(), hosts.next()) else {
-                return None;
-            };
-            let has = |all: &BTreeSet<Address>, name: &str| {
-                all.contains(&Address::Named(name.to_string()))
-            };
-            let is_function = |at: &At| program.path(at.file).contains("supabase/functions/");
-            let mut clients = of.iter();
-            let fits = clients.all(|(at, all)| !has(all, STANDARD) || is_function(at));
-            let is_of_the_app = of
-                .iter()
-                .any(|(at, all)| has(all, host) && !is_function(at));
-            (is_fixed(host) && fits && is_of_the_app).then(|| host.to_string())
-        };
-        if !names_another && not_shown == 0 {
-            own.extend(is_beside_functions());
-        }
+        let names_another = own.is_empty() && projects.keys().any(|p| is_reference(p));
         let is_foreign = names_another && named.iter().any(|name| project_of(name).is_some());
         let may_differ = named.len() + not_shown > 1 || is_foreign;
         Addresses {
             of,
             may_differ,
             own,
+            folders: folders(files),
         }
+    }
+
+    /// The project that a client asks, for a query in the file at `path`.
+    pub(super) fn project(&self, program: &Program<'_>, client: &Client, path: &str) -> Project {
+        let own = client.made_at.and_then(|at| self.of.get(&at));
+        let mut own = own.into_iter().flatten();
+        let host = match (own.next(), own.next()) {
+            (Some(Address::Named(host)), None) => self.own.get(host),
+            _ => None,
+        };
+        if let Some(named) = host.filter(|_| !self.folders.is_empty()) {
+            // Without migrations in its own folder, those of another one say nothing of it.
+            let mut there = named.intersection(&self.folders);
+            return match (there.next(), there.next()) {
+                (Some(_), None) if self.folders.len() == 1 => Project::Only,
+                (Some(only), None) => Project::In(only.clone()),
+                _ => Project::NotShown,
+            };
+        }
+        if self.folders.len() < 2 {
+            return Project::Only;
+        }
+        let made_in = client.made_at.map(|at| program.path(at.file));
+        let paths = made_in.into_iter().chain([path]);
+        let mut near = paths.filter_map(|path| self.nearest(path));
+        near.next().map_or(Project::NotShown, Project::In)
+    }
+
+    /// The folder of the project that the code at `path` stands beside.
+    fn nearest(&self, path: &str) -> Option<String> {
+        let beside = |folder: &&String| {
+            let app = folder.strip_suffix("supabase/");
+            app.is_some_and(|app| path.starts_with(app))
+        };
+        let near = self.folders.iter().filter(beside);
+        near.max_by_key(|folder| folder.len()).cloned()
     }
 
     /// Why the files may describe another database than the one this client asks.
@@ -120,7 +156,7 @@ impl Addresses {
         match address {
             Address::Local => None,
             Address::NotShown => Some(NOT_SHOWN.to_string()),
-            Address::Named(name) if name == STANDARD || self.own.contains(name) => None,
+            Address::Named(name) if name == STANDARD || self.own.contains_key(name) => None,
             Address::Named(name) => Some(format!(
                 "its client has the address `{name}`, which may be another project than the one \
                  the files describe"
@@ -129,18 +165,32 @@ impl Addresses {
     }
 }
 
-/// The projects that `supabase/config.toml` names.
-fn projects(files: &[(String, String)]) -> BTreeSet<&str> {
-    let configs = files.iter().filter(|(path, _)| {
-        path == "supabase/config.toml" || path.ends_with("/supabase/config.toml")
-    });
-    let lines = configs.flat_map(|(_, text)| text.lines());
-    let values = lines.filter_map(|line| {
-        let value = line.trim().strip_prefix("project_id")?.trim_start();
-        let value = value.strip_prefix('=')?.trim_start();
-        value.strip_prefix('"')?.split('"').next()
-    });
-    values.filter(|value| !value.is_empty()).collect()
+/// The projects that each `supabase/config.toml` names, with its folder.
+fn projects(files: &[(String, String)]) -> BTreeMap<&str, BTreeSet<String>> {
+    let mut found: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (path, text) in files {
+        let folder = path.strip_suffix("config.toml");
+        let Some(folder) = folder.filter(|f| *f == "supabase/" || f.ends_with("/supabase/")) else {
+            continue;
+        };
+        let values = text.lines().filter_map(|line| {
+            let value = line.trim().strip_prefix("project_id")?.trim_start();
+            let value = value.strip_prefix('=')?.trim_start();
+            value.strip_prefix('"')?.split('"').next()
+        });
+        for project in values.filter(|value| !value.is_empty()) {
+            found.entry(project).or_default().insert(folder.to_string());
+        }
+    }
+    found
+}
+
+/// The `supabase` folders that hold migrations.
+fn folders(files: &[(String, String)]) -> BTreeSet<String> {
+    let all = files.iter().filter(|(path, _)| path.ends_with(".sql"));
+    let all = all.filter_map(|(path, _)| series(path));
+    all.filter(|folder| folder == "supabase/" || folder.ends_with("/supabase/"))
+        .collect()
 }
 
 /// The project that a host names: `abcd` of `abcd.supabase.co`.
@@ -153,11 +203,6 @@ fn project_of(host: &str) -> Option<&str> {
 /// folder.
 fn is_reference(project: &str) -> bool {
     project.len() == 20 && project.chars().all(|c| c.is_ascii_lowercase())
-}
-
-/// Whether the code has the address itself, and not a variable for it.
-fn is_fixed(address: &str) -> bool {
-    address.contains('.') && !address.contains('{')
 }
 
 const NOT_SHOWN: &str =

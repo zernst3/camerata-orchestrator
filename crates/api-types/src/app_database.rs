@@ -218,6 +218,9 @@ pub struct Column {
     pub required: bool,
     /// It fills itself when a write leaves it out.
     pub default: bool,
+    /// Why something in the database may fill it, when that was not read in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_be_filled: Option<String>,
     /// Alone, not together with others.
     pub unique: bool,
 }

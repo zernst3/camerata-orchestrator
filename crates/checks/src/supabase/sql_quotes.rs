@@ -111,7 +111,7 @@ pub(super) fn code_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_
 /// `body` without its `--` line comments and `/* */` block comments (non-nesting). Quoted text is
 /// kept as it is. The one exception is dollar-quoted text, which often holds SQL of its own: the
 /// comments in it go too, and none of them can reach past its closing mark.
-pub(super) fn strip_sql_comments(body: &str) -> String {
+pub(crate) fn strip_sql_comments(body: &str) -> String {
     let chars: Vec<char> = body.chars().collect();
     let mut out = String::with_capacity(body.len());
     strip_into(&chars, true, &mut out);

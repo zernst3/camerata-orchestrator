@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::app_database::{LiveName, Name, Place, Table};
 
-use super::{Kind, Look, Of};
+use super::{Database, Kind, Look, Of};
 
 /// A column that a new row can't do without.
 pub(in crate::app_database::compare) struct Needed<'a> {
@@ -18,7 +18,7 @@ impl<'a> Look<'a> {
     /// The columns that a new row of the table needs and that are not `given`.
     pub(in crate::app_database::compare) fn needed(
         &self,
-        database: Option<&str>,
+        database: Database<'_>,
         table: &Name,
         given: &BTreeSet<String>,
     ) -> Vec<Needed<'a>> {
@@ -43,6 +43,17 @@ impl<'a> Look<'a> {
                     .iter()
                     .find_map(|(_, t)| t.not_whole.clone())
                     .map(|why| format!("a change to `{table}` may be missing here: {why}"))
+                    .or_else(|| {
+                        let filled = tables.iter().flat_map(|(_, t)| &t.columns);
+                        let mut own = filled.filter(|f| f.name == c.name);
+                        own.find_map(|f| f.may_be_filled.clone())
+                    })
+                    .or_else(|| {
+                        self.has_another(database, |s| {
+                            let mut same = s.tables.iter().filter(|t| t.made && t.name == *table);
+                            same.any(|t| !is_needed(t, &c.name))
+                        })
+                    })
                     .or_else(|| self.hidden(database, &c.name, Kind::Column))
                     .or_else(|| self.may_be_gone(database, table, Some(&c.name)))
                     .or_else(|| self.is_filled(table, &c.name)),

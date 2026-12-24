@@ -15,11 +15,12 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Argument, Asks, Comparison, Difference, Fields, InTypesOnly, Name, NotCompared, Place, Query,
-    Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, TablesUsed, What, Why, FORMAT,
+    Argument, Asks, Comparison, Difference, Fields, Function, InTypesOnly, Name, NotCompared,
+    Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, TablesUsed, What, Why,
+    FORMAT,
 };
 
-use self::look::{Found, Look, Seen};
+use self::look::{Database, Found, Look, Seen};
 
 /// So many used tables that no file makes mean that the database is changed outside the files. A
 /// name that they never had is then not reported. The rule says "several". A name that may be the
@@ -190,7 +191,7 @@ impl<'a> Pass<'a> {
 
     fn query(&mut self, query: &'a Query) {
         self.place = Some(&query.place);
-        let database = query.database.as_deref();
+        let database = (self.look).database_of(self.repo, query.database.as_deref());
         for why in &query.open {
             self.leave_open(None, why);
         }
@@ -212,7 +213,7 @@ impl<'a> Pass<'a> {
                 related,
             } => {
                 let seen = self.table(database, table);
-                self.columns(&seen, table, [reads, writes]);
+                self.columns(database, &seen, table, [reads, writes]);
                 if *adds_rows && writes.all {
                     self.new_rows(database, table, &writes.names);
                 }
@@ -226,7 +227,7 @@ impl<'a> Pass<'a> {
     }
 
     /// Look the table up and say it when it is missing.
-    fn table(&mut self, database: Option<&str>, table: &Name) -> Seen<'a> {
+    fn table(&mut self, database: Database<'_>, table: &Name) -> Seen<'a> {
         let seen = self.look.table(database, table);
         self.used.insert(table.clone());
         match &seen {
@@ -254,7 +255,13 @@ impl<'a> Pass<'a> {
         seen
     }
 
-    fn columns(&mut self, seen: &Seen<'a>, table: &Name, asked: [&Fields; 2]) {
+    fn columns(
+        &mut self,
+        database: Database<'_>,
+        seen: &Seen<'a>,
+        table: &Name,
+        asked: [&Fields; 2],
+    ) {
         let Seen::Found { .. } = seen else {
             return;
         };
@@ -263,14 +270,14 @@ impl<'a> Pass<'a> {
         }
         let names: BTreeSet<&String> = asked.iter().flat_map(|fields| &fields.names).collect();
         for name in names {
-            self.column(seen, table, name);
+            self.column(database, seen, table, name);
         }
     }
 
-    fn column(&mut self, seen: &Seen<'a>, table: &Name, name: &str) {
-        match self.look.column(seen, table, name) {
+    fn column(&mut self, database: Database<'_>, seen: &Seen<'a>, table: &Name, name: &str) {
+        match self.look.column(database, seen, table, name) {
             Found::There => {
-                if let Some(why) = self.look.may_be_gone(None, table, Some(name)) {
+                if let Some(why) = self.look.may_be_gone(database, table, Some(name)) {
                     self.leave_open(Some(format!("{table}.{name}")), &why);
                 }
             }
@@ -280,7 +287,7 @@ impl<'a> Pass<'a> {
     }
 
     /// A new row that leaves out a column it needs is refused.
-    fn new_rows(&mut self, database: Option<&str>, table: &Name, given: &[String]) {
+    fn new_rows(&mut self, database: Database<'_>, table: &Name, given: &[String]) {
         let given: BTreeSet<String> = given.iter().cloned().collect();
         for needed in self.look.needed(database, table, &given) {
             // It is given under an old or a wrong name, and that is said already.
@@ -308,7 +315,7 @@ impl<'a> Pass<'a> {
     /// The tables a query reaches through `table`.
     fn related(
         &mut self,
-        database: Option<&str>,
+        database: Database<'_>,
         seen: &Seen<'a>,
         table: &Name,
         related: &'a [Related],
@@ -331,6 +338,7 @@ impl<'a> Pass<'a> {
                 self.leave_open(Some(format!("{table}.{}", one.name)), &why);
             }
             self.columns(
+                database,
                 &found,
                 &to,
                 [
@@ -345,7 +353,7 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn function(&mut self, database: Option<&str>, function: &Name, given: &Fields) {
+    fn function(&mut self, database: Database<'_>, function: &Name, given: &Fields) {
         let overloads = match self.look.functions(database, function) {
             Ok(found) => found,
             Err(Found::Hidden(why)) => return self.leave_open(Some(function.to_string()), &why),
@@ -383,6 +391,13 @@ impl<'a> Pass<'a> {
             || overloads.iter().any(|one| one.function.takes_any)
         {
             return;
+        }
+        let fits = |f: &Function| {
+            let (wrong, left_out) = misfit(&f.arguments, &names, given.all);
+            f.takes_any || (wrong.is_empty() && left_out.is_empty())
+        };
+        if let Some(why) = self.look.other_function(database, function, fits) {
+            return self.leave_open(Some(function.to_string()), &why);
         }
         let has_no_name = |one: &look::Overload<'_>| {
             let mut arguments = one.function.arguments.iter();

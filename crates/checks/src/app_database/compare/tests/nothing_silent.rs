@@ -88,6 +88,15 @@ fn every_query_is_compared_or_said() {
         1,
     );
     say(
+        "a client that a part of a package gets",
+        "",
+        &[(
+            "src/grid.tsx",
+            "import { createClient } from '@supabase/supabase-js';\nimport { Grid } from '@acme/grid';\nconst db = createClient(url, key);\nexport const Page = () => <div><Grid client={db} table=\"nowhere\" /></div>;",
+        )],
+        1,
+    );
+    say(
         "SQL through another package",
         "import postgres from 'postgres'; const sql = postgres(url); await sql`select colour from orders`;",
         &[],

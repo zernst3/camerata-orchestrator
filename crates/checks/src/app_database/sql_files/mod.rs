@@ -12,6 +12,7 @@
 //! names it may hide ([`Hides`]).
 
 mod extensions;
+mod fills;
 mod risk;
 mod state;
 mod statement;
@@ -221,7 +222,9 @@ impl One<'_> {
             }
             Change::Extension(name) => extension(state, &name, place.clone()),
             Change::SearchPath(name) => *schema = name,
-            Change::FillsRows { table, function } => state.fills_rows(table, function),
+            Change::FillsRows { table, function } => {
+                state.fills_rows(table, function, place.clone());
+            }
             Change::TypeWithDefault(name) => state.type_with_default(name),
             Change::Runs(names) => self.runs(state, &names),
             Change::RunsOnEach(name) => self.runs(state, &[name]),
@@ -242,8 +245,14 @@ impl One<'_> {
 
     /// The statement runs functions that may make something themselves.
     fn runs(&self, state: &mut State, names: &[Name]) {
-        let found: Vec<Hides> = state.texts_of(names).map(risk::hides).collect();
-        for hides in found {
+        let texts = state.texts_of(names);
+        let found: Vec<(Hides, Vec<Option<String>>)> = texts
+            .map(|text| (risk::hides(text), fills::triggers_in(text)))
+            .collect();
+        for (hides, triggers) in found {
+            for function in triggers {
+                state.fills_some_rows(function, self.place.clone());
+            }
             let why = "it runs a function that makes something in the database";
             state.not_read(self.place.clone(), why, hides);
         }
@@ -272,9 +281,12 @@ impl One<'_> {
                 };
                 one.apply(state, schema);
             }
-            if runs.is_empty() {
+            if let Some(text) = built(statement, &block).filter(|_| runs.is_empty()) {
                 let why = "it is put together while the block runs";
-                state.not_read(self.place.clone(), why, unread(statement, &block));
+                state.not_read(self.place.clone(), why, risk::hides(text));
+                for function in fills::triggers_in(text) {
+                    state.fills_some_rows(function, self.place.clone());
+                }
             }
         }
     }
@@ -300,16 +312,15 @@ impl One<'_> {
     }
 }
 
-/// What a statement of a block may hide that runs a text the block puts together.
-fn unread(statement: &DoStatement, block: &DoBlock) -> Hides {
+/// Where the text stands that a statement of a block puts together and runs.
+fn built<'b>(statement: &'b DoStatement, block: &'b DoBlock) -> Option<&'b str> {
     if !statement.text.to_lowercase().starts_with("execute") {
-        return Hides::Nothing;
+        return None;
     }
     // `execute query`: the text is somewhere else in the block.
     let has_text = statement.text.contains(['\'', '$']);
-    risk::hides(if has_text {
-        &statement.text
-    } else {
-        &block.body
+    Some(match has_text {
+        true => &statement.text,
+        false => &block.body,
     })
 }

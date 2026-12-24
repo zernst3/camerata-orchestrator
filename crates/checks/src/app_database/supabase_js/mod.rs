@@ -23,7 +23,7 @@ use camerata_api_types::app_database::{
     Asks, Fields, Hides, Name, NotRead, Place, Query, RepoDatabase, Shown,
 };
 
-use self::address::Addresses;
+use self::address::{Addresses, Project};
 use self::chain::{chain, Chain, Link};
 use self::client::Client;
 use self::other_places::Signs;
@@ -40,6 +40,9 @@ pub(super) struct SupabaseJs;
 /// The reasons a query or a part of it is not shown.
 mod reasons {
     pub(super) const BUILT: &str = "the name is put together while the app runs";
+    pub(super) const PROJECT: &str =
+        "the repo holds more than one Supabase project, and the code does not show which one this \
+         client asks";
     pub(super) const SCHEMA: &str = "the code does not show the schema it asks";
     pub(super) const CLIENT: &str = "its client was not traced to a package of Supabase";
     pub(super) const FILE: &str = "queries in this file type are not read";
@@ -134,6 +137,11 @@ impl<'s> Asking<'_, 's> {
 
     /// A client that goes into a package: what that asks the database for is in no file here.
     fn given_away(&self, found: &mut RepoDatabase) {
+        for (to, tag, given) in other_places::parts_of_packages(self.program, self.file) {
+            if given.into_iter().any(|part| self.client(part).is_some()) {
+                found.queries_not_read.push(self.given_to(to, tag));
+            }
+        }
         for call in &self.module.calls {
             let Some(to) = other_places::package_called(self.program, self.here(*call)) else {
                 continue;
@@ -141,11 +149,14 @@ impl<'s> Asking<'_, 's> {
             let arguments = self.module.arguments(*call).into_iter();
             let mut parts = arguments.flat_map(|a| other_places::own_values(self.module, a));
             if parts.any(|part| self.client(part).is_some()) {
-                let reason =
-                    format!("its client goes into `{to}`, and what that asks for is not read");
-                found.queries_not_read.push(self.not_read(*call, &reason));
+                found.queries_not_read.push(self.given_to(to, *call));
             }
         }
+    }
+
+    fn given_to(&self, to: &str, at: NodeId) -> NotRead {
+        let reason = format!("its client goes into `{to}`, and what that asks for is not read");
+        self.not_read(at, &reason)
     }
 
     /// `supabase.from` or `supabase.rpc`, most often with a call.
@@ -215,7 +226,15 @@ impl<'s> Asking<'_, 's> {
             });
             return;
         }
-        let open: Vec<String> = chain.open.iter().cloned().collect();
+        let mut open: Vec<String> = chain.open.iter().cloned().collect();
+        let database = match self.addresses.project(self.program, &client, &place.path) {
+            Project::Only => None,
+            Project::In(folder) => Some(folder),
+            Project::NotShown => {
+                open.push(reasons::PROJECT.to_string());
+                None
+            }
+        };
         let names = self.names(*first, client.schema.as_deref());
         let is_one = names.len() == 1;
         for name in names {
@@ -227,7 +246,7 @@ impl<'s> Asking<'_, 's> {
             let mut open = open.clone();
             open.extend(read.open.map(str::to_string));
             found.queries.push(Query {
-                database: None,
+                database: database.clone(),
                 place: place.clone(),
                 asks: read.asks,
                 all_columns: read.all_columns,
