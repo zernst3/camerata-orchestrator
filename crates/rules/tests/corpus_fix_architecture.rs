@@ -272,7 +272,7 @@ async fn a_composite_key_that_starts_with_the_foreign_key_is_its_index() {
             ],
             still_a_fault: &[
                 "a foreign-key column with no index in the final schema",
-                "only product_id needs an index of its own",
+                "only product_id can need an index of its own",
             ],
             gone: &["the same migration adds an index on it"],
         },
@@ -325,7 +325,7 @@ async fn full_loader_is_not_called_safe() {
         still_a_fault: &[
             "PyYAML's `yaml.load()` with any loader but `SafeLoader`, `CSafeLoader`, `BaseLoader` or `CBaseLoader`",
             "a lower one from PyYAML 5.4 on",
-            "FullLoader on data from outside is a fault too",
+            "FullLoader on data from outside, also where PyYAML 5 takes it because no loader is named, is a fault too",
             "`yaml.unsafe_load()`",
             "`pickle.load()` or `pickle.loads()` or a library that uses pickle underneath",
             "PHP's `unserialize()`",
@@ -560,7 +560,7 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
             ],
             still_a_fault: &[
                 "`enable_refresh_token_rotation = false`",
-                "is a fault, high at least, because the refresh token then never expires",
+                "is a fault, high at least, because the same refresh token can then be used again and again",
                 "when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it",
                 "an access token for a person's login that lives for days or longer and that the server accepts by its signature alone",
             ],

@@ -1,5 +1,5 @@
 id = "ARCH-STRUCTURED-ERRORS-1"
-version = 11
+version = 12
 title = "An API answers a failure as a failure, and code tells errors apart by the status or a stable code, never by the wording of a message"
 domain = "api-layer"
 layer = "universal"
@@ -131,10 +131,11 @@ Give each failure at <path> that a caller has to tell apart a stable `type` or c
 fields that are sent today and their types, deploy the server first and then let the callers decide by the new
 value, with the old check as a fallback until no old caller is left. When the HTTP status is wrong, first
 release callers that accept both statuses, then correct the status and make the member `status` agree with it.
-In a webhook, answer 5xx when the work failed and the event wasn't stored, and first make sure that a second
-delivery does no harm.
+In a webhook, answer 5xx when the work failed and the event wasn't stored, and first make sure that
+a second delivery does no harm. Some senders, such as GitHub, don't try again by themselves: send a
+failed event again from their list of deliveries.
 Verify on a test copy by causing each failure: the caller still reacts correctly after you reword the message,
-and a failed webhook is sent again and has its effect once.
+and a failed webhook that is sent again has its effect once.
 """
 effort = "medium"
 why = "A published form that any client can read without the project's own documentation. It suits an API that others use. For an app that is its own only caller it brings little over a simple form."
@@ -152,10 +153,12 @@ callers first and let them accept both.
 Then answer each failure with a status that fits: 400 or 422 for a wrong input, 401 without a sign-in, 403
 without the right, 404 when the record doesn't exist, 409 for a conflict and 500 or 503 when the server or the
 database failed. Keep the body as it is. In a webhook, answer 2xx only after the event is handled or stored
-safely, and a 5xx status when neither worked, so that the sender tries again. It then arrives more than once,
+safely, and a 5xx status when neither worked, so that the sender tries again. Some senders, such as
+GitHub, don't try again by themselves: send a failed event again from their list of deliveries. It
+then arrives more than once,
 so make sure that a second run does no harm.
 Verify on a test copy by making the step fail, for example with a wrong address for the database: the answer
-has the right status, the page shows the failure and the sender's log shows a new try.
+has the right status, the page shows the failure and so does the sender's log.
 """
 effort = "medium"
 why = "The caller takes the failed step as done: the page says saved while nothing is stored, or a payment event is never sent again. Nothing looks broken until somebody misses the data."

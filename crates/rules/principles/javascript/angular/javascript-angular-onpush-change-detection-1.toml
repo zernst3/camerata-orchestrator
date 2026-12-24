@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
-version = 8
+version = 9
 title = "Angular change detection: OnPush or Eager, with every change visible to Angular"
 domain = "javascript:angular"
 layer = "framework"
@@ -62,7 +62,7 @@ promise or after an `await`, or an array or object changed in place and passed t
 with no signal, no `async` pipe and no `markForCheck()` or `detectChanges()`. The screen then
 stays old until something else happens, for example a spinner that never ends. It is medium when a
 user meets it and low otherwise.
-These are correct and not a fault: components without the line before Angular 22;
+These are correct and not a fault: a missing line before Angular 22;
 `ChangeDetectionStrategy.Eager` or `Default` written out, also in every component, because the
 upgrade to Angular 22 adds it to keep old components working; both strategies in one app; a plain
 field changed directly in an event handler of the component's own template; a value that the

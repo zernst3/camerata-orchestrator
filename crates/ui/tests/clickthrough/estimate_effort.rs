@@ -19,7 +19,7 @@ impl Seed {
 fn save_scan_with_a_rule(project: &SeededProject) {
     project.post("/api/projects/active", &json!({ "id": project.project }));
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({
             "scan": {
                 "repos": ["acme/portal"],

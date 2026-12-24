@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-SIGNED-URL-1"
-version = 8
+version = 9
 title = "A signed link to a private file expires soon after its use and isn't kept as the file's permanent address"
 domain = "supabase:storage"
 layer = "platform"
@@ -49,11 +49,12 @@ download, a few days for a link in an email. If the URL is saved in `<table>.<co
 backup and add a column for the file's path. Release code that saves the path for new files and goes
 on filling the old column as before, while a released version of the app still reads it. Fill the
 path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
-before the `?`, URL-decoded. Check that no row is left without a path, also among those that older
-versions added in the meantime. Then release code that signs a fresh URL from the path when a file is
+before the `?`, URL-decoded. Once no released version saves only the URL any more,
+check that each row has the path of its present file, also those that older versions added or
+changed in the meantime. Then release code that signs a fresh URL from the path when a file is
 opened, either with the user's own session, which needs a SELECT policy on `storage.objects`, or on
 the server after a check that this caller may have the file. Drop the old column when no released
-version of the app reads it. Shortening the expiry doesn't reach URLs that were already handed out.
+version of the app reads or writes it. Shortening the expiry doesn't reach URLs that were already handed out.
 To end a single one, move the file with the Storage API and save its new path at once. To end them
 all, rotate the URL signing key of the project and then revoke the old one. That ends every signed
 URL of the project, those in sent emails, open pages and waiting uploads included. A copy in the CDN
@@ -75,11 +76,12 @@ download, a few days for a link in an email. If the URL is saved in `<table>.<co
 backup and add a column for the file's path. Release code that saves the path for new files and goes
 on filling the old column as before, while a released version of the app still reads it. Fill the
 path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
-before the `?`, URL-decoded. Check that no row is left without a path, also among those that older
-versions added in the meantime. Then release code that signs a fresh URL from the path when a file is
+before the `?`, URL-decoded. Once no released version saves only the URL any more,
+check that each row has the path of its present file, also those that older versions added or
+changed in the meantime. Then release code that signs a fresh URL from the path when a file is
 opened, either with the user's own session, which needs a SELECT policy on `storage.objects`, or on
 the server after a check that this caller may have the file. Drop the old column when no released
-version of the app reads it. Shortening the expiry doesn't reach URLs that were already handed out.
+version of the app reads or writes it. Shortening the expiry doesn't reach URLs that were already handed out.
 To end a single one, move the file with the Storage API and save its new path at once. To end them
 all, rotate the URL signing key of the project and then revoke the old one. That ends every signed
 URL of the project, those in sent emails, open pages and waiting uploads included. A copy in the CDN

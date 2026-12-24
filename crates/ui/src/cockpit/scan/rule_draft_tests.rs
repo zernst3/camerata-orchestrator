@@ -482,6 +482,13 @@ async fn accept_waits_until_the_last_change_is_saved() {
     // The first Accept picks an option in the draft, the second one has to find it there.
     for calls in 1..=2 {
         screen.click_control(CTRL_RULE_OPTIONS_ACCEPT);
+        if calls == 2 {
+            // The first one's pick is on its way.
+            until(&mut screen, "what it waits for", |h| {
+                h.contains(WAITS_FOR_THE_DRAFT)
+            })
+            .await;
+        }
         let start = Instant::now();
         while requests_to(&server, ACCEPT).await.len() < calls
             || !screen.html().contains(">Accept alternatives<")
@@ -493,6 +500,7 @@ async fn accept_waits_until_the_last_change_is_saved() {
     }
     let before = draft_before(&mut screen, &server, ACCEPT).await;
     assert_eq!(before["chosen"]["me/api\u{0}R-1"], "strict");
+    assert!(!screen.html().contains(WAITS_FOR_THE_DRAFT));
 }
 
 /// The fix beside the table is the one of the row's own repository.
@@ -636,7 +644,7 @@ async fn complete_waits_until_the_last_change_is_saved() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({ "ok": true }))
-                .set_delay(Duration::from_millis(400)),
+                .set_delay(Duration::from_secs(1)),
         )
         .with_priority(1)
         .mount(&server)
@@ -654,6 +662,10 @@ async fn complete_waits_until_the_last_change_is_saved() {
         screen.pump(50).await;
     }
     screen.click_control(CTRL_COMPLETE);
+    until(&mut screen, "what it waits for", |h| {
+        h.contains(WAITS_FOR_THE_DRAFT)
+    })
+    .await;
     let before = draft_before(&mut screen, &server, COMPLETE).await;
     assert_eq!(ids(&before["repo_selection"][ONE]), ["R-1", "R-2", "R-3"]);
 }

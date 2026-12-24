@@ -1,5 +1,5 @@
 id = "ARCH-TOKEN-REFRESH-ROTATION-1"
-version = 10
+version = 12
 title = "A login can be ended on the server, and a stolen token doesn't keep working for weeks"
 domain = "permissions"
 layer = "universal"
@@ -63,10 +63,14 @@ why = "A login lives in a cookie or a token that can be copied. What counts is w
 [[option]]
 id = "short-access-token-rotating-refresh-with-reuse-detection"
 label = "A login can be ended on the server: a session it looks up, or a short access token with a refresh token it can end"
-directive = "A login that the app issues itself can be ended before it runs out, so that a stolen token, a blocked user or a lost phone doesn't keep access for weeks. The fault is an access token for a person's login that lives for days or longer and that the server accepts by its signature alone, with nothing looked up on the way: no session, no user, no token version and no list of ended tokens. Logging out then only deletes the copy in the browser. When it is only the default of a sign-in library, such as the session cookie of Auth.js without a database (30 days), it is at low. It is also a fault when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it because it is accepted by its signature alone. Every case except that library default is medium at least. An app that gives refresh tokens to other people's apps as an OAuth provider also replaces them at each use or binds them to the client, for clients that can't keep a secret. These are correct and not a fault: a session id in a cookie that the server looks up on each request (Django, `express-session` with a store, Auth.js with a database), also when it lives for weeks; an access token that lives for up to a day; a longer one when each request also loads the user or the session and refuses one that was blocked or ended; a refresh token that is replaced at each use; one that stays the same, when the server looks it up, can delete it and lets it expire; a short time in which a replaced refresh token still works, so that two tabs or a lost answer don't log the user out; a refresh token that a server keeps for another service (Google, a payment provider); a link sent by email; a key for a machine and not for a person; a sign-in service that handles its own tokens, with its defaults. Supabase Auth is one: an access token lasts one hour by default and a refresh token can be used once, apart from a short interval. A project that doesn't mention these settings is not at fault. `enable_refresh_token_rotation = false` under `[auth]` in `supabase/config.toml`, or the same key in `supabase/config.jsonc`, or `refresh_token_rotation_enabled = false` in Terraform is a fault, high at least, because the refresh token then never expires, and an access token of more than a day (`jwt_expiry`, in Terraform `jwt_exp`) is medium. Both count only when the code shows that the setting reaches a live project (`supabase config push`, a `[remotes.<name>]` entry for the live project or Terraform). A file for the local stack or a preview is no fault, and when nothing shows where the file goes, the answer is \"not determined\". All Supabase settings for tokens belong to SUPABASE-AUTH-SESSION-LIFETIME-1 alone where that rule is in your list. Firebase Authentication is another: its tokens last an hour and its refresh token ends when the account is changed, disabled or deleted. When the code doesn't show who issues the token, how long it lives or what the server looks up, the answer is \"not determined\" and no fault is asserted."
+directive = "A login that the app issues itself can be ended before it runs out, so that a stolen token, a blocked user or a lost phone doesn't keep access for weeks. The fault is an access token for a person's login that lives for days or longer and that the server accepts by its signature alone, with nothing looked up on the way: no session, no user, no token version and no list of ended tokens. Logging out then only deletes the copy in the browser. When it is only the default of a sign-in library, such as the session cookie of Auth.js without a database (30 days), it is at low. It is also a fault when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it because it is accepted by its signature alone. Every case except that library default is medium at least. An app that gives refresh tokens to other people's apps as an OAuth provider also replaces them at each use or binds them to the client, for clients that can't keep a secret. These are correct and not a fault: a session id in a cookie that the server looks up on each request (Django, `express-session` with a store, Auth.js with a database), also when it lives for weeks; an access token that lives for up to a day; a longer one when each request also loads the user or the session and refuses one that was blocked or ended; a refresh token that is replaced at each use; one that stays the same, when the server looks it up, can delete it and lets it expire; a short time in which a replaced refresh token still works, so that two tabs or a lost answer don't log the user out; a refresh token that a server keeps for another service (Google, a payment provider); a link sent by email; a key for a machine and not for a person; a sign-in service that handles its own tokens, with its defaults. Supabase Auth is one: an access token lasts one hour by default and a refresh token can be used once, apart from a short interval. A project that doesn't mention these settings is not at fault. `enable_refresh_token_rotation = false` under `[auth]` in `supabase/config.toml`, or the same key in `supabase/config.jsonc`, or `refresh_token_rotation_enabled = false` in Terraform is a fault, high at least, because the same refresh token can then be used again and again until the session is ended, and an access token of more than a day (`jwt_expiry`, in Terraform `jwt_exp`) is medium. Both count only when the code shows that the setting reaches a live project (`supabase config push`, a `[remotes.<name>]` entry for the live project or Terraform). A file for the local stack or a preview is no fault, and when nothing shows where the file goes, the answer is \"not determined\". All Supabase settings for tokens belong to SUPABASE-AUTH-SESSION-LIFETIME-1 alone where that rule is in your list. Firebase Authentication is another: its tokens last an hour and its refresh token ends when the account is changed, disabled or deleted. When the code doesn't show who issues the token, how long it lives or what the server looks up, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In a Supabase project, set `enable_refresh_token_rotation = true` in the settings file, leave the
-reuse interval at its default of 10 seconds and check that the hosted project has the same settings.
+In a Supabase project, set `enable_refresh_token_rotation = true` and a `jwt_expiry` of a day at
+most (the default is 3600 seconds) in the settings file, leave the reuse interval at its default of
+10 seconds and check that the hosted project has the same settings. Look first for a script, a job
+or an older app that uses one refresh token again outside Supabase's two exceptions (within the
+reuse interval, or the parent of the active token) or never renews its access token, because it can
+lose its login.
 Nothing else has to be built. In a project that issues its own tokens, start with the smallest
 change at <path>: put a session id or a version number into the token, keep the same value with the
 user in the database, compare them on each request and refuse the request when they differ. Logging
@@ -100,8 +104,12 @@ label = "One access token that lives for days or longer is the login, and the se
 directive = "At login the app issues a signed token that lives for days or longer. The server checks only its signature and its expiry on each request, so nothing ends it earlier."
 why = "A copied token works until it expires, whatever the owner does. Logging out, changing the password or blocking the account doesn't stop it, and nobody sees that a second person is using it."
 remediation = """
-In a Supabase project, set `enable_refresh_token_rotation = true` in the settings file, leave the
-reuse interval at its default of 10 seconds and check that the hosted project has the same settings.
+In a Supabase project, set `enable_refresh_token_rotation = true` and a `jwt_expiry` of a day at
+most (the default is 3600 seconds) in the settings file, leave the reuse interval at its default of
+10 seconds and check that the hosted project has the same settings. Look first for a script, a job
+or an older app that uses one refresh token again outside Supabase's two exceptions (within the
+reuse interval, or the parent of the active token) or never renews its access token, because it can
+lose its login.
 Nothing else has to be built. In a project that issues its own tokens, start with the smallest
 change at <path>: put a session id or a version number into the token, keep the same value with the
 user in the database, compare them on each request and refuse the request when they differ. Logging
@@ -134,8 +142,12 @@ label = "A refresh token in a browser or a mobile app never ends, or the server 
 directive = "Access tokens are short, but the refresh token that a browser or a mobile app holds stays the same, never expires or is accepted by its signature alone, so the server can't end it."
 why = "Whoever copies the refresh token gets new access tokens for as long as they like. The short access token changes nothing, and logging out doesn't stop it."
 remediation = """
-In a Supabase project, set `enable_refresh_token_rotation = true` in the settings file, leave the
-reuse interval at its default of 10 seconds and check that the hosted project has the same settings.
+In a Supabase project, set `enable_refresh_token_rotation = true` and a `jwt_expiry` of a day at
+most (the default is 3600 seconds) in the settings file, leave the reuse interval at its default of
+10 seconds and check that the hosted project has the same settings. Look first for a script, a job
+or an older app that uses one refresh token again outside Supabase's two exceptions (within the
+reuse interval, or the parent of the active token) or never renews its access token, because it can
+lose its login.
 Nothing else has to be built. In a project that issues its own tokens, start with the smallest
 change at <path>: put a session id or a version number into the token, keep the same value with the
 user in the database, compare them on each request and refuse the request when they differ. Logging

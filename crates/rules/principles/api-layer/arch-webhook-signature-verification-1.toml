@@ -1,5 +1,5 @@
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
-version = 9
+version = 10
 title = "A webhook handler proves that an event is genuine, in the way the provider documents, before it acts on it"
 domain = "api-layer"
 layer = "universal"
@@ -72,7 +72,9 @@ of `express.json()`) and leave the other routes as they are. If you compute the 
 compare it in constant time and refuse old time stamps. Answer 400 or 401 when the check fails, and
 also when the signing secret is missing. Put the signing secret into the live environment before the
 release, or every real event is refused and paying customers get nothing. Watch the provider's list
-of deliveries after the release and send refused events again from there. Then compare what the
+of deliveries after the release and send refused events again from there. Database webhooks in
+Supabase have no such list: let them send the secret first, and switch the check on after that. Then
+compare what the
 events changed, such as what counts as paid, with the provider's records to find events that were
 forged before. Verify in the provider's test mode: an event you made up is refused and changes
 nothing, and a real test event still works.
@@ -95,7 +97,9 @@ of `express.json()`) and leave the other routes as they are. If you compute the 
 compare it in constant time and refuse old time stamps. Answer 400 or 401 when the check fails, and
 also when the signing secret is missing. Put the signing secret into the live environment before the
 release, or every real event is refused and paying customers get nothing. Watch the provider's list
-of deliveries after the release and send refused events again from there. Then compare what the
+of deliveries after the release and send refused events again from there. Database webhooks in
+Supabase have no such list: let them send the secret first, and switch the check on after that. Then
+compare what the
 events changed, such as what counts as paid, with the provider's records to find events that were
 forged before. Verify in the provider's test mode: an event you made up is refused and changes
 nothing, and a real test event still works.

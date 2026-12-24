@@ -1,5 +1,5 @@
 id = "ARCH-IAC-1"
-version = 7
+version = 8
 title = "Infrastructure files hold no working secrets and match the cloud resources they describe"
 domain = "iac"
 layer = "universal"
@@ -9,7 +9,7 @@ security = true
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to files that describe infrastructure: Terraform, Pulumi, CDK, CloudFormation, Kubernetes manifests, compose files, the config files of hosting platforms and CI workflows. The fault is a working secret written in such a file or printed into a CI log. A smaller fault is a resource that the repository describes in such files and also changes by hand in the console. An app set up in the dashboard of a hosting platform is no fault, and a repository without infrastructure files shows nothing about its servers. A secret in such a file is reported by the rule on secrets that fits it (SEC-NO-VENDOR-TOKEN-1, SEC-NO-PRIVATE-KEY-1 or SEC-NO-HARDCODED-SECRETS-1), one in a CI log by CICD-NO-SECRET-LOGGING-1, and by this rule only where that one isn't in the list. There is no deterministic check for this rule; coverage is by review of the files."
+qualifies = "Applies to files that describe infrastructure: Terraform, Pulumi, CDK, CloudFormation, Kubernetes manifests, compose files, the config files of hosting platforms and CI workflows. The fault is a working secret written in such a file or printed into a CI log. A smaller fault is a resource that the repository describes in such files and also changes by hand in the console. An app set up in the dashboard of a hosting platform is no fault, and a repository without infrastructure files shows nothing about its servers. A secret in such a file is reported by the rule on secrets that fits it (SEC-NO-VENDOR-TOKEN-1, SEC-NO-PRIVATE-KEY-1 or SEC-NO-HARDCODED-SECRETS-1) or, where that one isn't in the list, by CICD-SECRETS-VIA-SECRETS-STORE-1 when it stands in a CI workflow or a script it calls. One in a CI log is reported by CICD-NO-SECRET-LOGGING-1. This rule reports a secret only where none of these does. There is no deterministic check for this rule; coverage is by review of the files."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
@@ -56,9 +56,9 @@ platform doesn't hide: everyone who can read the
 repository or the log can use it, and the git history keeps it. A secret of a production system or
 one that opens private data is critical, any other working secret is high. Each value is reported by
 one rule. Where it is in your list, a value in a file belongs to SEC-NO-VENDOR-TOKEN-1 alone when it
-is a key or token of a vendor that this rule names, to SEC-NO-PRIVATE-KEY-1 alone when it is a
+is a key or token of a vendor that SEC-NO-VENDOR-TOKEN-1 names, to SEC-NO-PRIVATE-KEY-1 alone when it is a
 private key and to SEC-NO-HARDCODED-SECRETS-1 alone otherwise. Where the fitting one isn't in your
-list, a value in a CI workflow belongs to CICD-SECRETS-VIA-SECRETS-STORE-1 if you have that rule, and
+list, a value in a CI workflow or a script it calls belongs to CICD-SECRETS-VIA-SECRETS-STORE-1 if you have that rule, and
 every other value belongs here. A secret printed into a CI log belongs to CICD-NO-SECRET-LOGGING-1
 alone where that rule is in your list. A second and smaller
 fault is a resource that the repository describes in such files while its own scripts or documents

@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-WILDCARD-IAM-POLICY-1"
-version = 4
+version = 6
 title = "Roles and users for software in Terraform are never allowed every action on every resource"
 domain = "iac:terraform"
 layer = "platform"
@@ -109,8 +109,10 @@ violates = true
 label = "A role or user for software is allowed every action on every resource"
 directive = """
 A role or user that software uses has an `Allow` statement for the action `*` on the resource `*`
-or the managed `AdministratorAccess` policy, and it isn't a deploy role whose trust is limited to
-one repository with a protected branch or a named environment.
+or the managed `AdministratorAccess` policy, and it isn't a role that runs Terraform for the
+account, with a written reason for full access, whose trust is limited to one repository and there
+one branch or one named environment. A branch that the
+files show to be unprotected doesn't count as such a limit.
 """
 remediation = """
 Don't take the wide policy away first. List what the role or user in `<path>` really does: AWS IAM

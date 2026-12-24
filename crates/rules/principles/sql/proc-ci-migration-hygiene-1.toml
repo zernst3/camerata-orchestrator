@@ -1,5 +1,5 @@
 id = "PROC-CI-MIGRATION-HYGIENE-1"
-version = 7
+version = 9
 title = "Schema changes go through a migration tool that records what has run"
 domain = "sql"
 extra_domains = ["api-layer"]
@@ -47,9 +47,14 @@ label = "A migration tool records what has run, and CI tries each new migration 
 directive = "Changes to the database schema go through a migration tool that records which migrations have run on a database and applies the missing ones in order. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. It is the same fault when the live app or its deploy step makes the schema fit the code with no migration files, such as `prisma db push`. The change can then drop a column with its data, and nobody sees it beforehand. It is the same fault when a project uses a migration tool and a script, a deploy step or a documented routine also changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`, and no migration records the change: a new environment lacks it, and a later migration can fail on it. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; SQL inside a migration, such as Django's `RunSQL`; SQL migrations of a second tool that owns the tables it changes; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
 Put every change of the schema at <path> into a migration of one tool that records what it has
-applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database that is already in use,
-first take its present schema over as the starting point and mark that migration as applied, as the
-tool describes, so that it doesn't run again. Never edit a migration that has been applied; write a
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in use that has no
+migrations yet, first take its present schema over as the starting point and mark that migration as
+applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
+keep them and write one more for the change that was made outside them. Mark it as applied on each
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
+been applied; write a
 new one. Run each new migration in CI or on a preview database first, and mark statements that
 delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
 CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a
@@ -67,9 +72,14 @@ label = "A migration tool records what has run, and people check each migration 
 directive = "A migration tool records what has run. Each migration is checked by a person before it is applied, and no step in CI runs or lints it. That isn't a fault. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. It is the same fault when the live app or its deploy step makes the schema fit the code with no migration files, such as `prisma db push`. The change can then drop a column with its data, and nobody sees it beforehand. It is the same fault when a project uses a migration tool and a script, a deploy step or a documented routine also changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`, and no migration records the change: a new environment lacks it, and a later migration can fail on it. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; SQL inside a migration, such as Django's `RunSQL`; SQL migrations of a second tool that owns the tables it changes; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
 Put every change of the schema at <path> into a migration of one tool that records what it has
-applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database that is already in use,
-first take its present schema over as the starting point and mark that migration as applied, as the
-tool describes, so that it doesn't run again. Never edit a migration that has been applied; write a
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in use that has no
+migrations yet, first take its present schema over as the starting point and mark that migration as
+applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
+keep them and write one more for the change that was made outside them. Mark it as applied on each
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
+been applied; write a
 new one. Run each new migration in CI or on a preview database first, and mark statements that
 delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
 CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a
@@ -88,9 +98,14 @@ label = "Schema changes are run by hand or at each start, with no record of what
 directive = "Scripts that change the schema of a lasting database are run by hand or again at each start of the app, and nothing records which of them have run on which database. Or a script changes a table that a migration tool manages, and no migration records it."
 remediation = """
 Put every change of the schema at <path> into a migration of one tool that records what it has
-applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database that is already in use,
-first take its present schema over as the starting point and mark that migration as applied, as the
-tool describes, so that it doesn't run again. Never edit a migration that has been applied; write a
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in use that has no
+migrations yet, first take its present schema over as the starting point and mark that migration as
+applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
+keep them and write one more for the change that was made outside them. Mark it as applied on each
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
+been applied; write a
 new one. Run each new migration in CI or on a preview database first, and mark statements that
 delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
 CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a

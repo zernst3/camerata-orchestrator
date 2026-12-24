@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
-version = 4
+version = 5
 title = "Vue components share state through a store or through props, and a server never shares one user's state with another"
 domain = "javascript:vue"
 layer = "framework"
@@ -61,7 +61,7 @@ why = "Any component can read and change the state without others passing it alo
 [[option]]
 id = "prop-drilling-for-shared-state"
 label = "pass shared state through props and events"
-directive = "State belongs to a parent component, goes to its children as props and comes back through events or v-model. provide/inject carries it where the way would be long. That is a habit and no fault, and a store beside it for state of the whole app is fine. When the app renders on the server, no state of a user is kept in a variable at the top of a module."
+directive = "State belongs to a parent component, goes to its children as props and comes back through events or v-model. provide/inject carries it where the way would be long. That is a habit and no fault, and a store beside it for state of the whole app is fine. When the app renders on the server, no state of a user is kept in a variable at the top of a module. ARCH-REQUEST-DATA-ISOLATION-1 alone reports that where it is in your list."
 remediation = """
 This is optional and changes nothing for your users. Move state from a store into the parent component
 only when a parent and its near children are the only ones that use it. Search for every component

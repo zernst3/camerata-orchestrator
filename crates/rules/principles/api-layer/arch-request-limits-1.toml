@@ -1,5 +1,5 @@
 id = "ARCH-REQUEST-LIMITS-1"
-version = 2
+version = 3
 title = "The size and the duration of an incoming request have a limit"
 domain = "api-layer"
 layer = "universal"
@@ -10,7 +10,7 @@ max_severity = "medium"
 default = true
 cwe = ["CWE-770"]
 verification = "grounded"
-qualifies = "Applies to a server that the app runs itself and to direct uploads into Firebase Storage. The fault is a limit that the code switches off or sets so high that it protects nothing, an upload that is taken into memory or onto the server's disk with no limit in the code or in a proxy, and rules of Firebase Storage that let users write files of any size. The default limits of a framework count as limits, and so does the one of a serverless platform. When the repository doesn't show how the app is hosted, a missing limit is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to a server that the app runs itself and to direct uploads into Firebase Storage. The fault is a limit that the code switches off or sets so high that it protects nothing, an upload that is taken into memory or onto the server's disk with no limit in the code or in a proxy, and rules of Firebase Storage that let users write files of any size. The default limits of a framework count as limits, and so does the one of a serverless platform. When the repository doesn't show how the app is hosted, a missing limit on the app's own server is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://expressjs.com/en/resources/middleware/body-parser/"
@@ -72,21 +72,26 @@ why = "A server has a fixed amount of memory. If it reads whatever arrives, one 
 [[option]]
 id = "incoming-requests-have-size-and-time-limits"
 label = "A request that is too large or takes too long to arrive is refused"
-directive = "A server refuses a request whose body is too large or takes too long to arrive. The fault has three forms. First, code switches a limit off or sets it so high that it protects nothing: `limit: Infinity` or `limit: '2gb'` for JSON in Express, `bodySizeLimit: '1gb'` for Next.js server actions, `DATA_UPLOAD_MAX_MEMORY_SIZE = None` in Django, `server.requestTimeout = 0` in Node.js. Second, a route takes an upload into memory or onto its own disk with no limit on its size: multer without `limits.fileSize`, whether with `memoryStorage()` or with `dest`, `await file.read()` in FastAPI with no `max_body_size`, `request.files['f'].read()` in Flask with no `MAX_CONTENT_LENGTH`, `await request.formData()` for a file in a route handler. A check of the size after the whole file has arrived comes too late and counts as no limit. That goes for `file.size` in FastAPI and Django too, because both first write a large upload to a temporary file on the server's disk, and for a check after `await request.formData()` in a route handler, where the whole file is in memory already. The second form counts only when the repository shows that the app runs as its own server (a container file, a process file, a service file) and shows no proxy or platform with a limit in front. The finding then says that a limit set at the host is enough too. It is medium when people who aren't signed in can send the request and low otherwise. Third, and whatever way the app is hosted, the rules of Firebase Storage (`storage.rules`) let users write files and set no upper bound for `request.resource.size` there, so a visitor can fill the storage at the app's cost. Every `allow` that matches the path counts, and one that sets no bound is enough. This is medium when people who aren't signed in may upload and low otherwise. All places are one problem for the project. These are correct and not a fault: the default limits of a framework, such as 100kb for `express.json()`, 2.5 MB for a Django body without files, 1MB for a server action and 300 seconds for `requestTimeout` in Node.js; one limit for the whole app, a router or a shared middleware, when it covers uploads too (`express.json({ limit })` covers only JSON and doesn't limit what multer takes in, so an upload without a limit of its own is still reported here); a limit in a proxy's settings such as `client_max_body_size`; an upload that goes from the browser straight to file storage, except Firebase Storage with rules as in the third form; in `storage.rules` a write that is refused (`if false`) or only for admins, a rule for `delete`, a bucket for any kind of file with a bound on the size alone and a bound in a function that the write rules call; a body that is read in pieces and counted, written to disk with a limit or passed on as a stream; a JSON message or the raw text of a webhook that a route reads (`request.json()`, `request.text()`, `await request.body()`); a higher limit on one route that needs it, such as 200 MB for videos; an app on a serverless platform, which has its own limit; `server.timeout` at 0, which is the default in Node.js; a size check that only the browser makes, when the server has a limit too. When the repository doesn't show how the app is hosted, or what a proxy in front allows, the answer to the second form is \"not determined\" and no fault is asserted. The same goes for the third form when `storage.rules` isn't in the code. A limit that the app has and that doesn't reach a route, because the route leaves it out or the limit is mounted below it, is covered by ARCH-MIDDLEWARE-FIRST-1, the limits of a Supabase storage bucket by SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1, how long the app waits for another service by ARCH-OUTBOUND-TIMEOUT-1 and how many rows an answer holds by ARCH-BOUNDED-LIST-READS-1. None of these is reported here. How many requests somebody may send isn't judged either."
+directive = "A server refuses a request whose body is too large or takes too long to arrive. The fault has three forms. First, code switches a limit off or sets it so high that it protects nothing: `limit: Infinity` or `limit: '2gb'` for JSON in Express, `bodySizeLimit: '1gb'` for Next.js server actions, `DATA_UPLOAD_MAX_MEMORY_SIZE = None` in Django, `server.requestTimeout = 0` in Node.js. Second, a route takes an upload into memory or onto its own disk with no limit on its size: multer without `limits.fileSize`, whether with `memoryStorage()` or with `dest`, `await file.read()` in FastAPI with no `max_body_size`, `request.files['f'].read()` in Flask with no `MAX_CONTENT_LENGTH`, `await request.formData()` for a file in a route handler. A check of the size after the whole file has arrived comes too late and counts as no limit. That goes for `file.size` in FastAPI and Django too, because both first write a large upload to a temporary file on the server's disk, and for a check after `await request.formData()` in a route handler, where the whole file is in memory already. The second form counts only when the repository shows that the app runs as its own server (a container file, a process file, a service file) and shows no proxy or platform with a limit in front. The finding then says that a limit set at the host is enough too. It is medium when people who aren't signed in can send the request and low otherwise. Third, and whatever way the app is hosted, the rules of Firebase Storage (`storage.rules`) let users write files and set no upper bound for `request.resource.size` there, so a visitor can fill the storage at the app's cost. Every `allow` that permits an upload to the path counts (`write`, `create` or `update`), and one that sets no bound is enough. This is medium when people who aren't signed in may upload and low otherwise. All places are one problem for the project. These are correct and not a fault: the default limits of a framework, such as 100kb for `express.json()`, 2.5 MB for a Django body without files, 1MB for a server action and 300 seconds for `requestTimeout` in Node.js; one limit for the whole app, a router or a shared middleware, when it covers uploads too (`express.json({ limit })` covers only JSON and doesn't limit what multer takes in, so an upload without a limit of its own is still reported here); a limit in a proxy's settings such as `client_max_body_size`; an upload that goes from the browser straight to file storage, except Firebase Storage with rules as in the third form; in `storage.rules` a write that is refused (`if false`) or only for admins, a rule for `delete`, a bound on the size with no check of the file type and a bound in a function that the write rules call; a body that is read in pieces and counted, written to disk with a limit or passed on as a stream; a JSON message or the raw text of a webhook that a route reads (`request.json()`, `request.text()`, `await request.body()`); a higher limit on one route that needs it, such as 200 MB for videos; a request to a serverless platform, which has its own limit; `server.timeout` at 0, which is the default in Node.js; a size check that only the browser makes, when the server has a limit too. When the repository doesn't show how the app is hosted, or what a proxy in front allows, the answer to the second form is \"not determined\" and no fault is asserted. The same goes for the third form when `storage.rules` isn't in the code. A limit that the app has and that doesn't reach a route, because the route leaves it out or the limit is mounted below it, is covered by ARCH-MIDDLEWARE-FIRST-1, the limits of a Supabase storage bucket by SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1, how long the app waits for another service by ARCH-OUTBOUND-TIMEOUT-1 and how many rows an answer holds by ARCH-BOUNDED-LIST-READS-1. None of these is reported here. How many requests somebody may send isn't judged either."
 remediation = """
 First look up how large real requests are: the largest file or body that customers send today, from
 the storage or the server's log. Set the limit above that, so that nobody who works with the app now
 is refused. Put it where the body is read at <path>: `limits: { fileSize: ... }` in multer,
 `max_body_size` on the FastAPI app or router if the installed version has it, `MAX_CONTENT_LENGTH`
 in Flask, `limit` in `express.json()` or a size limit in the proxy in front of the app. For Firebase
-Storage add the bound to every rule that lets users write, such as `request.resource.size < 5 * 1024
-* 1024`. Give a route that needs large files its own higher limit and leave the general one low. In
+Storage add the bound, such as `request.resource.size < 5 * 1024 * 1024`, to the conditions of every
+rule that lets users upload. Split an `allow write` into `create, update` with the bound and
+`delete` without it: a deletion brings no file to measure, so users could no longer delete theirs.
+Give a route that needs large files its own higher limit and leave the general one low. In
 a version without such a setting, read the body in pieces, count the bytes and stop at the limit.
 Don't trust the `Content-Length` header alone. Set `requestTimeout` back to a value above zero if it
-was switched off. Answer a request that is too large with status 413 and a sentence that names the
-limit, and show that sentence on the page. Verify in a test environment: a file just below the limit
-is accepted, one above it is refused with 413 and the memory of the server stays level while it
-arrives. Where the time limit was switched off, also send a small request very slowly and confirm
+was switched off. Let your own server answer a request that is too large with status 413 and a
+sentence that names the limit, and show that sentence on the page. Firebase only says that the
+upload isn't permitted, so let the page name the limit there. Verify in a test environment: a file
+just below the limit
+is accepted, one above it is refused, by your own server with 413, and the memory of the server
+stays level while it arrives. Where the time limit was switched off, also send a small request very
+slowly and confirm
 that the server ends it when the time is up.
 """
 effort = "low"
@@ -103,14 +108,19 @@ the storage or the server's log. Set the limit above that, so that nobody who wo
 is refused. Put it where the body is read at <path>: `limits: { fileSize: ... }` in multer,
 `max_body_size` on the FastAPI app or router if the installed version has it, `MAX_CONTENT_LENGTH`
 in Flask, `limit` in `express.json()` or a size limit in the proxy in front of the app. For Firebase
-Storage add the bound to every rule that lets users write, such as `request.resource.size < 5 * 1024
-* 1024`. Give a route that needs large files its own higher limit and leave the general one low. In
+Storage add the bound, such as `request.resource.size < 5 * 1024 * 1024`, to the conditions of every
+rule that lets users upload. Split an `allow write` into `create, update` with the bound and
+`delete` without it: a deletion brings no file to measure, so users could no longer delete theirs.
+Give a route that needs large files its own higher limit and leave the general one low. In
 a version without such a setting, read the body in pieces, count the bytes and stop at the limit.
 Don't trust the `Content-Length` header alone. Set `requestTimeout` back to a value above zero if it
-was switched off. Answer a request that is too large with status 413 and a sentence that names the
-limit, and show that sentence on the page. Verify in a test environment: a file just below the limit
-is accepted, one above it is refused with 413 and the memory of the server stays level while it
-arrives. Where the time limit was switched off, also send a small request very slowly and confirm
+was switched off. Let your own server answer a request that is too large with status 413 and a
+sentence that names the limit, and show that sentence on the page. Firebase only says that the
+upload isn't permitted, so let the page name the limit there. Verify in a test environment: a file
+just below the limit
+is accepted, one above it is refused, by your own server with 413, and the memory of the server
+stays level while it arrives. Where the time limit was switched off, also send a small request very
+slowly and confirm
 that the server ends it when the time is up.
 """
 effort = "low"

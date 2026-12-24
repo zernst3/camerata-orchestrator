@@ -1,5 +1,5 @@
 id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
-version = 3
+version = 4
 title = "An address that starts a paid AI call knows who is calling and limits how much each caller may use"
 domain = "ai-app"
 layer = "universal"
@@ -72,7 +72,7 @@ directive = "Before a paid AI call the server checks who is calling and whether 
 remediation = """
 At `<path>`, close the gap in this order.
 1. Find out who calls this address today: the web app, older mobile versions, partners, your own jobs. Give your own jobs a secret or a separate entry point.
-2. If the check of the caller is missing, first release a page that sends the session with the request. Then refuse requests without a verified session with status 401, before the model is called. Pages that are still open from before need one reload, so show a message that asks for it. If older mobile versions send no session, limit them for each network address until few people use them.
+2. Where a sign-in is needed and the check of the caller is missing, first release a page that sends the session with the request. Then refuse requests without a verified session with status 401, before the model is called. Pages that are still open from before need one reload, so show a message that asks for it. If older mobile versions send no session, limit them for each network address until few people use them. A public demo without a sign-in skips this step.
 3. Add a count for each user, or for each network address where visitors have no account. Keep it in a shared store such as Redis or the database. Raise the count and compare it in one step before the call, so that two requests at once can't both pass the last free place.
 4. Log for a few days who would have been stopped. Set the limit above your busiest honest customer. Then refuse with status 429 and a clear message.
 5. Set a spending alert at the provider as a second line. A hard cap there stops the feature for everybody.
@@ -90,7 +90,7 @@ why = "Anyone who finds this address, or any single customer, can send it reques
 remediation = """
 At `<path>`, close the gap in this order.
 1. Find out who calls this address today: the web app, older mobile versions, partners, your own jobs. Give your own jobs a secret or a separate entry point.
-2. If the check of the caller is missing, first release a page that sends the session with the request. Then refuse requests without a verified session with status 401, before the model is called. Pages that are still open from before need one reload, so show a message that asks for it. If older mobile versions send no session, limit them for each network address until few people use them.
+2. Where a sign-in is needed and the check of the caller is missing, first release a page that sends the session with the request. Then refuse requests without a verified session with status 401, before the model is called. Pages that are still open from before need one reload, so show a message that asks for it. If older mobile versions send no session, limit them for each network address until few people use them. A public demo without a sign-in skips this step.
 3. Add a count for each user, or for each network address where visitors have no account. Keep it in a shared store such as Redis or the database. Raise the count and compare it in one step before the call, so that two requests at once can't both pass the last free place.
 4. Log for a few days who would have been stopped. Set the limit above your busiest honest customer. Then refuse with status 429 and a clear message.
 5. Set a spending alert at the provider as a second line. A hard cap there stops the feature for everybody.

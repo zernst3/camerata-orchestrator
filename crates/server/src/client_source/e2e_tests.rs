@@ -1133,7 +1133,7 @@ async fn an_unreadable_draft_file_is_reported_once_and_is_not_a_dead_end_e2e() {
     let (status, _) = call(
         &state,
         "POST",
-        "/api/onboard/draft",
+        &format!("/api/onboard/draft?project_id={}", fx.project_id),
         serde_json::json!({"scan": {"repos": ["acme/app"]}}),
     )
     .await;

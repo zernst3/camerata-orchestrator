@@ -1,5 +1,5 @@
 id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
-version = 2
+version = 3
 title = "The privacy notice tells people that their data goes to an AI provider"
 domain = "ai-app"
 layer = "universal"
@@ -46,7 +46,7 @@ In the privacy notice at `<path>`, tell people about the AI provider. Have a law
 3. Check your contract with the provider: a data processing agreement and what it says on keeping data and on training with it. Write only what the contract says.
 4. Tell existing users about the new recipient, and do that before the data goes there if the feature isn't live yet. If it is live already, ask the lawyer how to tell them and whether customers with their own contracts have to be asked. Keep the old version of the notice with its dates.
 5. Correct the other places that say the same thing: the app store entry, the list of subprocessors, the help pages and other languages.
-Verify: the published notice covers each AI provider in the code, by name or by a kind of recipient that says what it does, in every language.
+Verify: the published notice covers each outside AI provider that gets personal data, by name or by a kind of recipient that says what it does, in every language.
 """
 effort = "low"
 why = "People can see who gets their data, and business customers get the answer they ask for before they sign."
@@ -64,6 +64,6 @@ In the privacy notice at `<path>`, tell people about the AI provider. Have a law
 3. Check your contract with the provider: a data processing agreement and what it says on keeping data and on training with it. Write only what the contract says.
 4. Tell existing users about the new recipient, and do that before the data goes there if the feature isn't live yet. If it is live already, ask the lawyer how to tell them and whether customers with their own contracts have to be asked. Keep the old version of the notice with its dates.
 5. Correct the other places that say the same thing: the app store entry, the list of subprocessors, the help pages and other languages.
-Verify: the published notice covers each AI provider in the code, by name or by a kind of recipient that says what it does, in every language.
+Verify: the published notice covers each outside AI provider that gets personal data, by name or by a kind of recipient that says what it does, in every language.
 """
 effort = "low"
