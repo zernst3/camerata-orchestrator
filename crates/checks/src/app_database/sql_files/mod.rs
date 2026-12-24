@@ -17,6 +17,7 @@ mod risk;
 mod state;
 mod statement;
 mod tokens;
+mod triggers;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ use camerata_api_types::app_database::{Hides, Name, Place, RepoDatabase, Schema}
 
 use self::state::{State, Sure};
 use self::statement::Change;
+use self::triggers::Take;
 use super::{words, Reader};
 use crate::model_calls::skipped;
 use crate::supabase::do_block::{DoBlock, DoStatement};
@@ -202,9 +204,9 @@ impl One<'_> {
                 let mut drop = |name| state.drop(name, place, self.sure);
                 names.iter().for_each(&mut drop);
             }
-            Change::DropFunctions(all) => {
+            Change::DropFunctions { all, cascade } => {
                 for (name, types) in all {
-                    state.drop_function(&name, types.as_deref(), place, self.sure);
+                    state.drop_function(&name, types.as_deref(), cascade, place, self.sure);
                 }
             }
             Change::DropSchemas(names) => {
@@ -222,8 +224,21 @@ impl One<'_> {
             }
             Change::Extension(name) => extension(state, &name, place.clone()),
             Change::SearchPath(name) => *schema = name,
-            Change::FillsRows { table, function } => {
-                state.fills_rows(table, function, place.clone());
+            Change::MakeTrigger {
+                name,
+                table,
+                function,
+                on_new_rows,
+            } => {
+                let of = (&table, &function);
+                let triggers = &mut state.triggers;
+                triggers.make(name, of, on_new_rows, place.clone(), self.sure);
+            }
+            Change::DropTrigger { name, table } => {
+                state.take(&Take::trigger(Some(name), &table), place, self.sure);
+            }
+            Change::RenameTrigger { table, from, to } => {
+                state.triggers.rename(&table, &from, to, self.sure);
             }
             Change::TypeWithDefault(name) => state.type_with_default(name),
             Change::Runs(names) => self.runs(state, &names),
@@ -245,16 +260,11 @@ impl One<'_> {
 
     /// The statement runs functions that may make something themselves.
     fn runs(&self, state: &mut State, names: &[Name]) {
-        let texts = state.texts_of(names);
-        let found: Vec<(Hides, Vec<Option<String>>)> = texts
-            .map(|text| (risk::hides(text), fills::triggers_in(text)))
-            .collect();
-        for (hides, triggers) in found {
-            for function in triggers {
-                state.fills_some_rows(function, self.place.clone());
-            }
+        let texts: Vec<String> = state.texts_of(names).map(str::to_string).collect();
+        for text in &texts {
+            state.triggers.script(text, &self.place);
             let why = "it runs a function that makes something in the database";
-            state.not_read(self.place.clone(), why, hides);
+            state.not_read(self.place.clone(), why, risk::hides(text));
         }
     }
 
@@ -264,6 +274,7 @@ impl One<'_> {
             let hides = Hides::Names(words(self.text));
             return state.not_read(self.place.clone(), why, hides);
         };
+        let mut code = Vec::new();
         for statement in &block.statements {
             let runs = statement.runs(&[
                 &["CREATE"],
@@ -284,11 +295,12 @@ impl One<'_> {
             if let Some(text) = built(statement, &block).filter(|_| runs.is_empty()) {
                 let why = "it is put together while the block runs";
                 state.not_read(self.place.clone(), why, risk::hides(text));
-                for function in fills::triggers_in(text) {
-                    state.fills_some_rows(function, self.place.clone());
-                }
+                code.push(text);
             }
         }
+        // `execute query` twice gives the whole block twice.
+        code.dedup();
+        state.triggers.script(&code.join("; "), &self.place);
     }
 
     /// The line on which the statement writes the name, looked for from the last one on.

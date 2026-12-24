@@ -27,7 +27,11 @@ pub(super) enum Change {
     MakeView(Name),
     MakeFunction(NewFunction),
     /// Each with its types, `None` for every overload.
-    DropFunctions(Vec<(Name, Option<Vec<String>>)>),
+    DropFunctions {
+        all: Vec<(Name, Option<Vec<String>>)>,
+        /// What needs them goes too.
+        cascade: bool,
+    },
     /// A table or a view gets another name or another schema.
     Rename {
         from: Name,
@@ -49,10 +53,21 @@ pub(super) enum Change {
     Block,
     /// The function runs at each change of a table.
     RunsOnEach(Name),
-    /// The function runs before a new row of the table is written, and may fill its columns.
-    FillsRows {
+    MakeTrigger {
+        name: String,
         table: Name,
         function: Name,
+        /// Whether it runs before a new row is written, and so may fill its columns.
+        on_new_rows: bool,
+    },
+    DropTrigger {
+        name: String,
+        table: Name,
+    },
+    RenameTrigger {
+        table: Name,
+        from: String,
+        to: String,
     },
     /// A type with a value of its own for a column that gets none.
     TypeWithDefault(String),
@@ -89,6 +104,11 @@ pub(super) enum Part {
     RenameRule {
         from: String,
         to: String,
+    },
+    /// A trigger is switched on or off, or every one of the table when none is named.
+    Switched {
+        trigger: Option<String>,
+        runs: bool,
     },
     NotWhole(&'static str),
 }
@@ -229,12 +249,9 @@ impl Statement<'_> {
     }
 
     /// `create trigger fill before insert or update on orders for each row execute function f()`.
-    /// `None` for one that fills no new row.
     fn trigger(&self, mut at: Cursor<'_>) -> Option<Change> {
-        at.name()?;
-        if !at.take(&["before"]) {
-            return None;
-        }
+        let name = at.name()?;
+        let is_before = at.take(&["before"]);
         let mut on_insert = false;
         while !at.take(&["on"]) {
             if at.is_done() {
@@ -250,8 +267,20 @@ impl Statement<'_> {
             }
             step(&mut at);
         }
-        let function = at.qualified(self.schema)?;
-        on_insert.then_some(Change::FillsRows { table, function })
+        Some(Change::MakeTrigger {
+            name,
+            table,
+            function: at.qualified(self.schema)?,
+            on_new_rows: is_before && on_insert,
+        })
+    }
+
+    /// `trigger fill on orders`, after its first word.
+    fn trigger_of(&self, at: &mut Cursor<'_>) -> Option<(String, Name)> {
+        at.take(&["if", "exists"]);
+        let name = at.name()?;
+        let is_on = at.take(&["on"]);
+        is_on.then(|| at.qualified(self.schema))?.map(|t| (name, t))
     }
 
     fn table(&self, mut at: Cursor<'_>) -> Option<Change> {
@@ -404,6 +433,15 @@ impl Statement<'_> {
             let renames = at.rest().iter().any(|s| is_word(s, "rename"));
             return (!renames).then_some(Change::Nothing);
         }
+        if at.take(&["trigger"]) {
+            let (from, table) = self.trigger_of(&mut at)?;
+            let to = at.take(&["rename", "to"]).then(|| at.name()).flatten();
+            return Some(to.map_or(Change::Nothing, |to| Change::RenameTrigger {
+                table,
+                from,
+                to,
+            }));
+        }
         let is_harmless = at.take(&["extension"]) || at.take_one_of(HARMLESS_KINDS);
         is_harmless.then_some(Change::Nothing)
     }
@@ -485,6 +523,9 @@ impl Statement<'_> {
             let why = "it takes columns over from another table or type";
             return Some(vec![Part::NotWhole(why)]);
         }
+        if let Some(switched) = switched(at) {
+            return Some(vec![switched]);
+        }
         let harmless = [
             "enable", "disable", "force", "no", "not", "owner", "replica", "set", "reset",
             "cluster", "validate", "attach", "detach", "options",
@@ -510,11 +551,18 @@ impl Statement<'_> {
                 let (name, list) = self.function(&mut Cursor::new(one))?;
                 Some((name, list.map(|l| input_types(self.inside(l)))))
             });
-            return Some(Change::DropFunctions(functions.collect::<Option<_>>()?));
+            return Some(Change::DropFunctions {
+                all: functions.collect::<Option<_>>()?,
+                cascade: at.rest().iter().any(|s| is_word(s, "cascade")),
+            });
         }
         if at.take(&["schema"]) {
             let names = names(&mut at)?.into_iter().map(|n| n.name);
             return Some(Change::DropSchemas(names.collect()));
+        }
+        if at.take(&["trigger"]) {
+            let (name, table) = self.trigger_of(&mut at)?;
+            return Some(Change::DropTrigger { name, table });
         }
         // What an extension or a type made may go with it, and nothing new comes.
         Some(Change::Nothing)
@@ -556,6 +604,25 @@ impl Statement<'_> {
         }
         Change::Runs(names)
     }
+}
+
+/// `disable trigger fill`, `enable always trigger all`.
+fn switched(mut at: Cursor<'_>) -> Option<Part> {
+    let is_on = at.take(&["enable"]);
+    if !is_on && !at.take(&["disable"]) {
+        return None;
+    }
+    // This one runs for a copy of the database only.
+    let runs = is_on && !at.take(&["replica"]);
+    at.take(&["always"]);
+    if !at.take(&["trigger"]) {
+        return None;
+    }
+    let trigger = match at.take_one_of(&["all", "user"]) {
+        true => None,
+        false => Some(at.name()?),
+    };
+    Some(Part::Switched { trigger, runs })
 }
 
 fn is_word(spanned: &Spanned, word: &str) -> bool {

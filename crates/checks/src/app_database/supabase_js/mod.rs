@@ -137,10 +137,18 @@ impl<'s> Asking<'_, 's> {
 
     /// A client that goes into a package: what that asks the database for is in no file here.
     fn given_away(&self, found: &mut RepoDatabase) {
-        for (to, tag, given) in other_places::parts_of_packages(self.program, self.file) {
-            if given.into_iter().any(|part| self.client(part).is_some()) {
-                found.queries_not_read.push(self.given_to(to, tag));
+        for part in other_places::parts_of_packages(self.program, self.file) {
+            if !part.given.iter().any(|one| self.client(*one).is_some()) {
+                continue;
             }
+            found.queries_not_read.push(match part.is_shown {
+                true => self.given_to(part.name, part.tag),
+                false => {
+                    let to = part.name;
+                    let why = "the code does not show where that comes from";
+                    self.not_read(part.tag, &format!("its client goes into `{to}`, and {why}"))
+                }
+            });
         }
         for call in &self.module.calls {
             let Some(to) = other_places::package_called(self.program, self.here(*call)) else {

@@ -6,10 +6,12 @@ use crate::app_database::{read, readers, Reader};
 mod another_client;
 mod correct_apps;
 mod joins;
+mod loaded_later;
 mod new_rows;
 mod nothing_silent;
 mod own_project;
 mod rows;
+mod triggers;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';
 const supabase = createClient(url, key);

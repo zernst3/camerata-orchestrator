@@ -6,8 +6,9 @@ use camerata_api_types::app_database::{
     Column, ForeignKey, Function, Hides, Name, NotRead, Place, Removed, Schema, Table, View,
 };
 
-use super::fills::{Filling, Fills};
+use super::fills::Filling;
 use super::statement::{NewColumn, NewFunction, NewKey, Part};
+use super::triggers::{Take, Triggers};
 
 /// A function, with the types that tell it from the others of its name and what it does.
 struct Made {
@@ -31,14 +32,6 @@ pub(super) enum Sure {
     No,
 }
 
-/// A function that runs before a new row of a table is written.
-#[derive(Clone)]
-struct FillsRows {
-    table: Name,
-    function: Name,
-    place: Place,
-}
-
 #[derive(Default)]
 pub(super) struct State {
     tables: BTreeMap<Name, Table>,
@@ -48,9 +41,7 @@ pub(super) struct State {
     /// What a statement takes away that nothing shows to have run last.
     may_be_gone: Vec<Removed>,
     not_read: Vec<NotRead>,
-    fills_rows: Vec<FillsRows>,
-    /// The same on tables that the files do not name, with where that stands.
-    fills_some_rows: Vec<(Option<String>, Place)>,
+    pub(super) triggers: Triggers,
     types_with_default: BTreeSet<String>,
     /// Whether the files run in the order they are read.
     pub(super) order_is_clear: bool,
@@ -73,79 +64,23 @@ impl State {
         }
     }
 
-    pub(super) fn fills_rows(&mut self, table: Name, function: Name, place: Place) {
-        self.fills_rows.push(FillsRows {
-            table,
-            function,
-            place,
-        });
-    }
-
     pub(super) fn type_with_default(&mut self, name: String) {
         self.types_with_default.insert(name);
     }
 
-    /// A trigger on a table that its script names while it runs. `None`: the function is not shown
-    /// either.
-    pub(super) fn fills_some_rows(&mut self, function: Option<String>, place: Place) {
-        self.fills_some_rows.push((function, place));
-    }
-
-    /// A column that a function before the write fills needs no value from the app. One that it may
-    /// fill stays open.
     fn fill_rows(&mut self) {
-        let read = |m: &Made| (m.function.name.clone(), Filling::read(&m.text));
-        let runs = self.fills_rows.iter().map(|f| f.function.name.as_str());
-        let named = self.fills_some_rows.iter();
-        let runs: BTreeSet<&str> = runs
-            .chain(named.filter_map(|(f, _)| f.as_deref()))
-            .collect();
+        let runs: BTreeSet<&str> = self.triggers.functions().collect();
         let made = self.functions.iter();
         let made: Vec<(Name, Filling)> = made
             .filter(|m| runs.contains(m.function.name.name.as_str()))
-            .map(read)
+            .map(|m| (m.function.name.clone(), Filling::read(&m.text)))
             .collect();
-        let does = |column: &str, is_it: &dyn Fn(&Name) -> bool| {
-            let own = made.iter().filter(|(name, _)| is_it(name));
-            // What a function that no file makes does is not known.
-            own.map(|(_, f)| f.of(column))
-                .max()
-                .unwrap_or(Fills::MayFill)
-        };
-        let at = |place: &Place| format!("({} line {})", place.path, place.line);
-        for one in &self.fills_rows {
-            let Some(table) = self.tables.get_mut(&one.table) else {
-                continue;
-            };
-            for column in &mut table.columns {
-                match does(&column.name, &|name| *name == one.function) {
-                    Fills::Yes => column.default = true,
-                    Fills::MayFill => {
-                        column.may_be_filled = Some(format!(
-                            "a trigger runs `{}` before the row is written, and the files do not \
-                             show that it leaves the column alone {}",
-                            one.function,
-                            at(&one.place)
-                        ));
-                    }
-                    Fills::No => {}
-                }
-            }
-        }
-        for (function, place) in &self.fills_some_rows {
-            for column in self.tables.values_mut().flat_map(|t| &mut t.columns) {
-                let may = function.as_ref().is_none_or(|function| {
-                    does(&column.name, &|name| name.name == *function) != Fills::No
-                });
-                if may {
-                    column.may_be_filled = Some(format!(
-                        "a script puts a trigger on tables that it names while it runs, and that \
-                         may fill the column {}",
-                        at(place)
-                    ));
-                }
-            }
-        }
+        self.triggers.fill(&mut self.tables, &made);
+    }
+
+    /// Triggers go, or are switched off.
+    pub(super) fn take(&mut self, take: &Take, place: &Place, sure: Sure) {
+        self.triggers.take(take, place, sure, self.order_is_clear);
     }
 
     pub(super) fn not_read(&mut self, place: Place, reason: &str, hides: Hides) {
@@ -261,6 +196,20 @@ impl State {
                         keys.retain(|k| k.name.as_deref() != Some(&*from));
                     }
                     keys.extend(new);
+                }
+                Part::Switched {
+                    trigger,
+                    runs: true,
+                } => self
+                    .triggers
+                    .switch_on(trigger.as_deref(), name, place, sure),
+                Part::Switched { trigger, .. } => {
+                    let table = (&*name).into();
+                    let off = Take::Off {
+                        name: trigger,
+                        table,
+                    };
+                    self.take(&off, place, sure);
                 }
                 Part::NotWhole(why) => self.not_whole(name, place, why),
             }
@@ -438,10 +387,17 @@ impl State {
         &mut self,
         name: &Name,
         types: Option<&[String]>,
+        cascade: bool,
         place: &Place,
         sure: Sure,
     ) {
         let goes = |m: &Made| m.is(name, types);
+        // The function of a trigger takes no arguments.
+        if types.is_none_or(<[_]>::is_empty) {
+            // PostgreSQL drops it on its own only when no trigger runs it any more.
+            let sure = if cascade { sure } else { Sure::No };
+            self.take(&Take::Function(name.into()), place, sure);
+        }
         if sure == Sure::No {
             if self.functions.iter().any(goes) {
                 self.may_go(name.clone(), None, place.clone());
@@ -476,6 +432,7 @@ impl State {
 
     /// Drop a table or a view.
     pub(super) fn drop(&mut self, name: &Name, place: &Place, sure: Sure) {
+        self.take(&Take::trigger(None, name), place, sure);
         if sure == Sure::No {
             return self.may_go(name.clone(), None, place.clone());
         }
@@ -496,7 +453,7 @@ impl State {
         let functions = self.functions.iter().map(|m| m.function.name.clone());
         let names: Vec<Name> = functions.filter(|n| n.schema == schema).collect();
         for name in names {
-            self.drop_function(&name, None, place, sure);
+            self.drop_function(&name, None, true, place, sure);
         }
     }
 
@@ -516,14 +473,7 @@ impl State {
             self.table(to, place);
             return;
         }
-        let filled = self.fills_rows.iter().filter(|f| f.table == *from);
-        let filled: Vec<FillsRows> = filled
-            .map(|f| FillsRows {
-                table: to.clone(),
-                ..f.clone()
-            })
-            .collect();
-        self.fills_rows.extend(filled);
+        self.triggers.table_renamed(from, to, sure);
         if sure == Sure::Yes {
             self.tables.remove(from);
             self.views.remove(from);
@@ -574,6 +524,9 @@ impl State {
         self.is_back(to, None, place);
         if sure == Sure::Yes {
             self.functions.retain(|m| !m.is(from, types));
+            if types.is_none_or(<[_]>::is_empty) {
+                self.triggers.function_renamed(from, to);
+            }
             if !self.functions.iter().any(|m| m.function.name == *from) {
                 self.gone(from.clone(), Some(to.to_string()), place.clone());
             }
