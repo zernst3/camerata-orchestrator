@@ -23,9 +23,17 @@ fn apps() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app-database")
 }
 
+/// The table or function of a query, its names, the lines of the schema, and the reason.
+type Fault = (
+    &'static str,
+    &'static [&'static str],
+    Option<(&'static str, usize, usize)>,
+    &'static str,
+);
+
 /// What a reviewer that reads the code writes about each fault, in the order of the questions.
 fn answers() -> Vec<Value> {
-    let all: [(&str, &[&str], Option<(&str, usize, usize)>, &str); 6] = [
+    let all: [Fault; 6] = [
         (
             "depots",
             &["id", "name"],
@@ -63,8 +71,8 @@ fn answers() -> Vec<Value> {
             "no migration gives parcels a column weight",
         ),
     ];
-    let one = |(n, (of, names, schema, why)): (usize, (&str, &[&str], Option<_>, &str))| {
-        let schema = schema.map(|(path, line, end_line): (&str, usize, usize)| {
+    let one = |(n, (of, names, schema, why)): (usize, Fault)| {
+        let schema = schema.map(|(path, line, end_line)| {
             json!({ "path": format!("1-acme-parcels/{path}"), "line": line, "end_line": end_line })
         });
         json!({
