@@ -1,5 +1,5 @@
 id = "PROC-CI-MIGRATION-HYGIENE-1"
-version = 8
+version = 9
 title = "Schema changes go through a migration tool that records what has run"
 domain = "sql"
 extra_domains = ["api-layer"]
@@ -51,7 +51,9 @@ applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in 
 migrations yet, first take its present schema over as the starting point and mark that migration as
 applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
 keep them and write one more for the change that was made outside them. Mark it as applied on each
-database that has the whole change, and let it run on the others. Never edit a migration that has
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
 been applied; write a
 new one. Run each new migration in CI or on a preview database first, and mark statements that
 delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
@@ -74,7 +76,9 @@ applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in 
 migrations yet, first take its present schema over as the starting point and mark that migration as
 applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
 keep them and write one more for the change that was made outside them. Mark it as applied on each
-database that has the whole change, and let it run on the others. Never edit a migration that has
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
 been applied; write a
 new one. Run each new migration in CI or on a preview database first, and mark statements that
 delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
@@ -98,7 +102,9 @@ applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database in 
 migrations yet, first take its present schema over as the starting point and mark that migration as
 applied, as the tool describes, so that it doesn't run again. Where there are migrations already,
 keep them and write one more for the change that was made outside them. Mark it as applied on each
-database that has the whole change, and let it run on the others. Never edit a migration that has
+database that has the whole change, and let it run where nothing of it exists. Where only a part
+exists, add and check the missing steps before you mark it as applied. Never edit a migration that
+has
 been applied; write a
 new one. Run each new migration in CI or on a preview database first, and mark statements that
 delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with

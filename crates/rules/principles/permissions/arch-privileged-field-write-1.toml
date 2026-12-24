@@ -1,5 +1,5 @@
 id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
-version = 5
+version = 6
 title = "Nobody can give themselves a role, a paid plan or someone else's record by sending a field"
 domain = "permissions"
 extra_domains = ["sql"]
@@ -92,7 +92,8 @@ from the browser to a server, which checks who asks and what they may set before
 Admin SDK, because the Admin SDK skips the rules. Then let create take only the fields that a
 client may set and update only change those
 (`request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])`). Look first at what
-released app versions write, because a save that replaces the whole document is refused then too.
+released app versions write, because a save that replaces the whole document and changes or leaves
+out a protected field is refused then too.
 Three changes can come in as `authenticated` as well: an administrator who sets roles from the
 browser, a person who creates a team and becomes its owner and a server that acts with the user's
 session. Let the trigger check the right of each, or move them to code on the server that uses the
@@ -134,7 +135,8 @@ from the browser to a server, which checks who asks and what they may set before
 Admin SDK, because the Admin SDK skips the rules. Then let create take only the fields that a
 client may set and update only change those
 (`request.resource.data.diff(resource.data).affectedKeys().hasOnly([...])`). Look first at what
-released app versions write, because a save that replaces the whole document is refused then too.
+released app versions write, because a save that replaces the whole document and changes or leaves
+out a protected field is refused then too.
 Three changes can come in as `authenticated` as well: an administrator who sets roles from the
 browser, a person who creates a team and becomes its owner and a server that acts with the user's
 session. Let the trigger check the right of each, or move them to code on the server that uses the

@@ -1,5 +1,5 @@
 id = "ARCH-EXACT-DECIMALS-1"
-version = 10
+version = 11
 title = "Money and other values that must be exact aren't calculated or stored as floating-point numbers"
 domain = "api-layer"
 extra_domains = ["sql"]
@@ -65,18 +65,19 @@ decimal column and a `bigint` as text, as `pg` does, so turn the value into a de
 minor units before you add anything: in JavaScript `"10.00" + "5.00"` is `10.005.00`.
 
 When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
-table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes
-123457). Make a backup and add a new column of an exact type next to the old one. Let the app write
-both. When every running version does, fill the old rows in batches, through text and rounded to
-the decimals that the value needs: for an amount those of the currency
-(`round(old::text::numeric, 2)`), for unit prices and rates as many as their smallest value has.
-Take the original exact amounts where they exist (invoices, the payment provider), and give the new
-column enough digits for the largest value and those decimals. When you move to minor units,
-multiply the old rows too: by 100 for dollars, by 1 for yen. Compare the number of rows and the
-totals of both columns and look at each row that differs. Then let the app read the new column.
-Some weeks later stop writing the old one, and drop it only when no running version uses it any
-more. Give the value a new name wherever another app reads it, because 1999 instead of 19.99 is
-charged as a hundred times the price. Don't change invoices that were already sent.
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+When every running version does, fill the old rows in batches, through text and rounded to the
+decimals that the value needs: for an amount those of the currency (`round(old::text::numeric, 2)`),
+for unit prices and rates as many as any allowed value needs. Take the original exact amounts where
+they exist (invoices, the payment provider), and give the new column enough digits for the largest
+value and those decimals. When you move to minor units, multiply the old rows too: by 100 for
+dollars, by 1 for yen. Compare the number of rows and the totals of both columns and look at each
+row that differs. Then let the app read the new column. Once no running version reads the old
+column, make sure that a row can be saved without it (drop its NOT NULL). Then stop writing it, and
+drop it when no running version uses it any more. Give the value a new name wherever another app
+reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't change
+invoices that were already sent.
 
 Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
 and after are the same and charge one order in the payment provider's test mode.
@@ -98,18 +99,19 @@ decimal column and a `bigint` as text, as `pg` does, so turn the value into a de
 minor units before you add anything: in JavaScript `"10.00" + "5.00"` is `10.005.00`.
 
 When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
-table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes
-123457). Make a backup and add a new column of an exact type next to the old one. Let the app write
-both. When every running version does, fill the old rows in batches, through text and rounded to
-the decimals that the value needs: for an amount those of the currency
-(`round(old::text::numeric, 2)`), for unit prices and rates as many as their smallest value has.
-Take the original exact amounts where they exist (invoices, the payment provider), and give the new
-column enough digits for the largest value and those decimals. When you move to minor units,
-multiply the old rows too: by 100 for dollars, by 1 for yen. Compare the number of rows and the
-totals of both columns and look at each row that differs. Then let the app read the new column.
-Some weeks later stop writing the old one, and drop it only when no running version uses it any
-more. Give the value a new name wherever another app reads it, because 1999 instead of 19.99 is
-charged as a hundred times the price. Don't change invoices that were already sent.
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+When every running version does, fill the old rows in batches, through text and rounded to the
+decimals that the value needs: for an amount those of the currency (`round(old::text::numeric, 2)`),
+for unit prices and rates as many as any allowed value needs. Take the original exact amounts where
+they exist (invoices, the payment provider), and give the new column enough digits for the largest
+value and those decimals. When you move to minor units, multiply the old rows too: by 100 for
+dollars, by 1 for yen. Compare the number of rows and the totals of both columns and look at each
+row that differs. Then let the app read the new column. Once no running version reads the old
+column, make sure that a row can be saved without it (drop its NOT NULL). Then stop writing it, and
+drop it when no running version uses it any more. Give the value a new name wherever another app
+reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't change
+invoices that were already sent.
 
 Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
 and after are the same and charge one order in the payment provider's test mode.
@@ -128,18 +130,19 @@ decimal column and a `bigint` as text, as `pg` does, so turn the value into a de
 minor units before you add anything: in JavaScript `"10.00" + "5.00"` is `10.005.00`.
 
 When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
-table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes
-123457). Make a backup and add a new column of an exact type next to the old one. Let the app write
-both. When every running version does, fill the old rows in batches, through text and rounded to
-the decimals that the value needs: for an amount those of the currency
-(`round(old::text::numeric, 2)`), for unit prices and rates as many as their smallest value has.
-Take the original exact amounts where they exist (invoices, the payment provider), and give the new
-column enough digits for the largest value and those decimals. When you move to minor units,
-multiply the old rows too: by 100 for dollars, by 1 for yen. Compare the number of rows and the
-totals of both columns and look at each row that differs. Then let the app read the new column.
-Some weeks later stop writing the old one, and drop it only when no running version uses it any
-more. Give the value a new name wherever another app reads it, because 1999 instead of 19.99 is
-charged as a hundred times the price. Don't change invoices that were already sent.
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+When every running version does, fill the old rows in batches, through text and rounded to the
+decimals that the value needs: for an amount those of the currency (`round(old::text::numeric, 2)`),
+for unit prices and rates as many as any allowed value needs. Take the original exact amounts where
+they exist (invoices, the payment provider), and give the new column enough digits for the largest
+value and those decimals. When you move to minor units, multiply the old rows too: by 100 for
+dollars, by 1 for yen. Compare the number of rows and the totals of both columns and look at each
+row that differs. Then let the app read the new column. Once no running version reads the old
+column, make sure that a row can be saved without it (drop its NOT NULL). Then stop writing it, and
+drop it when no running version uses it any more. Give the value a new name wherever another app
+reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't change
+invoices that were already sent.
 
 Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
 and after are the same and charge one order in the payment provider's test mode.
@@ -161,18 +164,19 @@ decimal column and a `bigint` as text, as `pg` does, so turn the value into a de
 minor units before you add anything: in JavaScript `"10.00" + "5.00"` is `10.005.00`.
 
 When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
-table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes
-123457). Make a backup and add a new column of an exact type next to the old one. Let the app write
-both. When every running version does, fill the old rows in batches, through text and rounded to
-the decimals that the value needs: for an amount those of the currency
-(`round(old::text::numeric, 2)`), for unit prices and rates as many as their smallest value has.
-Take the original exact amounts where they exist (invoices, the payment provider), and give the new
-column enough digits for the largest value and those decimals. When you move to minor units,
-multiply the old rows too: by 100 for dollars, by 1 for yen. Compare the number of rows and the
-totals of both columns and look at each row that differs. Then let the app read the new column.
-Some weeks later stop writing the old one, and drop it only when no running version uses it any
-more. Give the value a new name wherever another app reads it, because 1999 instead of 19.99 is
-charged as a hundred times the price. Don't change invoices that were already sent.
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+When every running version does, fill the old rows in batches, through text and rounded to the
+decimals that the value needs: for an amount those of the currency (`round(old::text::numeric, 2)`),
+for unit prices and rates as many as any allowed value needs. Take the original exact amounts where
+they exist (invoices, the payment provider), and give the new column enough digits for the largest
+value and those decimals. When you move to minor units, multiply the old rows too: by 100 for
+dollars, by 1 for yen. Compare the number of rows and the totals of both columns and look at each
+row that differs. Then let the app read the new column. Once no running version reads the old
+column, make sure that a row can be saved without it (drop its NOT NULL). Then stop writing it, and
+drop it when no running version uses it any more. Give the value a new name wherever another app
+reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't change
+invoices that were already sent.
 
 Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
 and after are the same and charge one order in the payment provider's test mode.
