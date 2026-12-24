@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
+
+# The rule's text: "Severity is high when a deleted row still gives access or shows private data,
+# and medium otherwise."
+[[case]]
+id = "removed-singer-still-gets-in"
+rule = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The check that every page of a choir relies on takes a removed membership for a current one, so a singer who was removed still reads the phone list."
+places = [{ file = "acme-choir-board/src/server.ts", marker = "async function memberOf(", span = 11 }]
+twin = [{ file = "acme-choir-board/src/server.ts", marker = "async function memberOf(", span = 12 }]
+
+[[case]]
+id = "page-of-the-removed-songs"
+rule = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
+expect = "no finding"
+note = "The conductor's page shows removed songs on purpose, to bring one back."
+places = [{ file = "acme-choir-board/src/server.ts", marker = "app.get(\"/choirs/:choirId/removed-songs\"", span = 10 }]
+
+[[case]]
+id = "one-current-membership"
+rule = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
+expect = "no finding"
+note = "Unique only among memberships that are not removed, so a singer can come back."
+places = [{ file = "acme-choir-board/db/schema.sql", marker = "CREATE UNIQUE INDEX memberships_current_idx", span = 3 }]
