@@ -62,6 +62,7 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
         });
     }
     opens.extend(unread_servers::read(files, &service.folder, folders));
+    opens.extend(pages::opens(files, &service.folder, is_next));
     let mut rules: Vec<Rule> = service
         .rewrites
         .iter()

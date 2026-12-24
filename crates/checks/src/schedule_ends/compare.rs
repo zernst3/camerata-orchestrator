@@ -23,11 +23,15 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         not_read: ends.not_read.clone(),
         ..Comparison::default()
     };
-    for call in &ends.calls {
+    for (i, call) in ends.calls.iter().enumerate() {
         let outcome = match judge(call, &ends.apps, files_whole) {
             Outcome::Differ(Kind::Redirected(_), at) if call.follows_redirects != Some(false) => {
                 Outcome::Not(Why::RedirectMayBeFollowed, at)
             }
+            Outcome::Agree => match twin(call, &ends.calls[..i]) {
+                Some(other) => Outcome::Not(Why::CalledTwice, Some(other.place.clone())),
+                None => Outcome::Agree,
+            },
             outcome => outcome,
         };
         match outcome {
@@ -52,6 +56,16 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         }
     }
     found
+}
+
+/// An earlier entry that calls the same address at the same time: the work is done twice.
+fn twin<'c>(call: &Call, earlier: &'c [Call]) -> Option<&'c Call> {
+    earlier.iter().find(|other| {
+        call.when.is_some()
+            && other.when == call.when
+            && other.address == call.address
+            && other.target == call.target
+    })
 }
 
 fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {

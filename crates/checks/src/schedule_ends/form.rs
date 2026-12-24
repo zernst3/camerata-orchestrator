@@ -64,6 +64,8 @@ pub struct Call {
     /// `None` when the file does not show it, or it holds a secret.
     pub address: Option<Address>,
     pub target: Target,
+    /// When it calls, as the file writes it.
+    pub when: Option<String>,
     /// `None` when nothing shows it.
     pub follows_redirects: Option<bool>,
     pub place: Place,
@@ -180,6 +182,7 @@ pub enum Why {
     NoRoute,
     FileDamaged,
     AnotherForm,
+    FormNotRead,
     WrittenInCode,
     ListCutOff,
     PartNotRead,
@@ -194,6 +197,7 @@ pub enum Why {
     CallMethodNotShown,
     RedirectMayBeFollowed,
     MayAnswerFirst,
+    CalledTwice,
 }
 
 impl Why {
@@ -206,6 +210,7 @@ impl Why {
             Why::NoRoute => "no route of the server could be read",
             Why::FileDamaged => "the file could not be read",
             Why::AnotherForm => "the list of schedules has a form that is not read",
+            Why::FormNotRead => "schedules stand there in a form that is not read yet",
             Why::WrittenInCode => "the schedules are written in code that is not read",
             Why::ListCutOff => "not every file of the repository was looked at",
             Why::PartNotRead => "a part of the server that may answer the address is not read",
@@ -221,6 +226,7 @@ impl Why {
             Why::RedirectMayBeFollowed => {
                 "the address is redirected, and nothing shows whether the schedule follows that"
             }
+            Why::CalledTwice => "another schedule calls the same address at the same time",
             Why::MayAnswerFirst => "code in front of the routes may answer the address first",
         }
     }

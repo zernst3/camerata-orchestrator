@@ -9,6 +9,7 @@ use crate::client_server::server::next::stands_in_front;
 use crate::client_server::server::packages::below;
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::syntax::module::Module;
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::text::{plain, Reader};
 use crate::client_server::Place;
@@ -22,7 +23,7 @@ pub(super) fn read(files: &[(String, String)], folder: &str) -> Vec<Front> {
     });
     let mut found: Vec<Front> = program
         .files()
-        .filter(|(_, module)| may_answer(module))
+        .filter(|(file, module)| may_answer(&program, *file, module))
         .map(|(file, _)| Front {
             gates: gates(&program, file).unwrap_or_else(|| vec![everything()]),
             place: Place::top(program.path(file)),
@@ -42,27 +43,67 @@ pub(super) fn read(files: &[(String, String)], folder: &str) -> Vec<Front> {
 }
 
 /// Whether the code does more than hand requests on: it makes an answer, or it uses code that is
-/// not looked at.
-fn may_answer(module: &Module<'_>) -> bool {
+/// not looked at. An answer counts by where it comes from, not by the name it has here.
+fn may_answer(program: &Program<'_>, file: FileId, module: &Module<'_>) -> bool {
     let tree = &module.tree;
-    let is_answer = |name: &str| matches!(name, "Response" | "NextResponse");
-    let is_next = |text: &str| {
-        let specifier = text.trim_matches(['"', '\'', '`']);
-        specifier == "next" || specifier.starts_with("next/")
-    };
+    let is_known =
+        |text: &str| matches!(text.trim_matches(['"', '\'', '`']), "next" | "next/server");
     tree.damaged()
-        || tree.subtree(tree.root()).any(|node| {
-            let text = |field| tree.child(node, field).map_or("", |n| tree.text(n));
-            match tree.kind(node) {
-                "import_statement" | "export_statement" => tree
-                    .child(node, "source")
-                    .is_some_and(|s| !is_next(tree.text(s))),
-                "new_expression" => is_answer(text("constructor")),
-                "member_expression" => is_answer(text("object")) && text("property") != "next",
-                "call_expression" => matches!(text("function"), "require" | "import" | "fetch"),
-                _ => false,
+        || tree.subtree(tree.root()).any(|node| match tree.kind(node) {
+            "import_statement" | "export_statement" => {
+                !tree.text(node).starts_with("import type")
+                    && tree
+                        .child(node, "source")
+                        .is_some_and(|s| !is_known(tree.text(s)))
             }
+            "call_expression" => match tree.child(node, "function").map(|f| tree.text(f)) {
+                Some("require" | "import") => !module
+                    .arguments(node)
+                    .first()
+                    .is_some_and(|a| is_known(tree.text(*a))),
+                Some("fetch") => true,
+                _ => false,
+            },
+            "identifier" | "member_expression" | "shorthand_property_identifier" => {
+                is_answer_class(&program.value(At { file, node })) && !only_hands_on(module, node)
+            }
+            _ => false,
         })
+}
+
+fn is_answer_class(value: &Value<'_>) -> bool {
+    match value {
+        Value::Outside(o) => {
+            o.specifier == "next/server" && matches!(o.members(), ["NextResponse"])
+        }
+        Value::Global(path) => matches!(
+            path.as_slice(),
+            ["Response"] | ["globalThis" | "global" | "self", "Response"]
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the class at `node` is only imported, given another fixed name, or asked for `next()`.
+fn only_hands_on(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let up = tree.parent(node);
+    let is = |field| tree.child(up, field) == Some(node);
+    match tree.kind(up) {
+        "import_specifier" | "import_clause" | "namespace_import" => true,
+        "member_expression" => {
+            is("object")
+                && tree
+                    .child(up, "property")
+                    .is_some_and(|p| tree.text(p) == "next")
+        }
+        "variable_declarator" => {
+            let is_fixed = tree.text(tree.parent(up)).starts_with("const");
+            let name = tree.child(up, "name");
+            is("name") || (is_fixed && name.is_some_and(|n| tree.is(n, "identifier")))
+        }
+        _ => false,
+    }
 }
 
 fn everything() -> Gate {

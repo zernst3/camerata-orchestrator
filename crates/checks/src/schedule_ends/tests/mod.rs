@@ -4,6 +4,7 @@ mod differences;
 mod doubt;
 pub(crate) mod proof_apps;
 mod review;
+mod second_review;
 
 use super::form::{Again, Comparison, Kind};
 use super::in_repo;
@@ -20,7 +21,7 @@ pub(super) fn cron(path: &str) -> String {
     )
 }
 
-pub(super) fn compared(files: &[(&str, &str)]) -> Comparison {
+pub(crate) fn compared(files: &[(&str, &str)]) -> Comparison {
     compared_in(files, true)
 }
 
@@ -48,7 +49,7 @@ fn spot(place: &Place) -> String {
 }
 
 /// The result in short lines.
-pub(super) fn lines(found: &Comparison) -> Vec<String> {
+pub(crate) fn lines(found: &Comparison) -> Vec<String> {
     let or = |p: &Option<Place>| p.as_ref().map_or("-".to_string(), spot);
     let differences = found.differences.iter().map(|d| {
         let kind = match &d.kind {

@@ -30,10 +30,24 @@ pub(super) fn read(files: &[(String, String)]) -> Ends {
                     why: Why::WrittenInCode,
                 });
             }
+            _ if schedules_unread(path, text) => ends.not_read.push(NotRead {
+                place: Place::top(path),
+                why: Why::FormNotRead,
+            }),
             _ => {}
         }
     }
     ends
+}
+
+/// Whether the file calls addresses by the clock in a form no reader knows yet: a workflow of
+/// GitHub, or `pg_cron` in SQL.
+fn schedules_unread(path: &str, text: &str) -> bool {
+    let holds = |signs: &[&str]| signs.iter().all(|s| text.contains(s));
+    if path.contains(".github/workflows/") {
+        return holds(&["cron:", "http"]);
+    }
+    path.ends_with(".sql") && holds(&["cron.schedule", "http"])
 }
 
 fn settings(path: &str, text: &str, ends: &mut Ends) {
@@ -56,6 +70,7 @@ fn settings(path: &str, text: &str, ends: &mut Ends) {
                     method: Some("GET".to_string()),
                     address: written.and_then(Address::read),
                     target: Target::App(folder.clone()),
+                    when: when(cron),
                     follows_redirects: Some(false),
                     place: lines.next(written),
                 });
@@ -79,6 +94,7 @@ fn settings(path: &str, text: &str, ends: &mut Ends) {
                     },
                     address: written.and_then(Address::read),
                     target: Target::App(folder.clone()),
+                    when: when(schedule),
                     follows_redirects: None,
                     place: lines.below(name).next(written),
                 });
@@ -128,6 +144,10 @@ fn settings(path: &str, text: &str, ends: &mut Ends) {
         };
         ends.host_endings.push((folder, ending));
     }
+}
+
+fn when(entry: &Value) -> Option<String> {
+    entry.get("schedule")?.as_str().map(str::to_string)
 }
 
 fn everything() -> Pattern {
