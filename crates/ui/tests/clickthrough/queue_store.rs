@@ -32,7 +32,7 @@ fn save_a_preview_finding(project: &SeededProject) {
         }
     }
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report }),
     );
 }
@@ -40,7 +40,7 @@ fn save_a_preview_finding(project: &SeededProject) {
 fn save_the_inspection(project: &SeededProject) {
     let report = latest_inspection(project);
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({ "scan": report, "audit": report }),
     );
 }
@@ -61,7 +61,7 @@ fn save_a_waiting_decision(project: &SeededProject) {
         &json!({ "migrated_from_draft": true, "dispositions": {} }),
     );
     project.post(
-        "/api/onboard/draft",
+&project.draft_path(),
         &json!({
             "scan": report, "audit": report,
             "dispositions": { key.clone(): { "state": "Confirmed", "reason": "", "bucket": "Later" } },

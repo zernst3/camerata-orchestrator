@@ -192,3 +192,36 @@ async fn a_run_that_lists_as_live_is_offered_once_it_lists_as_interrupted() {
         "the offer is drawn once the run lists as interrupted: {html}"
     );
 }
+
+/// The server crashes under a running inspection and the app, which stays open, starts another:
+/// the new server does not know the job and lists the run as interrupted. The way to go on is then
+/// on the same screen, over the open rules, with no restart and no **Start over**.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_server_that_came_back_without_the_job_brings_the_offer_to_the_open_screen() {
+    let server = MockServer::start().await;
+    super::inspection_screen_tests::mount_job(&server, "running").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(running_inspection);
+    screen.pump(2_000).await;
+    let html = screen.html();
+    assert!(html.contains("Stop inspection"), "it runs: {html}");
+    assert!(!html.contains("saved-inspection-offer"), "{html}");
+
+    server.reset().await;
+    listing(&server, "interrupted").await;
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/audit/job/job-9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!(null)))
+        .mount(&server)
+        .await;
+    screen.pump(4_000).await;
+    let html = screen.html();
+    assert!(html.contains("The scan is no longer running"), "{html}");
+    assert!(html.contains("This inspection was interrupted"), "{html}");
+    assert_eq!(html.matches("saved-inspection-offer").count(), 1, "{html}");
+    assert!(
+        html.contains("Inspect code against selected rules"),
+        "the rules are still open: {html}"
+    );
+}

@@ -122,11 +122,7 @@ impl DecisionDesk {
             let screen = self.screen.get()?;
             (self.shows.get() || !self.queue.was_read()).then(|| screen.dispositions.peek().clone())
         };
-        if self.project_id.borrow().is_empty() {
-            let open = fetch_active_project().await.map(|p| p.id);
-            self.project_id.replace(open.unwrap_or_default());
-        }
-        let nowhere = self.project_id.borrow().is_empty();
+        let nowhere = self.project_id().await.is_empty();
         let read = if nowhere {
             self.queue.read(&NoProject, saved, shown).await
         } else {
@@ -143,6 +139,15 @@ impl DecisionDesk {
             }
         }
         self.tell_gave_way(&read.gave_way);
+    }
+
+    /// The project the decisions and the draft belong to. Blank when none is open.
+    pub(super) async fn project_id(&self) -> String {
+        if self.project_id.borrow().is_empty() {
+            let open = fetch_active_project().await.map(|p| p.id);
+            self.project_id.replace(open.unwrap_or_default());
+        }
+        self.project_id.borrow().clone()
     }
 
     fn store(&self) -> HttpDecisions {

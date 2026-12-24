@@ -188,11 +188,36 @@ own address and folders with the command above.
 going on:
 
 - **Another program uses the address.** The line names it. The app never stops another program: quit
-  it, then open Camerata again, or start the app on another address with `CAMERATA_SERVER_ADDR`.
+  it, then press **Start again**, or start the app on another address with `CAMERATA_SERVER_ADDR`.
 - **A Camerata server is there and does not answer.** It may be busy with an inspection, so the app
   waits. It stops that server by itself only when it was silent and did nothing for a whole minute.
 - **Another Camerata server uses the same data folder** on another address. A data folder has one
-  server at a time. Quit the other one, then open Camerata again.
+  server at a time. Quit the other one, then press **Start again**.
+
+**When the server stops while the app is open.** Keep the window open: what you decided and the
+server has not stored is only kept there, and it is sent when a server answers again. While no
+server of this app is there, the screen sends nothing, so nothing lands in another data folder.
+**Complete onboarding** and **Accept alternatives** wait for the saved draft and say so after ten
+seconds. The line at the bottom of the window says what happens:
+
+- **The server crashed.** The app starts it again by itself, on the same data folder and address. It
+  tries five times with growing pauses, and at most ten times within an hour. If the server still does
+  not stay up, the line says so and has the button **Start again**.
+- **The server does not answer but still runs.** It may be busy with an inspection, so the app waits
+  for it. The line names its process. A server that you started by hand is never stopped by the open
+  app: quit it yourself, then press **Start again**.
+- **The server program was replaced by another version while the app was open.** The app stops the
+  new server at once and sends it nothing. Put the server program of the app's version back, then
+  press **Start again**. If you cannot, write down the decisions the screen shows as not stored,
+  then close the app and open it again.
+- **Two copies of the app are open and you close the one that started the server.** The other copy
+  starts the next server within a few seconds.
+- **Someone stopped the server, or it was started by hand and is gone.** The app does not start it by
+  itself. Press **Start again**.
+
+An inspection that was running when the server stopped is interrupted, as after a restart of the app.
+It is saved, and the app never goes on with it by itself: once the server is back, the Inspection
+screen offers "This inspection was interrupted" with **Run what remains** (§3, step 6a).
 
 ### Backend: CLI vs API (per project)
 
@@ -6323,7 +6348,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Select at least one rule (tick its checkbox) to audit against." | No rule is ticked. | Tick a rule. |
 | "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
-| "Can't reach the engine" | The local server is not answering on its port. | Restart the app. |
+| "Can't reach the engine" | The local server is not answering on its port. | Keep the app open and follow the line at the bottom of the window. The app starts a server that crashed by itself; otherwise press **Start again** there. |
 | "Proposing rules could not start: no model key is set..." / "The model refused the request..." / "...the service could not be reached..." / "...took too long and was stopped..." / "No repository could be read..." (a red notice under **Propose rules**) | Propose rules failed for the cause the sentence names (§3). Nothing you chose was changed. | Do what the sentence says (add a key in Settings, check the connection, check the repository folder), then press **Retry**. A failure marked "does not recognise" shows what Camerata saw; send that to support if Retry fails again. |
 | "These rules come from the repositories that could be read. Not read: ..." (an amber note under **Propose rules**) | Some of the repositories you asked for could not be read; the rules shown are for the others. | Fix the folder of each repository the note names, then press **Propose rules** again. |
 | An amber pulsing "rate-limiting" badge on the usage meter | The provider is throttling; the request retries. | Wait; it clears when a request succeeds. |

@@ -112,7 +112,7 @@ async fn a_draft_of_twenty_thousand_findings_saves_and_reads_back_whole() {
     );
     assert!(body.len() < body_limit::DRAFT.bytes);
 
-    let (status, answer) = send(&app, "POST", "/api/onboard/draft", body).await;
+    let (status, answer) = send(&app, "POST", "/api/onboard/draft?project_id=", body).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["ok"], true, "{answer}");
 
@@ -126,7 +126,13 @@ async fn a_draft_of_twenty_thousand_findings_saves_and_reads_back_whole() {
 async fn a_draft_over_its_limit_is_refused_naming_the_size_and_the_limit() {
     let app = app();
     let over = body_limit::DRAFT.bytes + 5 * MIB;
-    let (status, answer) = send(&app, "POST", "/api/onboard/draft", vec![b' '; over]).await;
+    let (status, answer) = send(
+        &app,
+        "POST",
+        "/api/onboard/draft?project_id=",
+        vec![b' '; over],
+    )
+    .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
     assert_eq!(answer["ok"], false, "{answer}");
     assert_eq!(answer["code"], "body_too_large", "{answer}");
@@ -231,7 +237,7 @@ async fn another_route_keeps_the_ordinary_limit() {
     let body = serde_json::to_vec(&serde_json::json!({ "pad": "x".repeat(AXUM_DEFAULT) })).unwrap();
     let (status, _) = send(&app, "POST", "/api/repo-path", body.clone()).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    let (status, answer) = send(&app, "POST", "/api/onboard/draft", body).await;
+    let (status, answer) = send(&app, "POST", "/api/onboard/draft?project_id=", body).await;
     assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
 }
 
@@ -356,11 +362,12 @@ async fn a_draft_that_does_not_reach_the_disk_is_not_answered_as_saved() {
         std::slice::from_ref(&project.id),
     );
     let app = router(state);
+    let save = format!("/api/onboard/draft?project_id={}", project.id);
     let draft = || br#"{"scan":null}"#.to_vec();
 
     // The folder is gone, as with a disk that was taken out.
     std::fs::remove_dir_all(&folder).unwrap();
-    let (status, body) = send(&app, "POST", "/api/onboard/draft", draft()).await;
+    let (status, body) = send(&app, "POST", &save, draft()).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert_eq!(body["ok"], false, "{body}");
     assert_eq!(body["code"], "draft_not_written", "{body}");
@@ -371,7 +378,7 @@ async fn a_draft_that_does_not_reach_the_disk_is_not_answered_as_saved() {
     );
 
     std::fs::create_dir_all(&folder).unwrap();
-    let (status, body) = send(&app, "POST", "/api/onboard/draft", draft()).await;
+    let (status, body) = send(&app, "POST", &save, draft()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["ok"], true, "{body}");
 }

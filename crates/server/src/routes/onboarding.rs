@@ -988,12 +988,33 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
     Json(state.draft.load(&pid)).into_response()
 }
 
-/// Save/replace the active project's onboarding draft (opaque blob; the UI owns its shape).
+#[derive(serde::Deserialize)]
+pub(crate) struct DraftOf {
+    /// The project the draft belongs to; blank when none is open.
+    project_id: String,
+}
+
+/// Save/replace the active project's onboarding draft (opaque blob; the UI owns its shape). The
+/// request names the project the draft belongs to. The draft of any other project is refused: a
+/// screen may still hold one for a server that was on this address before.
 pub(crate) async fn onboard_draft_save(
     State(state): State<AppState>,
+    axum::extract::Query(DraftOf { project_id }): axum::extract::Query<DraftOf>,
     Json(body): Json<serde_json::Value>,
 ) -> axum::response::Response {
     let pid = active_project_id(&state);
+    if project_id != pid {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "ok": false,
+                "code": camerata_api_types::DRAFT_OF_ANOTHER_PROJECT,
+                "message": "the server does not have the project of this draft open. The draft \
+                            stays on this screen and is sent again.",
+            })),
+        )
+            .into_response();
+    }
     // A draft that did not reach the disk is gone once the app closes, so it is never answered as
     // saved: the screen shows the reason in place of "Auto-saved at".
     match state.draft.save_checked(&pid, body) {
