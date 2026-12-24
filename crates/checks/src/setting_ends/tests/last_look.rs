@@ -227,17 +227,3 @@ fn an_empty_text_is_no_value_to_go_on_with() {
         assert_eq!(lines(&found), open("MAIL_KEY", NOTHING), "{value}");
     }
 }
-
-#[test]
-fn a_switch_that_is_handed_on_is_not_needed_and_a_check_is() {
-    let not_needed = compared(&[
-        EXAMPLE,
-        ("a.config.ts", "export default { reuse: !process.env.CI };"),
-    ]);
-    assert_eq!(not_needed.not_needed, 1);
-    let checked = compared(&[
-        EXAMPLE,
-        ("a.ts", "if (!process.env.MAIL_KEY) throw new Error('x');"),
-    ]);
-    assert_eq!(lines(&checked), open("MAIL_KEY", NOTHING));
-}

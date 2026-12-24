@@ -10,6 +10,7 @@ const MARKER: &str = "PLANTED_MARKER_7731";
 fn a_planted_value_is_nowhere_in_the_result() {
     let low = MARKER.to_lowercase();
     let files = [
+        ("package.json", "{}".to_string()),
         (".env.example", format!("A_KEY={MARKER}\nB_KEY=\"{MARKER}\n{MARKER}=\nx\"\n")),
         ("web/.env.example", format!("C_KEY='{low}\n")),
         (
@@ -19,8 +20,9 @@ fn a_planted_value_is_nowhere_in_the_result() {
         (".env", format!("A_KEY={MARKER}\n")),
         ("docker-compose.yml", format!("services:\n  a:\n    build: .\n    environment:\n      G_KEY: {MARKER}\n")),
         ("README.md", format!("A_KEY={MARKER}")),
+        ("c/package.json", "{}".to_string()),
         (
-            "compose.yml",
+            "c/compose.yml",
             format!("services:\n  a:\n    build: .\n    environment:\n      G_KEY: {MARKER}\n      - H_KEY={low}\n"),
         ),
         ("a/package.json", "{}".to_string()),

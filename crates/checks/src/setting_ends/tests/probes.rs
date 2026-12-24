@@ -1,4 +1,4 @@
-//! The small apps of the four independent reviews (#1808), made up at weak spots. `GOOD` is a correct
+//! The small apps of the independent reviews (#1808), made up at weak spots. `GOOD` is a correct
 //! app, `BAD` one with a fault, `UNSURE` one that may be either.
 
 use super::{compared, lines};
@@ -168,6 +168,19 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
         (
             include_str!("probes/last-breaks.txt"),
             expected([0; 7], [1, 0, 0, 1], [0, 1, 0], [1, 1, 1, 1]),
+        ),
+        (
+            include_str!("probes/final-apps.txt"),
+            expected([0; 7], [1, 1, 0, 0], [1, 8, 0], [0, 0, 10, 2]),
+        ),
+        (
+            include_str!("probes/final-variants.txt"),
+            expected([0; 7], [0; 4], [2, 9, 0], [0, 0, 13, 2]),
+        ),
+        // Correct apps with several hosts: a setting that one of them may not get is a note.
+        (
+            include_str!("probes/own-hosts.txt"),
+            expected([20, 7, 1, 1, 0, 11, 0], [2, 2, 0, 0], [0; 3], [7, 2, 0, 0]),
         ),
     ] {
         assert_eq!(count(text), expected);

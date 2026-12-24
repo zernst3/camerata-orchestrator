@@ -6,8 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::deployment::{is_compose, is_dockerfile, joined, Programs};
+use super::programs::{is_compose, is_dockerfile, is_host, joined, Programs, VERCEL_PACKAGES};
 use crate::client_server::server::packages::Packages;
+use crate::client_server::syntax::is_ecma;
 use crate::extract::resolver::directory_of;
 use crate::model_calls::skipped;
 
@@ -46,22 +47,6 @@ const VERCEL: [&str; 9] = [
 
 /// Packages that build with Vite, itself among them.
 const ON_VITE: [&str; 4] = ["@sveltejs/kit", "astro", "nuxt", "vite"];
-const VERCEL_ADAPTERS: [&str; 2] = ["@astrojs/vercel", "@sveltejs/adapter-vercel"];
-/// The files of other places where an app may run.
-const OTHER_HOSTS: [&str; 12] = [
-    "Procfile",
-    "app.yaml",
-    "fly.toml",
-    "netlify.toml",
-    "railway.json",
-    "railway.toml",
-    "render.yaml",
-    "serverless.yml",
-    "wrangler.json",
-    "wrangler.jsonc",
-    "wrangler.toml",
-    "ecosystem.config.js",
-];
 /// What starts a file of JavaScript or TypeScript.
 const RUNNERS: [&str; 5] = ["bun", "deno", "node", "ts-node", "tsx"];
 
@@ -90,41 +75,47 @@ impl Tools {
                 .map(|p| p.folder.clone())
                 .collect()
         };
-        let mut tools = Tools {
-            next: using(&["next"]),
-            vite: using(&ON_VITE),
-            vercel: using(&VERCEL_ADAPTERS),
-            in_workflow: BTreeSet::new(),
-            started: BTreeSet::new(),
-            in_build: BTreeSet::new(),
-        };
-        let mut elsewhere: BTreeSet<String> = programs.keys().cloned().collect();
-        let mut workflows = Vec::new();
-        // Files that something else than a workflow starts.
-        let mut by_others = BTreeSet::new();
-        for (path, text) in files.iter().filter(|(path, _)| !skipped(path)) {
-            let folder = directory_of(path);
-            let file = path.rsplit('/').next().unwrap_or(path);
-            if file.starts_with("vite.config.") {
-                tools.vite.insert(folder.to_string());
-            } else if file == "vercel.json" {
-                tools.vercel.insert(folder.to_string());
-            } else if OTHER_HOSTS.contains(&file) || is_dockerfile(file) || is_compose(file) {
-                if !is_compose(file) {
-                    elsewhere.insert(folder.to_string());
-                }
-                by_others.extend(named(folder, text));
-            } else if path.starts_with(".github/workflows/") {
-                workflows.push(text);
-            }
+        let (mut vite, mut vercel) = (using(&ON_VITE), using(&VERCEL_PACKAGES));
+        let own = || files.iter().filter(|(path, _)| !skipped(path));
+        for (path, _) in own() {
+            let folder = directory_of(path).to_string();
+            match path.rsplit('/').next() {
+                Some("vercel.json") => vercel.insert(folder),
+                Some(file) if file.starts_with("vite.config.") => vite.insert(folder),
+                _ => false,
+            };
         }
-        tools.vercel.retain(|folder| !elsewhere.contains(folder));
+        vercel.retain(|folder| !programs.run_elsewhere(folder));
 
+        let is_workflow = |path: &str| path.starts_with(".github/workflows/");
+        let workflows: Vec<&str> = own()
+            .filter(|(path, _)| is_workflow(path))
+            .map(|(_, text)| text.as_str())
+            .collect();
+        // What else may start something, and code, which may do so too.
+        let others: Vec<(&str, &str)> = own()
+            .filter(|(path, text)| !is_workflow(path) && may_start(path, text))
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let code: Vec<(&str, &str)> = own()
+            .filter(|(path, _)| is_ecma(path))
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
         let scripts = scripts(files);
+        let every = || {
+            scripts
+                .iter()
+                .flat_map(|(name, all)| all.iter().map(move |s| (name, s)))
+        };
+
+        let mut by_others = BTreeSet::new();
+        for (path, text) in &others {
+            by_others.extend(named(directory_of(path), text));
+        }
+        let mut in_workflow = BTreeSet::new();
         for text in &workflows {
-            tools.started.extend(named("", text));
             for command in text.lines().flat_map(commands) {
-                tools.in_workflow.extend(starts("", &command));
+                in_workflow.extend(starts("", &command));
             }
         }
         let run: BTreeSet<&str> = workflows
@@ -135,32 +126,61 @@ impl Tools {
                 _ => None,
             })
             .collect();
-        for (name, of_name) in &scripts {
-            let is_app = matches!(name.as_str(), "dev" | "preview" | "serve" | "start");
-            let is_run = run.contains(name.as_str()) && !is_app && of_name.len() == 1;
-            for (folder, script) in of_name {
-                let all = named(folder, script);
-                if is_run {
-                    let direct = commands(script).into_iter();
-                    let direct = direct.filter_map(|command| starts(folder, &command));
-                    tools.in_workflow.extend(direct);
-                } else {
-                    by_others.extend(all.iter().cloned());
-                }
-                if matches!(name.as_str(), "build" | "vercel-build") {
-                    tools.in_build.extend(all);
-                } else {
-                    tools.started.extend(all);
-                }
+        let quoted = |text: &str, name: &str| {
+            [
+                format!("'{name}'"),
+                format!("\"{name}\""),
+                format!("run {name}"),
+            ]
+            .iter()
+            .any(|form| text.contains(form.as_str()))
+        };
+        // Whether only a workflow starts the script.
+        let is_run = |name: &str| {
+            run.contains(name)
+                && scripts.get(name).is_some_and(|all| all.len() == 1)
+                && !starts_by_itself(name)
+                && !others.iter().any(|(_, text)| holds_word(text, name))
+                && !code.iter().any(|(_, text)| quoted(text, name))
+                && !every().any(|(other, (_, script))| other != name && holds_word(script, name))
+        };
+        let (mut started, mut in_build) = (BTreeSet::new(), BTreeSet::new());
+        for (name, (folder, script)) in every() {
+            let all = named(folder, script);
+            if is_run(name) {
+                let direct = commands(script).into_iter();
+                in_workflow.extend(direct.filter_map(|command| starts(folder, &command)));
+            } else {
+                by_others.extend(all.iter().cloned());
+            }
+            if matches!(name.as_str(), "build" | "vercel-build") {
+                in_build.extend(all);
+            } else {
+                started.extend(all);
             }
         }
-        tools.in_workflow.retain(|path| !by_others.contains(path));
-        tools.started.extend(
-            by_others
+        // `import "./scripts/tag.js"`, or the path in a command.
+        let is_loaded = |path: &str| {
+            let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+            let file = stem.rsplit('/').next().unwrap_or(stem);
+            let ends = ['\'', '"', '`', '.'].map(|end| format!("/{file}{end}"));
+            let others = code.iter().filter(|(other, _)| *other != path);
+            others
                 .into_iter()
-                .filter(|path| !tools.in_build.contains(path)),
-        );
-        tools
+                .any(|(_, text)| ends.iter().any(|end| text.contains(end.as_str())))
+        };
+        in_workflow.retain(|path| !by_others.contains(path) && !is_loaded(path));
+        by_others.retain(|path| !in_build.contains(path));
+        started.extend(by_others);
+        started.extend(workflows.iter().flat_map(|text| named("", text)));
+        Tools {
+            next: using(&["next"]),
+            vite,
+            vercel,
+            in_workflow,
+            started,
+            in_build,
+        }
     }
 
     /// Whether a tool sets `name` for the file at `path` of the package `unit`. `in_build` is true
@@ -180,6 +200,38 @@ impl Tools {
             || (VERCEL.contains(&name) && !is_started && self.vercel.contains(unit))
             || (GITHUB_ACTIONS.contains(&name) && !is_shared && self.in_workflow.contains(path))
     }
+}
+
+/// Whether the file at `path` may start a program: a file of a host, a script of the shell, or the
+/// settings of a tool. Code is looked at apart.
+fn may_start(path: &str, text: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
+    let is_locked = file == "pnpm-lock.yaml";
+    is_dockerfile(path)
+        || is_compose(path)
+        || is_host(path, text)
+        || matches!(file, "Makefile" | "crontab" | "justfile" | "vercel.json")
+        || (!is_locked
+            && matches!(
+                ending,
+                "bash" | "bat" | "ps1" | "py" | "rb" | "service" | "sh" | "tf" | "yaml" | "yml"
+            ))
+}
+
+/// Whether npm or a person starts the script, whatever a workflow does.
+fn starts_by_itself(name: &str) -> bool {
+    matches!(name, "dev" | "install" | "serve" | "start")
+        || name.starts_with("pre")
+        || name.starts_with("post")
+}
+
+/// Whether `word` stands in `text` by itself.
+fn holds_word(text: &str, word: &str) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].ends_with(is_part) && !text[at + word.len()..].starts_with(is_part)
+    })
 }
 
 /// The scripts of all packages by their names, each with the folder of its package.
@@ -228,10 +280,19 @@ fn starts(folder: &str, command: &[&str]) -> Option<String> {
         .then(|| joined(folder, rest.next()?))?
 }
 
-/// Every word of `text` that may be the path of a file, as seen from the top of the repository.
+/// Every word of `text` that may be the path of a file, as seen from the top of the repository. A
+/// path in an image, such as `/app/a.js`, is taken without the folder it was copied to.
 fn named(folder: &str, text: &str) -> Vec<String> {
-    text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '[' | ']' | '='))
-        .filter(|word| word.contains('.'))
-        .filter_map(|word| joined(folder, word))
-        .collect()
+    let mut found = Vec::new();
+    let signs = ['"', '\'', ',', '[', ']', '=', '(', ')', '`'];
+    for word in text.split(|c: char| c.is_whitespace() || signs.contains(&c)) {
+        if !word.contains('.') {
+            continue;
+        }
+        let copied = word.strip_prefix('/').and_then(|w| w.split_once('/'));
+        let word = copied.map_or(word, |(_, inner)| inner);
+        found.extend(joined(folder, word));
+        found.extend(joined("", word));
+    }
+    found
 }

@@ -12,6 +12,7 @@
 //! | [`schema`] | the fields of a zod schema that the whole environment is handed to |
 //! | [`unread_forms`] | which files read settings in a form no reader knows yet |
 //! | [`mentions`] | names that stand as a word in any other file |
+//! | [`programs`] | which programs may run the code of a package, and what each is given |
 //! | [`names`] | when two names are nearly one |
 //!
 //! # Never a value
@@ -39,6 +40,7 @@ mod example_file;
 pub mod form;
 mod mentions;
 mod names;
+mod programs;
 mod schema;
 mod tools;
 mod unread_forms;
@@ -70,12 +72,12 @@ pub fn in_repo(repo: &RepoView<'_>, files_whole: bool, on: bool) -> Option<Compa
 pub fn read(repo: &RepoView<'_>) -> Ends {
     let packages = Packages::read(repo.files);
     let mut ends = Ends::default();
-    let programs = deployment::programs(repo.files);
+    let programs = programs::Programs::read(repo.files, &packages);
     let tools = tools::Tools::read(repo.files, &packages, &programs);
     code::read(repo.files, &packages, &tools, &mut ends);
     unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
-    deployment::read(&programs, &packages, &mut ends);
+    programs.set(&mut ends);
     mentions::read(repo.files, &packages, &mut ends);
     ends
 }

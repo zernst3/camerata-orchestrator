@@ -14,7 +14,7 @@ Where this section and a later one differ, this one counts.
 | The same, but the code or another file may set the right name, or a part that isn't read may use or set any | Can't tell |
 | A word more or less, a plural, a word cut short: `MAIL_KEY` and `MAIL_API_KEY`, `SMTP_PASS` and `SMTP_PASSWORD` | Difference, held for a person, when it is the only possible pair; otherwise can't tell |
 | A compose file, `fly.toml` or a `Dockerfile` gives the app of the package a value | Set, when every program that is built from the folder gets it; otherwise can't tell. `A: ${A}` hands on what somebody else sets, and another folder may hold another program: both stay can't tell |
-| Every place that reads it has another value or only switches something: `?? "x"`, `.default("x")`, `X ? a : b` | Not needed. `?? ""` and `?? fail()` don't count |
+| Every place that reads it has another value or only switches something: `?? "x"`, `.default("x")`, `X ? a : b` | Not needed. `?? ""`, `?? fail()` and `!X` don't count |
 | A tool sets it by itself: `NODE_ENV`, `CI`, `VERCEL_URL`, `import.meta.env.MODE` | Set, but only where the files show that this tool runs this code; otherwise can't tell. One short list for each tool, with its source (`tools.rs`) |
 | An example names a setting that no file we read uses | Can't tell, listed: `next start` reads `PORT` by itself |
 | Nothing sets a name the code reads, and the package has an example, a compose or a deploy file | Can't tell |
@@ -28,16 +28,25 @@ Where this section and a later one differ, this one counts.
 
 **Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule agrees when its route is there, and a note beside it names that code. SvelteKit, Nuxt, Astro and the functions of Vercel are read by the places of their files (`frameworks/`). Settings that move addresses leave the whole app open for that one reason; hooks, modules and integrations, which may add addresses, only leave a missing one open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too. What stands in front counts by where its answer is imported from, not by its name. Files in `public` and the metadata files of Next.js are routes. The same address at the same time under two entries is open. Workflows and SQL that call an address by the clock are named as not read.
 
-**When a tool runs the code** (`tools.rs`). Next.js and Vite: the package uses it, and no command starts the file by itself. Vercel: `vercel.json` or its adapter stands in the package, and no file of another host does. GitHub: a workflow starts the file, directly or by a script, nothing else does, and the file gives nothing to other code.
+**Which programs run the code** (`programs.rs`). A setting agrees only for the program and the host that the files show it is given to. This one list decides it, for the settings of a file and for the names of a tool:
+
+- A program of its own is each service of a compose file, each Dockerfile that no other file names, and each file of a host: `vercel.json`, `fly.toml`, `render.yaml`, Kubernetes and others. An adapter for a host in `package.json` counts too.
+- A service that starts the image another one builds runs the same code. Any other image may hold the app, unless it is a well-known finished program such as `postgres`.
+- A program belongs to the nearest package. When that only holds others together, it may run each of them.
+- A name is set when every program of the package gets it. A program whose settings are not shown gets none, so the name is in the grouped note.
+
+This costs notes in correct apps with several hosts, such as a compose file for the own computer beside Vercel without an example file. The limit of two lines for each app holds in all sets.
+
+**When a tool runs the code** (`tools.rs`). Next.js and Vite: the package uses it, and no command starts the file by itself. Vercel: `vercel.json` or its adapter stands in the package, and no other program may run it. GitHub: a workflow starts the file, directly or by a script; no other file or script names either, and no code loads the file.
 
 **When a schedule agrees less easily.**
 
 - Code in front is also `middleware.ts` or `middleware.js` at the top of any app on Vercel, and `proxy.entrypoint` of `vercel.json`. A matcher, in the file or in `proxy.matcher`, that leaves the address out takes the note away.
-- A handler of Nuxt takes every method only as a plain `defineEventHandler` that doesn't hand the request to code of the app that looks at the method. `fallback` of SvelteKit and `ALL` of Astro are held to the same.
+- A handler of Nuxt takes every method only as a plain `defineEventHandler` that doesn't hand the request to code of the app that looks at the method, in whatever form: `event.method`, `const { method } = event`. `fallback` of SvelteKit and `ALL` of Astro are held to the same.
 - A page of SvelteKit beside a `+server` file answers only who asks for HTML. If only the page would take the method, the row waits for a person; if both would, it is a note.
-- A page for many addresses (`/jobs/[id]`) doesn't answer for a route with the very address that refuses the method. This is a note.
+- Where the files decide, one route gets the request, whatever its method. The very address goes first. When two routes fit and one refuses the method, it is a note.
 
-**Every new way to agree has an app with a fault as its test** (`tests/last_look.rs`), because each of these mistakes had made a fault silent.
+**Every new way to agree has an app with a fault as its test** (`tests/last_look.rs`, `tests/final_run.rs`), because each of these mistakes had made a fault silent.
 
 **Notes.** Nothing that is only "can't tell" is a row. `notes()` of both results gives one line for each cause with its number and places (`ends_notes.rs`).
 
