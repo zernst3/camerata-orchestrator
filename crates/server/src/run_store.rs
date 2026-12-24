@@ -3230,7 +3230,7 @@ pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
 /// once. A note that stays in `run.json` alone is one no one reads; the cockpit shows the
 /// message under the scan result and the command line prints the notes in its summary.
 pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
-    let notes = store.record().notes;
+    let notes = in_short(store.record().notes);
     if notes.is_empty() {
         return;
     }
@@ -3245,6 +3245,33 @@ pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
         }
     }
     report.message = Some(parts.join(" · "));
+}
+
+/// The notes for the message of a report. The comparisons of an app with its server and its database
+/// (#1776) write a line for each difference, so only the first line of each, with its counts, is
+/// shown there. The record of the run keeps them all.
+fn in_short(notes: Vec<String>) -> Vec<String> {
+    let mut short = Vec::new();
+    let mut long: Vec<(&str, usize, usize)> = Vec::new();
+    for note in notes {
+        let own = ["App and server", "App and database"];
+        let Some(own) = own.into_iter().find(|own| note.starts_with(own)) else {
+            short.push(note);
+            continue;
+        };
+        match long.iter_mut().find(|(known, ..)| *known == own) {
+            Some((.., more)) => *more += 1,
+            None => {
+                long.push((own, short.len(), 0));
+                short.push(note);
+            }
+        }
+    }
+    for (_, at, more) in long.into_iter().filter(|(.., more)| *more > 0) {
+        let lines = if more == 1 { "line" } else { "lines" };
+        short[at].push_str(&format!(" ({more} more {lines} in the notes of the run.)"));
+    }
+    short
 }
 
 /// The store's view of a failed part. A stage whose replies are each recorded as rejected at the

@@ -1053,6 +1053,29 @@ fn in_production_an_unseeded_call_runs_and_the_run_records_a_note() {
     assert!(check_seed(&RunStore::open(&id).unwrap(), false, SeedPolicy::Refuse).is_err());
 }
 
+/// #1776: the lines of the comparisons stay in the record, and the message has their counts.
+#[test]
+fn the_message_shows_one_line_of_each_comparison() {
+    let notes = [
+        "a note",
+        "App and server: 9 calls listed.",
+        "App and server: a line.",
+        "App and server: another line.",
+        "App and database: 3 queries read.",
+        "App and database: 2 tables used.",
+    ];
+    assert_eq!(
+        in_short(notes.map(str::to_string).to_vec()),
+        [
+            "a note",
+            "App and server: 9 calls listed. (2 more lines in the notes of the run.)",
+            "App and database: 3 queries read. (1 more line in the notes of the run.)",
+        ]
+    );
+    let one = vec!["App and server: 0 calls listed.".to_string()];
+    assert_eq!(in_short(one.clone()), one);
+}
+
 /// A note on the run is put on the report the operator sees (the cockpit shows the message under
 /// the scan result, the command line prints the notes): after the report's own notes, each once,
 /// and a run with no notes leaves the message as it was.
