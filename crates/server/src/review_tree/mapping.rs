@@ -201,12 +201,20 @@ fn area_of_unknown_name(name: &str) -> Option<Area> {
         .or_else(|| crate::finding_security_category(name).map(|_| Area::Security))
 }
 
+/// The area a rule file or the engine's own list says, with nothing guessed.
+fn area_said(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> Option<Area> {
+    area_in_library(rule_id).or_else(|| corpus?.get_by_id(rule_id).and_then(area_in_file))
+}
+
+/// Whether a rule has an area without looking at its findings. A client's own rule has none.
+pub fn has_area_of_its_own(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> bool {
+    area_said(rule_id, corpus).is_some()
+}
+
 /// The area of a rule by its id alone, for a rule with no row at hand. The words of the id are read
 /// only when neither the library, `corpus` nor the engine has a rule with that id.
 pub fn area_of_rule(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> Option<Area> {
-    area_in_library(rule_id)
-        .or_else(|| corpus?.get_by_id(rule_id).and_then(area_in_file))
-        .or_else(|| area_of_unknown_name(rule_id))
+    area_said(rule_id, corpus).or_else(|| area_of_unknown_name(rule_id))
 }
 
 /// The area of a row: its rule's, so a finding and its rule never stand in two areas of one package.
@@ -214,8 +222,7 @@ pub fn area_of_rule(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> 
 /// that has no place yet, the one it will get.
 pub fn area_of_row(f: &Finding, corpus: Option<&camerata_rules::RuleSet>) -> Option<Area> {
     let rule_id = crate::rule_fit::grouping_rule_id(f);
-    let of_rule =
-        area_in_library(rule_id).or_else(|| corpus?.get_by_id(rule_id).and_then(area_in_file));
+    let of_rule = area_said(rule_id, corpus);
     if of_rule.is_some() {
         return of_rule;
     }

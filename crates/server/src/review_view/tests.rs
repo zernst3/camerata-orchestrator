@@ -2197,3 +2197,30 @@ fn the_cache_key_changes_with_the_tool_fix_word_of_a_row() {
         super::fix_counts_key(&b, None, "1")
     );
 }
+
+/// A row put back from the engine's thrown-out set waits for the reviewer: it counts as open until
+/// it is ruled on.
+#[test]
+fn a_row_put_back_counts_as_open_until_it_is_ruled_on() {
+    let mut thrown = row("SEC-B", "src/b.rs", 7, "medium");
+    crate::engine_discard::mark(&mut thrown, crate::engine_discard::DISCARD_VERDICT);
+    let sealed = sealed(vec![row("SEC-A", "src/a.rs", 5, "medium")], |report| {
+        report.discarded = vec![thrown];
+        report.ledger.set_discarded(&report.discarded);
+    });
+    let key = sealed.discarded[0].site_key.clone();
+    let open = |decisions: &[Decision]| -> usize {
+        let reviewed = apply_overlay(&sealed, decisions, &[], &[]);
+        let nodes = compose(&reviewed, &Stores::default(), |v| v.tree().nodes);
+        let thrown_out = |id: &str| crate::review_tree::is_thrown_out_id(id);
+        let areas = nodes
+            .iter()
+            .filter(|n| n.id.starts_with("cat:") && !thrown_out(&n.id));
+        areas.map(|n| n.counts.open).sum()
+    };
+    let restored = decision("d-1", &key, DecisionState::EngineRestored, RUN);
+    assert_eq!(open(&[]), 1, "the thrown-out row is not open");
+    assert_eq!(open(std::slice::from_ref(&restored)), 2);
+    let confirmed = decision("d-2", &key, DecisionState::Confirmed, RUN);
+    assert_eq!(open(&[restored, confirmed]), 1);
+}

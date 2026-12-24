@@ -2180,9 +2180,10 @@ pub(super) fn glossary_table(
 pub(super) struct StartFacts<'a> {
     pub report: &'a crate::onboard::ScanReport,
     pub opts: &'a crate::report_export::ReportOptions,
-    /// Every non-ruled-out row, for the scorecard.
-    pub live_rows: &'a [&'a FindingRow],
-    pub corpus: Option<&'a camerata_rules::RuleSet>,
+    /// The scorecard, the rows the PDF prints.
+    pub scorecard: Vec<crate::report_export::CategoryRowJson>,
+    /// The vulnerable packages by severity, which the scorecard's Total counts too.
+    pub advisories: [usize; 4],
     /// How many rows each sheet holds, in reading order.
     pub counts: Vec<(String, usize)>,
     /// The counts object: the scorecard's Total prints its figures.
@@ -2251,25 +2252,6 @@ pub(super) fn code_volume_label(report: &crate::onboard::ScanReport) -> Option<S
     Some(base)
 }
 
-/// The scorecard: one row for each area, its problems by severity. A problem is a place: the
-/// place counts once, at the severity and in the area of the row that heads it, which is the row
-/// All problems prints. The PDF scorecard and cover count the same places the same way, so the
-/// Total of this card is the number of rows on All problems.
-pub(super) fn scorecard(
-    live_rows: &[&FindingRow],
-    report: &crate::onboard::ScanReport,
-    corpus: Option<&camerata_rules::RuleSet>,
-) -> BTreeMap<String, [usize; 4]> {
-    let mut by_area = problem_counts(live_rows.iter().copied());
-    // An area with rules checked and nothing found still gets its row of zeros, as in the PDF.
-    for rid in &report.provenance.audited_rule_ids {
-        by_area
-            .entry(crate::report_export::category_for(rid, corpus))
-            .or_insert([0; 4]);
-    }
-    by_area
-}
-
 /// Problems by area and severity (critical, high, medium, low): each place is counted in every
 /// area where a rule fired at it, at the worst severity of that area's rules there. A place with
 /// rules from several areas is in each of them; the counts object counts each place once.
@@ -2319,6 +2301,7 @@ pub(super) fn write_start_here(
     for c in 2..6u16 {
         ws.set_column_width(c, 12.0)?;
     }
+    ws.set_column_width(6, 16.0)?;
     let link_fmt = rust_xlsxwriter::Format::new()
         .set_font_color("#0563C1")
         .set_underline(rust_xlsxwriter::FormatUnderline::Single);
@@ -2429,24 +2412,38 @@ pub(super) fn write_start_here(
     // ── The scorecard ──
     ws.write_text_with_format(r, 0, "Scorecard", &fmts.section_title)?;
     r += 1;
-    for (c, h) in [v::H_AREA, "Critical", "High", "Medium", "Low", "Total"]
-        .iter()
-        .enumerate()
-    {
+    let headers = [
+        v::H_AREA,
+        "Critical",
+        "High",
+        "Medium",
+        "Low",
+        "Total",
+        v::H_AREA_STATUS,
+    ];
+    for (c, h) in headers.iter().enumerate() {
         ws.write_text_with_format(r, c as u16, *h, &fmts.header)?;
     }
     r += 1;
-    let by_area = scorecard(facts.live_rows, facts.report, facts.corpus);
+    // Each place once, as the counts object has them, and each vulnerable package once.
     let totals = {
         let by = &facts.totals.problems.by_severity;
-        [by.critical, by.high, by.medium, by.low]
+        let [critical, high, medium, low] = facts.advisories;
+        [
+            by.critical + critical,
+            by.high + high,
+            by.medium + medium,
+            by.low + low,
+        ]
     };
-    for (area, counts) in &by_area {
-        ws.write_text(r, 0, area)?;
+    for row in &facts.scorecard {
+        ws.write_text(r, 0, &row.category)?;
+        let counts = [row.critical, row.high, row.medium, row.low];
         for (i, count) in counts.iter().enumerate() {
             ws.write_number(r, (i + 1) as u16, *count as f64)?;
         }
         ws.write_number(r, 5, counts.iter().sum::<usize>() as f64)?;
+        ws.write_text(r, 6, &row.status)?;
         r += 1;
     }
     ws.write_text_with_format(r, 0, "Total", &fmts.bold)?;

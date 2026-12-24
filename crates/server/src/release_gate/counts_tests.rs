@@ -2660,7 +2660,7 @@ fn the_fix_sentences_use_one_verb_and_name_advisories() {
     }
     assert_eq!(
         report.scorecard.footnote,
-        "Each count is the number of problems in that area. A problem with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
+        "Each count is the number of problems in that area. A problem with rules from several areas is counted in each. Security also counts every known vulnerable package. The cover counts Tasks: one thing to do, however many places it covers."
     );
 }
 

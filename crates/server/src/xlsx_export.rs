@@ -82,7 +82,7 @@ use serde::Serialize;
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::ScanReport;
 use crate::report_export::{
-    category_for, category_for_finding, citation_for_finding, classify, client_headline_and_detail,
+    category_for_finding, citation_for_finding, classify, client_headline_and_detail,
     effort_hours_bounds, finding_key, hedge_confidence, is_hedged, normalize_severity,
     provenance_tier_rank, resolve_citation, resolve_effort, sanitize_report_findings,
     title_for_finding, Disposition, ReportOptions, ReviewedReport,
@@ -2519,6 +2519,7 @@ fn build_coverage_rows(
     use crate::report_export::rule_results::RuleResult;
     let report = reviewed.report();
     let dispositions = reviewed.dispositions();
+    let areas = scorecard::RuleAreas::of(rows, corpus);
     let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
     let ruled_out =
         |f: &crate::onboard::Finding| crate::report_export::is_ruled_out(dispositions, f);
@@ -2530,7 +2531,7 @@ fn build_coverage_rows(
         .iter()
         .map(|rid| {
             let title = rule_title(rid, corpus);
-            let category = category_for(rid, corpus);
+            let category = areas.area(rid);
             let citation = resolve_citation(rid, None, corpus);
             // W7 (C6), #1772: the places with an open problem, counted once for every file
             // (`RuleRows::places`): the rule's own rows, the sites a merge folded into another row
@@ -3099,8 +3100,8 @@ pub fn build_workbook_with_counts(
         &sheets::StartFacts {
             report,
             opts,
-            live_rows: &live_rows,
-            corpus,
+            scorecard: scorecard::scorecard_rows(reviewed, &rows, &dep_rows, corpus),
+            advisories: scorecard::advisory_counts(&dep_rows),
             counts,
             totals: report_counts,
             coverage_summary: coverage_summary_line(
@@ -3694,6 +3695,7 @@ pub fn build_csv_exports(
 
 mod framework_items_sheet;
 pub mod review_sheets;
+mod scorecard;
 mod sheets;
 mod subgroups;
 mod tables;

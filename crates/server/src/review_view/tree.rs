@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use camerata_api_types::decisions::{DecisionState, Scope};
+use camerata_api_types::decisions::Scope;
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{
     EditView, NodeCountsView, NodeDecisionSummary, SitesPage, SummarySource, TreeLevel,
@@ -144,9 +144,9 @@ impl<'a> ReviewComposer<'a> {
                 t.held += usize::from(self.hold_of(key).is_some());
                 let decision = standing.and_then(|s| s.decision.as_ref());
                 t.decided += usize::from(decision.is_some());
-                t.open += usize::from(
-                    decision.is_none_or(|d| matches!(d.state, DecisionState::EngineRestored)),
-                );
+                // A row put back from the thrown-out set is open too: a restore is not a ruling and
+                // the standing never carries one (`effective_by_key`).
+                t.open += usize::from(decision.is_none());
             }
             if node.id.ends_with("/unplaced") {
                 t.unplaced = node.members.len();

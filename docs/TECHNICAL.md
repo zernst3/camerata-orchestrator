@@ -10925,7 +10925,7 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
 
-**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
+**Not done here.** The area scorecard (with the vulnerable packages under Security) and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
 **What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). The checks also ask of every row whether a person decided it: the reviewed report keeps the record in force on each site with its records (`ReviewedReport::record_in_force`), so a review with all its rows decided costs what a fresh one does. What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget`, `the_plan_sheet_of_four_thousand_fixes_stays_within_its_budget`, `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds` and `asking_every_decided_row_reads_the_records_once`.
 
@@ -11850,10 +11850,19 @@ The fix of another rule at a place is read with `run_options::of` for the row's 
 (`heading_fix.rs`, `citations_fixes.rs`); `release_gate/repo_option_tests.rs` holds that.
 `release_gate/one_report_tests.rs` holds every surface to one report with all of these cases.
 
+The scorecard has one writer, `xlsx_export/scorecard.rs` (`scorecard_rows`): the PDF, its data and Start
+here print its rows, and `status_word` alone decides the word of an area. The Security row counts the
+problems and each row of the Dependencies sheet once; the Total on Start here is the rows of All problems
+plus the rows of Dependencies, and the release gate holds it to both files (#1789). Each rule has one area
+(`RuleAreas`): the one its file says, else the one its first finding stands in, which the Rules checked
+sheet uses too.
+
 The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
-(critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
+(critical or high) or `Attention` (medium or low, or a rule of the area whose open problem is listed under
+another area). It is `Clean` only when its rules were checked and no
 problem in it is open (an accepted one is not); else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
-check`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
+check`. Security is not `Clean` either when the record says that the dependency audit did not run or left
+something out (`dependency_claim::audit_left_out`). The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
 problem was found, the first sentence of the summary is followed by the number of rules that were not
 fully checked.
 

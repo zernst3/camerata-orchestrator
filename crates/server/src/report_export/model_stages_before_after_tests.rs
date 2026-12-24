@@ -140,6 +140,12 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             );
             assert_eq!(row.remove("rules_line"), Some(line.into()), "{name}");
         }
+        // #1789: the line under the scorecard says that Security counts the vulnerable packages.
+        let footnote = &mut after["pdf"]["scorecard"]["footnote"];
+        let said = footnote.as_str().expect("the footnote").to_string();
+        let new = " Security also counts every known vulnerable package.";
+        assert!(said.contains(new), "{name}: {said}");
+        *footnote = said.replace(new, "").into();
         let empty_line = after["pdf"]["dependency_snapshot"]
             .as_object_mut()
             .and_then(|d| d.remove("empty_line"));
@@ -516,6 +522,29 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 "{name}: the cells that say that no fix was written"
             );
         }
+        // #1789: each area on Start here has the word the PDF prints for it, and the notes above
+        // say that the scorecard counts the vulnerable packages under Security.
+        let start = after["workbook"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|s| s["name"] == START_HERE)
+            .and_then(|s| s["rows"].as_array_mut())
+            .expect("the rows of Start here");
+        let mut words = Vec::new();
+        for cells in start.iter_mut().filter_map(Value::as_array_mut) {
+            words.extend(cells.iter().filter(|c| c[0] == "G").map(|c| c[1].clone()));
+            cells.retain(|c| c[0] != "G");
+            for cell in cells {
+                let text = cell[1].as_str().unwrap_or_default();
+                let new = "; known vulnerable packages are under Security.";
+                cell[1] = text.replace(new, ".").into();
+            }
+        }
+        let rows = after["pdf"]["scorecard"]["rows"].as_array().into_iter();
+        let mut expected = vec![Value::from(crate::xlsx_export::vocabulary::H_AREA_STATUS)];
+        expected.extend(rows.flatten().map(|r| r["status"].clone()));
+        assert_eq!(words, expected, "{name}: the words of the areas");
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

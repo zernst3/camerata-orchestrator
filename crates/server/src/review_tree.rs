@@ -33,8 +33,8 @@ pub use fixes::{
 };
 pub use grouping::{group_semantic, residual_sub_id, sub_id, SubgroupAllocator};
 pub use mapping::{
-    area_of_row, area_of_rule, family_of, is_external_tool_row, place_row, ProblemCategories,
-    RulePlacement, ToolMap,
+    area_of_row, area_of_rule, family_of, has_area_of_its_own, is_external_tool_row, place_row,
+    ProblemCategories, RulePlacement, ToolMap,
 };
 pub use places::{
     class_of_fix, class_of_place, distinct_places, group_by_place, is_place_row, merge_places,

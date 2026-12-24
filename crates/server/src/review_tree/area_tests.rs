@@ -122,3 +122,15 @@ fn a_check_of_a_tool_that_no_rule_enforces_keeps_a_group_of_its_own() {
     let place = place_row(&tool_row("no-hardcoded-password-thing"), &tools);
     assert_eq!(place.area, node_id(Some(Area::Security)));
 }
+
+/// A name no rule stands behind keeps the area it is shown in, whatever its category or its words
+/// say today: the package and the screen agree.
+#[test]
+fn a_row_of_no_rule_has_the_area_it_stands_in_on_the_screen() {
+    let mut f = row("AI-SQL-INJECTION-9", Some("injection"));
+    assert_eq!(area_of_row(&f, None), Some(Area::Security));
+    f.group_path = vec![node_id(Some(Area::Interface))];
+    assert_eq!(area_of_row(&f, None), Some(Area::Interface));
+    f.group_path = vec![node_id(None)];
+    assert_eq!(area_of_row(&f, None), None, "shown under Other");
+}

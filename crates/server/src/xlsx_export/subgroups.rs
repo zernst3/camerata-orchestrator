@@ -1535,9 +1535,8 @@ pub(crate) struct PdfSections {
     pub fixes: std::collections::HashMap<String, PdfFixFacts>,
     /// "Your conventions".
     pub conventions: crate::report_export::ConventionsSummaryJson,
-    /// Problems by area and severity (critical, high, medium, low), one for each place: the
-    /// scorecard and the cover, counted the way the workbook's scorecard counts.
-    pub problem_counts: BTreeMap<String, [usize; 4]>,
+    /// The scorecard, the rows the workbook's Start here sheet prints too.
+    pub scorecard: Vec<crate::report_export::CategoryRowJson>,
 }
 
 /// What the PDF prints from the reviewed report beyond the per-site sections (design 3B item 1):
@@ -1569,7 +1568,7 @@ pub(crate) fn pdf_sections(
         }
     }
     let conventions = super::pdf_conventions_of(&rows, corpus);
-    let problem_counts = super::sheets::problem_counts(rows.iter());
+    let scorecard = super::scorecard::scorecard_rows(reviewed, &rows, &deps, corpus);
     let by_id = facts
         .iter()
         .map(|g| {
@@ -1683,6 +1682,6 @@ pub(crate) fn pdf_sections(
         patterns,
         fixes: by_id,
         conventions,
-        problem_counts,
+        scorecard,
     }
 }
