@@ -30,6 +30,7 @@ fn start_refusal() -> String {
 /// A stub server whose reinstall of `tool` answers `status` with `body`.
 async fn server_answering(tool: &str, status: u16, body: serde_json::Value) -> MockServer {
     let server = MockServer::start().await;
+    crate::click_harness::no_draft_saved(&server).await;
     Mock::given(method("POST"))
         .and(path(format!("/api/tools/{tool}/reinstall")))
         .respond_with(ResponseTemplate::new(status).set_body_json(body))

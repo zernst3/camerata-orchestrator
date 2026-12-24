@@ -597,10 +597,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut ticks_changed = use_signal(|| 0u32);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
     let mut draft_unreadable = use_signal(|| false);
+    // Why no server has said yet what is saved. The results are not shown until one has: what is
+    // done on them would be saved over the draft, or lost when the draft comes in over it.
+    let draft_waits = use_signal(|| Option::<String>::None);
     // The project's queue of decisions on their way to the store ([`DecisionDesk`]). It outlives
     // this screen. The draft carries only what the store does not hold yet.
     let desk = use_signal(|| Option::<DecisionDesk>::None);
     let folder = use_app_folder();
+    let folder_complete = folder.clone();
     use_context_provider(|| DeskOnScreen(desk));
     // `None` while the store is still being read: the Queue waits for it.
     let decision_availability =
@@ -656,7 +660,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             let review_restore = review_restore.clone();
             let desks = desks.clone();
             async move {
-                let draft = match load_onboarding_draft().await {
+                let draft = match read_onboarding_draft(&folder, draft_waits).await {
                     Ok(draft) => draft,
                     Err(message) => {
                         // Said out loud, and the saved draft is left exactly as it is: this
@@ -668,10 +672,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             message.message,
                         );
                         // Only a draft that exists and cannot be read is protected from
-                        // being written over; a read the server refused (told once) is not.
-                        if message.unparseable_draft {
-                            draft_unreadable.set(true);
-                        }
+                        // being written over; a file the server put aside is safe already.
+                        draft_unreadable.set(message.kind == DraftLoadKind::Unparseable);
                         None
                     }
                 };
@@ -944,6 +946,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             ))
         });
 
+    if let Some(why) = draft_waits() {
+        return rsx! { DraftWaits { why } };
+    }
     rsx! {
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
         // toast, because it stays true for as long as the screen is open.
@@ -1505,12 +1510,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     "data-control": CTRL_COMPLETE,
                     disabled: finishing(),
                     onclick: move |_| {
-                        let saves = saves_complete.clone();
+                        let (saves, folder) = (saves_complete.clone(), folder_complete.clone());
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
                             draft_is_saved(&saves, finish_waits).await;
-                            match complete_onboarding().await {
+                            match complete_onboarding(&folder).await {
                                 Ok(()) => {
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
                                     onboard_scan.set(None);

@@ -1730,13 +1730,16 @@ pub struct RuleDto {
 /// Build the router for a given state. Separated from [`serve`] so it can be
 /// exercised in tests without binding a socket.
 pub fn router(state: AppState) -> Router {
-    router_listening_on(state, None, None)
+    router_listening_on(state, None, data_folder_id::no_folder())
 }
 
 /// [`router`] for a server that listens on `bound` (`host:port`), which names it in requests
-/// besides the loopback names (see [`request_origin`]), on the data folder with the id `folder`.
-fn router_listening_on(state: AppState, bound: Option<&str>, folder: Option<&str>) -> Router {
-    let folder = folder.and_then(|id| axum::http::HeaderValue::from_str(id).ok());
+/// besides the loopback names (see [`request_origin`]), on the data folder that answers to `folder`.
+fn router_listening_on(
+    state: AppState,
+    bound: Option<&str>,
+    folder: data_folder_id::Names,
+) -> Router {
     let bound: Option<Arc<str>> = bound.map(Arc::from);
     // The dev loop's Python check runs Camerata's pinned ruff (#587).
     crate::pinned_tools::register_ruff_for_layer2_checks();
@@ -2861,8 +2864,10 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // Ctrl+C, SIGTERM or a closed terminal stop every child's process tree before the exit (#867).
     stop_hook::install();
 
-    let folder = app_dirs::camerata_dir().and_then(|dir| data_folder_id::of(&dir));
-    let app = router_listening_on(state, Some(addr), folder.as_deref());
+    let folder = app_dirs::camerata_dir().map_or_else(data_folder_id::no_folder, |dir| {
+        data_folder_id::names_of(&dir)
+    });
+    let app = router_listening_on(state, Some(addr), folder);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("camerata-server listening on http://{addr}");
     axum::serve(listener, app).await?;

@@ -884,19 +884,27 @@ pub(in crate::cockpit) struct OnboardingDraft {
 }
 
 /// Why the saved onboarding draft could not be loaded, in words for the operator.
-/// `unparseable_draft` is true only when a draft EXISTS that this build cannot read (so nothing
-/// may be written over it); a refused or unreachable read is told once and saving goes on.
 #[derive(Debug, Clone)]
 pub(in crate::cockpit) struct DraftLoadError {
     pub message: String,
-    pub unparseable_draft: bool,
+    pub kind: DraftLoadKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::cockpit) enum DraftLoadKind {
+    /// Nobody knows whether there is a draft, so nothing may be saved in its place. Read it again.
+    NotRead,
+    /// There is a draft this build cannot read. Nothing may be written over it.
+    Unparseable,
+    /// The server put a file it could not read aside, untouched, and says so once. Saving goes on.
+    SetAside,
 }
 
 impl DraftLoadError {
-    fn told(message: String) -> Self {
+    fn not_read(why: impl std::fmt::Display) -> Self {
         Self {
-            message,
-            unparseable_draft: false,
+            message: format!("The saved onboarding draft could not be loaded: {why}"),
+            kind: DraftLoadKind::NotRead,
         }
     }
 }
@@ -904,41 +912,34 @@ impl DraftLoadError {
 /// Load the saved onboarding draft: `Ok(None)` when nothing is in progress, `Err` when the server
 /// could not be reached, refused the read, or sent a draft this build cannot read. A draft with a
 /// part it cannot read is NEVER turned into "no draft" or into a draft with that part blank: the
-/// saved review is the one thing that must not vanish quietly.
+/// saved review is the one thing that must not vanish quietly. The read names the folder: what is
+/// read here is saved again later, and the draft of another folder must not become this one's.
 pub(in crate::cockpit) async fn load_onboarding_draft(
+    folder: &AppFolder,
 ) -> Result<Option<OnboardingDraft>, DraftLoadError> {
-    let resp = reqwest::Client::new()
-        .get(format!("{}/api/onboard/draft", crate::bff_base()))
-        .send()
+    // A server that takes the request and never answers counts as one that is away.
+    let request = HttpDecisions::client().get(format!("{}/api/onboard/draft", crate::bff_base()));
+    let resp = sent(folder, request)
         .await
-        .map_err(|e| {
-            DraftLoadError::told(format!(
-                "The saved onboarding draft could not be loaded ({e})."
-            ))
-        })?;
+        .map_err(DraftLoadError::not_read)?;
     let status = resp.status();
     if !status.is_success() {
-        let body = resp.json::<serde_json::Value>().await.ok();
-        return Err(DraftLoadError::told(
-            body.as_ref()
-                .and_then(|b| b.get("message"))
-                .and_then(|m| m.as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    format!(
-                        "The saved onboarding draft could not be loaded (the server answered {status})."
-                    )
-                }),
-        ));
+        let body: serde_json::Value = resp.json().await.unwrap_or_default();
+        let why = body["message"].as_str().map(str::to_string);
+        let why = why.unwrap_or_else(|| format!("the server answered {status}."));
+        return Err(if body["code"] == "draft_unreadable" {
+            DraftLoadError {
+                message: why,
+                kind: DraftLoadKind::SetAside,
+            }
+        } else {
+            DraftLoadError::not_read(why)
+        });
     }
     let value = resp
         .json::<Option<serde_json::Value>>()
         .await
-        .map_err(|e| {
-            DraftLoadError::told(format!(
-                "The saved onboarding draft could not be loaded ({e})."
-            ))
-        })?;
+        .map_err(|e| DraftLoadError::not_read(format!("{e}.")))?;
     let Some(value) = value else { return Ok(None) };
     serde_json::from_value::<OnboardingDraft>(value.clone())
         .map(Some)
@@ -954,32 +955,42 @@ pub(in crate::cockpit) async fn load_onboarding_draft(
                 message: format!(
                     "{part} could not be read ({e}). It is kept as it is on this machine and nothing was deleted."
                 ),
-                unparseable_draft: true,
+                kind: DraftLoadKind::Unparseable,
             }
         })
 }
 
-/// Why nothing is sent while [`Line::holds`](crate::server_line::Line::holds).
-const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
-
-/// Send `request`, which changes or reads what belongs to `folder`. Nothing goes to a server that is
-/// not known to be this app's: it may be one of another build on the same address, or one the app
-/// has just started. `Err` says why no server took it.
-async fn sent(
+/// [`load_onboarding_draft`], again every few seconds until a server has said what is saved.
+/// Meanwhile `waits` holds the reason, for the screen to say; it is `None` again on return.
+pub(in crate::cockpit) async fn read_onboarding_draft(
     folder: &AppFolder,
-    request: reqwest::RequestBuilder,
-) -> Result<reqwest::Response, String> {
-    if crate::server_line::LINE.holds() {
-        return Err(format!("{NOT_KNOWN}."));
+    mut waits: Signal<Option<String>>,
+) -> Result<Option<OnboardingDraft>, DraftLoadError> {
+    loop {
+        match load_onboarding_draft(folder).await {
+            Err(e) if e.kind == DraftLoadKind::NotRead => waits.set(Some(e.message)),
+            read => {
+                if waits.peek().is_some() {
+                    waits.set(None);
+                }
+                return read;
+            }
+        }
+        tokio::time::sleep(DECISION_RETRY).await;
     }
-    let answer = async {
-        folder.learn(&crate::bff_base()).await?;
-        folder.named(request).send().await
-    };
-    answer.await.map_err(|e| {
-        crate::server_line::LINE.lost_a_request();
-        format!("the server could not be reached ({e}).")
-    })
+}
+
+/// What a screen says in place of the saved draft while it could not be read.
+#[component]
+pub(in crate::cockpit) fn DraftWaits(why: String) -> Element {
+    rsx! {
+        div { class: "decisions-banner", role: "alert",
+            span {
+                "{why} Nothing is saved until it is read, so what was saved before stays as it is. \
+                 Camerata reads it again every few seconds. Keep this window open."
+            }
+        }
+    }
 }
 
 /// The decision store over HTTP: the one place the UI talks to the decision routes.
@@ -1143,7 +1154,7 @@ pub(in crate::cockpit) const UNSENT_DECISIONS: &str =
 open. Camerata sends them again every few seconds.";
 
 /// How long an unsent decision waits before it is sent again (short under test).
-pub(super) const DECISION_RETRY: std::time::Duration =
+pub(in crate::cockpit) const DECISION_RETRY: std::time::Duration =
     std::time::Duration::from_millis(if cfg!(test) { 200 } else { 3_000 });
 
 /// The store when there is no active project: it cannot be reached.
@@ -1319,14 +1330,16 @@ pub(in crate::cockpit) async fn clear_onboarding_draft(
 /// Finish onboarding for the active project: marks its repos onboarded and clears the
 /// draft. The post-scan steps (audit / triage / apply / wire-CI) are all optional, so this
 /// is the explicit "I'm done" action. `Err` says why it was not done.
-pub(in crate::cockpit) async fn complete_onboarding() -> Result<(), CompleteRefusal> {
-    let answer: Option<serde_json::Value> = async {
-        let url = format!("{}/api/onboard/complete", crate::bff_base());
-        let sent = reqwest::Client::new().post(url).send().await.ok()?;
-        sent.json().await.ok()
-    }
-    .await;
-    let answer = answer.unwrap_or_default();
+pub(in crate::cockpit) async fn complete_onboarding(
+    folder: &AppFolder,
+) -> Result<(), CompleteRefusal> {
+    let url = format!("{}/api/onboard/complete", crate::bff_base());
+    let answer: serde_json::Value = match sent(folder, reqwest::Client::new().post(url)).await {
+        Ok(resp) => resp.json().await.unwrap_or_default(),
+        Err(why) => {
+            serde_json::json!({ "message": format!("Onboarding was not completed: {why}") })
+        }
+    };
     if answer["ok"] == true {
         return Ok(());
     }

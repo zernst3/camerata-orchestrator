@@ -2,6 +2,7 @@ use super::*;
 
 #[component]
 pub(in crate::cockpit) fn RulesView() -> Element {
+    let folder = use_app_folder();
     let mut refresh = use_signal(|| 0u32);
     let active = use_resource(move || {
         let _ = refresh();
@@ -174,15 +175,15 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                 }
                 for p in proj_list.iter() {
                     {
-                        let id = p.id.clone();
+                        let (folder, id) = (folder.clone(), p.id.clone());
                         let is_active = proj.as_ref().map(|a| a.id == p.id).unwrap_or(false);
                         let cls = if is_active { "proj-chip on" } else { "proj-chip" };
                         rsx! {
                             button {
                                 class: "{cls}",
                                 onclick: move |_| {
-                                    let id = id.clone();
-                                    spawn(async move { if set_active_project(&id).await { refresh += 1; } });
+                                    let (folder, id) = (folder.clone(), id.clone());
+                                    spawn(async move { if set_active_project(&folder, &id).await { refresh += 1; } });
                                 },
                                 "{p.name}"
                             }

@@ -137,7 +137,9 @@ async fn set_active_project_posts_id() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_active_project("p-7").await;
+    let ok =
+        super::super::set_active_project(&camerata_ui::app_folder::AppFolder::default(), "p-7")
+            .await;
 
     assert!(ok, "2xx maps to true");
 }
@@ -608,7 +610,8 @@ async fn delete_project_sends_delete() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::delete_project("p-9").await;
+    let ok =
+        super::super::delete_project(&camerata_ui::app_folder::AppFolder::default(), "p-9").await;
 
     assert!(ok.is_ok());
 }
@@ -1289,7 +1292,12 @@ async fn import_project_payload_imported() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::super::import_project_payload(r#"{"name":"Imp"}"#, true).await;
+    let res = super::super::import_project_payload(
+        &camerata_ui::app_folder::AppFolder::default(),
+        r#"{"name":"Imp"}"#,
+        true,
+    )
+    .await;
 
     match res {
         ImportResult::Imported(p, _) => assert_eq!(p.id, "p-imp"),
@@ -1315,7 +1323,12 @@ async fn import_project_payload_conflict() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::super::import_project_payload(r#"{"name":"Existing"}"#, false).await;
+    let res = super::super::import_project_payload(
+        &camerata_ui::app_folder::AppFolder::default(),
+        r#"{"name":"Existing"}"#,
+        false,
+    )
+    .await;
 
     match res {
         ImportResult::Conflict { name, payload } => {

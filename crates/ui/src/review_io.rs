@@ -141,7 +141,7 @@ impl ReviewApi {
 
     /// The same, opened on the inspection `inspection` (#790); `None` is the latest. Every read
     /// and every write carries the id, so the server serves that inspection and refuses a write
-    /// to an earlier one. Every write names `folder`, the data folder of the window.
+    /// to an earlier one. Every read and every write names `folder`, the data folder of the window.
     pub fn http_for(
         base: &str,
         project_id: String,
@@ -234,14 +234,8 @@ impl HttpReviewSource {
         path: &str,
         query: Vec<(&'static str, String)>,
     ) -> Result<T, ReviewSourceError> {
-        let resp = self
-            .client
-            .get(self.url(path))
-            .query(&query)
-            .send()
+        self.ask(self.client.get(self.url(path)).query(&query))
             .await
-            .map_err(|e| unreachable_error(&self.base, &e))?;
-        read_json(resp).await
     }
 
     async fn post_json<B: Serialize, T: DeserializeOwned>(
@@ -254,6 +248,15 @@ impl HttpReviewSource {
             .post(self.url(path))
             .query(&self.inspection_query())
             .json(body);
+        self.ask(request).await
+    }
+
+    /// Send `request` for the window's data folder: what is read here is decided on and edited, so a
+    /// read of another folder's rows is as wrong as a write to them.
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<T, ReviewSourceError> {
         let answer = async {
             self.folder.learn(&self.base).await?;
             self.folder.named(request).send().await

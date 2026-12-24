@@ -11,7 +11,9 @@ use camerata_ui::app_folder::AppFolder;
 use serial_test::serial;
 
 use super::*;
-use crate::cockpit::scan::draft_save_error_tests::{clear_the_draft, save_until_taken};
+use crate::cockpit::scan::draft_save_error_tests::{
+    clear_the_draft, save_until_taken, why_no_draft_was_read,
+};
 use crate::server_line::LINE;
 use crate::server_process::ExpectedServer;
 
@@ -833,6 +835,7 @@ async fn a_draft_of_one_folder_never_lands_in_the_same_project_of_another() {
     window.learn(&base).await.unwrap();
     let first = save_until_taken(&window, "proj-1", "ours").await;
     assert_eq!(first, [Ok(())]);
+    assert_eq!(why_no_draft_was_read(&window).await, None);
     ours.stop();
 
     let mut theirs = other.start().await;
@@ -842,6 +845,8 @@ async fn a_draft_of_one_folder_never_lands_in_the_same_project_of_another() {
         a_while().await;
         let cleared = clear_the_draft(&window, "proj-1").await;
         assert!(cleared.unwrap_err().contains("another data folder"));
+        let unread = why_no_draft_was_read(&window).await;
+        assert!(unread.unwrap().contains("another data folder"));
         assert_eq!(ask(draft.clone(), None).await["viewed_repo"], "theirs");
         theirs.stop();
         scene.place.start().await

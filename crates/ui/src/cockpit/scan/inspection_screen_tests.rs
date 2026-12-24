@@ -383,6 +383,7 @@ impl Respond for RegistryReply {
 pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, SharedProject) {
     let server = MockServer::start().await;
     let shared = SharedProject::new(project_json(finder));
+    crate::click_harness::no_draft_saved(&server).await;
     Mock::given(method("GET"))
         .and(path("/api/projects/active"))
         .respond_with(ActiveReply(shared.clone()))
@@ -950,6 +951,8 @@ async fn stub_with_a_review(finder: &str) -> (MockServer, SharedProject) {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "scan": scan, "audit": audit
         })))
+        // Ahead of the shared stub server's "no draft".
+        .with_priority(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))

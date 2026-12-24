@@ -20,11 +20,6 @@ use super::*;
 #[derive(Clone, Default)]
 pub(in crate::cockpit) struct DecisionDesks(Rc<RefCell<HashMap<String, DecisionDesk>>>);
 
-/// The data folder of the window; a new one for a screen mounted alone.
-pub(in crate::cockpit) fn use_app_folder() -> AppFolder {
-    use_hook(|| try_consume_context().unwrap_or_default())
-}
-
 impl DecisionDesks {
     fn of(&self, folder: &AppFolder, project_id: &str) -> DecisionDesk {
         self.0

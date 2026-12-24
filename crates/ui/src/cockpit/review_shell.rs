@@ -23,6 +23,7 @@ use super::queue::{AppliedBudget, QueueHost};
 use super::review_settings::ReviewSettingsHost;
 use super::tree::{DoorRequest, SharedReads, ShellRefresh, TreeHost};
 use camerata_api_types::review_view::EscalationBudgetOutcome;
+use camerata_ui::app_folder::use_app_folder;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
 use camerata_ui_core::review_settings::effect_sentence;
@@ -200,7 +201,7 @@ fn ShellOnInspection(
     opened: Signal<Option<String>>,
     children: Element,
 ) -> Element {
-    let folder = super::scan::use_app_folder();
+    let folder = use_app_folder();
     let api = use_context_provider(|| {
         ReviewApi::http_for(
             &crate::bff_base(),

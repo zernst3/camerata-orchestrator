@@ -81,6 +81,10 @@ pub const DRAFT_OF_ANOTHER_PROJECT: &str = "draft_of_another_project";
 /// one it is for.
 pub const DATA_FOLDER_HEADER: &str = "x-camerata-data-folder";
 
+/// What stands in [`DATA_FOLDER_HEADER`] for a server that has no data folder, and for a window whose
+/// own server gave no id. It is no folder's id, so it never opens the way to another folder.
+pub const NO_DATA_FOLDER: &str = "none";
+
 /// The code of the server's refusal of a request that is for another data folder.
 pub const OTHER_DATA_FOLDER: &str = "other_data_folder";
 

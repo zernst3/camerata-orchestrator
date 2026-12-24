@@ -2,6 +2,7 @@
 
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
+use camerata_ui::app_folder::AppFolder;
 use dioxus::prelude::*;
 use tokio::sync::{watch, Notify};
 
@@ -133,6 +134,29 @@ impl Line {
         let news = self.news.borrow();
         news.as_ref().map(|n| n.text.clone()).unwrap_or_default()
     }
+}
+
+/// Why nothing is sent while [`Line::holds`].
+const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
+
+/// Send `request`, which changes or reads what belongs to `folder`, and name the folder in it. Nothing goes to a server that is
+/// not known to be this app's: it may be one of another build on the same address, or one the app
+/// has just started. `Err` says why no server took it.
+pub async fn sent(
+    folder: &AppFolder,
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, String> {
+    if LINE.holds() {
+        return Err(format!("{NOT_KNOWN}."));
+    }
+    let answer = async {
+        folder.learn(&crate::bff_base()).await?;
+        folder.named(request).send().await
+    };
+    answer.await.map_err(|e| {
+        LINE.lost_a_request();
+        format!("the server could not be reached ({e}).")
+    })
 }
 
 #[component]

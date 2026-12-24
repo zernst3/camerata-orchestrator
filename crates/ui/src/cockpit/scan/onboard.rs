@@ -200,6 +200,9 @@ pub(in crate::cockpit) struct PickedList {
     names: String,
 }
 
+/// The `data-control` mark of the **Propose rules** button.
+pub(super) const CTRL_PROPOSE: &str = "propose-rules";
+
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
@@ -242,6 +245,11 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // Retry, so the saved draft (which holds the rules chosen before the failure) is kept; a failure
     // leaves the scan on screen and the draft as they were.
     let folder = use_app_folder();
+    let folder_restore = folder.clone();
+    // Whether it is known what is saved, and why not. A proposal clears the saved draft, so it waits
+    // until the draft was read, and gives way to it.
+    let mut draft_read = use_signal(|| false);
+    let draft_waits = use_signal(|| Option::<String>::None);
     let start_propose = EventHandler::new(move |repos: Vec<String>| {
         let folder = folder.clone();
         let retry = propose_failure.peek().is_some();
@@ -250,6 +258,14 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         state.partial.set(None);
         scanning.set(true);
         spawn(async move {
+            let had_a_scan = scan.peek().is_some();
+            while !*draft_read.peek() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            if !had_a_scan && scan.peek().is_some() {
+                scanning.set(false);
+                return;
+            }
             let project = open_project_id().await;
             let result = super::propose::propose_rules(&repos).await;
             if result.is_ok() && !retry {
@@ -475,66 +491,70 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // but a draft exists on disk, bring its scan back so the architect resumes exactly where
     // they left off — no re-scan. ScanResults then rehydrates its own selection/dispositions/
     // audit from the same draft.
-    use_future(move || async move {
-        // `from_draft` is what the saved draft put into the field, blank for nothing.
-        let mut take_the_list = move |project: Option<ProjectView>, from_draft: &str| {
-            let (Some(mut picked), Some(project)) = (picked, project.map(|p| p.id)) else {
-                return;
+    use_future(move || {
+        let folder = folder_restore.clone();
+        async move {
+            // `from_draft` is what the saved draft put into the field, blank for nothing.
+            let mut take_the_list = move |project: Option<ProjectView>, from_draft: &str| {
+                let (Some(mut picked), Some(project)) = (picked, project.map(|p| p.id)) else {
+                    return;
+                };
+                let kept = picked.0.peek().clone();
+                if kept.project == project {
+                    // What was picked while the server did not answer is the newer list.
+                    let untouched = repo.peek().trim() == from_draft.trim();
+                    if untouched && !kept.names.trim().is_empty() {
+                        repo.set(kept.names);
+                    }
+                } else {
+                    if !kept.project.is_empty() {
+                        scan.set(None);
+                    }
+                    picked.0.set(PickedList {
+                        project,
+                        names: String::new(),
+                    });
+                }
+                list_is_ours.set(true);
             };
-            let kept = picked.0.peek().clone();
-            if kept.project == project {
-                // What was picked while the server did not answer is the newer list.
-                let untouched = repo.peek().trim() == from_draft.trim();
-                if untouched && !kept.names.trim().is_empty() {
-                    repo.set(kept.names);
+            let open = read_active_project().await;
+            let answered = open.is_some();
+            take_the_list(open.flatten(), "");
+            let mut from_draft = String::new();
+            project_known.set(true);
+            if scan.peek().is_none() {
+                let loaded = match read_onboarding_draft(&folder, draft_waits).await {
+                    Ok(draft) => draft,
+                    Err(message) => {
+                        // An unreadable draft is said out loud, never taken for "nothing saved".
+                        crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Error,
+                            message.message,
+                        );
+                        None
+                    }
+                };
+                if let Some(draft) = loaded {
+                    // Rehydrate the repos textarea too — otherwise it reloads empty (showing the
+                    // placeholder) even though the scan + rules restored, which reads as "the repos
+                    // were lost." The repo set is exactly the scanned repos.
+                    if repo.peek().trim().is_empty() {
+                        from_draft = draft.scan.repos.join("\n");
+                        repo.set(from_draft.clone());
+                    }
+                    scan.set(Some(draft.scan));
                 }
-            } else {
-                if !kept.project.is_empty() {
-                    scan.set(None);
-                }
-                picked.0.set(PickedList {
-                    project,
-                    names: String::new(),
-                });
             }
-            list_is_ours.set(true);
-        };
-        let open = read_active_project().await;
-        let answered = open.is_some();
-        take_the_list(open.flatten(), "");
-        let mut from_draft = String::new();
-        project_known.set(true);
-        if scan.peek().is_none() {
-            let loaded = match load_onboarding_draft().await {
-                Ok(draft) => draft,
-                Err(message) => {
-                    // An unreadable draft is said out loud, never taken for "nothing saved".
-                    crate::toast::push_toast(
-                        toasts,
-                        crate::toast::ToastKind::Error,
-                        message.message,
-                    );
-                    None
-                }
-            };
-            if let Some(draft) = loaded {
-                // Rehydrate the repos textarea too — otherwise it reloads empty (showing the
-                // placeholder) even though the scan + rules restored, which reads as "the repos
-                // were lost." The repo set is exactly the scanned repos.
-                if repo.peek().trim().is_empty() {
-                    from_draft = draft.scan.repos.join("\n");
-                    repo.set(from_draft.clone());
-                }
-                scan.set(Some(draft.scan));
-            }
-        }
-        if !answered && picked.is_some() {
-            // The kept list is shown once the server says that it is this project's.
-            loop {
-                tokio::time::sleep(DECISION_RETRY).await;
-                if let Some(open) = read_active_project().await {
-                    take_the_list(open, &from_draft);
-                    break;
+            draft_read.set(true);
+            if !answered && picked.is_some() {
+                // The kept list is shown once the server says that it is this project's.
+                loop {
+                    tokio::time::sleep(DECISION_RETRY).await;
+                    if let Some(open) = read_active_project().await {
+                        take_the_list(open, &from_draft);
+                        break;
+                    }
                 }
             }
         }
@@ -646,6 +666,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             div { class: "onboard-head",
                 p { class: "onboard-title", "Inspection" }
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
+                if let Some(why) = draft_waits() {
+                    DraftWaits { why }
+                }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
                 if crate::features::on(crate::features::Feature::ScheduledInspections) {
@@ -917,6 +940,7 @@ pub(super) fn ScanReposButton(
         }
         button {
             class: "onboard-cta",
+            "data-control": CTRL_PROPOSE,
             disabled: repos.is_empty() || scanning || blocked.is_some(),
             onclick: {
                 let repos = repos.clone();

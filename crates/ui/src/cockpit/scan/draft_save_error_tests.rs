@@ -305,9 +305,10 @@ pub(crate) async fn save_until_taken(
     heard
 }
 
-/// A server on the data folder `id`, which answers every write with `status` and `answer`.
+/// A server on the data folder `id`, which answers every write with `status` and `answer`. No draft is saved there.
 async fn server_of_folder(id: &str, status: u16, answer: serde_json::Value) -> MockServer {
     let server = MockServer::start().await;
+    crate::click_harness::no_draft_saved(&server).await;
     let health = ResponseTemplate::new(200)
         .insert_header(camerata_api_types::DATA_FOLDER_HEADER, id)
         .set_body_json(serde_json::json!({}));
@@ -412,8 +413,13 @@ async fn start_over(screen: &mut crate::click_harness::Mounted) {
 #[serial_test::serial(process_env)]
 async fn start_over_clears_nothing_and_says_so_when_the_server_is_not_there() {
     let server = server_of_folder("ours", 200, serde_json::json!({ "ok": true })).await;
-    let gone = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
+    let here = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = crate::click_harness::Mounted::mount_app(results_until_started_over);
+    screen
+        .until("the results", |html| html.contains("Auto-saved at"))
+        .await;
+    drop(here);
+    let gone = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
     start_over(&mut screen).await;
     let html = screen
         .until("why", |html| {
@@ -428,6 +434,12 @@ async fn start_over_clears_nothing_and_says_so_when_the_server_is_not_there() {
     screen
         .until("a new start", |html| html.contains("Started over"))
         .await;
+}
+
+/// What a screen asks when it opens: the reason it was given no draft, if it was given none.
+pub(crate) async fn why_no_draft_was_read(folder: &AppFolder) -> Option<String> {
+    let read = load_onboarding_draft(folder).await;
+    read.err().map(|e| e.message)
 }
 
 /// What **Start over** asks of the server.

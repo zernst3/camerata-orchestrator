@@ -123,11 +123,11 @@ pub(super) async fn create_project(name: &str, repos: Vec<String>) -> Option<Pro
     serde_json::from_value(v.get("project")?.clone()).ok()
 }
 
-pub(super) async fn set_active_project(id: &str) -> bool {
-    reqwest::Client::new()
+pub(super) async fn set_active_project(folder: &AppFolder, id: &str) -> bool {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects/active", crate::bff_base()))
-        .json(&serde_json::json!({ "id": id }))
-        .send()
+        .json(&serde_json::json!({ "id": id }));
+    sent(folder, request)
         .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)

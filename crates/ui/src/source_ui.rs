@@ -19,6 +19,7 @@
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
 use camerata_api_types::rescan::{RescanRules, CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
+use camerata_ui::app_folder::{use_app_folder, AppFolder};
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
 use camerata_ui_core::source::{
     confirm_enabled, delta_header_with_importers, refetch_options, RefetchChoice, SourceView,
@@ -178,6 +179,19 @@ async fn call(request: reqwest::RequestBuilder) -> Result<serde_json::Value, Api
     resp.json().await.map_err(|_| ApiError::unreadable())
 }
 
+/// The same for a deletion: it names the data folder of the window and waits for its own server.
+async fn sent(
+    folder: &AppFolder,
+    request: reqwest::RequestBuilder,
+) -> Result<serde_json::Value, ApiError> {
+    let answer = crate::server_line::sent(folder, request).await;
+    let resp = answer.map_err(|why| ApiError {
+        message: format!("No answer to the deletion: {why}"),
+        ..ApiError::network()
+    })?;
+    resp.json().await.map_err(|_| ApiError::unreadable())
+}
+
 fn is_ok(body: &serde_json::Value) -> bool {
     body.get("ok").and_then(|b| b.as_bool()).unwrap_or(false)
 }
@@ -194,10 +208,13 @@ pub async fn fetch_source_listing(project_id: &str) -> Option<SourceListing> {
 }
 
 /// Run the deletion guard and get the plan, removing nothing.
-pub async fn preview_delete(project_id: &str, repo: &str) -> Result<DeletePlanView, ApiError> {
-    let body =
-        call(reqwest::Client::new().post(repo_url(project_id, repo, "source/delete-preview")))
-            .await?;
+pub async fn preview_delete(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+) -> Result<DeletePlanView, ApiError> {
+    let request = reqwest::Client::new().post(repo_url(project_id, repo, "source/delete-preview"));
+    let body = sent(folder, request).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(
             &body,
@@ -213,12 +230,14 @@ pub async fn preview_delete(project_id: &str, repo: &str) -> Result<DeletePlanVi
 /// Delete the source. `confirm` is the text the operator typed; the server compares it to the
 /// repo name itself, so the button gate in the UI is a convenience, never the guard.
 pub async fn delete_source(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     confirm: &str,
     include_uncommitted: bool,
 ) -> Result<DeleteDone, ApiError> {
-    let body = call(
+    let body = sent(
+        folder,
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "source/delete"))
             .json(&serde_json::json!({
@@ -648,6 +667,7 @@ pub fn DeleteSourceModalView(
 /// The collapsed "Danger zone" of a card whose source is on disk, and the modal it opens.
 #[component]
 pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>) -> Element {
+    let folder = use_app_folder();
     let toasts = use_toasts();
     let mut open = use_signal(|| false);
     let mut plan = use_signal(|| Option::<DeletePlanView>::None);
@@ -659,9 +679,9 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     let mut result_note = use_signal(|| Option::<String>::None);
 
     let start_preview = {
-        let (pid, rp) = (project_id.clone(), repo.clone());
+        let (folder, pid, rp) = (folder.clone(), project_id.clone(), repo.clone());
         move |_| {
-            let (pid, rp) = (pid.clone(), rp.clone());
+            let (folder, pid, rp) = (folder.clone(), pid.clone(), rp.clone());
             plan.set(None);
             typed.set(String::new());
             ticked.set(false);
@@ -670,7 +690,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
             result_note.set(None);
             open.set(true);
             spawn(async move {
-                match preview_delete(&pid, &rp).await {
+                match preview_delete(&folder, &pid, &rp).await {
                     Ok(p) => plan.set(Some(p)),
                     Err(e) => refusal.set(Some(e.message)),
                 }
@@ -681,11 +701,12 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     let confirm = {
         let (pid, rp) = (project_id, repo.clone());
         move |()| {
+            let folder = folder.clone();
             let (pid, rp, text, include) = (pid.clone(), rp.clone(), typed(), ticked());
             busy.set(true);
             refusal.set(None);
             spawn(async move {
-                match delete_source(&pid, &rp, &text, include).await {
+                match delete_source(&folder, &pid, &rp, &text, include).await {
                     Ok(done) => {
                         let record = fetch_record_text(&pid, &done.record_id)
                             .await
@@ -957,6 +978,7 @@ pub fn FinishDeleting(
     /// line (this control is gone then).
     on_done: EventHandler<String>,
 ) -> Element {
+    let folder = use_app_folder();
     let mut confirming = use_signal(|| false);
     let mut typed = use_signal(String::new);
     let mut busy = use_signal(|| false);
@@ -966,6 +988,7 @@ pub fn FinishDeleting(
     let confirm = {
         let (pid, rp) = (project_id, repo.clone());
         move |_| {
+            let folder = folder.clone();
             let (pid, rp, text) = (pid.clone(), rp.clone(), typed());
             // The button is disabled until the name matches; the handler holds the same line.
             if text != rp || busy() {
@@ -973,7 +996,7 @@ pub fn FinishDeleting(
             }
             busy.set(true);
             spawn(async move {
-                let outcome = match delete_source(&pid, &rp, &text, false).await {
+                let outcome = match delete_source(&folder, &pid, &rp, &text, false).await {
                     Ok(done) => match done.partial_message {
                         None => Ok("The remaining Claude Code session files were removed from this machine.".to_string()),
                         Some(why) => Err(why),
@@ -1838,6 +1861,12 @@ mod tests {
         (server, env)
     }
 
+    async fn posts(server: &wiremock::MockServer) -> Vec<wiremock::Request> {
+        let mut requests = server.received_requests().await.unwrap();
+        requests.retain(|r| r.method.as_str() == "POST");
+        requests
+    }
+
     #[tokio::test]
     #[serial_test::serial(process_env)]
     async fn preview_delete_returns_the_plan_or_the_servers_refusal() {
@@ -1851,7 +1880,9 @@ mod tests {
             }}),
         )
         .await;
-        let plan = preview_delete("p1", "acme/app").await.expect("plan");
+        let plan = preview_delete(&AppFolder::default(), "p1", "acme/app")
+            .await
+            .expect("plan");
         assert_eq!(plan.item_view.len(), 1);
 
         let (_server, _env) = mounted(
@@ -1862,7 +1893,9 @@ mod tests {
                 "message": "A scan of acme/app is running. Wait for it to finish." }),
         )
         .await;
-        let err = preview_delete("p1", "acme/app").await.expect_err("refused");
+        let err = preview_delete(&AppFolder::default(), "p1", "acme/app")
+            .await
+            .expect_err("refused");
         assert_eq!(err.code, "scan_in_progress");
         assert!(err.message.contains("Wait for it to finish"));
     }
@@ -1877,13 +1910,13 @@ mod tests {
             serde_json::json!({ "ok": true, "record": { "id": "del-1" }, "status": {} }),
         )
         .await;
-        let done = delete_source("p1", "acme/app", "acme/app", true)
+        let done = delete_source(&AppFolder::default(), "p1", "acme/app", "acme/app", true)
             .await
             .expect("deleted");
         assert_eq!(done.record_id, "del-1");
         assert_eq!(done.partial_message, None);
         let sent: serde_json::Value =
-            serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+            serde_json::from_slice(&posts(&server).await[0].body).unwrap();
         assert_eq!(sent["confirm"], "acme/app");
         assert_eq!(sent["include_uncommitted"], true);
 
@@ -1896,7 +1929,7 @@ mod tests {
                 "message": "1 location could not be removed; see the record." }),
         )
         .await;
-        let partial = delete_source("p1", "acme/app", "acme/app", false)
+        let partial = delete_source(&AppFolder::default(), "p1", "acme/app", "acme/app", false)
             .await
             .expect("record");
         assert_eq!(partial.record_id, "del-2");
@@ -1914,7 +1947,7 @@ mod tests {
                 "message": "The typed name does not match." }),
         )
         .await;
-        let err = delete_source("p1", "acme/app", "nope", false)
+        let err = delete_source(&AppFolder::default(), "p1", "acme/app", "nope", false)
             .await
             .expect_err("refused");
         assert_eq!(err.message, "The typed name does not match.");
@@ -1936,7 +1969,7 @@ mod tests {
             .expect("fetched");
         assert_eq!(done.renamed_to.as_deref(), Some("acme/app2"));
         let sent: serde_json::Value =
-            serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+            serde_json::from_slice(&posts(&server).await[0].body).unwrap();
         assert_eq!(
             sent["target"],
             serde_json::json!({ "kind": "commit", "sha": sha })
@@ -2169,7 +2202,7 @@ mod tests {
         click_on(&vdom, marks.get("fd-confirm"));
         pump_marks(&mut vdom, &mut marks, 500).await;
 
-        let sent = server.received_requests().await.unwrap();
+        let sent = posts(&server).await;
         assert_eq!(sent.len(), 1, "one delete is sent");
         let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
         assert_eq!(body["confirm"], "acme/app");

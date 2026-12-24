@@ -8,7 +8,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use camerata_api_types::DATA_FOLDER_HEADER;
+use camerata_api_types::{DATA_FOLDER_HEADER, NO_DATA_FOLDER};
+use dioxus::prelude::*;
 
 /// One for the whole window. It is learned once and stays, whichever server answers later.
 #[derive(Clone, Default)]
@@ -16,6 +17,8 @@ pub struct AppFolder(Rc<RefCell<Option<String>>>);
 
 impl AppFolder {
     /// Learn the folder from the server on `base`, unless it is known. `Err` when nothing answers.
+    /// A server that gives no id is remembered as that: the next one may be on another folder, and
+    /// its id must not be taken for this window's.
     pub async fn learn(&self, base: &str) -> Result<(), reqwest::Error> {
         if self.0.borrow().is_some() {
             return Ok(());
@@ -25,18 +28,24 @@ impl AppFolder {
             .build()?;
         let answer = client.get(format!("{base}/api/health")).send().await?;
         let id = answer.headers().get(DATA_FOLDER_HEADER);
-        if let Some(id) = id.and_then(|id| id.to_str().ok()) {
+        let id = id.and_then(|id| id.to_str().ok());
+        if id.is_some() || answer.status().is_success() {
             // Two may have asked at once: the first answer stays.
+            let id = id.unwrap_or(NO_DATA_FOLDER);
             self.0.borrow_mut().get_or_insert_with(|| id.to_string());
         }
         Ok(())
     }
 
-    /// `request`, naming the folder. A server whose folder has no id gave none, and none is named.
+    /// `request`, naming the folder. One that is not known is named as none, which a server with a
+    /// folder refuses: a request that names nothing would be served by any.
     pub fn named(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match &*self.0.borrow() {
-            Some(id) => request.header(DATA_FOLDER_HEADER, id),
-            None => request,
-        }
+        let id = self.0.borrow();
+        request.header(DATA_FOLDER_HEADER, id.as_deref().unwrap_or(NO_DATA_FOLDER))
     }
+}
+
+/// The data folder of the window; a new one for a screen mounted alone.
+pub fn use_app_folder() -> AppFolder {
+    use_hook(|| try_consume_context().unwrap_or_default())
 }

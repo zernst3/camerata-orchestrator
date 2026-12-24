@@ -1207,7 +1207,7 @@ async fn load_onboarding_draft_parses_present_draft() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let draft = super::load_onboarding_draft().await;
+    let draft = super::load_onboarding_draft(&camerata_ui::app_folder::AppFolder::default()).await;
 
     let draft = draft
         .expect("a present draft loads")
@@ -1230,7 +1230,7 @@ async fn load_onboarding_draft_none_when_null() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let draft = super::load_onboarding_draft().await;
+    let draft = super::load_onboarding_draft(&camerata_ui::app_folder::AppFolder::default()).await;
 
     assert!(
         draft.expect("a null body loads").is_none(),
@@ -1335,7 +1335,7 @@ async fn complete_onboarding_reads_the_answer() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let done = super::complete_onboarding().await;
+    let done = super::complete_onboarding(&camerata_ui::app_folder::AppFolder::default()).await;
     assert_eq!(done, Ok(()), "ok:true means onboarding completed");
 
     server.reset().await;
@@ -1347,7 +1347,9 @@ async fn complete_onboarding_reads_the_answer() {
         )
         .mount(&server)
         .await;
-    let refused = super::complete_onboarding().await.expect_err("refused");
+    let refused = super::complete_onboarding(&camerata_ui::app_folder::AppFolder::default())
+        .await
+        .expect_err("refused");
     assert_eq!(refused.message, "no active project");
 }
 

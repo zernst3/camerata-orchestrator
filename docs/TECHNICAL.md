@@ -190,11 +190,18 @@ When you run `cargo run -p camerata-ui`:
    `proj-1` in every folder, so neither the hold nor the project's id keeps a draft out of another
    folder. `data_folder_id` keeps a random id in the folder (`folder-id`; a folder without one gets
    it when the server starts) and puts it on every answer as `x-camerata-data-folder`, never the
-   path. The window learns it once, from the server it opens on (`AppFolder`), and sends it with
-   every draft save, every clearing of the draft and every write of a decision, a ruling or the
-   review. The server answers 409 `other_data_folder` to any request that names another folder,
-   before its handler runs. A request that names none is served, so scripts and the command line are
-   as before. A copy of a data folder has the same id as the original. `POST /api/onboard/draft` and
+   path. The window learns it once, from the server it opens on (`AppFolder`), and sends it
+   (`server_line::sent`) with every read, save and clearing of the draft, every read and write of the
+   review, every write of a decision or a ruling, **Complete onboarding**, **Reset onboarding**,
+   opening, importing and removing a project, and the two deletions. The server answers 409
+   `other_data_folder` to any request that names another folder, before its handler runs. The other
+   changes the window sends name no folder yet: `crates/ui/tests/requests_without_a_folder.txt` lists
+   them, and a new one fails `requests_name_the_folder`. A request that names none is served, so
+   scripts and the command line are as before. A copy of a data folder has the same id as the
+   original. A folder that cannot keep the file (a full or read-only disk) goes by a hash of its path,
+   and answers to that hash later too, so a window opened meanwhile can still save. A server with no
+   data folder, and a window whose own server gave no id, say `none`; a server with a folder refuses
+   that, so such a window's changes wait and are never sent to another folder. `POST /api/onboard/draft` and
    `/api/onboard/draft/clear` also name the project (`?project_id=`), and the server answers 409
    `draft_of_another_project` and changes nothing when that is not the open one. The app's own server that is silent is left alone, and the
    line says so. Another silent and idle one is stopped only when `server.lock` names its process, an
@@ -202,7 +209,9 @@ When you run `cargo run -p camerata-ui`:
    it. At launch any silent and idle Camerata server is stopped, as above.
    A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
-   (`poll_job`).
+   (`poll_job`). The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
+   server has said what is saved, the results are not shown, nothing is saved, and **Propose rules**,
+   which clears the draft, waits.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
    (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher
