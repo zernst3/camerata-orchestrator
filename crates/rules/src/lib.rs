@@ -6212,7 +6212,7 @@ mod tests {
     /// internally inconsistent, on the owner's direction that *"they all must be consistent, so
     /// make it so"*: the five `ARCH-STRICT-LAYERING-1` mirrors W8-Q3 had identified but left
     /// unauthored, plus the `ARCH-SERVICE-DI-1` and
-    /// `ARCH-EXPLICIT-TX-1` mirrors W8 simply never matched. Before it, a Python or Ruby or Go
+    /// `ARCH-MULTI-WRITE-ATOMIC-1` mirrors W8 simply never matched. Before it, a Python or Ruby or Go
     /// repo with broken layering still capped at `medium` while Java, C#, JS and Rust reached
     /// `high` — the exact asymmetry this requirement exists to remove, merely relocated.
     ///
@@ -6271,7 +6271,7 @@ mod tests {
                 ],
             ),
             (
-                "ARCH-EXPLICIT-TX-1",
+                "ARCH-MULTI-WRITE-ATOMIC-1",
                 &[
                     "JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1",
                     "RUST-DOMAIN-7",

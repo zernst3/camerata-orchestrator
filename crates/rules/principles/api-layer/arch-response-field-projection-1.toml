@@ -5,6 +5,7 @@ domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+min_severity = "medium"
 security = true
 inspectable = true
 default = true

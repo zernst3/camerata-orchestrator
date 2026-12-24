@@ -76,7 +76,7 @@ const CORRECTIONS: &[Correction] = &[
         good: "components-use-onpush-change-detection-by-default",
         correct_case: "from Angular 22 without a line because it is the default",
         fault: "onpush-component-changes-a-value-angular-does-not-notice",
-        unsafe_case: "sets a plain field its template shows in a `subscribe` callback",
+        unsafe_case: "sets or changes a plain field its template shows in a `subscribe` callback",
         gone: "All new components set changeDetection",
     },
     Correction {

@@ -925,7 +925,7 @@ fn a_row_the_reviewer_rates_higher_is_ordered_by_that_and_keeps_its_own_severity
 /// The reviewer's value for a convention rule's row cannot be critical: the same cap stage 1 has.
 #[test]
 fn the_reviewers_severity_for_a_convention_rules_row_is_capped_below_critical() {
-    let convention = "ARCH-SERVER-COMPUTED-AMOUNT-1";
+    let convention = "ARCH-MISSING-VALUE-1";
     let mut rows = vec![row_at(convention, "app/api/checkout/route.ts", 50, "low")];
     disagree_on_severity(&mut rows[0], "low", "critical");
     let (mut tree, rows) = tree_of_rows(rows);

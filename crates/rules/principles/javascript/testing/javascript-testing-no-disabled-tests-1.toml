@@ -52,17 +52,17 @@ label = "The committed code has no focused tests and no tests that are switched 
 directive = "The fault is one of two things in committed code. First, a focused test: `test.only`, `it.only`, `describe.only`, `fit` or `fdescribe`. Then the other tests don't run, in the same file with Jest and in the whole project with Playwright, and the run can still be green. That is medium. Where the runner fails on a focused test in CI (Vitest by default, Playwright with `forbidOnly`), this is low. Second, a test that is switched off for good (`test.skip`, `describe.skip`, `xit`, `xtest`, `xdescribe`, `test.fixme`) with no reason in a comment, in the title or in the text of the skip. That is low, or medium when it's the only test for sign-in, permissions or payment. These are correct and not a fault: a skip that depends on something, such as `test.skipIf(!process.env.DATABASE_URL)`, `test.runIf(...)`, `test.skip(browserName === 'webkit', '...')` in Playwright or a variable that chooses between `describe` and `describe.skip`; a skip with a reason, with or without a link to an issue; `test.todo`; a test marked as failing (`test.fails`, `test.failing`); any linter or none, since a missing lint rule is no fault. When the reason may be in a file that isn't visible, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 For a focused test at <path>, remove the `.only` (or the `f` in front). The other tests run again
-from then on, so run them all before you merge: some may have been failing unnoticed. For a
-disabled test, first find out why it was switched off, for example in the history of the file, and
-what it touches: a test that sends email, charges a card or changes data may run only against a
-test environment. Then fix it and switch it on. If that has to wait, write the reason and an issue
-next to the skip. Delete it only when the behavior is gone or another test covers it. When no such
-test is left, you can let the linter or the runner refuse new ones, for example
-`jest/no-focused-tests` in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or
-`noFocusedTests` in Biome. Setting such a rule to error earlier can stop every merge. Verify in
-the runner's list of tests that each test you switched on, and each one that a `.only` held back, now
-runs, and that all of them pass. Where you only deleted a test or wrote down a reason, the number of
-tests that run stays the same.
+from then on, so run them all before you merge: some may have been failing unnoticed. For a disabled
+test, first find out why it was switched off, for example in the history of the file, and what it
+touches: a test that sends email, charges a card or changes data may run only against a test
+environment. Then fix it and switch it on. If that has to wait, write the reason and an issue next
+to the skip. Delete it only when the behavior is gone or another test covers it. When no such test
+is left, you can let the linter or the runner refuse new ones, for example `jest/no-focused-tests`
+in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or `noFocusedTests` in Biome.
+Setting such a rule to error earlier can stop every merge. Verify in the runner's list of tests that
+each test you switched on, and each one that a `.only` held back, now runs. All of them have to
+pass. Where you only deleted a test or wrote down a reason, the number of tests that run stays the
+same.
 """
 effort = "medium"
 why = "Every test in the repository runs, so a green run says something about all of them."
@@ -81,16 +81,16 @@ directive = "The committed code has a focused test (`.only`, `fit`, `fdescribe`)
 why = "Tests that people count on don't run, and the run can still be green. A fault in the part that they covered goes through, and with no reason given nobody knows whether the test was broken, slow or out of date."
 remediation = """
 For a focused test at <path>, remove the `.only` (or the `f` in front). The other tests run again
-from then on, so run them all before you merge: some may have been failing unnoticed. For a
-disabled test, first find out why it was switched off, for example in the history of the file, and
-what it touches: a test that sends email, charges a card or changes data may run only against a
-test environment. Then fix it and switch it on. If that has to wait, write the reason and an issue
-next to the skip. Delete it only when the behavior is gone or another test covers it. When no such
-test is left, you can let the linter or the runner refuse new ones, for example
-`jest/no-focused-tests` in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or
-`noFocusedTests` in Biome. Setting such a rule to error earlier can stop every merge. Verify in
-the runner's list of tests that each test you switched on, and each one that a `.only` held back, now
-runs, and that all of them pass. Where you only deleted a test or wrote down a reason, the number of
-tests that run stays the same.
+from then on, so run them all before you merge: some may have been failing unnoticed. For a disabled
+test, first find out why it was switched off, for example in the history of the file, and what it
+touches: a test that sends email, charges a card or changes data may run only against a test
+environment. Then fix it and switch it on. If that has to wait, write the reason and an issue next
+to the skip. Delete it only when the behavior is gone or another test covers it. When no such test
+is left, you can let the linter or the runner refuse new ones, for example `jest/no-focused-tests`
+in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or `noFocusedTests` in Biome.
+Setting such a rule to error earlier can stop every merge. Verify in the runner's list of tests that
+each test you switched on, and each one that a `.only` held back, now runs. All of them have to
+pass. Where you only deleted a test or wrote down a reason, the number of tests that run stays the
+same.
 """
 effort = "medium"

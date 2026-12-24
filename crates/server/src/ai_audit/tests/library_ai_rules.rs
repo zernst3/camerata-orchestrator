@@ -96,11 +96,14 @@ fn library_ai_rule_rows_take_their_severity_steps_from_their_rule() {
 #[test]
 fn library_ai_rules_on_security_count_as_security() {
     for id in [
+        "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
         "AI-APP-ENDPOINT-CALLER-CHECK-1",
         "AI-APP-MODEL-OUTPUT-CHECKED-1",
+        "AI-APP-MODEL-USE-BOUNDED-1",
         "AI-APP-NO-BROWSER-PROVIDER-CALLS-1",
         "AI-APP-NO-DANGEROUS-SETTINGS-1",
         "AI-APP-OUTSIDE-TEXT-IS-DATA-1",
+        "AI-APP-PROMPT-DATA-MINIMAL-1",
         "AI-APP-SEARCH-SCOPED-1",
         "AI-APP-THREE-RISKS-APART-1",
         "AI-APP-TOOLS-ACT-AS-USER-1",
@@ -109,11 +112,8 @@ fn library_ai_rules_on_security_count_as_security() {
         assert!(rule_id_is_security(id), "{id}");
     }
     for id in [
-        "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
         "AI-APP-FAILURE-HANDLED-1",
-        "AI-APP-MODEL-USE-BOUNDED-1",
         "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
-        "AI-APP-PROMPT-DATA-MINIMAL-1",
     ] {
         assert!(!rule_id_is_security(id), "{id}");
     }

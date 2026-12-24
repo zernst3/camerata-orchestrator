@@ -5,6 +5,7 @@ domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+min_severity = "medium"
 inspectable = true
 default = true
 qualifies = "Applies to an app that stores its own copy of payment, order or subscription state. The fault is a copy that is set once, from the first answer of the provider or from the page the customer returns to, with nothing that corrects it later. Not a fault: a webhook, a scheduled comparison, a fresh look at the provider whenever the state is used, a webhook route that a payment library brings along and an app that keeps no copy. When the webhook or the job may be in code that was not seen, the answer is \"not determined\". Coverage is by review of the whole integration; there is no mechanical check."

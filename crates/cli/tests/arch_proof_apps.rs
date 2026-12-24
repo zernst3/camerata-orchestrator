@@ -32,7 +32,7 @@ const ARCH_UI_RULES: [&str; 4] = [
 
 /// How many rules the frozen list held when it was written. It may only go down: raising it
 /// means a rule entered the library with no proof.
-const UNPROVEN_AT_MOST: usize = 43;
+const UNPROVEN_AT_MOST: usize = 42;
 
 /// The gaps `shapes-to-plant.txt` holds: shapes a rule lacks plus cases an area lacks. It may
 /// only go down. It went from 143 to 149 once, when two rules left `unproven.txt` with their first

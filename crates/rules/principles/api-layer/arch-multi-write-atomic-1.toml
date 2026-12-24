@@ -1,5 +1,5 @@
 id = "ARCH-MULTI-WRITE-ATOMIC-1"
-version = 2
+version = 3
 title = "Writes that only make sense together are saved together or not at all"
 domain = "api-layer"
 layer = "universal"
@@ -13,9 +13,12 @@ inspectable = true
 # one of them: it describes a choice and never reports a fault, so SeaORM code is reported here.
 min_severity = "medium"
 max_severity = "high"
+# Came over with ARCH-EXPLICIT-TX-1, which was merged into this rule: a split transaction leaves the
+# same half-saved data whether it is reported as a fault or as a deviation.
+deviation_ceiling = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to code that writes two or more related records in one action: an order and its items, a team and its first member, a payment and the balance it changes. The fault is separate writes with no transaction, no single database function and nothing that repairs the rest when a later write fails. Not a fault: a single write, writes that don't depend on each other, a nested write or a batch that is committed as one, a second write that is only a log or a counter, a repair step that really runs and writes that can run twice in work that is repeated until all are saved. Which layer owns the transaction is a separate question. When the code doesn't show whether the writes share a transaction, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code that writes two or more related records in one action: an order and its items, a team and its first member, a payment and the balance it changes. The fault is separate writes with no transaction, no single database function and nothing that repairs the rest when a later write fails, or one of the writes running outside the transaction that the others use. Not a fault: a single write, a repository method that saves one thing in a transaction of its own, writes that don't depend on each other, a nested write or a batch that is committed as one, a second write that is only a log or a counter, a repair step that really runs and writes that can run twice in work that is repeated until all are saved. Which layer opens the transaction doesn't matter, and neither does how it reaches the calls: as a parameter, from the context, by a decorator or an annotation. When the code doesn't show whether the writes share a transaction or whether a call takes part in it, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/tutorial-transactions.html"
@@ -61,21 +64,22 @@ why = "A call to the database can fail at any point: the connection drops, a con
 [[option]]
 id = "related-writes-succeed-or-fail-together"
 label = "Writes that belong together run in one transaction or one database function"
-directive = "When one action writes two or more records that only make sense together (an order and its items, a payment and the balance it changes, a team and its first member), all of those writes run in one database transaction or in one database function, so that a failure at any point leaves none of them behind. It doesn't matter whether the transaction is handed to each call, held in the surrounding context or declared by a decorator or an annotation. Calls outside a transaction are each saved on their own, even when one directly follows the other: several Supabase client calls in a row behave this way, and so do separate commits. `BEGIN` sent through a pool (`pool.query('BEGIN')` in node-postgres) starts no transaction for the calls after it, because each one can use another connection. The fault is such a group of writes with no transaction, no single database function and no step that repairs the rest when a later write fails. A logged error or an early return is not a repair. A `catch` around calls that return their error instead of throwing it never runs and is no repair either: the Supabase client for JavaScript returns it unless `throwOnError()` is used. These are correct and not a fault: a single write; writes that don't depend on each other; a nested write, a single save or a batch that the library or the database commits as one (`batch()` in Cloudflare D1, a batched write in Firestore); a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue). The audit record of a privileged write is not such a log entry: the convention on audit records covers it. When the code doesn't show whether the writes share a transaction (a helper or a session that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. Where the project also follows the transaction convention of its data library or framework (GORM, sqlx, Entity Framework Core or Spring), that convention covers the code written with it and this one covers the rest."
+directive = "When one action writes two or more records that only make sense together (an order and its items, a payment and the balance it changes, a team and its first member), all of those writes run in one database transaction or in one database function, so that a failure at any point leaves none of them behind. It doesn't matter which layer opens the transaction, or whether it is handed to each call, held in the surrounding context (Django's `transaction.atomic()`, a store built on Node's `AsyncLocalStorage`) or declared by a decorator or an annotation, as long as every one of these calls takes part in it. Calls outside a transaction are each saved on their own, even when one directly follows the other: several Supabase client calls in a row behave this way, and so do separate commits. `BEGIN` sent through a pool (`pool.query('BEGIN')` in node-postgres) starts no transaction for the calls after it, because each one can use another connection. A call on the pool or the base client while the others use the transaction runs outside it, and its write stays when the others are rolled back. The fault is such a group of writes with no transaction and no single database function, or with one of them outside the transaction, and no step that repairs the rest when a write fails. A logged error or an early return is not a repair. A `catch` around calls that return their error instead of throwing it never runs and is no repair either: the Supabase client for JavaScript returns it unless `throwOnError()` is used. These are correct and not a fault: a single write; a repository method that opens a transaction for its own writes when nothing else belongs to them; writes that don't depend on each other; a nested write, a single save or a batch that the library or the database commits as one (`batch()` in Cloudflare D1, a batched write in Firestore); a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue). The audit record of a privileged write is not such a log entry: the convention on audit records covers it. When the code doesn't show whether the writes share a transaction or whether a call takes part in it (a helper or a session that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. Where the project also follows the transaction convention of its data library or framework (GORM, sqlx, Entity Framework Core or Spring), that convention covers the code written with it and this one covers the rest."
 remediation = """
 Put the writes at <path> that belong together into one transaction (for example `session.begin()` in
-SQLAlchemy, `transaction.atomic()` in Django or the transaction call of the library in use). The
-Supabase client saves each call on its own, so move the writes into one database function and call
-it with `rpc()`. Create it as `security invoker`, so that the table's policies still apply. If it
-has to run with more rights, check the caller inside it, take the right to call it from `public` and
-`anon` and set `search_path`. If only the server calls it, take that right from `authenticated` too
-and grant it to the server's own role, such as `service_role`. Create the function before the code
-that calls it goes live. Leave calls to other services, such as a charge or an email, out of the
-transaction, because a rollback doesn't undo them and the rows stay locked while they run. If one of
-the writes can't join the transaction, add a step that undoes the others when it fails. The change
-doesn't repair what is already there, so look for records that are missing their other half and
-settle them after a backup. Verify in a test database by making the second write fail on purpose and
-confirming that nothing of the first one is left.
+SQLAlchemy, `transaction.atomic()` in Django or the transaction call of the library in use), and let
+every one of them use it: no call in between may run on the pool or the base client. The Supabase
+client saves each call on its own, so move the writes into one database function and call it with
+`rpc()`. Create it as `security invoker`, so that the table's policies still apply. If it has to run
+with more rights, check the caller inside it, take the right to call it from `public` and `anon` and
+set `search_path`. If only the server calls it, take that right from `authenticated` too and grant
+it to the server's own role, such as `service_role`. Create the function before the code that calls
+it goes live. Leave calls to other services, such as a charge or an email, out of the transaction,
+because a rollback doesn't undo them and the rows stay locked while they run. If one of the writes
+can't join the transaction, add a step that undoes the others when it fails. The change doesn't
+repair what is already there, so look for records that are missing their other half and settle them
+after a backup. Verify in a test database by making the second write fail on purpose and confirming
+that nothing of the first one is left.
 """
 effort = "medium"
 why = "A transaction or a database function makes the database keep the promise that related records exist together, whatever fails and whenever it fails."
@@ -84,11 +88,12 @@ why = "A transaction or a database function makes the database keep the promise 
 id = "related-writes-are-saved-in-separate-calls"
 violates = true
 label = "Records that belong together are saved in separate calls with nothing to undo the first when a later one fails"
-directive = "One action writes related records in separate calls, each saved on its own, with no transaction, no database function that does all of them and no repair when a later call fails."
+directive = "One action writes related records in separate calls, each saved on its own, or one of them on the pool or the base client while the others use a transaction, with no database function that does all of them and no repair when a call fails."
 why = "When a later write fails, the earlier ones stay saved: an order without its items or a payment without its booking. No code expects that state, so pages and reports built on it go wrong, and someone has to find and repair the records by hand."
 remediation = """
-Put the writes at <path> that belong together into one transaction. The Supabase client saves each
-call on its own, so there move them into one database function and call it with `rpc()`. Create it
+Put the writes at <path> that belong together into one transaction, and let every one of them use it:
+no call in between may run on the pool or the base client. The Supabase client saves each call on its
+own, so there move them into one database function and call it with `rpc()`. Create it
 as `security invoker`, so that the table's policies still apply. If it has to run with more rights,
 check the caller inside it, take the right to call it from `public` and `anon` and set
 `search_path`. If only the server calls it, take that right from `authenticated` too and grant it to

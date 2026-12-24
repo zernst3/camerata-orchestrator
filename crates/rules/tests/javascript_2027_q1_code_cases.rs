@@ -127,7 +127,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "this.loading.set(false);",
         fault: "this.loading = false;",
-        named: "That is a plain field set in a `subscribe` callback, a timer, a promise or after an `await`",
+        named: "That is a plain field set or changed in a `subscribe` callback, a timer, a promise or after an `await`",
     },
     Case {
         rule: "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
@@ -191,7 +191,7 @@ const SILENT: &[Silent] = &[
         allowed: "selector: \"app-total\",\n  template:",
         other: "changeDetection: ChangeDetectionStrategy.Eager",
         accepted: "`ChangeDetectionStrategy.Eager` or `Default` written out, also in every component",
-        still_a_fault: "sets a plain field its template shows in a `subscribe` callback",
+        still_a_fault: "sets or changes a plain field its template shows in a `subscribe` callback",
     },
     // Both ways are supported.
     Silent {

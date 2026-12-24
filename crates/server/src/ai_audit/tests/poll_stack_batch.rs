@@ -402,7 +402,7 @@ fn overlapping_corpus_rules_at_one_location_are_separate_linked_rows() {
     let files = vec![("h.rs".to_string(), format!("let pool = {code};"))];
     let findings = vec![
         site_finding("ARCH-STRICT-LAYERING-1", "h.rs", 41, "high", code),
-        site_finding("ARCH-EXPLICIT-TX-1", "h.rs", 41, "medium", code),
+        site_finding("ARCH-MULTI-WRITE-ATOMIC-1", "h.rs", 41, "medium", code),
         site_finding("RUST-ENTITIES-13", "h.rs", 41, "low", code),
     ];
     let rows = crate::review_tree::collapse_and_group(findings, &files);

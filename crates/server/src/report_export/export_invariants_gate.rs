@@ -1624,11 +1624,11 @@ async fn evidence_negating_rule_requirement_is_held_not_healthy_positive_twin_st
             "ad-hoc-authz",
         ),
     ] {
-        let mut report = report_with(Vec::new(), vec!["ARCH-EXPLICIT-TX-1"]);
+        let mut report = report_with(Vec::new(), vec!["ARCH-MULTI-WRITE-ATOMIC-1"]);
         let mut ledger = crate::scan_ledger::ScanLedger::new();
         ledger.record_rule(
             "",
-            "ARCH-EXPLICIT-TX-1",
+            "ARCH-MULTI-WRITE-ATOMIC-1",
             crate::scan_ledger::RuleTier::Semantic,
             true,
             None,
@@ -1637,10 +1637,10 @@ async fn evidence_negating_rule_requirement_is_held_not_healthy_positive_twin_st
         );
         report.ledger = ledger;
         report.recommendations.insert(
-            "ARCH-EXPLICIT-TX-1".to_string(),
+            "ARCH-MULTI-WRITE-ATOMIC-1".to_string(),
             crate::ai_audit::RuleRecommendation {
                 repo: String::new(),
-                rule_id: "ARCH-EXPLICIT-TX-1".to_string(),
+                rule_id: "ARCH-MULTI-WRITE-ATOMIC-1".to_string(),
                 recommended_option_id: "some-option".to_string(),
                 recommendation_reasoning: "the model's pick".to_string(),
                 hallucinated: false,
@@ -1672,7 +1672,7 @@ async fn evidence_negating_rule_requirement_is_held_not_healthy_positive_twin_st
                 .whats_healthy
                 .rules
                 .iter()
-                .any(|r| r.rule_id == "ARCH-EXPLICIT-TX-1"),
+                .any(|r| r.rule_id == "ARCH-MULTI-WRITE-ATOMIC-1"),
             "[{label}] a rule whose own evidence negates its requirement must NEVER be \
                  healthy: {:?}",
             json.whats_healthy.rules
@@ -1680,7 +1680,7 @@ async fn evidence_negating_rule_requirement_is_held_not_healthy_positive_twin_st
         let held = json
             .held_for_review_findings
             .iter()
-            .find(|g| g.rule_id == "ARCH-EXPLICIT-TX-1");
+            .find(|g| g.rule_id == "ARCH-MULTI-WRITE-ATOMIC-1");
         assert!(
             held.is_some(),
             "[{label}] the preferred behavior (an advisory held row) must be present: \
@@ -1706,11 +1706,11 @@ async fn evidence_negating_rule_requirement_is_held_not_healthy_positive_twin_st
 /// never punish a genuinely clean rule.
 #[tokio::test]
 async fn evidence_confirming_compliance_still_renders_healthy() {
-    let mut report = report_with(Vec::new(), vec!["ARCH-EXPLICIT-TX-1"]);
+    let mut report = report_with(Vec::new(), vec!["ARCH-MULTI-WRITE-ATOMIC-1"]);
     let mut ledger = crate::scan_ledger::ScanLedger::new();
     ledger.record_rule(
         "",
-        "ARCH-EXPLICIT-TX-1",
+        "ARCH-MULTI-WRITE-ATOMIC-1",
         crate::scan_ledger::RuleTier::Semantic,
         true,
         None,
@@ -1719,10 +1719,10 @@ async fn evidence_confirming_compliance_still_renders_healthy() {
     );
     report.ledger = ledger;
     report.recommendations.insert(
-        "ARCH-EXPLICIT-TX-1".to_string(),
+        "ARCH-MULTI-WRITE-ATOMIC-1".to_string(),
         crate::ai_audit::RuleRecommendation {
             repo: String::new(),
-            rule_id: "ARCH-EXPLICIT-TX-1".to_string(),
+            rule_id: "ARCH-MULTI-WRITE-ATOMIC-1".to_string(),
             recommended_option_id:
                 "services-own-the-transaction-lifecycle-repositories-receive-the-handle"
                     .to_string(),
@@ -1754,7 +1754,7 @@ async fn evidence_confirming_compliance_still_renders_healthy() {
         json.whats_healthy
             .rules
             .iter()
-            .any(|r| r.rule_id == "ARCH-EXPLICIT-TX-1"),
+            .any(|r| r.rule_id == "ARCH-MULTI-WRITE-ATOMIC-1"),
         "a rule whose evidence CONFIRMS compliance must stay healthy: {:?}",
         json.whats_healthy.rules
     );
@@ -1762,7 +1762,7 @@ async fn evidence_confirming_compliance_still_renders_healthy() {
         !json
             .held_for_review_findings
             .iter()
-            .any(|g| g.rule_id == "ARCH-EXPLICIT-TX-1"),
+            .any(|g| g.rule_id == "ARCH-MULTI-WRITE-ATOMIC-1"),
         "a genuinely healthy rule must not ALSO render a spurious advisory row: {:?}",
         json.held_for_review_findings
     );
@@ -1901,7 +1901,7 @@ async fn build_seal_fixture() -> (crate::onboard::SealedReport, usize) {
         vec![
             "SEC-NO-HARDCODED-SECRETS-1",
             "SEC-NO-RAW-SQL-CONCAT-1",
-            "ARCH-EXPLICIT-TX-1",
+            "ARCH-MULTI-WRITE-ATOMIC-1",
         ],
     );
 
@@ -1927,7 +1927,7 @@ async fn build_seal_fixture() -> (crate::onboard::SealedReport, usize) {
     // The zero-finding, multi-option rule the evidence gate will flag.
     ledger.record_rule(
         "",
-        "ARCH-EXPLICIT-TX-1",
+        "ARCH-MULTI-WRITE-ATOMIC-1",
         crate::scan_ledger::RuleTier::Semantic,
         true,
         None,
@@ -1948,10 +1948,10 @@ async fn build_seal_fixture() -> (crate::onboard::SealedReport, usize) {
     );
 
     report.recommendations.insert(
-        "ARCH-EXPLICIT-TX-1".to_string(),
+        "ARCH-MULTI-WRITE-ATOMIC-1".to_string(),
         crate::ai_audit::RuleRecommendation {
             repo: String::new(),
-            rule_id: "ARCH-EXPLICIT-TX-1".to_string(),
+            rule_id: "ARCH-MULTI-WRITE-ATOMIC-1".to_string(),
             recommended_option_id: "some-option".to_string(),
             recommendation_reasoning: "the model's pick".to_string(),
             hallucinated: false,
@@ -2081,13 +2081,15 @@ async fn req_d1_pdf_findings_json_and_xlsx_contain_exactly_the_same_rows() {
     // Both the evidence-gate-synthesized row and the external-tool-preview row must
     // actually be present in BOTH artifacts — not merely equal-sized by coincidence.
     assert!(
-        pdf_ids.iter().any(|(rid, ..)| rid == "ARCH-EXPLICIT-TX-1"),
+        pdf_ids
+            .iter()
+            .any(|(rid, ..)| rid == "ARCH-MULTI-WRITE-ATOMIC-1"),
         "the evidence-gate-synthesized row must reach the PDF: {pdf_ids:#?}"
     );
     assert!(
         findings_json_ids
             .iter()
-            .any(|(rid, ..)| rid == "ARCH-EXPLICIT-TX-1"),
+            .any(|(rid, ..)| rid == "ARCH-MULTI-WRITE-ATOMIC-1"),
         "the evidence-gate-synthesized row must reach {INSPECTION_JSON}: {findings_json_ids:#?}"
     );
     assert!(
@@ -2110,7 +2112,7 @@ async fn req_d1_pdf_findings_json_and_xlsx_contain_exactly_the_same_rows() {
     let shared_strings = workbook_shared_string_texts(&workbook_shared_strings_xml(&workbook));
     let joined = shared_strings.join("\n");
     assert!(
-        joined.contains("ARCH-EXPLICIT-TX-1"),
+        joined.contains("ARCH-MULTI-WRITE-ATOMIC-1"),
         "the evidence-gate-synthesized row's rule id must appear in the xlsx"
     );
     assert!(
@@ -2170,7 +2172,7 @@ async fn req_d2_candidates_reviewed_cover_totals_and_hedge_counts_reconcile_agai
         json.matrix
             .held
             .iter()
-            .any(|f| f.rule_id == "ARCH-EXPLICIT-TX-1"),
+            .any(|f| f.rule_id == "ARCH-MULTI-WRITE-ATOMIC-1"),
         "the evidence-gate row must be a hedge (held bucket): {:?}",
         json.matrix.held
     );
