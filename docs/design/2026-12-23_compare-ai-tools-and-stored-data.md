@@ -1,0 +1,109 @@
+# AI tools and stored data are compared (#1808)
+
+Proposal, no code yet. **In short:** build the comparison of AI tools. For stored data, only count at first whether it would find anything. Code reads all sides, no agent writes a list. How often a fault occurs is my judgement, not measured. Paths are under `crates/checks/src/`. Three questions are at the end.
+
+## 1. Two common forms
+
+**AI tools**
+
+- **Described:** name, fields (required or optional), the list it stands in, place.
+- **Run:** name, or "any name" when the code passes it on; the fields it reads and whether it copes without each; fields the code adds itself; place.
+- **Run elsewhere:** by the provider, an MCP server or nobody (a tool that only shapes the answer).
+- **Not read:** place, reason, and what it may hide: one tool's fields, one tool's code, or all of one side.
+
+A name or field list that both sides take from **one declaration** is "in step" and never compared.
+
+**Stored data**
+
+- **Written** and **read:** store (cookie, browser storage, Redis, JSON column), key with `{}` for a part known only at run time (`cart:{}`), fields, place. A read says whether it copes without each field.
+- **Other owner:** a library or login service that uses the key. **Not read:** as above.
+
+One small **reader** for each library fills the form. The comparison sees only the form.
+
+**On paper, not built first.** None of these changes the comparison:
+
+| Reader | How it fills the form | What it taught |
+|---|---|---|
+| MCP, low-level server | "List tools" gives *described*, the branches in "call tool" give *run* | One schema often serves both, so "in step" belongs to a field list, not to a library |
+| Vercel AI SDK, tool without `execute` | The tool gives *described*, the browser's branch on its name gives *run* | With no branch it may be meant to end the loop: "nobody", not missing |
+| Redis | `set` and `get`, `hset` and `hget` | A delete or an expiry is no write |
+| JSON column | The insert gives *written*, `row.settings.theme` gives *read*; the key is table and column | It needs the queries of #1641, so it comes last or never |
+
+## 2. Who reads which side
+
+| Side | Read by code? |
+|---|---|
+| Descriptions as an object, a zod schema or a Pydantic model | Yes |
+| Code that runs a tool: `if`, `switch`, `match`, a table of functions | Yes |
+| Keys of cookies and browser storage | Yes, when they are a text or a constant |
+| Fields of a stored object | Often not: the value comes from somewhere else |
+| Tools kept in a database, or only as prose in a prompt | No, not compared. Only here could an agent's list help, later |
+
+- **What exists:** `ai_app/extractors/tools_and_stores` lists the tools of each model call by name, place and kind. It reads no fields and no code that runs a tool, and stops at an import. So I read the names again and use its list only as a check for the operator. Its stores are vector stores; for stored data there is nothing.
+- **JavaScript and TypeScript** are followed across files by `client_server/syntax`, usable as it is. **For Python** nothing I can reach does that (question 3).
+- **Cost:** reading is free. The second look takes 20 differences to a call.
+
+## 3. Fault, correct, not compared
+
+**Faults, AI tools**
+
+1. **A described tool that nothing runs.** Only when the same code runs another tool of that list and nothing on that side is unread. The row names a similar name that is run and not described.
+2. **A field the code needs and the description doesn't have** (`orderId` described, `args.id` read).
+
+**Faults, stored data** (if built)
+
+1. **Two loose ends:** in one store a key is read and never written, another is written and never read, and they differ only in spelling.
+2. **A field that no writer of the key writes** and the reader needs.
+
+**Correct and silent**
+
+| Case | Why |
+|---|---|
+| Description and code are one object (`execute`, `@tool`, `registerTool`) | In step. Exception: a separate `args_schema` in LangChain for Python, where fields can differ |
+| A tool with a provider's own type, or of an MCP server | Run elsewhere |
+| A tool that only shapes the answer | Nobody runs it |
+| `args.get("x")`, `a ?? b`, a default | The code copes without the field |
+| `{...args, userId}` | The code adds the field |
+| A tool that is run and not described, a described field nobody reads | At most a leftover: a note for the operator |
+| A key of a library or login service | Other owner, from a list with sources |
+| An old format read on purpose | The new key is written *and* read. `v1` and `v2` never count as spelling |
+| A key only written, for a server or an extension | One loose end is never a fault |
+
+**Not compared, with the reason:** a name, list or key built at run time; a spread that can't be read; two tools with one name and different fields; no code found that runs any tool of the list; a schema that allows more fields; a file that wasn't read; a cookie another service may set. Names that differ only in spelling (`order_id`, `orderId`) go to the second look with every line that may convert them.
+
+## 4. Worth, and slices
+
+**AI tools are worth more.** With a wrong name the model gets an error. With a wrong field the code works with an empty value, and the user may get a wrong answer without any error. But the field is narrow: faults live in hand-written loops around the OpenAI and Anthropic SDKs and in low-level MCP servers, because newer libraries keep both sides in step.
+
+**Stored data is probably not worth it.** Both ends often stand in one file, and a wrong key shows at the first try. Most keys with one end in the code are correct. The silent faults are in the fields, which code reads worst.
+
+| # | What | Planted fault | Correct twin |
+|---|---|---|---|
+| 1 | Form and readers: both SDKs in JavaScript and TypeScript | One test for each way of writing and each "not read" | |
+| 2 | Comparison, operator only | `get_order` described, `getOrder` run; `orderId` described, `args.id` read | A name through a constant; a provider tool; an optional field; an added `userId` |
+| 3 | Both SDKs in Python | `args["id"]` for `order_id`; a tool missing from the table | `args.get`; `**args` with an added user |
+| 4 | Low-level MCP; Vercel without `execute`; `args_schema` | A missing branch; a wrong name in the browser; a field the function lacks | One schema for both; a tool that ends the loop; `@tool` |
+| 5 | **Count only:** cookies and browser storage | `cart-items` written, `cartItems` read | An old key read once; a login cookie |
+| 6 | Stored data compared, if slice 5 says so | A field renamed at one end | Old and new field both read |
+| 7 | Second look and rows, through `Ends` | 2 to 4 (and 6), end to end | Their twins |
+
+**The smallest part that finds real faults is slices 1 and 2.** After slice 5 the operator runs the count on real apps. I'd build slice 6 only if at least 2 of 10 apps show a real fault and at least half of the differences are real.
+
+## 5. Correct code that could still end as a problem
+
+1. **A tool run by code we don't recognize,** such as `getattr(tools, name)` beside a few `if` branches. Guard: a lookup by a computed name counts as "any name", and no tool of that list is missing.
+2. **A field renamed or added on the way:** a helper that changes the spelling, an alias in Pydantic. Guard: arguments that pass through something the reader can't follow are not compared.
+3. **A stored value whose other end is outside the code:** a login service, another repository, a script in the page. Guard: only two loose ends that fit each other count.
+
+Every difference gets the second look before a client could see it.
+
+## 6. What I need from others
+
+- **Shared files:** two module lines in `lib.rs` and, in `crates/server`, one call behind each switch. The sibling sessions add lines there too.
+- **Library names** here are from memory. Each reader checks them against the library's documentation and cites it.
+
+**Questions**
+
+1. **Stored data:** count first, then decide? I recommend it. Dropping it now is also reasonable.
+2. **A rule for AI tools:** I found none that fits (`ARCH-MESSAGE-BOTH-ENDS-1` is about events, queues and jobs), and I don't change rule files. Who writes it? Only slice 7 waits for it.
+3. **Python across files:** may I write that as a new file in `extract/`, for all three sessions? Otherwise slice 3 stays within one file, and the rest is "not compared".
