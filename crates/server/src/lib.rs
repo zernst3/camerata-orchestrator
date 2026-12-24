@@ -2575,7 +2575,13 @@ fn only_server_or_exit() -> Option<std::fs::File> {
         .and_then(|pid| pid.parse().ok());
     #[cfg(unix)]
     let app = app.filter(|pid| *pid == std::os::unix::process::parent_id());
-    match server_lock::take(&path, app) {
+    let holder = server_lock::Holder {
+        app,
+        server: std::process::id(),
+        commit: ENGINE_COMMIT.map(str::to_string),
+        state_dir: Some(scan_cache::state_dir::dir().display().to_string()),
+    };
+    match server_lock::take(&path, &holder) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
             eprintln!(

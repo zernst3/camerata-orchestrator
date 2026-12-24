@@ -1277,13 +1277,13 @@ pub(in crate::cockpit) async fn audit_job_poll(job_id: &str) -> Option<JobStatus
 
 /// Drive an async audit job to completion: poll every ~1.5s, update progress + (on done) the
 /// final report, clearing the shared `active_audit_job` so a later mount doesn't re-resume.
-/// Shared by the manual start AND the resume-on-mount path. Gives up after a few misses (the
-/// job vanished, e.g. the server restarted) so it can't spin forever.
+/// Shared by the manual start AND the resume-on-mount path. It ends when the server says how the
+/// job ended or that it does not know it (it restarted). Without an answer it says so and goes on.
 ///
 /// SILENT-DEATH FIX: `failed` used to clear the spinner and stop, with nothing else — the
 /// job's `message` (the server's `jobs.fail` reason) was read off the wire but never shown
 /// anywhere, so a failed background scan looked EXACTLY like nothing had happened. Same gap
-/// on the "job vanished" (misses >= 3) path: no report, no message, no signal it even ran.
+/// on the "job vanished" path: no report, no message, no signal it even ran.
 /// Both paths now set `job_failed_message`, which `ScanJobFailedBanner` renders
 /// unconditionally (not gated on a report existing, since a failed/vanished job never
 /// produces one).
@@ -1343,6 +1343,9 @@ pub(in crate::cockpit) async fn poll_job(
                 break;
             }
             PollAnswer::Status(js) => {
+                if misses >= LOST_AFTER {
+                    job_failed_message.set(None);
+                }
                 misses = 0;
                 scan_idle_ms.set(js.idle_ms);
                 scan_provider_wait.set(js.provider_wait.clone());
@@ -1392,17 +1395,15 @@ pub(in crate::cockpit) async fn poll_job(
             }
             PollAnswer::NoAnswer => {
                 misses += 1;
-                if misses >= 3 {
-                    // Every scan is a saved job, so three failed polls prove nothing about the
-                    // job: it may well still be running (and paying) on the server. The job id is
-                    // KEPT (a later mount picks the job up from it) and the message never invites
-                    // a second paid run.
+                if misses == LOST_AFTER {
+                    // Every scan is a saved job, so failed polls prove nothing about the job: it
+                    // may well still be running (and paying) on the server. The screen says so and
+                    // goes on asking, because the app starts a server that is gone again. The scan
+                    // still counts as running here, so no second paid run can be started.
                     job_failed_message.set(Some(LOST_CONTACT_MESSAGE.to_string()));
                     job_failed_rule_file.set(None);
-                    auditing.set(false);
                     job_progress.set(None);
                     det_progress.set(None);
-                    break;
                 }
             }
         }
@@ -1415,9 +1416,12 @@ pub(in crate::cockpit) async fn poll_job(
 /// restarted, so the job is certainly dead. The scan itself is saved.
 pub(in crate::cockpit) const JOB_GONE_MESSAGE: &str = "The scan is no longer running: the server was restarted and lost the job. It is saved. Open it from the saved inspections and use Run what remains.";
 
-/// What the screen says when the scan's status cannot be read three times in a row. The scan is
-/// saved and may still be running on the server, so it must not be started again.
-pub(in crate::cockpit) const LOST_CONTACT_MESSAGE: &str = "Lost contact with the scan. It may still be running on the server, and it is saved, so do not start it again: wait a few minutes and reopen this inspection to see where it stands.";
+/// After how many polls in a row without an answer the screen says so.
+const LOST_AFTER: u32 = 3;
+
+/// What the screen says when the scan's status cannot be read [`LOST_AFTER`] times in a row. The
+/// scan is saved and may still be running on the server, so it must not be started again.
+pub(in crate::cockpit) const LOST_CONTACT_MESSAGE: &str = "Lost contact with the scan. It may still be running on the server, and it is saved, so do not start it again. The app keeps asking and shows here where it stands as soon as the server answers.";
 
 /// The "Deterministic scan" progress component — rendered ABOVE the AI agent-activity drawer.
 /// Shows the deterministic pass's per-tool state (start/run/done + findings count) and an

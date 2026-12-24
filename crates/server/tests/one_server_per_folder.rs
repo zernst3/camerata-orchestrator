@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 
-use camerata_api_types::server_lock::ALREADY_RUNNING_EXIT;
+use camerata_api_types::server_lock::{self, ALREADY_RUNNING_EXIT};
 
 /// Ends the server when the test ends.
 struct Server(Child);
@@ -29,7 +29,11 @@ fn command(folder: &std::path::Path) -> Command {
 }
 
 fn started(folder: &std::path::Path) -> Server {
-    let mut server = Server(command(folder).spawn().unwrap());
+    listening(command(folder))
+}
+
+fn listening(mut command: Command) -> Server {
+    let mut server = Server(command.spawn().unwrap());
     let mut lines = BufReader::new(server.0.stdout.take().unwrap()).lines();
     while !lines
         .next()
@@ -55,4 +59,20 @@ fn a_second_server_on_the_folder_ends_and_a_killed_one_leaves_it_free() {
     first.0.kill().unwrap();
     first.0.wait().unwrap();
     let _next = started(folder.path());
+}
+
+/// The variable with the app's process id reaches what the server runs too, such as its terminal. A
+/// server a person starts there is not the app's.
+#[cfg(unix)]
+#[test]
+fn only_an_app_that_is_the_servers_parent_counts_as_its_starter() {
+    let starter = |app: u32| {
+        let folder = tempfile::tempdir().unwrap();
+        let mut cmd = command(folder.path());
+        cmd.env(server_lock::APP_PID_ENV, app.to_string());
+        let _server = listening(cmd);
+        server_lock::started_by(&folder.path().join("data/camerata/server.lock"))
+    };
+    assert_eq!(starter(std::process::id()), Some(std::process::id()));
+    assert_eq!(starter(std::os::unix::process::parent_id()), None);
 }

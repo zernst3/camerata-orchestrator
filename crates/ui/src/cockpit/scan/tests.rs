@@ -1332,10 +1332,10 @@ async fn save_onboarding_draft_returns_the_servers_refusal() {
     let refused = super::save_onboarding_draft(&draft).await;
     assert_eq!(
         refused,
-        Err(
+        Err(super::DraftNotSaved::Refused(
             "The review draft is 101 MB, over the limit of 96 MB for one save. It was not saved."
                 .to_string()
-        )
+        ))
     );
 }
 

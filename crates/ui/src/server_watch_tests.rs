@@ -22,6 +22,7 @@ const FAST: Pace = Pace {
     look: Duration::from_millis(150),
     pause: Duration::from_millis(100),
     steady: Duration::from_secs(60),
+    hour: Duration::from_secs(3_600),
 };
 
 /// The other half of these tests. It returns at once unless a test runs it.
@@ -44,15 +45,45 @@ fn stand_in() {
             .append(true)
             .open(place.log())
             .unwrap();
-        writeln!(log, "{}", std::process::id()).unwrap();
-        if place.dir.join("crash").exists() {
+        // One write for the whole line: two servers that start together append to the same file.
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+        let line = format!("{} {now}\n", std::process::id());
+        log.write_all(line.as_bytes()).unwrap();
+        if place.dir.join(CRASH).exists() {
             std::process::exit(3);
+        }
+        if place.dir.join(NEWER).exists() {
+            let listener = std::net::TcpListener::bind(&place.addr).unwrap();
+            let _server = other_build(listener).await;
+            return std::future::pending().await;
         }
         if let Err(e) = camerata_server::serve(&place.addr).await {
             eprintln!("{e}");
             std::process::exit(1);
         }
     });
+}
+
+/// With this file in the scratch folder each server that starts ends at once with an error.
+const CRASH: &str = "crash";
+/// With this file there each server that starts is one of another build.
+const NEWER: &str = "newer";
+
+/// A Camerata server of another build.
+async fn other_build(listener: std::net::TcpListener) -> wiremock::MockServer {
+    let server = wiremock::MockServer::builder()
+        .listener(listener)
+        .start()
+        .await;
+    wiremock::Mock::given(wiremock::matchers::path("/api/health"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": "ok", "service": "camerata-server", "commit": "newer",
+            })),
+        )
+        .mount(&server)
+        .await;
+    server
 }
 
 /// A data folder and an address.
@@ -62,17 +93,24 @@ struct Place {
 }
 
 impl Place {
-    /// Each server that was started writes its process id here.
+    /// Each server that was started writes its process id and the time here.
     fn log(&self) -> PathBuf {
         self.dir.join("servers")
     }
 
+    /// The process id and the start, in milliseconds, of each server. It is read when a test is
+    /// torn down too, so a line that is not whole is passed over.
+    fn starts(&self) -> Vec<(u32, u64)> {
+        let log = std::fs::read_to_string(self.log()).unwrap_or_default();
+        let read = |line: &str| {
+            let (pid, at) = line.split_once(' ')?;
+            Some((pid.parse().ok()?, at.parse().ok()?))
+        };
+        log.lines().filter_map(read).collect()
+    }
+
     fn started(&self) -> Vec<u32> {
-        std::fs::read_to_string(self.log())
-            .unwrap_or_default()
-            .lines()
-            .map(|l| l.parse().unwrap())
-            .collect()
+        self.starts().into_iter().map(|(pid, _)| pid).collect()
     }
 
     fn running(&self) -> Vec<u32> {
@@ -125,6 +163,22 @@ impl Place {
     }
 }
 
+/// A server no watch started, ended with its test.
+struct ByHand(Child);
+
+impl ByHand {
+    fn is_there(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for ByHand {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// A place of its own for one test. Every process started on it is ended with it.
 struct Scene {
     place: Place,
@@ -152,14 +206,55 @@ impl Scene {
 
     /// The watch in this process, with a server up that it knows of: it clears the line then.
     async fn watched(&self) -> (&'static Line, tokio::task::JoinHandle<()>) {
+        self.watched_at(FAST).await
+    }
+
+    async fn watched_at(&self, pace: Pace) -> (&'static Line, tokio::task::JoinHandle<()>) {
         let server: &'static Line = Box::leak(Box::new(Line::new()));
         server.say("not up yet");
         let cfg = self.place.launch();
-        let task = tokio::spawn(async move { keep_server_running(&cfg, server, &FAST).await });
+        let task = tokio::spawn(async move { keep_server_running(&cfg, server, &pace).await });
         self.until("the first server", || server.text().is_empty())
             .await;
         assert_eq!(self.place.started().len(), 1);
         (server, task)
+    }
+
+    /// A server this process starts as a person does, or as an app does that names itself.
+    async fn by_hand(&self, bin: &std::path::Path, as_an_app: bool) -> ByHand {
+        let cfg = self.place.launch();
+        let mut command = Command::new(bin);
+        command
+            .args(&cfg.args)
+            .envs(cfg.extra_env.clone())
+            .env(crate::server_process::SERVER_ADDR_ENV, &cfg.addr);
+        if as_an_app {
+            command.env(server_lock::APP_PID_ENV, std::process::id().to_string());
+        }
+        let server = ByHand(command.spawn().unwrap());
+        self.server_up().await;
+        server
+    }
+
+    /// Kill the watch's server and take its address before the next one is there. Servers that
+    /// start in between end at once, so it does not matter how fast the watch is.
+    fn take_the_address(&self) -> std::net::TcpListener {
+        self.mark(CRASH);
+        signal("-KILL", self.place.running()[0]);
+        loop {
+            if let Ok(listener) = std::net::TcpListener::bind(&self.place.addr) {
+                return listener;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn mark(&self, name: &str) {
+        std::fs::write(self.place.dir.join(name), "").unwrap();
+    }
+
+    fn unmark(&self, name: &str) {
+        std::fs::remove_file(self.place.dir.join(name)).unwrap();
     }
 
     /// Another copy of the app, a process of its own.
@@ -273,20 +368,97 @@ async fn a_server_a_person_stopped_comes_back_only_when_asked() {
 #[serial(process_env)]
 async fn a_server_a_person_started_is_not_started_again_by_itself() {
     let scene = Scene::new();
-    let cfg = scene.place.launch();
-    let mut by_hand = Command::new(&cfg.bin)
-        .args(&cfg.args)
-        .envs(cfg.extra_env.clone())
-        .env(crate::server_process::SERVER_ADDR_ENV, &cfg.addr)
-        .spawn()
-        .unwrap();
-    scene.server_up().await;
+    let by_hand = scene.by_hand(&scene.place.launch().bin, false).await;
     let (server, task) = scene.watched().await;
-    by_hand.kill().unwrap();
-    by_hand.wait().unwrap();
+    drop(by_hand);
     scene.until("the line", || server.text() == STOPPED).await;
     a_while().await;
     assert_eq!(scene.place.started().len(), 1);
+
+    // Once asked, the app goes on after a start that failed, whoever started the last server.
+    scene.mark(CRASH);
+    server.start.notify_one();
+    scene.until("the line", || server.text() == GAVE_UP).await;
+    assert_eq!(scene.place.started().len(), 1 + STARTS as usize);
+    task.abort();
+}
+
+/// It is only slow, however long: another start would end the inspection it may be in.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn the_apps_own_server_that_does_not_answer_is_left_alone_and_the_line_says_so() {
+    let scene = Scene::new();
+    let (server, task) = scene.watched().await;
+    let own = scene.place.running()[0];
+    signal("-STOP", own);
+    scene
+        .until("the line", || server.text().contains("does not answer"))
+        .await;
+    assert!(
+        server.text().contains(&own.to_string()),
+        "{}",
+        server.text()
+    );
+    tokio::time::sleep(scene.place.launch().patience * 2).await;
+    assert_eq!(scene.place.running(), [own]);
+    assert_eq!(scene.place.started(), [own], "nothing was started");
+    signal("-CONT", own);
+    scene
+        .until("the line leaves", || server.text().is_empty())
+        .await;
+    assert_eq!(scene.place.running(), [own]);
+    task.abort();
+}
+
+/// The test binary under the server's name: what is stopped goes by the program file.
+#[cfg(target_os = "macos")]
+fn server_program(scene: &Scene) -> PathBuf {
+    let bin = scene.place.dir.join(crate::server_process::SERVER_BIN_NAME);
+    std::fs::copy(std::env::current_exe().unwrap(), &bin).unwrap();
+    bin
+}
+
+/// A person holds it in a debugger or stopped it with Ctrl-Z.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_silent_server_a_person_started_is_never_stopped() {
+    let scene = Scene::new();
+    let mut by_hand = scene.by_hand(&server_program(&scene), false).await;
+    let (server, task) = scene.watched().await;
+    signal("-STOP", by_hand.0.id());
+    scene.until("the button", || server.asks()).await;
+    let says = server.text();
+    assert!(says.contains(&by_hand.0.id().to_string()), "{says}");
+    tokio::time::sleep(scene.place.launch().patience * 2).await;
+    assert!(by_hand.is_there(), "it was stopped");
+    assert_eq!(server.text(), says, "the line stays");
+    assert_eq!(scene.place.started().len(), 1);
+    signal("-CONT", by_hand.0.id());
+    scene
+        .until("the line leaves", || server.text().is_empty())
+        .await;
+    assert!(by_hand.is_there(), "nor was it told to stop meanwhile");
+    task.abort();
+}
+
+/// An app started it and nobody waits for it any more: it is replaced.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_silent_server_an_app_started_is_replaced() {
+    let scene = Scene::new();
+    let mut other = scene.by_hand(&server_program(&scene), true).await;
+    let (server, task) = scene.watched().await;
+    signal("-STOP", other.0.id());
+    scene
+        .until("the next server", || scene.place.started().len() == 2)
+        .await;
+    scene.server_up().await;
+    assert!(!other.is_there());
+    scene
+        .until("the line leaves", || server.text().is_empty())
+        .await;
     task.abort();
 }
 
@@ -297,18 +469,14 @@ async fn a_server_a_person_started_is_not_started_again_by_itself() {
 async fn a_program_that_took_the_address_is_left_alone() {
     let scene = Scene::new();
     let (server, task) = scene.watched().await;
-    signal("-KILL", scene.place.running()[0]);
-    let squatter = loop {
-        if let Ok(listener) = std::net::TcpListener::bind(&scene.place.addr) {
-            break listener;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    };
+    let squatter = scene.take_the_address();
     scene
         .until("the line", || server.text().contains("uses the address"))
         .await;
+    let before = scene.place.started();
     a_while().await;
-    assert_eq!(scene.place.started().len(), 1, "no server without a place");
+    assert_eq!(scene.place.started(), before, "no server without a place");
+    scene.unmark(CRASH);
     drop(squatter);
     scene.server_up().await;
     scene
@@ -323,30 +491,71 @@ async fn a_program_that_took_the_address_is_left_alone() {
 async fn a_server_of_another_build_is_not_competed_with() {
     let scene = Scene::new();
     let (server, task) = scene.watched().await;
-    signal("-KILL", scene.place.running()[0]);
-    let listener = loop {
-        if let Ok(listener) = std::net::TcpListener::bind(&scene.place.addr) {
-            break listener;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    let newer = wiremock::MockServer::builder()
-        .listener(listener)
-        .start()
-        .await;
-    wiremock::Mock::given(wiremock::matchers::path("/api/health"))
-        .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "status": "ok", "service": "camerata-server", "commit": "newer",
-            })),
-        )
-        .mount(&newer)
-        .await;
+    let _newer = other_build(scene.take_the_address()).await;
     scene
         .until("the line", || server.text() == OTHER_SERVER)
         .await;
+    assert!(server.holds(), "no decision goes to it");
+    let before = scene.place.started();
     a_while().await;
+    assert_eq!(scene.place.started(), before);
+    task.abort();
+}
+
+/// The server program was replaced while the app is open, as by an update, and then the server
+/// dies. The app does not keep a server it must not use, nor tell the person to quit it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_replaced_server_program_is_stopped_again_and_said() {
+    let scene = Scene::new();
+    let (server, task) = scene.watched().await;
+    scene.mark(NEWER);
+    signal("-KILL", scene.place.running()[0]);
+    for starts in [2, 3] {
+        scene
+            .until("the line", || {
+                server.text() == REPLACED && scene.place.started().len() == starts
+            })
+            .await;
+        assert!(server.asks());
+        assert!(server.holds(), "no decision goes to it");
+        scene
+            .until("it is stopped", || scene.place.running().is_empty())
+            .await;
+        a_while().await;
+        assert_eq!(scene.place.started().len(), starts, "not tried again");
+        server.start.notify_one();
+    }
+    scene
+        .until("the third try", || scene.place.started().len() == 4)
+        .await;
+    scene.until("the line", || server.asks()).await;
+    assert!(server.holds());
+
+    scene.unmark(NEWER);
+    server.start.notify_one();
+    scene.server_up().await;
+    scene
+        .until("the line leaves", || server.text().is_empty())
+        .await;
+    assert!(!server.holds(), "what waits is sent");
+    task.abort();
+}
+
+/// At launch the screen in place of the cockpit says it, so the server stays for it to ask and no
+/// line and no button stand beside it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_server_program_of_another_build_at_launch_is_left_to_the_mismatch_screen() {
+    let scene = Scene::new();
+    scene.mark(NEWER);
+    let (server, task) = scene.watched().await;
+    for _ in 0..20 {
+        tokio::time::sleep(FAST.look).await;
+        assert_eq!(server.text(), "");
+    }
     assert_eq!(scene.place.started().len(), 1);
+    assert_eq!(scene.place.running().len(), 1);
     task.abort();
 }
 
@@ -354,18 +563,56 @@ async fn a_server_of_another_build_is_not_competed_with() {
 #[serial(process_env)]
 async fn a_server_that_keeps_crashing_is_given_up_until_asked() {
     let scene = Scene::new();
-    let (server, task) = scene.watched().await;
-    let crash = scene.place.dir.join("crash");
-    std::fs::write(&crash, "").unwrap();
+    // Far longer than a start takes, so that only the pause explains the time between two.
+    let pause = Duration::from_millis(500);
+    let (server, task) = scene.watched_at(Pace { pause, ..FAST }).await;
+    scene.mark(CRASH);
     signal("-KILL", scene.place.running()[0]);
-    let since = Instant::now();
     scene.until("the line", || server.text() == GAVE_UP).await;
-    // 1 + 2 + 4 + 8 pauses lie between five starts.
-    assert!(since.elapsed() >= FAST.pause * 15, "{:?}", since.elapsed());
     a_while().await;
-    assert_eq!(scene.place.started().len(), 1 + STARTS as usize);
+    let starts = scene.place.starts();
+    assert_eq!(starts.len(), 1 + STARTS as usize);
+    // The first new one comes at once, and each pause after it is twice the last.
+    for (n, two) in starts[1..].windows(2).enumerate() {
+        let between = Duration::from_millis(two[1].1 - two[0].1);
+        let pause = pause * 2_u32.pow(u32::try_from(n).unwrap());
+        assert!(between >= pause, "start {n}: {between:?} of {pause:?}");
+    }
 
-    std::fs::remove_file(&crash).unwrap();
+    scene.unmark(CRASH);
+    server.start.notify_one();
+    scene.server_up().await;
+    scene
+        .until("the line leaves", || server.text().is_empty())
+        .await;
+    task.abort();
+}
+
+/// Each server lives long enough to count as steady and then dies. That does not go on forever.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_server_that_dies_after_each_steady_run_is_given_up_within_the_hour() {
+    let scene = Scene::new();
+    let steady = Duration::ZERO;
+    let (server, task) = scene.watched_at(Pace { steady, ..FAST }).await;
+    for n in 1..=STARTS_AN_HOUR {
+        signal("-KILL", scene.place.running()[0]);
+        scene
+            .until("the next server", || scene.place.started().len() == n + 1)
+            .await;
+        scene
+            .until("the line leaves", || server.text().is_empty())
+            .await;
+        // It is seen to run, so the count of starts in a row begins again.
+        a_while().await;
+    }
+    signal("-KILL", scene.place.running()[0]);
+    scene
+        .until("the line", || server.text() == KEEPS_STOPPING)
+        .await;
+    a_while().await;
+    assert_eq!(server.text(), KEEPS_STOPPING, "the line stays");
+    assert_eq!(scene.place.started().len(), STARTS_AN_HOUR + 1);
     server.start.notify_one();
     scene.server_up().await;
     scene

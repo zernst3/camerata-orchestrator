@@ -122,3 +122,119 @@ async fn a_saved_draft_shows_the_check_and_no_error() {
     assert!(html.contains("Auto-saved at"), "{html}");
     assert!(!html.contains("Draft not saved"), "{html}");
 }
+
+/// A server that takes every draft and every decision.
+async fn taking_server(status: u16) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                "ok": status == 200, "message": REFUSAL,
+            })),
+        )
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Save `mark` as the draft and give back what the screen heard of it.
+async fn heard_of_a_save(queue: &DraftSaves, mark: &str) -> Vec<Result<(), String>> {
+    let draft: OnboardingDraft = serde_json::from_value(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])), "viewed_repo": mark,
+    }))
+    .expect("draft");
+    let mut heard = Vec::new();
+    save_onboarding_draft_ordered(queue, draft, |outcome| heard.push(outcome)).await;
+    heard
+}
+
+async fn saved_marks(server: &MockServer) -> Vec<String> {
+    let requests = server.received_requests().await.unwrap_or_default();
+    let mark = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+    requests
+        .iter()
+        .map(|r| mark(&r.body)["viewed_repo"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The server is gone and comes back: nobody changes anything meanwhile, and the draft is stored.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_draft_no_server_took_is_sent_again_until_one_does() {
+    let server = taking_server(200).await;
+    let gone = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
+    let queue = DraftSaves::default();
+    let (heard, _back) = tokio::join!(heard_of_a_save(&queue, "first"), async {
+        tokio::time::sleep(DECISION_RETRY * 2).await;
+        drop(gone);
+        camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri())
+    });
+    assert!(heard.len() > 1, "{heard:?}");
+    assert!(heard[0].is_err(), "the screen says so meanwhile");
+    assert_eq!(heard.last(), Some(&Ok(())));
+    assert_eq!(saved_marks(&server).await, ["first"]);
+    assert!(queue.borrow().is_idle());
+}
+
+/// A change made meanwhile replaces the draft that waits.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_newer_draft_goes_in_place_of_the_one_that_waits() {
+    let server = taking_server(200).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let queue = DraftSaves::default();
+    crate::server_line::LINE.hold(true);
+    tokio::join!(heard_of_a_save(&queue, "first"), async {
+        heard_of_a_save(&queue, "second").await;
+        tokio::time::sleep(DECISION_RETRY / 2).await;
+        crate::server_line::LINE.hold(false);
+    });
+    assert_eq!(saved_marks(&server).await, ["second"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_draft_the_server_refused_is_not_sent_again() {
+    let server = taking_server(413).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let heard = heard_of_a_save(&DraftSaves::default(), "first").await;
+    assert_eq!(heard, [Err(REFUSAL.to_string())]);
+    assert_eq!(saved_marks(&server).await.len(), 1);
+}
+
+/// A server that answers on the address and is not known to be this app's gets no decision, in no
+/// form, and none is read from it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn no_decision_goes_to_a_server_that_is_not_known_to_be_the_apps() {
+    use camerata_ui_core::decision_sync::{DecisionTransport, OpError};
+    let server = taking_server(200).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let store = HttpDecisions {
+        project_id: "p1".to_string(),
+    };
+    let migrate = serde_json::from_value(serde_json::json!({
+        "migrated_from_draft": true, "dispositions": {},
+    }))
+    .unwrap();
+    let decision = serde_json::from_value(serde_json::json!({
+        "scope": "site", "key": "k", "state": "confirmed",
+    }))
+    .unwrap();
+    crate::server_line::LINE.hold(true);
+    let answers = [
+        store.post(&decision).await.map(|_| ()),
+        store.revoke("d1").await,
+        store.migrate(&migrate).await,
+    ];
+    let read = store.fetch().await;
+    crate::server_line::LINE.hold(false);
+    for answer in answers {
+        assert!(matches!(answer, Err(OpError::Unreachable(_))), "{answer:?}");
+    }
+    assert!(read.is_none());
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+
+    let _ = store.post(&decision).await;
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

@@ -1,5 +1,6 @@
 //! The line over every screen that says why there is no server and what to do.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 
 use dioxus::prelude::*;
@@ -21,6 +22,8 @@ pub struct Line {
     news: watch::Sender<Option<News>>,
     /// The person pressed Start again.
     pub start: Notify,
+    /// The server on the address is not known to be one of this app's build and folders.
+    unknown_server: AtomicBool,
 }
 
 /// The line of this app.
@@ -31,6 +34,7 @@ impl Line {
         Self {
             news: watch::channel(None).0,
             start: Notify::new(),
+            unknown_server: AtomicBool::new(false),
         }
     }
 
@@ -60,6 +64,17 @@ impl Line {
             text: text.into(),
             start_again: true,
         }));
+    }
+
+    /// Whether the server that answers from now on may take nothing: one that was just started and
+    /// not compared yet, or one of another build or on other folders.
+    pub fn hold(&self, hold: bool) {
+        self.unknown_server.store(hold, Ordering::SeqCst);
+    }
+
+    /// Whether what a person decided waits, although a server may answer.
+    pub fn holds(&self) -> bool {
+        self.unknown_server.load(Ordering::SeqCst)
     }
 
     /// Whether the line waits for the person.

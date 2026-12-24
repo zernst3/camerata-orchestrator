@@ -199,16 +199,26 @@ server has not stored is only kept there, and it is sent when a server answers a
 the bottom of the window says what happens:
 
 - **The server crashed.** The app starts it again by itself, on the same data folder and address. It
-  tries five times with growing pauses. If the server still does not stay up, the line says so and has
-  the button **Start again**.
+  tries five times with growing pauses, and at most ten times within an hour. If the server still does
+  not stay up, the line says so and has the button **Start again**.
+- **The server does not answer but still runs.** It may be busy with an inspection, so the app waits
+  for it. The line names its process. A server that you started by hand is never stopped by the open
+  app: quit it yourself, then press **Start again**.
+- **The server program was replaced by another version while the app was open.** The app stops the
+  new server at once and sends it nothing. Put the server program of the app's version back, then
+  press **Start again**. If you cannot, write down the decisions the screen shows as not stored,
+  then close the app and open it again.
 - **Two copies of the app are open and you close the one that started the server.** The other copy
   starts the next server within a few seconds.
 - **Someone stopped the server, or it was started by hand and is gone.** The app does not start it by
   itself. Press **Start again**.
 
 An inspection that was running when the server stopped is interrupted, as after a restart of the app.
-It is saved, and the app never goes on with it by itself: open it from the saved inspections and use
-**Run what remains**.
+It is saved, and the app never goes on with it by itself. The offer to finish it, with **Run what
+remains**, is on the Inspection tab while no results are open there. When results are open, press
+**Start over** first: it closes them and drops the choices saved with them, such as the rules you
+picked. The saved inspection and the decisions that are stored stay. Do not start a new inspection
+instead: what the first one paid for would be paid for again.
 
 ### Backend: CLI vs API (per project)
 
