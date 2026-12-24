@@ -144,15 +144,7 @@ impl<'f> Project<'f> {
                 })
             })
             .collect();
-        // Routes, and code that no route hands a request to.
-        let apart: &[&str] = match known {
-            Known::Nuxt => &nuxt::NO_HELPERS,
-            Known::Functions => &[],
-            _ => &[routes],
-        };
-        let is_helper = |f: &&File<'_>| {
-            is_ecma(f.inner) && !apart.iter().any(|folder| f.inner.starts_with(folder))
-        };
+        let is_helper = |f: &&File<'_>| is_ecma(f.inner) && !is_apart(known, f);
         Project {
             helpers_ask: files.iter().filter(is_helper).any(|f| asks(f.text)),
             files,
@@ -203,13 +195,7 @@ impl<'f> Project<'f> {
             return Methods::NotShown;
         };
         let tree = &module.tree;
-        let takes_method = tree.subtree(at.node).any(|node| {
-            matches!(
-                tree.kind(node),
-                "shorthand_property_identifier_pattern" | "pair_pattern"
-            ) && tree.text(node).split(':').next() == Some("method")
-        });
-        if asks(tree.text(tree.root())) || takes_method {
+        if asks(tree.text(tree.root())) {
             return Methods::NotShown;
         }
         if self.helpers_ask && self.hands_on(module, at.node) {
@@ -270,11 +256,52 @@ impl<'f> Project<'f> {
     }
 }
 
-/// Whether the code looks at the method of a request.
+/// Whether no handler hands a request to the code of `file`: it is a route itself, or code of the
+/// pages.
+fn is_apart(known: Known, file: &File<'_>) -> bool {
+    let name = file.inner.rsplit('/').next().unwrap_or(file.inner);
+    let gives_more = [
+        "export async function",
+        "export const",
+        "export function",
+        "export {",
+    ]
+    .iter()
+    .any(|form| file.text.contains(form));
+    let is_in = |folders: &[&str]| folders.iter().any(|f| file.inner.starts_with(f));
+    match known {
+        Known::Svelte => name.starts_with('+'),
+        Known::Astro => is_in(&["src/pages/"]) && !file.inner.contains("/_"),
+        Known::Nuxt => is_in(&nuxt::NO_HELPERS) || (is_in(&nuxt::HANDLERS) && !gives_more),
+        Known::Functions => false,
+    }
+}
+
+/// Whether the code may look at the method of a request, in whatever form: `event.method`,
+/// `const { method } = event`, `assertMethod(event)`. Only `method: "POST"`, which an own request
+/// is given, and a line that is a comment are known to be something else.
 fn asks(text: &str) -> bool {
-    ["assertMethod", "getMethod", "isMethod", ".method"]
-        .iter()
-        .any(|word| text.contains(word))
+    text.lines()
+        .map(str::trim)
+        .filter(|line| {
+            !["//", "*", "/*"]
+                .iter()
+                .any(|start| line.starts_with(start))
+        })
+        .any(|line| {
+            line.match_indices("ethod").any(|(at, word)| {
+                let (before, after) = (&line[..at], &line[at + word.len()..]);
+                let goes_on = |c: char| c.is_alphanumeric() || c == '_';
+                if after.starts_with(goes_on) || !before.ends_with(['m', 'M']) {
+                    return false;
+                }
+                let before = &before[..before.len() - 1];
+                let after = after.trim_start_matches(['"', '\'']).trim_start();
+                let value = after.strip_prefix(':').map(str::trim_start);
+                let is_given = value.is_some_and(|v| v.starts_with(['"', '\'']));
+                before.ends_with(goes_on) || !is_given
+            })
+        })
 }
 
 impl Found {

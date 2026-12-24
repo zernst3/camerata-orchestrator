@@ -206,7 +206,7 @@ pub enum Why {
     FrameworkNotRead,
     MadeInBuild,
     PageAnswersToo,
-    AnotherIsNearer,
+    MoreThanOneFits,
 }
 
 impl Why {
@@ -241,9 +241,8 @@ impl Why {
                 "the answer may be made when the app is built, so a schedule starts nothing"
             }
             Why::PageAnswersToo => "a page at the same address answers whoever asks for HTML",
-            Why::AnotherIsNearer => {
-                "the route with this very address doesn't take the method, and one for many \
-                 addresses does"
+            Why::MoreThanOneFits => {
+                "more than one route fits the address, and one of them doesn't take the method"
             }
             Why::MayAnswerFirst => "code in front of the routes may answer the address first",
         }

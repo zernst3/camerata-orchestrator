@@ -29,20 +29,22 @@ const CHANGES: [&str; 13] = [
 ];
 
 /// Folders whose code no handler hands a request to.
-pub(super) const NO_HELPERS: [&str; 10] = [
+pub(super) const NO_HELPERS: [&str; 8] = [
     "app/",
     "components/",
     "composables/",
     "pages/",
     "plugins/",
-    "server/api/",
     "server/middleware/",
     "server/plugins/",
-    "server/routes/",
     "stores/",
 ];
 
-/// Functions of h3 that get the request and refuse no method (<https://h3.dev/utils/request>).
+/// Folders in which each file is a handler. One that gives out more is a helper as well.
+pub(super) const HANDLERS: [&str; 2] = ["server/api/", "server/routes/"];
+
+/// Functions of h3 that get the request and only read or answer. One that is missing here only
+/// leaves the method open.
 pub(super) const READS: [&str; 22] = [
     "deleteCookie",
     "getCookie",

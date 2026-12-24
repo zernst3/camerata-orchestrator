@@ -249,7 +249,7 @@ fn the_older_settings_of_vercel_leave_everything_open_in_one_note() {
 
 #[test]
 fn a_page_for_many_addresses_does_not_hide_the_route_with_the_very_address() {
-    let nearer = ["not compared: /jobs/a: the route with this very address doesn't take the method, and one for many addresses does"];
+    let nearer = ["not compared: /jobs/a: more than one route fits the address, and one of them doesn't take the method"];
     let next = |more: &[(&str, &str)]| app("next", "/jobs/a", more);
     let page = ("app/jobs/[id]/page.tsx", "export default function P() {}");
     assert_eq!(next(&[page, ("app/jobs/a/route.ts", POST)]), nearer);

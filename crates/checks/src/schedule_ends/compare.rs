@@ -171,12 +171,23 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
         }
         return doubt.map_or_else(|| wrong_method(&whole), not);
     }
-    // Where the files decide, the nearest route gets the request, whatever its method.
-    let is_exact = |r: &&&Route| r.pattern.0.iter().all(|p| matches!(p, Part::Text(_)));
-    let mut exact = whole.iter().filter(is_exact).peekable();
-    let nearest = exact.peek().map(|r| r.place.clone());
-    if !app.any_case && nearest.is_some() && !exact.any(|r| answers(r)) {
-        return Outcome::Not(Why::AnotherIsNearer, nearest);
+    // Where the files decide, one route gets the request, whatever its method, and the very address
+    // goes first. Which of two with variable parts it is, is not followed.
+    if !app.any_case {
+        let is_exact = |r: &&&Route| r.pattern.0.iter().all(|p| matches!(p, Part::Text(_)));
+        let exact: Vec<&&Route> = whole.iter().filter(is_exact).collect();
+        let first = if exact.is_empty() {
+            whole.iter().collect()
+        } else {
+            exact
+        };
+        let refuses = |r: &&&Route| {
+            let mut same = first.iter().filter(|other| other.pattern == r.pattern);
+            !same.any(|other| answers(other))
+        };
+        if let Some(route) = first.iter().copied().find(|r| refuses(r)) {
+            return Outcome::Not(Why::MoreThanOneFits, Some(route.place.clone()));
+        }
     }
     if let Some(other) = ending(app, address) {
         return other;
