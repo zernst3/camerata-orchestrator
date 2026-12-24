@@ -1,0 +1,147 @@
+More apps for settings (L) and schedules (N): places where a new rule could keep quiet about a fault. All made up.
+
+=== BAD L01 a name that only the build on GitHub has, read by the running app on Fly
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- fly.toml
+app = "a"
+[env]
+  PORT = "3000"
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const release = need(process.env.GITHUB_SHA!);
+=== BAD L02 a name of Vercel in an app that runs on Fly
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- fly.toml
+app = "a"
+[env]
+  PORT = "3000"
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const self = "https://" + process.env.VERCEL_URL;
+=== BAD L03 two programs from one folder, only one gets the setting
+--- package.json
+{"name":"a"}
+--- docker-compose.yml
+services:
+  web:
+    build: .
+    command: node src/web.js
+    environment:
+      PORT: 3000
+  worker:
+    build: .
+    command: node src/worker.js
+    environment:
+      QUEUE_URL: redis://q
+--- src/web.ts
+export const q = open(process.env.QUEUE_URL!);
+--- src/worker.ts
+export const q = open(process.env.QUEUE_URL!);
+=== BAD L04 one place has another value, the other place needs the setting
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const a = process.env.MAIL_FROM ?? "a@example.com";
+--- src/b.ts
+export const b = send(process.env.MAIL_FROM!);
+=== BAD L05 a schema says optional, the example has another spelling
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+SENTRY_DNS=
+--- src/env.ts
+import { z } from "zod";
+export const env = z.object({ DATABASE_URL: z.string(), SENTRY_DSN: z.string().optional() }).parse(process.env);
+=== BAD L06 a fallback that stops the program
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const k = process.env.STRIPE_KEY || fail("STRIPE_KEY");
+if (!process.env.MAIL_KEY) throw new Error("MAIL_KEY is missing");
+function fail(n: string): never { throw new Error(n); }
+=== BAD L07 a comment says the setting is gone, the code reads it
+--- package.json
+{"name":"a"}
+--- .env.example
+# OLD_KEY was replaced by nothing
+DATABASE_URL=
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const k = use(process.env.OLD_KEY!);
+=== BAD N01 functions with a sign-in in front (middleware of Vercel)
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- middleware.ts
+export default function middleware(req: Request) { if (!req.headers.get("cookie")) return new Response("no", { status: 401 }); }
+--- api/clean.ts
+export default (req, res) => res.end("ok");
+=== BAD N02 SvelteKit with a sign-in in front (middleware of Vercel)
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- middleware.ts
+export default function middleware(req: Request) { if (!req.headers.get("cookie")) return new Response("no", { status: 401 }); }
+--- src/routes/api/clean/+server.ts
+export const GET = async () => new Response("ok");
+=== BAD N03 a page and a server file with only POST at one address
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/jobs/clean","schedule":"0 0 * * *"}]}
+--- src/routes/jobs/clean/+page.svelte
+<form method="post"><button>Clean</button></form>
+--- src/routes/jobs/clean/+server.ts
+export const POST = async () => { await clean(); return new Response("ok"); };
+=== BAD N04 Nuxt: a helper of the app refuses everything but POST
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- server/utils/post.ts
+export const onlyPost = (fn) => defineEventHandler((event) => { assertMethod(event, "POST"); return fn(event); });
+--- server/api/clean.ts
+export default onlyPost(() => "ok");
+=== BAD N05 functions: a helper of the app refuses everything but POST
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- lib/post.ts
+export const onlyPost = (fn) => (req, res) => req.method === "POST" ? fn(req, res) : res.status(405).end();
+--- api/clean.ts
+import { onlyPost } from "../lib/post";
+export default onlyPost((req, res) => res.end("ok"));
+=== BAD N06 SvelteKit: a page is called, the work is in another address
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- src/routes/[...rest]/+page.svelte
+<p>Not here</p>
+--- src/routes/api/cleanup/+server.ts
+export const GET = async () => new Response("ok");
+=== BAD N07 functions: only a helper file has the name
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/_clean","schedule":"0 0 * * *"}]}
+--- api/_clean.ts
+export default (req, res) => res.end("ok");
+--- api/b.ts
+export default (req, res) => res.end("ok");

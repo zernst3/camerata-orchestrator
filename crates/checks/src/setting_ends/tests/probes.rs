@@ -1,4 +1,4 @@
-//! The small apps of the three independent reviews (#1808), made up at weak spots. `GOOD` is a correct
+//! The small apps of the four independent reviews (#1808), made up at weak spots. `GOOD` is a correct
 //! app, `BAD` one with a fault, `UNSURE` one that may be either.
 
 use super::{compared, lines};
@@ -135,7 +135,8 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
         ),
         (
             include_str!("probes/third-settings.txt"),
-            expected([51, 35, 8, 5, 0, 1, 2], [0; 4], [4, 2, 0], [8, 2, 7, 2]),
+            // E09 reads a name of Vercel, and no file shows that the app runs there.
+            expected([51, 35, 4, 8, 0, 2, 2], [0; 4], [4, 2, 0], [9, 2, 7, 2]),
         ),
         (
             include_str!("probes/third-schedules.txt"),
@@ -150,6 +151,23 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
         (
             include_str!("probes/third-sentences.txt"),
             expected([5, 0, 0, 0, 2, 3, 0], [0; 4], [0; 3], [8, 3, 0, 0]),
+        ),
+        (
+            include_str!("probes/last-apps.txt"),
+            expected(
+                [17, 9, 2, 5, 1, 0, 0],
+                [13, 12, 0, 1],
+                [6, 7, 0],
+                [5, 2, 14, 2],
+            ),
+        ),
+        (
+            include_str!("probes/last-more.txt"),
+            expected([0; 7], [0; 4], [2, 12, 0], [0, 0, 14, 1]),
+        ),
+        (
+            include_str!("probes/last-breaks.txt"),
+            expected([0; 7], [1, 0, 0, 1], [0, 1, 0], [1, 1, 1, 1]),
         ),
     ] {
         assert_eq!(count(text), expected);

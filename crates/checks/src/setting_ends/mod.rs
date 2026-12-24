@@ -70,10 +70,12 @@ pub fn in_repo(repo: &RepoView<'_>, files_whole: bool, on: bool) -> Option<Compa
 pub fn read(repo: &RepoView<'_>) -> Ends {
     let packages = Packages::read(repo.files);
     let mut ends = Ends::default();
-    code::read(repo.files, &packages, &mut ends);
+    let programs = deployment::programs(repo.files);
+    let tools = tools::Tools::read(repo.files, &packages, &programs);
+    code::read(repo.files, &packages, &tools, &mut ends);
     unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
-    deployment::read(repo.files, &packages, &mut ends);
+    deployment::read(&programs, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
     ends
 }

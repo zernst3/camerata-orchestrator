@@ -2,7 +2,7 @@
 
 Slices 1 and 2 are written. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
 
-## 0. What the three reviews changed (2026-12-24)
+## 0. What the reviews changed (2026-12-24)
 
 Where this section and a later one differ, this one counts.
 
@@ -13,9 +13,9 @@ Where this section and a later one differ, this one counts.
 | Another spelling: other order, `URL` and `URI`, a slip in a longer word | Difference, held for a person |
 | The same, but the code or another file may set the right name, or a part that isn't read may use or set any | Can't tell |
 | A word more or less, a plural, a word cut short: `MAIL_KEY` and `MAIL_API_KEY`, `SMTP_PASS` and `SMTP_PASSWORD` | Difference, held for a person, when it is the only possible pair; otherwise can't tell |
-| A compose file, `fly.toml` or a `Dockerfile` gives the app of the package a value | Set. `A: ${A}` hands on what somebody else sets, and another folder may hold another program: both stay can't tell |
+| A compose file, `fly.toml` or a `Dockerfile` gives the app of the package a value | Set, when every program that is built from the folder gets it; otherwise can't tell. `A: ${A}` hands on what somebody else sets, and another folder may hold another program: both stay can't tell |
 | Every place that reads it has another value or only switches something: `?? "x"`, `.default("x")`, `X ? a : b` | Not needed. `?? ""` and `?? fail()` don't count |
-| A tool sets it by itself: `NODE_ENV`, `CI`, `VERCEL_URL`, `import.meta.env.MODE` | Set. One short list for each tool, with its source (`tools.rs`) |
+| A tool sets it by itself: `NODE_ENV`, `CI`, `VERCEL_URL`, `import.meta.env.MODE` | Set, but only where the files show that this tool runs this code; otherwise can't tell. One short list for each tool, with its source (`tools.rs`) |
 | An example names a setting that no file we read uses | Can't tell, listed: `next start` reads `PORT` by itself |
 | Nothing sets a name the code reads, and the package has an example, a compose or a deploy file | Can't tell |
 | The same without such a file | No statement, only a count |
@@ -27,6 +27,17 @@ Where this section and a later one differ, this one counts.
 - Forms without a reader are named as not read: NestJS, SvelteKit `$env`, `c.env` of Hono, Go, Python, Vue, Svelte, Astro.
 
 **Schedules.** The key `schedules` of `vercel.json` is read beside `crons`; it sends `POST` unless it says `GET`. Where `middleware.ts` or `proxy.ts` may answer an address first, a schedule agrees when its route is there, and a note beside it names that code. SvelteKit, Nuxt, Astro and the functions of Vercel are read by the places of their files (`frameworks/`). Settings that move addresses leave the whole app open for that one reason; hooks, modules and integrations, which may add addresses, only leave a missing one open. Whether the newer schedules follow a redirect wasn't found, so there a redirect is open too. What stands in front counts by where its answer is imported from, not by its name. Files in `public` and the metadata files of Next.js are routes. The same address at the same time under two entries is open. Workflows and SQL that call an address by the clock are named as not read.
+
+**When a tool runs the code** (`tools.rs`). Next.js and Vite: the package uses it, and no command starts the file by itself. Vercel: `vercel.json` or its adapter stands in the package, and no file of another host does. GitHub: a workflow starts the file, directly or by a script, nothing else does, and the file gives nothing to other code.
+
+**When a schedule agrees less easily.**
+
+- Code in front is also `middleware.ts` or `middleware.js` at the top of any app on Vercel, and `proxy.entrypoint` of `vercel.json`. A matcher, in the file or in `proxy.matcher`, that leaves the address out takes the note away.
+- A handler of Nuxt takes every method only as a plain `defineEventHandler` that doesn't hand the request to code of the app that looks at the method. `fallback` of SvelteKit and `ALL` of Astro are held to the same.
+- A page of SvelteKit beside a `+server` file answers only who asks for HTML. If only the page would take the method, the row waits for a person; if both would, it is a note.
+- A page for many addresses (`/jobs/[id]`) doesn't answer for a route with the very address that refuses the method. This is a note.
+
+**Every new way to agree has an app with a fault as its test** (`tests/last_look.rs`), because each of these mistakes had made a fault silent.
 
 **Notes.** Nothing that is only "can't tell" is a row. `notes()` of both results gives one line for each cause with its number and places (`ends_notes.rs`).
 

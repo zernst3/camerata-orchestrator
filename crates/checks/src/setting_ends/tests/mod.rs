@@ -3,6 +3,7 @@
 mod code_shapes;
 mod differences;
 mod example_files;
+mod last_look;
 mod probes;
 mod review;
 mod second_review;

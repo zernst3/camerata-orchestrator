@@ -40,7 +40,9 @@ pub(super) fn can_do_without(module: &Module<'_>, node: NodeId) -> bool {
             }
             "unary_expression" if tree.text(up).starts_with('!') => {
                 let above = tree.parent(up);
-                return tree.is(above, "unary_expression") && tree.text(above).starts_with('!');
+                // `{ reuse: !X }` hands on a yes or a no, and `if (!X)` may stop the program.
+                return tree.is(above, "pair")
+                    || (tree.is(above, "unary_expression") && tree.text(above).starts_with('!'));
             }
             "ternary_expression" if is("condition") => {
                 return other("alternative").is_some_and(|b| !is_call(module, b));

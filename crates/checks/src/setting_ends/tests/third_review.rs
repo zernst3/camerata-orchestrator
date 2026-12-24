@@ -179,22 +179,27 @@ fn a_name_the_code_uses_as_it_is_stays_open() {
 
 #[test]
 fn a_tool_sets_its_own_names() {
+    // The last look found that a tool sets them only for the code it runs, so the app has to show
+    // the tool. The names of GitHub have their test in `last_look`.
     for code in [
         "go(process.env.NODE_ENV);",
-        "go(process.env.CI);",
         "go(process.env.VERCEL_URL!);",
-        "go(process.env.GITHUB_SHA!);",
         "go(process.env.NEXT_RUNTIME);",
         "go(import.meta.env.MODE, 1);",
         "go(import.meta.env.BASE_URL);",
         "const { NODE_ENV } = process.env; go(NODE_ENV);",
         "import { z } from 'zod'; z.object({ NODE_ENV: z.string() }).parse(process.env);",
     ] {
-        assert_eq!(
-            counts(&with("APP_BASE_URL=\n", code)),
-            (0, 1, 0, vec![]),
-            "{code}"
-        );
+        let found = compared(&[
+            (".env.example", "APP_BASE_URL=\n"),
+            (
+                "package.json",
+                r#"{"dependencies":{"next":"16","vite":"7"}}"#,
+            ),
+            ("vercel.json", "{}"),
+            ("src/app.ts", code),
+        ]);
+        assert_eq!(counts(&found), (0, 1, 0, vec![]), "{code}");
     }
     // Vite sets these only in `import.meta.env`, and a token is nobody's own.
     for name in [

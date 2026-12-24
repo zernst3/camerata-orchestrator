@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
 use super::schema::{self, Field};
-use super::tools;
+use super::tools::Tools;
 use super::without::{can_do_without, is_value};
 use super::writes::{self, Write};
 use crate::client_server::server::packages::Packages;
@@ -14,7 +14,12 @@ use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::model_calls::skipped;
 
-pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
+pub(super) fn read(
+    files: &[(String, String)],
+    packages: &Packages,
+    tools: &Tools,
+    ends: &mut Ends,
+) {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     for path in unread.keys() {
         ends.not_read.push(NotRead {
@@ -25,6 +30,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let mut reader = Reader {
         program: &program,
         packages,
+        tools,
         helpers: HashMap::new(),
         ends,
     };
@@ -53,6 +59,7 @@ pub(super) fn env_of(value: &Value<'_>) -> bool {
 struct Reader<'p, 's> {
     program: &'p Program<'s>,
     packages: &'p Packages,
+    tools: &'p Tools,
     /// Functions that get the name of a setting, with the position of the name.
     helpers: HashMap<At, usize>,
     ends: &'p mut Ends,
@@ -91,15 +98,19 @@ impl<'s> Reader<'_, 's> {
         let Some(name) = SettingName::read(name) else {
             return;
         };
+        let (path, unit) = (self.program.path(at.file), self.unit(at));
+        let module = self.program.module(at.file);
+        let is_shared = module.is_none_or(|m| !m.exports.is_empty() || !m.star_exports.is_empty());
+        let is_given = (self.tools).set(name.as_str(), in_build, (path, &unit), is_shared);
         self.ends.reads.push(Read {
-            need: if tools::sets(name.as_str(), in_build) {
+            need: if is_given {
                 Need::Given
             } else if is_spare {
                 Need::CanDoWithout
             } else {
                 Need::Needed
             },
-            unit: self.unit(at),
+            unit,
             place: Place::of(self.program, at),
             name,
         });
