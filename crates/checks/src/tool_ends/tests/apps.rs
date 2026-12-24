@@ -1,12 +1,16 @@
-//! The made-up apps of the first review (`docs/review-probes/1808/` on its own branch): 42 correct
-//! ones and 36 with a fault, most of them chosen at weak spots. Two things must hold: no
-//! difference in a correct app, and at least one line about every app with a fault.
+//! The made-up apps of the two reviews (`docs/review-probes/1808/` on its own branch). First: 42
+//! correct ones and 36 with a fault, most of them chosen at weak spots. Second: 34 ordinary ones,
+//! half of them with an everyday fault, and 32 correct ones written to provoke a wrong difference.
+//! Two things must hold: no difference in a correct app, and at least one line about every app
+//! with a fault.
 
 use super::ends;
 use crate::tool_ends::compare::{compare, Compared};
 
 const CORRECT: &str = include_str!("apps/correct.txt");
 const FAULT: &str = include_str!("apps/fault.txt");
+const ORDINARY: &str = include_str!("apps/ordinary.txt");
+const HARD: &str = include_str!("apps/hard.txt");
 const SENTENCES: &str = include_str!("apps/sentences.txt");
 
 /// The apps of one file: `=== TITLE`, then `--- path` before each of its files.
@@ -23,10 +27,19 @@ fn apps(text: &'static str) -> Vec<(&'static str, Compared)> {
     text.split("\n=== ").map(app).collect()
 }
 
+/// The ordinary apps that are correct, or those with a fault.
+fn ordinary(kind: &str) -> Vec<(&'static str, Compared)> {
+    let mut apps = apps(ORDINARY);
+    apps.retain(|(title, _)| title.starts_with(kind));
+    apps
+}
+
 #[test]
 fn no_correct_app_gets_a_difference() {
-    let apps = apps(CORRECT);
-    assert_eq!(apps.len(), 42);
+    let mut apps = apps(CORRECT);
+    apps.extend(ordinary("GOOD"));
+    apps.extend(self::apps(HARD));
+    assert_eq!(apps.len(), 42 + 17 + 32);
     let wrong: Vec<_> = apps
         .iter()
         .filter(|(_, found)| !found.differences.is_empty())
@@ -37,8 +50,9 @@ fn no_correct_app_gets_a_difference() {
 
 #[test]
 fn nothing_is_missed_without_a_word_in_an_app_with_a_fault() {
-    let apps = apps(FAULT);
-    assert_eq!(apps.len(), 36);
+    let mut apps = apps(FAULT);
+    apps.extend(ordinary("BAD"));
+    assert_eq!(apps.len(), 36 + 17);
     let missed: Vec<_> = apps
         .iter()
         .filter(|(_, found)| found.lines().is_empty())
@@ -66,9 +80,9 @@ fn the_reader_is_told_what_stands_where() {
 /// Each app counts once, for the strongest thing that is said about it.
 #[test]
 fn what_is_said_about_the_apps_is_counted() {
-    let count = |text| {
+    let count = |apps: Vec<(&str, Compared)>| {
         let mut said = [0; 4];
-        for (_, found) in apps(text) {
+        for (_, found) in apps {
             let which = [
                 !found.differences.is_empty(),
                 !found.held.is_empty(),
@@ -80,6 +94,39 @@ fn what_is_said_about_the_apps_is_counted() {
         said
     };
     // Certain, for a person to decide, "can't tell" or "not read", nothing.
-    assert_eq!(count(CORRECT), [0, 0, 29, 13]);
-    assert_eq!(count(FAULT), [13, 2, 21, 0]);
+    assert_eq!(count(apps(CORRECT)), [0, 0, 29, 13]);
+    assert_eq!(count(apps(FAULT)), [13, 2, 21, 0]);
+    assert_eq!(count(ordinary("GOOD")), [0, 0, 5, 12]);
+    assert_eq!(count(ordinary("BAD")), [12, 0, 5, 0]);
+    assert_eq!(count(apps(HARD)), [0, 0, 21, 11]);
+}
+
+#[test]
+fn a_likely_fault_stands_first() {
+    let apps = ordinary("BAD");
+    for (title, part) in [
+        ("BAD O15", "`ingredients`"),
+        ("BAD O29", "`refund_payment`"),
+        ("BAD O32", "`cancel_room`"),
+    ] {
+        let (_, found) = apps.iter().find(|(t, _)| t.starts_with(title)).unwrap();
+        let first = &found.lines()[0];
+        assert!(
+            first.starts_with("Likely a fault, for a person to check: ") && first.contains(part),
+            "{title}: {first}"
+        );
+    }
+}
+
+#[test]
+fn nobody_says_that_no_model_is_told_when_a_list_was_not_read() {
+    let apps = ordinary("GOOD");
+    let (_, found) = apps.iter().find(|(t, _)| t.contains("O22")).unwrap();
+    assert_eq!(found.notes.len(), 2);
+    for note in &found.notes {
+        assert_eq!(
+            note.reason,
+            "it is run, and no description we read has its name"
+        );
+    }
 }

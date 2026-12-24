@@ -1,7 +1,7 @@
 //! What JavaScript and TypeScript do with a tool call that the reader does not understand: no
 //! difference is claimed then, and the line is named. Each has a twin that stays certain.
 
-use super::compare_ecma::{compared, looped, silent, with, TOOLS};
+use super::compare_ecma::{compared, is_open, looped, silent, with, TOOLS};
 use crate::tool_ends::compare::Compared;
 use crate::tool_ends::reasons::TOOLS_NOT_SHOWN;
 
@@ -29,8 +29,7 @@ fn missing_is_certain(run: &str) {
 fn first_is_open(found: &Compared, part: &str) {
     assert!(found.differences.is_empty(), "{part}: {:#?}", found.lines());
     let said = found.lines();
-    let is_said =
-        |l: &String| l.starts_with("Can't tell") && l.contains("`get_order`") && l.contains(part);
+    let is_said = |l: &String| is_open(l) && l.contains("`get_order`") && l.contains(part);
     assert!(said.iter().any(is_said), "{part}: {said:#?}");
 }
 
@@ -492,4 +491,54 @@ fn a_text_made_from_the_arguments_is_followed_to_where_it_goes() {
     ] {
         first_is_open(&run(then), "src/loop.ts:");
     }
+}
+
+#[test]
+fn an_old_field_read_only_where_the_described_one_is_missing_is_no_difference() {
+    let first = |body: &str| {
+        with(&format!(
+            "if (name === \"get_order\") {{ {body} }}\nif (name === \"refund_order\") return pay(args.orderId, args.amount);"
+        ))
+    };
+    for read in [
+        "return orders.load(args.orderId ?? args.id);",
+        "return orders.load(args.orderId || args.id.trim());",
+        "return orders.load(args.orderId ? args.orderId : args.id.trim());",
+        "return orders.load(!args.orderId ? args.id.trim() : args.orderId);",
+        "return orders.load(\"orderId\" in args ? args.orderId : args.id.trim());",
+        "if (args.orderId) return orders.load(args.orderId); else return orders.load(args.id.trim());",
+        "if (args.orderId != null) { return orders.load(args.orderId); } return orders.load(args.id.trim());",
+        "let key = args.orderId; if (!key) key = args.id.trim(); return orders.load(key);",
+        "let key = args.orderId; if (key === undefined) { key = args.id.trim(); } return orders.load(key);",
+    ] {
+        silent(&first(read), 2);
+        // The field that is asked for is not described either.
+        let wrong = read.replace("orderId", "order");
+        let found = first(&wrong);
+        assert!(!found.lines().is_empty() && found.agree < 2, "{wrong}");
+    }
+    for read in [
+        "return orders.load(args.orderId ? args.id.trim() : null);",
+        "return args.orderId === \"last\" ? orders.last() : orders.load(args.id.trim());",
+        "if (args.orderId) log(args.orderId); return orders.load(args.id.trim());",
+        "return orders.load(args.orderId ?? args.id.trim(), args.id.trim());",
+    ] {
+        let found = first(read);
+        assert_eq!(found.differences.len(), 1, "{read}: {:#?}", found.lines());
+    }
+}
+
+/// `is_damaged`: the description may have a field in the part that was not read.
+#[test]
+fn a_damaged_file_leaves_the_descriptions_in_it_open() {
+    let tools = |bad: &str| TOOLS.replace("properties: {", &format!("properties: {{ {bad}"));
+    let run = "if (name === \"get_order\") return orders.load(args.orderId, args.reason.trim());\nif (name === \"refund_order\") return pay(args.orderId, args.amount, args.reason.trim());";
+    let found =
+        |bad: &str| compared(&[("src/tools.ts", &tools(bad)), ("src/loop.ts", &looped(run))]);
+    assert_eq!(found("").differences.len(), 2);
+    let found = found("@@@ reason: { type: \"string\" }, ");
+    first_is_open(
+        &found,
+        "a part of the file that describes it could not be read",
+    );
 }

@@ -135,3 +135,24 @@ Slices 1 to 3 and the count of slice 5 are built. Nothing is wired in or switche
 - It doesn't look inside a value, and says so. Caches and packages that keep keys themselves are named as not counted.
 - In the review's 8 apps with a fault, the 5 faults that lie in a key give exactly one pair each. Two lie inside a value and one in a cache. The 8 correct apps give no pair.
 - **On the same 35 packages:** 141 keys in 7 packages, 90 with both ends, 51 loose ends, 147 pairs, none of them alike. Most are in built and minified files, so this says little about apps.
+
+## 8. After the second review
+
+**What changed in the comparison**
+
+- **A description counts only when every use of it was understood**, the same rule as for the name and the arguments. A loop, a `map`, an assignment into it, a copy with other fields, or a call to code that isn't read opens its fields. A new name, or a tool as a whole that goes to unread code, also opens which code runs it. Sending it, passing it on, copying it as it is and reading it open nothing.
+- `args |= {...}` in Python adds fields like `update` does.
+- A field that is read only where a described one is missing (`args.code ?? args.number`) is a note, not a difference. When the field asked for first isn't described either, the difference stays.
+- Only a use of the arguments can hide a field. A use of the name alone can't.
+- "No model is told about it" is said only when every list and name was read.
+- A likely fault stands first among the open lines and says so: a required field nobody reads, or a name that stands somewhere else while others of its list are run.
+
+| Made-up apps | Certain | Held | "Can't tell" or "not read" | Nothing said |
+|---|---|---|---|---|
+| First review, 42 correct | 0 | 0 | 29 | 13 |
+| First review, 36 with a fault | 13 | 2 | 21 | 0 |
+| Ordinary, 17 correct | 0 | 0 | 5 | 12 |
+| Ordinary, 17 with a fault | 12 | 0 | 5 | 0 |
+| Hard, 32 correct | 0 | 0 | 21 | 11 |
+
+Before, 15 of the 32 hard apps got a wrong certain difference. All these apps and counts are tests.

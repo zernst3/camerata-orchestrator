@@ -47,6 +47,8 @@ pub struct NotCompared {
     pub place: Place,
     /// Why, with the line that was not understood.
     pub reason: String,
+    /// What is known already speaks for a fault: a person looks at it first.
+    pub is_likely: bool,
 }
 
 /// What the comparison found.
@@ -95,10 +97,16 @@ pub fn compare(ends: &ToolEnds) -> Compared {
     let mut noted: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
     for run in ends.confirmed().flat_map(|d| &d.runs) {
         if noted.insert(run.name.as_str()) {
+            let reason = if ends.unread.is_empty() {
+                "it is run, and no model is told about it"
+            } else {
+                "it is run, and no description we read has its name"
+            };
             found.notes.push(NotCompared {
                 tool: run.name.clone(),
                 place: run.place.clone(),
-                reason: "it is run, and no model is told about it".to_string(),
+                reason: reason.to_string(),
+                is_likely: false,
             });
         }
     }
@@ -113,10 +121,15 @@ impl<'a> Comparison<'a> {
     }
 
     fn open(&mut self, tool: &Described, reason: String) {
+        self.leave(tool, reason, false);
+    }
+
+    fn leave(&mut self, tool: &Described, reason: String, is_likely: bool) {
         self.found.not_compared.push(NotCompared {
             tool: tool.name.clone(),
             place: tool.place.clone(),
             reason,
+            is_likely,
         });
     }
 
@@ -196,8 +209,13 @@ impl<'a> Comparison<'a> {
             .map(|d| (runs_others(&d), d))
             .filter(|(count, _)| *count > 0)
             .max_by(|(a, x), (b, y)| a.cmp(b).then(y.place.cmp(&x.place)));
-        if let Some(reason) = self.why_open(tool) {
-            self.open(tool, reason);
+        if let Some(change) = tool.changed.as_ref().filter(|change| change.renames) {
+            self.open(tool, said(&change.unsure));
+            return;
+        }
+        if let Some((reason, only_mentioned)) = self.why_open(tool) {
+            // Others of its list are run, and this name stands only where nothing is.
+            self.leave(tool, reason, only_mentioned && runner.is_some());
             return;
         }
         let Some((count, dispatch)) = runner else {
@@ -241,7 +259,8 @@ impl<'a> Comparison<'a> {
     }
 
     /// Why a tool that nothing is seen to run may still be run.
-    fn why_open(&self, tool: &Described) -> Option<String> {
+    /// Whether its name standing somewhere is all there is, too.
+    fn why_open(&self, tool: &Described) -> Option<(String, bool)> {
         let may_serve = |file: &str| self.services.may_serve(file, &tool.place.file);
         let shown = self
             .ends
@@ -271,16 +290,16 @@ impl<'a> Comparison<'a> {
             .find(|u| u.hides_code && may_serve(&u.place.file));
         let mentioned = self.ends.mentions.get(&tool.name);
         let mentioned = mentioned.into_iter().flatten().find(|p| may_serve(&p.file));
-        shown
+        let not_understood = shown
             .or_else(|| loose.cloned())
             .map(|unsure| said(&unsure))
-            .or_else(|| unread.map(|u| format!("{} in {}", u.reason, at(&u.place))))
-            .or_else(|| {
-                mentioned.map(|place| {
-                    let place = at(place);
-                    format!("the name also stands in {place}, where nothing is seen to run it")
-                })
-            })
+            .or_else(|| unread.map(|u| format!("{} in {}", u.reason, at(&u.place))));
+        not_understood.map(|reason| (reason, false)).or_else(|| {
+            let place = at(mentioned?);
+            let reason =
+                format!("the name also stands in {place}, where nothing is seen to run it");
+            Some((reason, true))
+        })
     }
 
     /// The fields the code reads against the ones the model is told about.
@@ -304,6 +323,12 @@ impl<'a> Comparison<'a> {
             self.open(tool, reason.to_string());
             return;
         }
+        let change = same_name.iter().find_map(|d| d.changed.as_ref());
+        let is_whole = |d: &&Described| d.fields.whole && d.changed.is_none();
+        let more = change.map_or_else(
+            || "the description may have more fields than the code shows".to_string(),
+            |change| said(&change.unsure),
+        );
         let mut is_silent = true;
         let mut told = BTreeSet::new();
         let mut taken = BTreeSet::new();
@@ -315,11 +340,17 @@ impl<'a> Comparison<'a> {
                     continue;
                 }
                 let place = at(&read.place);
-                if read.need == Need::Copes {
+                let instead_of = read.instead_of.as_ref();
+                let is_old = instead_of.is_some_and(|key| {
+                    let mut described = same_name.iter();
+                    described.any(|d| d.fields.needed.contains_key(key))
+                });
+                if read.need == Need::Copes || is_old {
                     self.found.notes.push(NotCompared {
                         tool: tool.name.clone(),
                         place: read.place.clone(),
                         reason: format!("the code reads `{field}`, which the description does not have, and can do without it"),
+                        is_likely: false,
                     });
                     continue;
                 }
@@ -327,8 +358,8 @@ impl<'a> Comparison<'a> {
                 let described_instead = unread_instead(tool, runs, field);
                 let reason = if with > 0 {
                     Some(format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}"))
-                } else if same_name.iter().any(|d| !d.fields.whole) {
-                    Some(format!("the description may have more fields than the code shows, and the code reads `{field}` in {place}"))
+                } else if !same_name.iter().all(is_whole) {
+                    Some(format!("{more}, and the code reads `{field}` in {place}"))
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
                     Some(format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}"))
                 } else {
@@ -358,6 +389,8 @@ impl<'a> Comparison<'a> {
             .flat_map(|d| &d.fields.needed)
             .filter_map(|(field, needed)| needed.then_some(field))
             .collect();
+        // Code that reads nothing at all may only stand in for what runs the tool.
+        let reads_any = runs.iter().any(|run| !run.reads.is_empty());
         for field in needed {
             let is_read = runs.iter().any(|run| run.reads.contains_key(field));
             let is_told = same_name
@@ -366,16 +399,13 @@ impl<'a> Comparison<'a> {
             if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
                 is_silent = false;
                 let run = at(&runs[0].place);
-                self.open(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"));
+                self.leave(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"), reads_any);
             }
         }
-        if is_silent && same_name.iter().all(|d| d.fields.whole) {
+        if is_silent && same_name.iter().all(is_whole) {
             self.found.agree += 1;
         } else if is_silent {
-            self.open(
-                tool,
-                "the description may have more fields than the code shows".to_string(),
-            );
+            self.open(tool, more);
         }
     }
 }
@@ -490,7 +520,16 @@ impl Compared {
                 sentence(d)
             )
         });
-        let open = self.not_compared.iter().map(|n| {
+        let (likely, open): (Vec<_>, Vec<_>) = self.not_compared.iter().partition(|n| n.is_likely);
+        let likely = likely.into_iter().map(|n| {
+            format!(
+                "Likely a fault, for a person to check: `{}` ({}): {}.",
+                n.tool,
+                at(&n.place),
+                n.reason
+            )
+        });
+        let open = open.into_iter().map(|n| {
             format!(
                 "Can't tell whether both ends of `{}` ({}) say the same: {}.",
                 n.tool,
@@ -506,6 +545,7 @@ impl Compared {
             .iter()
             .map(sentence)
             .chain(held)
+            .chain(likely)
             .chain(open)
             .chain(not_read)
             .collect()

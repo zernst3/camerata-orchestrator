@@ -26,12 +26,7 @@ impl What {
 
     /// It goes to code that is not read.
     pub(super) fn goes_to(self, callee: &str) -> String {
-        let is_short = callee.len() <= 60 && !callee.contains('\n');
-        if is_short {
-            format!("{} to `{callee}`, which is not read,", self.is())
-        } else {
-            format!("{} to code that is not read", self.is())
-        }
+        goes_to(self.is(), callee)
     }
 
     /// Something is done with it that no rule knows.
@@ -40,6 +35,22 @@ impl What {
     }
 }
 
+fn goes_to(what: &str, callee: &str) -> String {
+    let is_short = callee.len() <= 60 && !callee.contains('\n');
+    if is_short {
+        format!("{what} to `{callee}`, which is not read,")
+    } else {
+        format!("{what} to code that is not read")
+    }
+}
+
+/// What a model is told about a tool goes to code that is not read.
+pub(super) fn description_goes_to(callee: &str) -> String {
+    goes_to("the description goes", callee)
+}
+
+pub(super) const DESCRIPTION_USED: &str = "the description goes on in a way that is not followed";
+pub(super) const CHANGED: &str = "the description is changed after it was written";
 pub(super) const EVERY_OTHER: &str = "code runs for every name that is not asked for";
 pub(super) const TESTED: &str = "the name decides what runs in a way that is not followed";
 pub(super) const LOOKED_UP: &str = "what runs is looked up by the name and is not shown";

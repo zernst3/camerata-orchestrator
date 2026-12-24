@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::flow::Flow;
+use super::missing::instead_of;
 use super::objects::{constant, members, object};
 use super::roles::{parameter_name, Role, Roles};
 use super::schema::zod;
@@ -188,11 +189,15 @@ impl<'s> Runner<'_, '_, '_, 's> {
     fn place(&self, module: &Module<'s>, at: At, is_for_it: bool, found: &mut Found<'_>) {
         let program = self.program();
         let mut read = |key: &str, need: Need, at: At| {
-            let place = Place::of(program, at);
+            let mut read = Read::new(need, Place::of(program, at));
             if is_for_it || need == Need::Copes {
-                add(&mut found.reads, key, need, place);
+                if need != Need::Copes {
+                    read.instead_of = instead_of(self.flow, at, key);
+                }
+                add(&mut found.reads, key, read);
             } else {
-                add(&mut found.shared, key, Need::Copes, place);
+                read.need = Need::Copes;
+                add(&mut found.shared, key, read);
             }
         };
         if let Some(key) = asked_for(self.flow, module, at) {
@@ -228,7 +233,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     } else {
                         Need::Copes
                     };
-                    add(&mut found.reads, &key, need, Place::of(program, at));
+                    add(
+                        &mut found.reads,
+                        &key,
+                        Read::new(need, Place::of(program, at)),
+                    );
                 }
             }
             Role::Name | Role::Calls | Role::Call => return,
@@ -275,7 +284,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
 /// The key asked for in `args.hasOwnProperty("key")`, `Object.hasOwn(args, "key")` and
 /// `"key" in args`.
-fn asked_for(flow: &Flow<'_, '_, '_>, module: &Module<'_>, at: At) -> Option<String> {
+pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, module: &Module<'_>, at: At) -> Option<String> {
     let tree = &module.tree;
     let here = |node| At { node, ..at };
     let (on, key) = if tree.is(at.node, "binary_expression") {
@@ -327,15 +336,22 @@ pub(super) fn calls_of_own<'s>(
 }
 
 /// One read more of a field. Code that checks it once can do without it.
-fn add(reads: &mut BTreeMap<String, Read>, key: &str, need: Need, place: Place) {
+fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
     match reads.get_mut(key) {
         None => {
-            reads.insert(key.to_string(), Read { need, place });
+            reads.insert(key.to_string(), read);
         }
-        Some(known) if known.need != Need::Copes && (need == Need::Copes || need > known.need) => {
-            *known = Read { need, place };
+        Some(known) => {
+            // Read once whatever other fields there are, it is needed.
+            if known.instead_of != read.instead_of {
+                known.instead_of = None;
+            }
+            let is_new = read.need == Need::Copes || read.need > known.need;
+            if known.need != Need::Copes && is_new {
+                known.need = read.need;
+                known.place = read.place;
+            }
         }
-        Some(_) => {}
     }
 }
 
@@ -481,7 +497,13 @@ fn by_use(program: &Program<'_>, at: At, left: usize) -> Option<Need> {
                 let is_name = tree
                     .child(up, "name")
                     .is_some_and(|n| tree.is(n, "identifier"));
-                return (!is_name).then_some(Need::Needed);
+                // `let id = args.id; if (!id) id = args.code`: no use says which one it is.
+                let is_set_again =
+                    is_name && field == "value" && is_set_again(module, tree.child(up, "name")?);
+                return match is_name {
+                    true => is_set_again.then_some(Need::Copes),
+                    false => Some(Need::Needed),
+                };
             }
             "arguments" => {
                 let index = tree.children(up).position(|a| a == node)?;
@@ -499,6 +521,17 @@ fn by_use(program: &Program<'_>, at: At, left: usize) -> Option<Need> {
         Need::Copes
     } else {
         Need::HandedOn
+    })
+}
+
+/// Whether a name gets another value after its declaration.
+fn is_set_again(module: &Module<'_>, name: NodeId) -> bool {
+    let tree = &module.tree;
+    let places = module
+        .key_of(tree.text(name), name)
+        .map_or(&[][..], |key| module.places_of(key));
+    places.iter().any(|place| {
+        tree.field(*place) == "left" && tree.is(tree.parent(*place), "assignment_expression")
     })
 }
 

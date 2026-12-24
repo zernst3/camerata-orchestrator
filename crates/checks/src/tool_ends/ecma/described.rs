@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::objects::{code_of, constant, members, object, Members};
+use super::parts;
 use super::schema::{fields, is_schema};
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
@@ -65,6 +66,7 @@ pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
             }
         }
     }
+    parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
 }
 
@@ -305,6 +307,7 @@ impl<'s> Reader<'_, 's> {
             fields,
             by,
             place: Place::of(self.program, code),
+            changed: None,
         });
         self.known.insert(code, tool);
         Element::Tool(tool)

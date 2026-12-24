@@ -477,6 +477,11 @@ impl<'p, 's> Roles<'p, 's> {
                     let key = entry(self.program, here(around)).map(|(_, key, _)| key);
                     added.insert(key.unwrap_or_else(|| ANY.to_string()));
                 }
+                // `args |= {"user_id": user.id}`.
+                ("augmented_assignment", "left") => {
+                    let more = tree.child(up, "right");
+                    added.extend(more.map_or_else(BTreeSet::new, |more| self.keys(here(more))));
+                }
                 ("attribute", "object") if tree.is(around, "call") => {
                     let method = tree.child(up, "attribute").map(|m| tree.text(m));
                     let arguments = self.program.arguments(here(around));

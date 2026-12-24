@@ -146,7 +146,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 reason,
                 names,
                 owner: self.flow.owner(at),
-                hides_fields: what != What::Field,
+                // The name alone says nothing about the fields.
+                hides_fields: matches!(what, What::Whole | What::Calls),
                 spares_own,
             });
         }

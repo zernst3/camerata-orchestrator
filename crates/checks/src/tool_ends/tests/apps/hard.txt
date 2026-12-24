@@ -1,0 +1,555 @@
+=== GOOD H01 the name is compared with one from the settings
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import { settings } from "./settings.js";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+  { name: "refund_order", description: "Pay back", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+async function run(block) {
+  if (block.name === "find_order") return findOrder(block.input.code);
+  if (block.name === settings.paybackTool) return payBack(block.input.code);
+  throw new Error("unknown tool");
+}
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools, messages });
+  for (const block of reply.content) if (block.type === "tool_use") await run(block);
+}
+--- src/settings.js
+export const settings = JSON.parse(process.env.SETTINGS);
+=== GOOD H02 the name is compared with one from the settings, Python
+--- agent.py
+import anthropic
+from config import load
+client = anthropic.Anthropic()
+settings = load()
+TOOLS = [
+    {"name": "find_order", "description": "Find", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+    {"name": "refund_order", "description": "Pay back", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+]
+def run(block):
+    if block.name == "find_order":
+        return find_order(block.input["code"])
+    if block.name == settings.payback_tool:
+        return pay_back(block.input["code"])
+    raise ValueError("unknown tool")
+def turn(messages):
+    reply = client.messages.create(model="m", max_tokens=500, tools=TOOLS, messages=messages)
+    for block in reply.content:
+        if block.type == "tool_use":
+            run(block)
+=== GOOD H03 a test made from the name picks what runs
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+  { name: "refund_order", description: "Pay back", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+async function run(block) {
+  if (block.name === "find_order") return findOrder(block.input.code);
+  if (block.name.startsWith("refund")) return payBack(block.input.code);
+  throw new Error("unknown tool");
+}
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools, messages });
+  for (const block of reply.content) if (block.type === "tool_use") await run(block);
+}
+=== GOOD H04 a test made from the name picks what runs, Python
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = [
+    {"name": "find_order", "description": "Find", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+    {"name": "refund_order", "description": "Pay back", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+]
+def run(block):
+    if block.name == "find_order":
+        return find_order(block.input["code"])
+    if block.name.startswith("refund"):
+        return pay_back(block.input["code"])
+    raise ValueError("unknown tool")
+def turn(messages):
+    reply = client.messages.create(model="m", max_tokens=500, tools=TOOLS, messages=messages)
+    for block in reply.content:
+        if block.type == "tool_use":
+            run(block)
+=== GOOD H05 every description gets one more field before it is sent
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+for (const tool of tools) {
+  tool.input_schema.properties.reason = { type: "string", description: "Why you call it" };
+  tool.input_schema.required.push("reason");
+}
+async function run(block) {
+  if (block.name === "find_order") return findOrder(block.input.code, block.input.reason.trim());
+  throw new Error("unknown tool");
+}
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools, messages });
+  for (const block of reply.content) if (block.type === "tool_use") await run(block);
+}
+=== GOOD H06 every description gets one more field, Python
+--- agent.py
+import anthropic
+client = anthropic.Anthropic()
+TOOLS = [
+    {"name": "find_order", "description": "Find", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+]
+for tool in TOOLS:
+    tool["input_schema"]["properties"]["reason"] = {"type": "string"}
+    tool["input_schema"]["required"].append("reason")
+def run(block):
+    if block.name == "find_order":
+        return find_order(block.input["code"], block.input["reason"].strip())
+    raise ValueError("unknown tool")
+def turn(messages):
+    reply = client.messages.create(model="m", max_tokens=500, tools=TOOLS, messages=messages)
+    for block in reply.content:
+        if block.type == "tool_use":
+            run(block)
+=== GOOD H07 a helper puts a field into each description as it is sent
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"day": {"type": "string"}}, "required": ["day"]}}},
+]
+def with_branch(tools):
+    for tool in tools:
+        tool["function"]["parameters"]["properties"]["branch"] = {"type": "string"}
+    return tools
+def run(call):
+    args = json.loads(call.function.arguments)
+    if call.function.name == "book_table":
+        return book(args["day"], args["branch"])
+    return "unknown"
+def turn(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=with_branch(TOOLS))
+    for call in reply.choices[0].message.tool_calls or []:
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": run(call)})
+=== GOOD H08 the app fills in the day and the user before the branch
+--- src/agent.ts
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [
+  { type: "function" as const, function: { name: "book_table", description: "Book", parameters: { type: "object", properties: { guests: { type: "number" } }, required: ["guests"] } } },
+];
+export async function turn(messages: any[], user: { id: string }) {
+  const reply = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (!args.day) args.day = new Date().toISOString().slice(0, 10);
+    args.userId = user.id;
+    if (call.function.name === "book_table") await book(args.userId, args.day, args.guests);
+  }
+}
+=== GOOD H09 setdefault and update before the branch
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        args.setdefault("day", "today")
+        args.update(user_id=user.id)
+        args |= {"branch": user.branch}
+        if call.function.name == "book_table":
+            book(args["user_id"], args["day"], args["branch"], args["guests"])
+=== GOOD H10 a class with another name for each field
+--- agent.py
+import json
+from openai import OpenAI
+from pydantic import BaseModel, Field
+client = OpenAI()
+class BookTable(BaseModel):
+    guests: int = Field(alias="guestCount")
+    day: str = Field(validation_alias="onDay")
+    note: str | None = None
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guestCount": {"type": "integer"}, "onDay": {"type": "string"}}, "required": ["guestCount", "onDay"]}}},
+]
+def turn(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        if call.function.name == "book_table":
+            wanted = BookTable(**json.loads(call.function.arguments))
+            book(wanted.guests, wanted.day, wanted.note)
+=== GOOD H11 partial and a lambda give the user in the table
+--- agent.py
+import json
+from functools import partial
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+    {"type": "function", "function": {"name": "cancel_table", "description": "Cancel", "parameters": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}},
+]
+def book_table(user, guests):
+    return save(user, guests)
+def cancel_table(user, code):
+    return drop(user, code)
+def turn(messages, user):
+    handlers = {
+        "book_table": partial(book_table, user),
+        "cancel_table": lambda **args: cancel_table(user, **args),
+    }
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        handlers[call.function.name](**json.loads(call.function.arguments))
+=== GOOD H12 the handlers of a second file are added to the table later
+--- src/handlers.js
+export const handlers = {
+  find_order: ({ code }) => db.orders.find(code),
+};
+--- src/refunds.js
+import { handlers } from "./handlers.js";
+const PAYBACK = ["refund", "order"].join("_");
+handlers[PAYBACK] = ({ code }) => pay(code);
+--- src/agent.js
+import OpenAI from "openai";
+import { handlers } from "./handlers.js";
+import "./refunds.js";
+const client = new OpenAI();
+const tools = [
+  { type: "function", function: { name: "find_order", description: "Find", parameters: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } } },
+  { type: "function", function: { name: "refund_order", description: "Pay back", parameters: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } } },
+];
+export async function turn(messages) {
+  const reply = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    await handlers[call.function.name](JSON.parse(call.function.arguments));
+  }
+}
+=== GOOD H13 the page of the app runs one tool itself
+--- server/agent.ts
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [
+  { type: "function" as const, function: { name: "find_order", description: "Find", parameters: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } } },
+  { type: "function" as const, function: { name: "open_map", description: "Show the map", parameters: { type: "object", properties: { town: { type: "string" } }, required: ["town"] } } },
+];
+export async function turn(messages: any[], res: any) {
+  const reply = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    if (call.function.name === "find_order") await find(JSON.parse(call.function.arguments).code);
+  }
+  res.json(reply.choices[0].message);
+}
+--- web/map.ts
+export function show(message: any) {
+  for (const call of message.tool_calls ?? []) {
+    const kind = call.function.name.split("_").pop();
+    if (kind === "map") draw(JSON.parse(call.function.arguments).town);
+  }
+}
+=== GOOD H14 a page outside this repository gets the calls and runs one tool
+--- server/agent.ts
+import OpenAI from "openai";
+const client = new OpenAI();
+const tools = [
+  { type: "function" as const, function: { name: "find_order", description: "Find", parameters: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } } },
+  { type: "function" as const, function: { name: "open_map", description: "Show the map", parameters: { type: "object", properties: { town: { type: "string" } }, required: ["town"] } } },
+];
+export async function turn(messages: any[], res: any) {
+  const reply = await client.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    if (call.function.name === "find_order") await find(JSON.parse(call.function.arguments).code);
+  }
+  res.json({ text: reply.choices[0].message.content, actions: reply.choices[0].message.tool_calls });
+}
+=== GOOD H15 a field with a fallback read by an old name too
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+def turn(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "book_table":
+            guests = args["guests"] if "guests" in args else args["people"]
+            book(guests)
+=== GOOD H16 a try around an old field
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+def turn(messages):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "book_table":
+            try:
+                guests = args["people"]
+            except KeyError:
+                guests = args["guests"]
+            book(guests)
+=== GOOD H17 a copy of each description with one more field is sent
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+const withReason = tools.map((t) => ({ ...t, input_schema: { ...t.input_schema, properties: { ...t.input_schema.properties, reason: { type: "string" } } } }));
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: withReason, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD H18 the copy is made where the tools are sent
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+const addReason = (list) => list.map((t) => ({ ...t, input_schema: { ...t.input_schema, properties: { ...t.input_schema.properties, reason: { type: "string" } } } }));
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: addReason(tools), messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD H19 one description gets a field by its place
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+tools[0].input_schema.properties.reason = { type: "string" };
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD H20 forEach adds the field
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+tools.forEach((t) => { t.input_schema.properties.reason = { type: "string" }; });
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD H21 the shared schema gets a field
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const schema = { type: "object", properties: { code: { type: "string" } }, required: ["code"] };
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: schema },
+];
+Object.assign(schema.properties, { reason: { type: "string" } });
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD H22 a deep copy with one more field
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+def ready():
+    tools = copy.deepcopy(TOOLS)
+    for t in tools:
+        t["function"]["parameters"]["properties"]["branch"] = {"type": "string"}
+    return tools
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=ready())
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD H23 one description gets a field by its place
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+TOOLS[0]["function"]["parameters"]["properties"]["branch"] = {"type": "string"}
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD H24 args |= alone
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        args |= {"branch": user.branch}
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD H25 args = args | {...}
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        args = args | {"branch": user.branch}
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD H26 args = {**args, ...}
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        args = {**args, "branch": user.branch}
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD H27 the old field is read only where the new one is missing
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"] if "guests" in args else args["people"])
+=== GOOD H28 the same as an if statement
+--- agent.py
+import json, copy
+from openai import OpenAI
+client = OpenAI()
+
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        if "guests" not in args:
+            args["guests"] = args["people"]
+        if call.function.name == "book_table":
+            book(args["guests"])
+=== GOOD H29 the old field is read only where the new one is missing, JavaScript
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code ?? block.input.number);
+  }
+}
+=== GOOD H30 the same with a method that needs it
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code ? block.input.code : block.input.number.trim());
+  }
+}
+=== GOOD H31 a part of the description can not be read by the parser
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" }, @@@ reason: { type: "string" } }, required: ["code"] } },
+];
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD H32 the file with the description has a part the parser can not read
+--- src/tools.js
+export const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" }, @@@ reason: { type: "string" } }, required: ["code"] } },
+];
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools.js";
+const client = new Anthropic();
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}

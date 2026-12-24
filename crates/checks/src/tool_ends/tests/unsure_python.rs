@@ -1,8 +1,7 @@
 //! What Python does with a tool call that the reader does not understand: no difference is claimed
 //! then, and the line is named. Each has a twin that stays certain.
 
-use super::compare_ecma::compared;
-use super::compare_ecma::silent;
+use super::compare_ecma::{compared, is_open, silent};
 use super::compare_python::{anthropic, TOOLS};
 use crate::tool_ends::compare::Compared;
 use crate::tool_ends::reasons::TOOLS_NOT_SHOWN;
@@ -34,8 +33,7 @@ fn missing_is_certain(run: &str) {
 fn first_is_open(found: &Compared, part: &str) {
     assert!(found.differences.is_empty(), "{part}: {:#?}", found.lines());
     let said = found.lines();
-    let is_said =
-        |l: &String| l.starts_with("Can't tell") && l.contains("`get_order`") && l.contains(part);
+    let is_said = |l: &String| is_open(l) && l.contains("`get_order`") && l.contains(part);
     assert!(said.iter().any(is_said), "{part}: {said:#?}");
 }
 
@@ -297,4 +295,58 @@ fn a_field_that_one_of_two_descriptions_needs_and_nobody_reads_is_open() {
     let found = compared(&[("app/tools.py", &tools), ("app/loop.py", &anthropic(run))]);
     first_is_open(&found, "`shop`");
     assert_eq!(found.agree, 1, "{:#?}", found.lines());
+}
+
+/// The result for a branch of `get_order` with `body`, `refund_order` being right.
+fn first(body: &str) -> Compared {
+    let body = body.replace('\n', "\n    ");
+    with(&format!("if name == \"get_order\":\n    {body}\nif name == \"refund_order\":\n    return pay(args[\"order_id\"], args[\"amount\"])"))
+}
+
+#[test]
+fn a_field_that_the_app_puts_in_is_none_the_model_must_give() {
+    for add in [
+        "args |= {\"user_id\": user.id}",
+        "args = args | {\"user_id\": user.id}",
+        "args |= dict(user_id=user.id)",
+    ] {
+        let found = first(&format!(
+            "{add}\nreturn db.load(args[\"order_id\"], args[\"user_id\"])"
+        ));
+        silent(&found, 2);
+        let found = first(&format!("{add}\nreturn db.load(args[\"id\"])"));
+        assert_eq!(found.differences.len(), 1, "{add}: {:#?}", found.lines());
+    }
+    let found = first("args |= session\nreturn db.load(args[\"order_id\"], args[\"user_id\"])");
+    first_is_open(&found, "app/loop.py:");
+}
+
+#[test]
+fn an_old_field_read_only_where_the_described_one_is_missing_is_no_difference() {
+    for read in [
+        "db.load(args[\"order_id\"] if \"order_id\" in args else args[\"id\"])",
+        "db.load(args[\"id\"] if \"order_id\" not in args else args[\"order_id\"])",
+        "db.load(args.get(\"order_id\") or args[\"id\"])",
+        "if \"order_id\" in args:\n    db.load(args[\"order_id\"])\nelse:\n    db.load(args[\"id\"])",
+        "if \"order_id\" in args:\n    return db.load(args[\"order_id\"])\ndb.load(args[\"id\"])",
+        "key = args.get(\"order_id\")\nif key is None:\n    key = args[\"id\"]\ndb.load(key)",
+        "key = args.get(\"order_id\")\nif not key:\n    key = args[\"id\"]\ndb.load(key)",
+    ] {
+        silent(&first(read), 2);
+        // The field that is asked for is not described either.
+        let wrong = read.replace("order_id", "order");
+        let found = first(&wrong);
+        assert!(!found.differences.is_empty() || found.agree == 1, "{wrong}");
+        assert!(!found.lines().is_empty(), "{wrong}");
+    }
+    // Read where the described field is there, or whatever becomes of it.
+    for read in [
+        "db.load(args[\"id\"] if \"order_id\" in args else None)",
+        "if args.get(\"order_id\") == \"last\":\n    db.last()\nelse:\n    db.load(args[\"id\"])",
+        "if \"order_id\" in args:\n    log(args[\"order_id\"])\ndb.load(args[\"id\"])",
+        "db.load(args[\"order_id\"] if \"order_id\" in args else args[\"id\"], args[\"id\"])",
+    ] {
+        let found = first(read);
+        assert_eq!(found.differences.len(), 1, "{read}: {:#?}", found.lines());
+    }
 }

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
+use super::parts;
 use super::reads;
 use super::schema::{fields, is_schema};
 use crate::client_server::syntax::At;
@@ -59,6 +60,7 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
             }
         }
     }
+    parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
 }
 
@@ -304,6 +306,7 @@ impl Reader<'_, '_> {
             fields,
             by,
             place: self.program.place(code),
+            changed: None,
         });
         self.known.insert(code, Some(tool));
         tool

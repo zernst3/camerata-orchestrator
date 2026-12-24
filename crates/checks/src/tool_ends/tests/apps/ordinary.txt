@@ -1,0 +1,1359 @@
+=== GOOD O01 support chat, Express and OpenAI, a file for each part
+--- server/tools.js
+const tools = [
+  { type: "function", function: { name: "lookup_order", description: "Find an order by its number", parameters: { type: "object", properties: { orderNumber: { type: "string" } }, required: ["orderNumber"] } } },
+  { type: "function", function: { name: "create_ticket", description: "Hand over to a person", parameters: { type: "object", properties: { subject: { type: "string" }, priority: { type: "string", enum: ["low", "high"] } }, required: ["subject"] } } },
+];
+module.exports = { tools };
+--- server/handlers.js
+const db = require("./db");
+async function lookupOrder({ orderNumber }) {
+  const { rows } = await db.query("select * from orders where number = $1", [orderNumber]);
+  return rows[0] || { error: "No such order" };
+}
+async function createTicket({ subject, priority = "low" }) {
+  const { rows } = await db.query("insert into tickets (subject, priority) values ($1, $2) returning id", [subject, priority]);
+  return { ticketId: rows[0].id };
+}
+module.exports = { lookupOrder, createTicket };
+--- server/db.js
+const { Pool } = require("pg");
+module.exports = new Pool();
+--- server/chat.js
+const OpenAI = require("openai");
+const { tools } = require("./tools");
+const { lookupOrder, createTicket } = require("./handlers");
+const openai = new OpenAI();
+async function runTool(name, args) {
+  switch (name) {
+    case "lookup_order":
+      return lookupOrder(args);
+    case "create_ticket":
+      return createTicket(args);
+    default:
+      throw new Error(`Unknown tool: ${name}`);
+  }
+}
+async function chat(messages) {
+  while (true) {
+    const res = await openai.chat.completions.create({ model: "m", messages, tools });
+    const message = res.choices[0].message;
+    messages.push(message);
+    if (!message.tool_calls) return message.content;
+    for (const call of message.tool_calls) {
+      const args = JSON.parse(call.function.arguments);
+      const result = await runTool(call.function.name, args);
+      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+    }
+  }
+}
+module.exports = { chat };
+--- server/index.js
+const express = require("express");
+const { chat } = require("./chat");
+const app = express();
+app.use(express.json());
+app.post("/api/chat", async (req, res) => res.json({ reply: await chat(req.body.messages) }));
+app.listen(3000);
+=== GOOD O02 booking, Next.js and Anthropic, TypeScript
+--- lib/tools.ts
+import type Anthropic from "@anthropic-ai/sdk";
+export const tools: Anthropic.Tool[] = [
+  { name: "check_availability", description: "Free tables for a day", input_schema: { type: "object", properties: { date: { type: "string" }, guests: { type: "number" } }, required: ["date", "guests"] } },
+  { name: "book_table", description: "Book a table", input_schema: { type: "object", properties: { date: { type: "string" }, time: { type: "string" }, guests: { type: "number" }, name: { type: "string" } }, required: ["date", "time", "guests", "name"] } },
+];
+--- lib/run-tool.ts
+import { prisma } from "./prisma";
+export async function runTool(name: string, input: any) {
+  if (name === "check_availability") {
+    const taken = await prisma.booking.count({ where: { date: new Date(input.date) } });
+    return { free: 12 - taken, enough: 12 - taken >= input.guests };
+  }
+  if (name === "book_table") {
+    const booking = await prisma.booking.create({
+      data: { date: new Date(input.date), time: input.time, guests: input.guests, name: input.name },
+    });
+    return { id: booking.id };
+  }
+  return { error: `Unknown tool ${name}` };
+}
+--- lib/prisma.ts
+import { PrismaClient } from "@prisma/client";
+export const prisma = new PrismaClient();
+--- app/api/chat/route.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { NextResponse } from "next/server";
+import { tools } from "@/lib/tools";
+import { runTool } from "@/lib/run-tool";
+const anthropic = new Anthropic();
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+  let response = await anthropic.messages.create({ model: "m", max_tokens: 1024, messages, tools });
+  while (response.stop_reason === "tool_use") {
+    const toolUses = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+    const results = await Promise.all(
+      toolUses.map(async (t) => ({ type: "tool_result" as const, tool_use_id: t.id, content: JSON.stringify(await runTool(t.name, t.input)) })),
+    );
+    messages.push({ role: "assistant", content: response.content }, { role: "user", content: results });
+    response = await anthropic.messages.create({ model: "m", max_tokens: 1024, messages, tools });
+  }
+  return NextResponse.json({ content: response.content });
+}
+--- tsconfig.json
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"] } } }
+=== GOOD O03 shop assistant, FastAPI and OpenAI, table of functions
+--- app/tools.py
+from app.db import get_db
+
+def search_products(query, max_price=None):
+    db = get_db()
+    rows = db.execute("select id, name, price from products where name like ?", (f"%{query}%",)).fetchall()
+    if max_price is not None:
+        rows = [r for r in rows if r["price"] <= max_price]
+    return [dict(r) for r in rows]
+
+def add_to_cart(product_id, quantity=1):
+    db = get_db()
+    db.execute("insert into cart (product_id, quantity) values (?, ?)", (product_id, quantity))
+    db.commit()
+    return {"ok": True}
+
+TOOLS = [
+    {"type": "function", "function": {"name": "search_products", "description": "Search the shop", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "max_price": {"type": "number"}}, "required": ["query"]}}},
+    {"type": "function", "function": {"name": "add_to_cart", "description": "Put a product in the cart", "parameters": {"type": "object", "properties": {"product_id": {"type": "integer"}, "quantity": {"type": "integer"}}, "required": ["product_id"]}}},
+]
+
+FUNCTIONS = {"search_products": search_products, "add_to_cart": add_to_cart}
+--- app/db.py
+import sqlite3
+def get_db():
+    db = sqlite3.connect("shop.db")
+    db.row_factory = sqlite3.Row
+    return db
+--- app/__init__.py
+--- app/main.py
+import json
+from fastapi import FastAPI
+from openai import OpenAI
+from pydantic import BaseModel
+from app.tools import FUNCTIONS, TOOLS
+
+app = FastAPI()
+client = OpenAI()
+
+class ChatRequest(BaseModel):
+    messages: list
+
+@app.post("/chat")
+def chat(request: ChatRequest):
+    messages = request.messages
+    while True:
+        response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+        message = response.choices[0].message
+        messages.append(message)
+        if not message.tool_calls:
+            return {"reply": message.content}
+        for tool_call in message.tool_calls:
+            name = tool_call.function.name
+            args = json.loads(tool_call.function.arguments)
+            print(f"Calling {name} with {args}")
+            result = FUNCTIONS[name](**args)
+            messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": json.dumps(result)})
+=== GOOD O04 personal assistant, Python and Anthropic, one class
+--- assistant.py
+import json
+import logging
+import anthropic
+import requests
+
+logger = logging.getLogger(__name__)
+
+TOOLS = [
+    {"name": "get_weather", "description": "Weather for a city", "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}},
+    {"name": "add_reminder", "description": "Remember something", "input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "when": {"type": "string"}}, "required": ["text", "when"]}},
+]
+
+class Assistant:
+    def __init__(self, store):
+        self.client = anthropic.Anthropic()
+        self.store = store
+        self.messages = []
+
+    def get_weather(self, city):
+        return requests.get("https://weather.example/v1", params={"q": city}).json()
+
+    def add_reminder(self, text, when):
+        self.store.append({"text": text, "when": when})
+        return "saved"
+
+    def handle_tool(self, name, tool_input):
+        logger.info("tool %s %s", name, tool_input)
+        try:
+            if name == "get_weather":
+                return self.get_weather(tool_input["city"])
+            elif name == "add_reminder":
+                return self.add_reminder(tool_input["text"], tool_input["when"])
+            else:
+                return f"Unknown tool: {name}"
+        except Exception as e:
+            return f"Error: {e}"
+
+    def ask(self, text):
+        self.messages.append({"role": "user", "content": text})
+        while True:
+            response = self.client.messages.create(model="m", max_tokens=1000, tools=TOOLS, messages=self.messages)
+            self.messages.append({"role": "assistant", "content": response.content})
+            if response.stop_reason != "tool_use":
+                return "".join(b.text for b in response.content if b.type == "text")
+            results = []
+            for block in response.content:
+                if block.type == "tool_use":
+                    result = self.handle_tool(block.name, block.input)
+                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(result)})
+            self.messages.append({"role": "user", "content": results})
+=== GOOD O05 clinic booking, TypeScript, one object for each tool with its code
+--- src/tools/types.ts
+export interface Tool<T = any> { name: string; description: string; input_schema: any; execute(input: T, ctx: Context): Promise<unknown>; }
+export interface Context { userId: string; db: any; }
+--- src/tools/slots.ts
+import type { Tool } from "./types";
+export const listSlots: Tool<{ doctorId: string; day: string }> = {
+  name: "list_slots",
+  description: "Free times of a doctor",
+  input_schema: { type: "object", properties: { doctorId: { type: "string" }, day: { type: "string" } }, required: ["doctorId", "day"] },
+  async execute({ doctorId, day }, { db }) {
+    return db.slot.findMany({ where: { doctorId, day, taken: false } });
+  },
+};
+--- src/tools/book.ts
+import type { Tool } from "./types";
+export const bookSlot: Tool<{ slotId: string; reason?: string }> = {
+  name: "book_slot",
+  description: "Book a time",
+  input_schema: { type: "object", properties: { slotId: { type: "string" }, reason: { type: "string" } }, required: ["slotId"] },
+  async execute(input, ctx) {
+    return ctx.db.slot.update({ where: { id: input.slotId }, data: { taken: true, patient: ctx.userId, reason: input.reason ?? null } });
+  },
+};
+--- src/tools/index.ts
+import { listSlots } from "./slots";
+import { bookSlot } from "./book";
+import type { Tool } from "./types";
+export const tools: Tool[] = [listSlots, bookSlot];
+--- src/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools";
+import type { Context } from "./tools/types";
+const client = new Anthropic();
+export async function answer(messages: Anthropic.MessageParam[], ctx: Context) {
+  const response = await client.messages.create({
+    model: "m", max_tokens: 1024, messages,
+    tools: tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })),
+  });
+  const results: Anthropic.ToolResultBlockParam[] = [];
+  for (const block of response.content) {
+    if (block.type !== "tool_use") continue;
+    const tool = tools.find((t) => t.name === block.name);
+    if (!tool) {
+      results.push({ type: "tool_result", tool_use_id: block.id, content: "Unknown tool", is_error: true });
+      continue;
+    }
+    const output = await tool.execute(block.input, ctx);
+    results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(output) });
+  }
+  return results;
+}
+=== GOOD O06 recipe helper, Flask and OpenAI, streamed
+--- app.py
+import json
+from flask import Flask, Response, request
+from openai import OpenAI
+from recipes import find_recipes, save_recipe
+
+app = Flask(__name__)
+client = OpenAI()
+tools = [
+    {"type": "function", "function": {"name": "find_recipes", "description": "Find recipes", "parameters": {"type": "object", "properties": {"ingredients": {"type": "array", "items": {"type": "string"}}}, "required": ["ingredients"]}}},
+    {"type": "function", "function": {"name": "save_recipe", "description": "Save a recipe", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "steps": {"type": "string"}}, "required": ["title", "steps"]}}},
+]
+
+def call_tool(name, arguments):
+    args = json.loads(arguments)
+    if name == "find_recipes":
+        return find_recipes(args["ingredients"])
+    if name == "save_recipe":
+        return save_recipe(args["title"], args["steps"])
+    return {"error": "unknown tool"}
+
+@app.post("/chat")
+def chat():
+    messages = request.json["messages"]
+    def generate():
+        calls = {}
+        stream = client.chat.completions.create(model="m", messages=messages, tools=tools, stream=True)
+        for chunk in stream:
+            delta = chunk.choices[0].delta
+            if delta.content:
+                yield delta.content
+            for part in delta.tool_calls or []:
+                call = calls.setdefault(part.index, {"id": part.id, "name": "", "arguments": ""})
+                if part.function.name:
+                    call["name"] = part.function.name
+                call["arguments"] += part.function.arguments or ""
+        for call in calls.values():
+            result = call_tool(call["name"], call["arguments"])
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)})
+    return Response(generate(), mimetype="text/plain")
+--- recipes.py
+SAVED = []
+def find_recipes(ingredients): return [r for r in SAVED if any(i in r["steps"] for i in ingredients)]
+def save_recipe(title, steps):
+    SAVED.append({"title": title, "steps": steps})
+    return {"saved": title}
+=== GOOD O07 help desk, zod for the checks beside a written schema
+--- src/agent.ts
+import OpenAI from "openai";
+import { z } from "zod";
+import { searchDocs, escalate } from "./support";
+const openai = new OpenAI();
+const SearchArgs = z.object({ query: z.string(), limit: z.number().optional() });
+const EscalateArgs = z.object({ summary: z.string(), email: z.string().email() });
+const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+  { type: "function", function: { name: "search_docs", description: "Search the help pages", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } }, required: ["query"] } } },
+  { type: "function", function: { name: "escalate", description: "Get a person", parameters: { type: "object", properties: { summary: { type: "string" }, email: { type: "string" } }, required: ["summary", "email"] } } },
+];
+async function execute(call: OpenAI.Chat.Completions.ChatCompletionMessageToolCall): Promise<string> {
+  const raw = JSON.parse(call.function.arguments || "{}");
+  switch (call.function.name) {
+    case "search_docs": {
+      const { query, limit } = SearchArgs.parse(raw);
+      return JSON.stringify(await searchDocs(query, limit ?? 5));
+    }
+    case "escalate": {
+      const parsed = EscalateArgs.safeParse(raw);
+      if (!parsed.success) return JSON.stringify({ error: parsed.error.message });
+      await escalate(parsed.data.summary, parsed.data.email);
+      return "ok";
+    }
+    default:
+      return JSON.stringify({ error: `Unknown tool ${call.function.name}` });
+  }
+}
+export async function reply(messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[]) {
+  const completion = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: "auto" });
+  const message = completion.choices[0].message;
+  messages.push(message);
+  for (const call of message.tool_calls ?? []) {
+    messages.push({ role: "tool", tool_call_id: call.id, content: await execute(call) });
+  }
+  return messages;
+}
+--- src/support.ts
+import { index } from "./search";
+import { mailer } from "./mailer";
+export const searchDocs = (query: string, limit: number) => index.search(query, { limit });
+export const escalate = (summary: string, email: string) => mailer.send({ to: "help@example.com", replyTo: email, text: summary });
+--- src/search.ts
+import { MeiliSearch } from "meilisearch";
+export const index = new MeiliSearch({ host: "http://localhost:7700" }).index("docs");
+--- src/mailer.ts
+import nodemailer from "nodemailer";
+const transport = nodemailer.createTransport({ host: "localhost" });
+export const mailer = { send: (mail: any) => transport.sendMail(mail) };
+=== GOOD O08 travel assistant, Django view, a signed in user
+--- assistant/tools.py
+from .models import Trip
+
+TOOL_DEFINITIONS = [
+    {"name": "list_trips", "description": "Trips of the user", "input_schema": {"type": "object", "properties": {}}},
+    {"name": "create_trip", "description": "Plan a trip", "input_schema": {"type": "object", "properties": {"destination": {"type": "string"}, "start_date": {"type": "string"}, "notes": {"type": "string"}}, "required": ["destination", "start_date"]}},
+]
+
+def execute_tool(name, tool_input, user):
+    if name == "list_trips":
+        return list(Trip.objects.filter(user=user).values("id", "destination"))
+    elif name == "create_trip":
+        trip = Trip.objects.create(user=user, destination=tool_input["destination"], start_date=tool_input["start_date"], notes=tool_input.get("notes", ""))
+        return {"id": trip.id}
+    raise ValueError(f"Unknown tool {name}")
+--- assistant/models.py
+from django.db import models
+class Trip(models.Model):
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+    destination = models.CharField(max_length=200)
+    start_date = models.DateField()
+    notes = models.TextField(blank=True)
+--- assistant/__init__.py
+--- assistant/views.py
+import json
+from anthropic import Anthropic
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse
+from .tools import TOOL_DEFINITIONS, execute_tool
+
+client = Anthropic()
+
+@login_required
+def chat(request):
+    messages = json.loads(request.body)["messages"]
+    response = client.messages.create(model="m", max_tokens=1024, messages=messages, tools=TOOL_DEFINITIONS)
+    while response.stop_reason == "tool_use":
+        tool_results = []
+        for block in response.content:
+            if block.type == "tool_use":
+                output = execute_tool(block.name, block.input, request.user)
+                tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(output, default=str)})
+        messages += [{"role": "assistant", "content": [b.model_dump() for b in response.content]}, {"role": "user", "content": tool_results}]
+        response = client.messages.create(model="m", max_tokens=1024, messages=messages, tools=TOOL_DEFINITIONS)
+    return JsonResponse({"reply": response.content[0].text})
+=== GOOD O09 store assistant, JavaScript, arrow functions in a table with an error branch
+--- src/assistant.mjs
+import OpenAI from "openai";
+import { getStock, reserve } from "./stock.mjs";
+const openai = new OpenAI();
+const tools = [
+  { type: "function", name: "get_stock", description: "Pieces left", parameters: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"], additionalProperties: false } },
+  { type: "function", name: "reserve_item", description: "Reserve a piece", parameters: { type: "object", properties: { sku: { type: "string" }, count: { type: "integer" } }, required: ["sku", "count"], additionalProperties: false } },
+];
+const toolHandlers = {
+  get_stock: async (args) => getStock(args.sku),
+  reserve_item: async (args) => reserve(args.sku, args.count),
+};
+export async function respond(input) {
+  const response = await openai.responses.create({ model: "m", input, tools });
+  for (const item of response.output) {
+    if (item.type !== "function_call") continue;
+    const handler = toolHandlers[item.name];
+    if (!handler) {
+      input.push({ type: "function_call_output", call_id: item.call_id, output: "Unknown tool" });
+      continue;
+    }
+    try {
+      const output = await handler(JSON.parse(item.arguments));
+      input.push({ type: "function_call_output", call_id: item.call_id, output: JSON.stringify(output) });
+    } catch (err) {
+      console.error("tool failed", item.name, err);
+      input.push({ type: "function_call_output", call_id: item.call_id, output: String(err) });
+    }
+  }
+  return input;
+}
+--- src/stock.mjs
+const stock = new Map([["a1", 4]]);
+export const getStock = (sku) => stock.get(sku) ?? 0;
+export function reserve(sku, count) { stock.set(sku, getStock(sku) - count); return { left: getStock(sku) }; }
+=== BAD O10 support chat: the field was renamed in the description only
+--- server/tools.js
+const tools = [
+  { type: "function", function: { name: "lookup_order", description: "Find an order by its number", parameters: { type: "object", properties: { orderNumber: { type: "string" } }, required: ["orderNumber"] } } },
+  { type: "function", function: { name: "create_ticket", description: "Hand over to a person", parameters: { type: "object", properties: { subject: { type: "string" } }, required: ["subject"] } } },
+];
+module.exports = { tools };
+--- server/handlers.js
+const db = require("./db");
+async function lookupOrder({ orderId }) {
+  const { rows } = await db.query("select * from orders where number = $1", [orderId]);
+  return rows[0] || { error: "No such order" };
+}
+async function createTicket({ subject }) {
+  const { rows } = await db.query("insert into tickets (subject) values ($1) returning id", [subject]);
+  return { ticketId: rows[0].id };
+}
+module.exports = { lookupOrder, createTicket };
+--- server/db.js
+const { Pool } = require("pg");
+module.exports = new Pool();
+--- server/chat.js
+const OpenAI = require("openai");
+const { tools } = require("./tools");
+const { lookupOrder, createTicket } = require("./handlers");
+const openai = new OpenAI();
+async function runTool(name, args) {
+  switch (name) {
+    case "lookup_order":
+      return lookupOrder(args);
+    case "create_ticket":
+      return createTicket(args);
+    default:
+      throw new Error(`Unknown tool: ${name}`);
+  }
+}
+async function chat(messages) {
+  const res = await openai.chat.completions.create({ model: "m", messages, tools });
+  const message = res.choices[0].message;
+  messages.push(message);
+  for (const call of message.tool_calls || []) {
+    const args = JSON.parse(call.function.arguments);
+    const result = await runTool(call.function.name, args);
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+  }
+  return messages;
+}
+module.exports = { chat };
+=== BAD O11 booking: a new tool was described and never joined
+--- lib/tools.ts
+import type Anthropic from "@anthropic-ai/sdk";
+export const tools: Anthropic.Tool[] = [
+  { name: "check_availability", description: "Free tables for a day", input_schema: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
+  { name: "book_table", description: "Book a table", input_schema: { type: "object", properties: { date: { type: "string" }, name: { type: "string" } }, required: ["date", "name"] } },
+  { name: "cancel_booking", description: "Cancel a booking", input_schema: { type: "object", properties: { bookingId: { type: "string" } }, required: ["bookingId"] } },
+];
+--- lib/run-tool.ts
+import { prisma } from "./prisma";
+export async function runTool(name: string, input: any) {
+  if (name === "check_availability") {
+    const taken = await prisma.booking.count({ where: { date: new Date(input.date) } });
+    return { free: 12 - taken };
+  }
+  if (name === "book_table") {
+    const booking = await prisma.booking.create({ data: { date: new Date(input.date), name: input.name } });
+    return { id: booking.id };
+  }
+  return { error: `Unknown tool ${name}` };
+}
+--- lib/prisma.ts
+import { PrismaClient } from "@prisma/client";
+export const prisma = new PrismaClient();
+--- app/api/chat/route.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { NextResponse } from "next/server";
+import { tools } from "../../../lib/tools";
+import { runTool } from "../../../lib/run-tool";
+const anthropic = new Anthropic();
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+  let response = await anthropic.messages.create({ model: "m", max_tokens: 1024, messages, tools });
+  while (response.stop_reason === "tool_use") {
+    const toolUses = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+    const results = await Promise.all(
+      toolUses.map(async (t) => ({ type: "tool_result" as const, tool_use_id: t.id, content: JSON.stringify(await runTool(t.name, t.input)) })),
+    );
+    messages.push({ role: "assistant", content: response.content }, { role: "user", content: results });
+    response = await anthropic.messages.create({ model: "m", max_tokens: 1024, messages, tools });
+  }
+  return NextResponse.json({ content: response.content });
+}
+=== BAD O12 shop assistant: the function takes another name than the description
+--- tools.py
+from db import get_db
+
+def search_products(query, price_max=None):
+    rows = get_db().execute("select id, name, price from products where name like ?", (f"%{query}%",)).fetchall()
+    return [dict(r) for r in rows if price_max is None or r["price"] <= price_max]
+
+def add_to_cart(id, quantity=1):
+    db = get_db()
+    db.execute("insert into cart (product_id, quantity) values (?, ?)", (id, quantity))
+    db.commit()
+    return {"ok": True}
+
+TOOLS = [
+    {"type": "function", "function": {"name": "search_products", "description": "Search the shop", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
+    {"type": "function", "function": {"name": "add_to_cart", "description": "Put a product in the cart", "parameters": {"type": "object", "properties": {"product_id": {"type": "integer"}, "quantity": {"type": "integer"}}, "required": ["product_id"]}}},
+]
+FUNCTIONS = {"search_products": search_products, "add_to_cart": add_to_cart}
+--- db.py
+import sqlite3
+def get_db():
+    db = sqlite3.connect("shop.db")
+    db.row_factory = sqlite3.Row
+    return db
+--- main.py
+import json
+from openai import OpenAI
+from tools import FUNCTIONS, TOOLS
+
+client = OpenAI()
+
+def chat(messages):
+    while True:
+        response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+        message = response.choices[0].message
+        messages.append(message)
+        if not message.tool_calls:
+            return message.content
+        for tool_call in message.tool_calls:
+            args = json.loads(tool_call.function.arguments)
+            result = FUNCTIONS[tool_call.function.name](**args)
+            messages.append({"role": "tool", "tool_call_id": tool_call.id, "content": json.dumps(result)})
+=== BAD O13 personal assistant: the branch has the old name of the tool
+--- assistant.py
+import json
+import logging
+import anthropic
+import requests
+
+logger = logging.getLogger(__name__)
+
+TOOLS = [
+    {"name": "get_forecast", "description": "Weather for a city", "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}},
+    {"name": "add_reminder", "description": "Remember something", "input_schema": {"type": "object", "properties": {"text": {"type": "string"}, "when": {"type": "string"}}, "required": ["text", "when"]}},
+]
+
+class Assistant:
+    def __init__(self, store):
+        self.client = anthropic.Anthropic()
+        self.store = store
+
+    def get_weather(self, city):
+        return requests.get("https://weather.example/v1", params={"q": city}).json()
+
+    def add_reminder(self, text, when):
+        self.store.append({"text": text, "when": when})
+        return "saved"
+
+    def handle_tool(self, name, tool_input):
+        logger.info("tool %s %s", name, tool_input)
+        if name == "get_weather":
+            return self.get_weather(tool_input["city"])
+        elif name == "add_reminder":
+            return self.add_reminder(tool_input["text"], tool_input["when"])
+        else:
+            return f"Unknown tool: {name}"
+
+    def ask(self, messages):
+        response = self.client.messages.create(model="m", max_tokens=1000, tools=TOOLS, messages=messages)
+        results = []
+        for block in response.content:
+            if block.type == "tool_use":
+                result = self.handle_tool(block.name, block.input)
+                results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(result)})
+        return results
+=== BAD O14 clinic: the object's own code reads another field than its schema has
+--- src/tools/slots.ts
+import type { Tool } from "./types";
+export const listSlots: Tool = {
+  name: "list_slots",
+  description: "Free times of a doctor",
+  input_schema: { type: "object", properties: { doctorId: { type: "string" }, day: { type: "string" } }, required: ["doctorId", "day"] },
+  async execute(input, ctx) {
+    return ctx.db.slot.findMany({ where: { doctorId: input.doctorId, day: new Date(input.date), taken: false } });
+  },
+};
+--- src/tools/types.ts
+export interface Tool { name: string; description: string; input_schema: any; execute(input: any, ctx: Context): Promise<unknown>; }
+export interface Context { userId: string; db: any; }
+--- src/tools/index.ts
+import { listSlots } from "./slots";
+export const tools = [listSlots];
+--- src/agent.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools";
+const client = new Anthropic();
+export async function answer(messages, ctx) {
+  const response = await client.messages.create({
+    model: "m", max_tokens: 1024, messages,
+    tools: tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })),
+  });
+  const results = [];
+  for (const block of response.content) {
+    if (block.type !== "tool_use") continue;
+    const tool = tools.find((t) => t.name === block.name);
+    if (!tool) throw new Error("Unknown tool " + block.name);
+    const output = await tool.execute(block.input, ctx);
+    results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(output) });
+  }
+  return results;
+}
+=== BAD O15 recipe helper: the code asks for a field by its old name, with a message back
+--- app.py
+import json
+from flask import Flask, jsonify, request
+from openai import OpenAI
+
+app = Flask(__name__)
+client = OpenAI()
+SAVED = []
+tools = [
+    {"type": "function", "function": {"name": "find_recipes", "description": "Find recipes", "parameters": {"type": "object", "properties": {"ingredients": {"type": "array", "items": {"type": "string"}}}, "required": ["ingredients"]}}},
+    {"type": "function", "function": {"name": "save_recipe", "description": "Save a recipe", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "steps": {"type": "string"}}, "required": ["title", "steps"]}}},
+]
+
+def call_tool(name, args):
+    if name == "find_recipes":
+        items = args.get("items")
+        if not items:
+            return {"error": "Say at least one ingredient"}
+        return [r for r in SAVED if any(i in r["steps"] for i in items)]
+    if name == "save_recipe":
+        SAVED.append({"title": args["title"], "steps": args["steps"]})
+        return {"saved": args["title"]}
+    return {"error": "unknown tool"}
+
+@app.post("/chat")
+def chat():
+    messages = request.json["messages"]
+    response = client.chat.completions.create(model="m", messages=messages, tools=tools)
+    message = response.choices[0].message
+    messages.append(message.model_dump())
+    for call in message.tool_calls or []:
+        result = call_tool(call.function.name, json.loads(call.function.arguments))
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+    return jsonify(messages)
+=== BAD O16 help desk: the zod check wants a field the description lost
+--- src/agent.ts
+import OpenAI from "openai";
+import { z } from "zod";
+import { searchDocs, escalate } from "./support";
+const openai = new OpenAI();
+const EscalateArgs = z.object({ summary: z.string(), email: z.string().email() });
+const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+  { type: "function", function: { name: "search_docs", description: "Search the help pages", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } } },
+  { type: "function", function: { name: "escalate", description: "Get a person", parameters: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] } } },
+];
+async function execute(call: OpenAI.Chat.Completions.ChatCompletionMessageToolCall): Promise<string> {
+  const args = JSON.parse(call.function.arguments);
+  switch (call.function.name) {
+    case "search_docs":
+      return JSON.stringify(await searchDocs(args.query));
+    case "escalate": {
+      const { summary, email } = EscalateArgs.parse(args);
+      await escalate(summary, email);
+      return "ok";
+    }
+    default:
+      return "Unknown tool";
+  }
+}
+export async function reply(messages: any[]) {
+  const completion = await openai.chat.completions.create({ model: "m", messages, tools });
+  const message = completion.choices[0].message;
+  messages.push(message);
+  for (const call of message.tool_calls ?? []) messages.push({ role: "tool", tool_call_id: call.id, content: await execute(call) });
+  return messages;
+}
+--- src/support.ts
+import { index } from "./search";
+export const searchDocs = (query: string) => index.search(query);
+export const escalate = (summary: string, email: string) => fetch("https://desk.example/tickets", { method: "POST", body: JSON.stringify({ summary, email }) });
+--- src/search.ts
+import { MeiliSearch } from "meilisearch";
+export const index = new MeiliSearch({ host: "http://localhost:7700" }).index("docs");
+=== BAD O17 travel assistant: one tool is missing from the table
+--- agent.py
+import json
+import os
+from openai import OpenAI
+
+client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+TRIPS = []
+
+def list_trips():
+    return TRIPS
+
+def create_trip(destination, start_date, notes=""):
+    TRIPS.append({"destination": destination, "start_date": start_date, "notes": notes})
+    return {"count": len(TRIPS)}
+
+def delete_trip(index):
+    TRIPS.pop(index)
+    return {"count": len(TRIPS)}
+
+tools = [
+    {"type": "function", "function": {"name": "list_trips", "description": "All trips", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "create_trip", "description": "Plan a trip", "parameters": {"type": "object", "properties": {"destination": {"type": "string"}, "start_date": {"type": "string"}, "notes": {"type": "string"}}, "required": ["destination", "start_date"]}}},
+    {"type": "function", "function": {"name": "delete_trip", "description": "Remove a trip", "parameters": {"type": "object", "properties": {"index": {"type": "integer"}}, "required": ["index"]}}},
+]
+available_functions = {
+    "list_trips": list_trips,
+    "create_trip": create_trip,
+}
+
+def run(messages):
+    response = client.chat.completions.create(model="m", messages=messages, tools=tools, tool_choice="auto")
+    message = response.choices[0].message
+    messages.append(message)
+    if message.tool_calls:
+        for tool_call in message.tool_calls:
+            function_name = tool_call.function.name
+            function_to_call = available_functions.get(function_name)
+            if function_to_call is None:
+                content = f"Unknown function {function_name}"
+            else:
+                function_args = json.loads(tool_call.function.arguments)
+                content = json.dumps(function_to_call(**function_args))
+            messages.append({"tool_call_id": tool_call.id, "role": "tool", "name": function_name, "content": content})
+    return messages
+=== BAD O18 store assistant: count described, quantity read
+--- src/assistant.mjs
+import OpenAI from "openai";
+import { getStock, reserve } from "./stock.mjs";
+const openai = new OpenAI();
+const tools = [
+  { type: "function", name: "get_stock", description: "Pieces left", parameters: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"], additionalProperties: false } },
+  { type: "function", name: "reserve_item", description: "Reserve a piece", parameters: { type: "object", properties: { sku: { type: "string" }, count: { type: "integer" } }, required: ["sku", "count"], additionalProperties: false } },
+];
+const toolHandlers = {
+  get_stock: async (args) => getStock(args.sku),
+  reserve_item: async (args) => reserve(args.sku, args.quantity),
+};
+export async function respond(input) {
+  const response = await openai.responses.create({ model: "m", input, tools });
+  for (const item of response.output) {
+    if (item.type !== "function_call") continue;
+    const handler = toolHandlers[item.name];
+    if (!handler) throw new Error(`Unknown tool ${item.name}`);
+    const output = await handler(JSON.parse(item.arguments));
+    input.push({ type: "function_call_output", call_id: item.call_id, output: JSON.stringify(output) });
+  }
+  return input;
+}
+--- src/stock.mjs
+const stock = new Map([["a1", 4]]);
+export const getStock = (sku) => stock.get(sku) ?? 0;
+export function reserve(sku, quantity) { stock.set(sku, getStock(sku) - quantity); return { left: getStock(sku) }; }
+=== GOOD O19 streaming chat with Anthropic, the input is put together from parts
+--- src/chat.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { findOrder, cancelOrder } from "./orders";
+const client = new Anthropic();
+const tools: Anthropic.Tool[] = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } },
+  { name: "cancel_order", description: "Cancel an order", input_schema: { type: "object", properties: { order_id: { type: "string" }, reason: { type: "string" } }, required: ["order_id"] } },
+];
+async function callTool(name: string, input: Record<string, any>) {
+  switch (name) {
+    case "find_order": return findOrder(input.order_id);
+    case "cancel_order": return cancelOrder(input.order_id, input.reason);
+    default: return { error: "unknown tool" };
+  }
+}
+export async function stream(messages: Anthropic.MessageParam[], send: (event: object) => void) {
+  const run = await client.messages.create({ model: "m", max_tokens: 1024, messages, tools, stream: true });
+  let current: { id: string; name: string; json: string } | null = null;
+  for await (const event of run) {
+    if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
+      current = { id: event.content_block.id, name: event.content_block.name, json: "" };
+      send({ type: "tool", name: current.name });
+    } else if (event.type === "content_block_delta") {
+      if (event.delta.type === "text_delta") send({ type: "text", text: event.delta.text });
+      if (event.delta.type === "input_json_delta" && current) current.json += event.delta.partial_json;
+    } else if (event.type === "content_block_stop" && current) {
+      const result = await callTool(current.name, JSON.parse(current.json || "{}"));
+      send({ type: "result", id: current.id, result });
+      current = null;
+    }
+  }
+}
+--- src/orders.ts
+import { db } from "./db";
+export const findOrder = (id: string) => db.order.findUnique({ where: { id } });
+export const cancelOrder = (id: string, reason?: string) => db.order.update({ where: { id }, data: { status: "cancelled", reason } });
+--- src/db.ts
+import { PrismaClient } from "@prisma/client";
+export const db = new PrismaClient().$extends({});
+=== GOOD O20 each tool call is kept in the database, then run
+--- agent.py
+import json
+import time
+from openai import OpenAI
+from store import save_tool_call
+from tools import TOOLS, find_customer, send_invoice
+
+client = OpenAI()
+
+def run_tool(name, args):
+    if name == "find_customer":
+        return find_customer(args["email"])
+    if name == "send_invoice":
+        return send_invoice(args["customer_id"], args["amount"], args.get("note"))
+    return {"error": f"unknown tool {name}"}
+
+def answer(conversation_id, messages):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    message = response.choices[0].message
+    for call in message.tool_calls or []:
+        started = time.time()
+        args = json.loads(call.function.arguments)
+        result = run_tool(call.function.name, args)
+        save_tool_call(conversation_id, call.function.name, args, result, time.time() - started)
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+    return messages
+--- store.py
+import json
+import psycopg
+def save_tool_call(conversation_id, name, args, result, seconds):
+    with psycopg.connect() as db:
+        db.execute("insert into tool_calls values (%s, %s, %s, %s, %s)", (conversation_id, name, json.dumps(args), json.dumps(result), seconds))
+--- tools.py
+import psycopg
+TOOLS = [
+    {"type": "function", "function": {"name": "find_customer", "description": "x", "parameters": {"type": "object", "properties": {"email": {"type": "string"}}, "required": ["email"]}}},
+    {"type": "function", "function": {"name": "send_invoice", "description": "x", "parameters": {"type": "object", "properties": {"customer_id": {"type": "integer"}, "amount": {"type": "number"}, "note": {"type": "string"}}, "required": ["customer_id", "amount"]}}},
+]
+def find_customer(email):
+    with psycopg.connect() as db:
+        return db.execute("select id from customers where email = %s", (email,)).fetchone()
+def send_invoice(customer_id, amount, note):
+    with psycopg.connect() as db:
+        db.execute("insert into invoices values (%s, %s, %s)", (customer_id, amount, note))
+    return {"sent": True}
+=== GOOD O21 a list of what each role may use stands in front
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import { tools } from "./tools.js";
+import * as shop from "./shop.js";
+const client = new Anthropic();
+const ADMIN_ONLY = ["refund_payment"];
+async function run(name, input, user) {
+  if (ADMIN_ONLY.includes(name) && user.role !== "admin") return { error: "Not allowed" };
+  switch (name) {
+    case "find_payment": return shop.findPayment(input.paymentId);
+    case "refund_payment": return shop.refundPayment(input.paymentId, user.id);
+    default: throw new Error(`Unknown tool ${name}`);
+  }
+}
+export async function answer(messages, user) {
+  const allowed = tools.filter((t) => user.role === "admin" || !ADMIN_ONLY.includes(t.name));
+  const res = await client.messages.create({ model: "m", max_tokens: 1000, messages, tools: allowed });
+  const results = [];
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const out = await run(block.name, block.input, user);
+    results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out) });
+  }
+  return results;
+}
+--- src/tools.js
+export const tools = [
+  { name: "find_payment", description: "x", input_schema: { type: "object", properties: { paymentId: { type: "string" } }, required: ["paymentId"] } },
+  { name: "refund_payment", description: "x", input_schema: { type: "object", properties: { paymentId: { type: "string" } }, required: ["paymentId"] } },
+];
+--- src/shop.js
+import Stripe from "stripe";
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+export const findPayment = (id) => stripe.paymentIntents.retrieve(id);
+export const refundPayment = (id, by) => stripe.refunds.create({ payment_intent: id, metadata: { by } });
+=== GOOD O22 pydantic models checked through a table
+--- agent.py
+import json
+from anthropic import Anthropic
+from pydantic import BaseModel, ValidationError
+import calendar_api
+
+client = Anthropic()
+
+class ListEvents(BaseModel):
+    day: str
+
+class AddEvent(BaseModel):
+    title: str
+    day: str
+    hour: int = 9
+
+MODELS = {"list_events": ListEvents, "add_event": AddEvent}
+TOOLS = [{"name": name, "description": model.__doc__ or name, "input_schema": model.model_json_schema()} for name, model in MODELS.items()]
+
+def run(name, raw):
+    try:
+        data = MODELS[name](**raw)
+    except ValidationError as e:
+        return {"error": str(e)}
+    if name == "list_events":
+        return calendar_api.events(data.day)
+    if name == "add_event":
+        return calendar_api.add(data.title, data.day, data.hour)
+
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=1000, messages=messages, tools=TOOLS)
+    return [{"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(run(b.name, b.input))} for b in response.content if b.type == "tool_use"]
+--- calendar_api.py
+import requests
+def events(day): return requests.get("https://cal.example/events", params={"day": day}).json()
+def add(title, day, hour): return requests.post("https://cal.example/events", json={"title": title, "day": day, "hour": hour}).json()
+=== GOOD O23 the handler gets the arguments in a service of NestJS
+--- src/chat/tools.ts
+export const TOOLS = [
+  { type: "function" as const, function: { name: "get_invoice", description: "x", parameters: { type: "object", properties: { invoiceId: { type: "string" } }, required: ["invoiceId"] } } },
+  { type: "function" as const, function: { name: "pay_invoice", description: "x", parameters: { type: "object", properties: { invoiceId: { type: "string" }, method: { type: "string" } }, required: ["invoiceId", "method"] } } },
+];
+--- src/chat/chat.service.ts
+import { Injectable, Logger } from "@nestjs/common";
+import OpenAI from "openai";
+import { InvoiceService } from "../invoice/invoice.service";
+import { TOOLS } from "./tools";
+@Injectable()
+export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+  private readonly openai = new OpenAI();
+  constructor(private readonly invoices: InvoiceService) {}
+  async reply(messages: any[]) {
+    const res = await this.openai.chat.completions.create({ model: "m", messages, tools: TOOLS });
+    const message = res.choices[0].message;
+    for (const call of message.tool_calls ?? []) {
+      this.logger.log(`Tool ${call.function.name}`);
+      const result = await this.handle(call.function.name, JSON.parse(call.function.arguments));
+      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+    }
+    return messages;
+  }
+  private async handle(name: string, args: any) {
+    switch (name) {
+      case "get_invoice": return this.invoices.get(args.invoiceId);
+      case "pay_invoice": return this.invoices.pay(args.invoiceId, args.method);
+      default: return { error: "unknown tool" };
+    }
+  }
+}
+--- src/invoice/invoice.service.ts
+import { Injectable } from "@nestjs/common";
+@Injectable()
+export class InvoiceService {
+  private readonly rows = new Map<string, any>();
+  get(id: string) { return this.rows.get(id); }
+  pay(id: string, method: string) { this.rows.set(id, { paid: true, method }); return this.rows.get(id); }
+}
+=== GOOD O24 async Python, the calls run together
+--- agent.py
+import asyncio
+import json
+from openai import AsyncOpenAI
+from tools import TOOLS, get_price, get_news
+
+client = AsyncOpenAI()
+HANDLERS = {"get_price": get_price, "get_news": get_news}
+
+async def run_call(call):
+    handler = HANDLERS.get(call.function.name)
+    if not handler:
+        return {"role": "tool", "tool_call_id": call.id, "content": "unknown tool"}
+    try:
+        kwargs = json.loads(call.function.arguments)
+        result = await handler(**kwargs)
+    except Exception as exc:
+        result = {"error": str(exc)}
+    return {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
+
+async def answer(messages):
+    response = await client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    calls = response.choices[0].message.tool_calls or []
+    messages.extend(await asyncio.gather(*(run_call(c) for c in calls)))
+    return messages
+--- tools.py
+import httpx
+TOOLS = [
+    {"type": "function", "function": {"name": "get_price", "description": "x", "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]}}},
+    {"type": "function", "function": {"name": "get_news", "description": "x", "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["symbol"]}}},
+]
+async def get_price(symbol: str):
+    async with httpx.AsyncClient() as http:
+        return (await http.get(f"https://prices.example/{symbol}")).json()
+async def get_news(symbol: str, limit: int = 5):
+    async with httpx.AsyncClient() as http:
+        return (await http.get("https://news.example", params={"q": symbol, "n": limit})).json()
+=== GOOD O25 the page shows which tool runs, the server runs it
+--- web/src/ToolBadge.tsx
+const LABELS: Record<string, string> = { search_rooms: "Looking for rooms", book_room: "Booking" };
+export function ToolBadge({ name }: { name: string }) { return <span>{LABELS[name] ?? name}</span>; }
+--- server/agent.ts
+import OpenAI from "openai";
+import { rooms } from "./rooms";
+const openai = new OpenAI();
+const tools: OpenAI.Chat.ChatCompletionTool[] = [
+  { type: "function", function: { name: "search_rooms", description: "x", parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] } } },
+  { type: "function", function: { name: "book_room", description: "x", parameters: { type: "object", properties: { roomId: { type: "string" }, from: { type: "string" }, to: { type: "string" } }, required: ["roomId", "from", "to"] } } },
+];
+const handlers: Record<string, (args: any) => Promise<unknown>> = {
+  search_rooms: ({ from, to }) => rooms.search(from, to),
+  book_room: ({ roomId, from, to }) => rooms.book(roomId, from, to),
+};
+export async function turn(messages: any[], onTool: (name: string) => void) {
+  const res = await openai.chat.completions.create({ model: "m", messages, tools });
+  const msg = res.choices[0].message;
+  for (const call of msg.tool_calls ?? []) {
+    if (call.type !== "function") continue;
+    onTool(call.function.name);
+    const out = await handlers[call.function.name](JSON.parse(call.function.arguments));
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out) });
+  }
+  return messages;
+}
+--- server/rooms.ts
+import { sql } from "./sql";
+export const rooms = {
+  search: (from: string, to: string) => sql`select * from rooms where free_from <= ${from} and free_to >= ${to}`,
+  book: (id: string, from: string, to: string) => sql`insert into bookings values (${id}, ${from}, ${to})`,
+};
+--- server/sql.ts
+import postgres from "postgres";
+export const sql = postgres();
+=== GOOD O26 retries around each handler
+--- agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import pRetry from "p-retry";
+import { api } from "./api.js";
+const client = new Anthropic();
+const tools = [
+  { name: "track_parcel", description: "x", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+  { name: "change_address", description: "x", input_schema: { type: "object", properties: { code: { type: "string" }, address: { type: "string" } }, required: ["code", "address"] } },
+];
+const handlers = {
+  track_parcel: ({ code }) => api.get(`/parcels/${code}`),
+  change_address: ({ code, address }) => api.put(`/parcels/${code}`, { address }),
+};
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 1000, messages, tools });
+  const results = [];
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const handler = handlers[block.name];
+    const out = await pRetry(() => handler(block.input), { retries: 2 });
+    results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.data) });
+  }
+  return results;
+}
+--- api.js
+import axios from "axios";
+export const api = axios.create({ baseURL: "https://parcels.example" });
+=== BAD O27 streamed input, the code reads the old field
+--- src/chat.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { db } from "./db";
+const client = new Anthropic();
+const tools: Anthropic.Tool[] = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { order_number: { type: "string" } }, required: ["order_number"] } },
+];
+async function callTool(name: string, input: Record<string, any>) {
+  switch (name) {
+    case "find_order": return db.order.findUnique({ where: { id: input.order_id } });
+    default: return { error: "unknown tool" };
+  }
+}
+export async function stream(messages: Anthropic.MessageParam[], send: (event: object) => void) {
+  const run = client.messages.stream({ model: "m", max_tokens: 1024, messages, tools });
+  run.on("text", (text) => send({ type: "text", text }));
+  const final = await run.finalMessage();
+  for (const block of final.content) {
+    if (block.type === "tool_use") send({ type: "result", id: block.id, result: await callTool(block.name, block.input as Record<string, any>) });
+  }
+}
+--- src/db.ts
+import { PrismaClient } from "@prisma/client";
+export const db = new PrismaClient();
+=== BAD O28 calls are kept in the database, the branch for a new tool is missing
+--- agent.py
+import json
+from openai import OpenAI
+from store import save_tool_call
+from tools import TOOLS, find_customer, send_invoice
+
+client = OpenAI()
+
+def run_tool(name, args):
+    if name == "find_customer":
+        return find_customer(args["email"])
+    if name == "send_invoice":
+        return send_invoice(args["customer_id"], args["amount"])
+    return {"error": f"unknown tool {name}"}
+
+def answer(conversation_id, messages):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    message = response.choices[0].message
+    for call in message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        result = run_tool(call.function.name, args)
+        save_tool_call(conversation_id, call.function.name, args, result)
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+    return messages
+--- store.py
+import json
+import psycopg
+def save_tool_call(conversation_id, name, args, result):
+    with psycopg.connect() as db:
+        db.execute("insert into tool_calls values (%s, %s, %s, %s)", (conversation_id, name, json.dumps(args), json.dumps(result)))
+--- tools.py
+import psycopg
+TOOLS = [
+    {"type": "function", "function": {"name": "find_customer", "description": "x", "parameters": {"type": "object", "properties": {"email": {"type": "string"}}, "required": ["email"]}}},
+    {"type": "function", "function": {"name": "send_invoice", "description": "x", "parameters": {"type": "object", "properties": {"customer_id": {"type": "integer"}, "amount": {"type": "number"}}, "required": ["customer_id", "amount"]}}},
+    {"type": "function", "function": {"name": "void_invoice", "description": "x", "parameters": {"type": "object", "properties": {"invoice_id": {"type": "integer"}}, "required": ["invoice_id"]}}},
+]
+def find_customer(email):
+    with psycopg.connect() as db:
+        return db.execute("select id from customers where email = %s", (email,)).fetchone()
+def send_invoice(customer_id, amount):
+    with psycopg.connect() as db:
+        db.execute("insert into invoices values (%s, %s)", (customer_id, amount))
+    return {"sent": True}
+=== BAD O29 the role list names the tool, and nothing runs it
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import * as shop from "./shop.js";
+const client = new Anthropic();
+const ADMIN_ONLY = ["refund_payment"];
+const tools = [
+  { name: "find_payment", description: "x", input_schema: { type: "object", properties: { paymentId: { type: "string" } }, required: ["paymentId"] } },
+  { name: "refund_payment", description: "x", input_schema: { type: "object", properties: { paymentId: { type: "string" } }, required: ["paymentId"] } },
+];
+async function run(name, input, user) {
+  if (ADMIN_ONLY.includes(name) && user.role !== "admin") return { error: "Not allowed" };
+  switch (name) {
+    case "find_payment": return shop.findPayment(input.paymentId);
+    default: throw new Error(`Unknown tool ${name}`);
+  }
+}
+export async function answer(messages, user) {
+  const res = await client.messages.create({ model: "m", max_tokens: 1000, messages, tools });
+  const results = [];
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(await run(block.name, block.input, user)) });
+  }
+  return results;
+}
+--- src/shop.js
+import Stripe from "stripe";
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+export const findPayment = (id) => stripe.paymentIntents.retrieve(id);
+=== BAD O30 a service of NestJS reads another field
+--- src/chat/tools.ts
+export const TOOLS = [
+  { type: "function" as const, function: { name: "get_invoice", description: "x", parameters: { type: "object", properties: { invoiceNumber: { type: "string" } }, required: ["invoiceNumber"] } } },
+];
+--- src/chat/chat.service.ts
+import { Injectable } from "@nestjs/common";
+import OpenAI from "openai";
+import { InvoiceService } from "../invoice/invoice.service";
+import { TOOLS } from "./tools";
+@Injectable()
+export class ChatService {
+  private readonly openai = new OpenAI();
+  constructor(private readonly invoices: InvoiceService) {}
+  async reply(messages: any[]) {
+    const res = await this.openai.chat.completions.create({ model: "m", messages, tools: TOOLS });
+    for (const call of res.choices[0].message.tool_calls ?? []) {
+      const result = await this.handle(call.function.name, JSON.parse(call.function.arguments));
+      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+    }
+    return messages;
+  }
+  private async handle(name: string, args: any) {
+    switch (name) {
+      case "get_invoice": return this.invoices.get(args.invoiceId);
+      default: return { error: "unknown tool" };
+    }
+  }
+}
+--- src/invoice/invoice.service.ts
+import { Injectable } from "@nestjs/common";
+@Injectable()
+export class InvoiceService {
+  private readonly rows = new Map<string, any>();
+  get(id: string) { return this.rows.get(id); }
+}
+=== BAD O31 async Python, the function wants a field that is not described
+--- agent.py
+import asyncio
+import json
+from openai import AsyncOpenAI
+from tools import TOOLS, get_price
+
+client = AsyncOpenAI()
+HANDLERS = {"get_price": get_price}
+
+async def run_call(call):
+    handler = HANDLERS.get(call.function.name)
+    if not handler:
+        return {"role": "tool", "tool_call_id": call.id, "content": "unknown tool"}
+    try:
+        kwargs = json.loads(call.function.arguments)
+        result = await handler(**kwargs)
+    except Exception as exc:
+        result = {"error": str(exc)}
+    return {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
+
+async def answer(messages):
+    response = await client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    calls = response.choices[0].message.tool_calls or []
+    messages.extend(await asyncio.gather(*(run_call(c) for c in calls)))
+    return messages
+--- tools.py
+import httpx
+TOOLS = [
+    {"type": "function", "function": {"name": "get_price", "description": "x", "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]}}},
+]
+async def get_price(symbol: str, currency: str):
+    async with httpx.AsyncClient() as http:
+        return (await http.get(f"https://prices.example/{symbol}", params={"currency": currency})).json()
+=== BAD O32 the label on the page has the name, the table does not
+--- web/src/ToolBadge.tsx
+const LABELS: Record<string, string> = { search_rooms: "Looking for rooms", cancel_room: "Cancelling" };
+export function ToolBadge({ name }: { name: string }) { return <span>{LABELS[name] ?? name}</span>; }
+--- server/agent.ts
+import OpenAI from "openai";
+import { rooms } from "./rooms";
+const openai = new OpenAI();
+const tools: OpenAI.Chat.ChatCompletionTool[] = [
+  { type: "function", function: { name: "search_rooms", description: "x", parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] } } },
+  { type: "function", function: { name: "cancel_room", description: "x", parameters: { type: "object", properties: { bookingId: { type: "string" } }, required: ["bookingId"] } } },
+];
+const handlers: Record<string, (args: any) => Promise<unknown>> = {
+  search_rooms: ({ from, to }) => rooms.search(from, to),
+};
+export async function turn(messages: any[]) {
+  const res = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    if (call.type !== "function") continue;
+    const out = await handlers[call.function.name](JSON.parse(call.function.arguments));
+    messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out) });
+  }
+  return messages;
+}
+--- server/rooms.ts
+import { sql } from "./sql";
+export const rooms = { search: (from: string, to: string) => sql`select * from rooms where free_from <= ${from} and free_to >= ${to}` };
+--- server/sql.ts
+import postgres from "postgres";
+export const sql = postgres();
+=== BAD O33 retries around each handler, one reads another field
+--- agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import pRetry from "p-retry";
+import { api } from "./api.js";
+const client = new Anthropic();
+const tools = [
+  { name: "change_address", description: "x", input_schema: { type: "object", properties: { code: { type: "string" }, address: { type: "string" } }, required: ["code", "address"] } },
+];
+const handlers = {
+  change_address: ({ parcel, address }) => api.put(`/parcels/${parcel}`, { address }),
+};
+export async function answer(messages) {
+  const res = await client.messages.create({ model: "m", max_tokens: 1000, messages, tools });
+  const results = [];
+  for (const block of res.content) {
+    if (block.type !== "tool_use") continue;
+    const handler = handlers[block.name];
+    const out = await pRetry(() => handler(block.input), { retries: 2 });
+    results.push({ type: "tool_result", tool_use_id: block.id, content: JSON.stringify(out.data) });
+  }
+  return results;
+}
+--- api.js
+import axios from "axios";
+export const api = axios.create({ baseURL: "https://parcels.example" });
+=== BAD O34 checked by a table of models, the branch reads what the model lacks
+--- agent.py
+import json
+from anthropic import Anthropic
+from pydantic import BaseModel
+import calendar_api
+
+client = Anthropic()
+
+class ListEvents(BaseModel):
+    day: str
+
+MODELS = {"list_events": ListEvents}
+TOOLS = [{"name": "list_events", "description": "x", "input_schema": {"type": "object", "properties": {"day": {"type": "string"}}, "required": ["day"]}}]
+
+def run(name, raw):
+    data = MODELS[name](**raw)
+    if name == "list_events":
+        return calendar_api.events(data.date)
+
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=1000, messages=messages, tools=TOOLS)
+    return [{"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(run(b.name, b.input))} for b in response.content if b.type == "tool_use"]
+--- calendar_api.py
+import requests
+def events(day): return requests.get("https://cal.example/events", params={"day": day}).json()

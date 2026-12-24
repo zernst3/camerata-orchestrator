@@ -53,6 +53,17 @@ pub struct Described {
     pub fields: DescribedFields,
     pub by: RunBy,
     pub place: Place,
+    /// The first place that changes the description after it was written, or that does something
+    /// with it that was not understood.
+    pub changed: Option<Change>,
+}
+
+/// A description that is not told as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub unsure: Unsure,
+    /// Whether the name may be another one as well. Otherwise only the fields are open.
+    pub renames: bool,
 }
 
 /// A list of tools: indexes into [`ToolEnds::described`].
@@ -78,6 +89,18 @@ pub enum Need {
 pub struct Read {
     pub need: Need,
     pub place: Place,
+    /// It is read only where the field of this name is missing: `args.id ?? args.code`.
+    pub instead_of: Option<String>,
+}
+
+impl Read {
+    pub fn new(need: Need, place: Place) -> Self {
+        Read {
+            need,
+            place,
+            instead_of: None,
+        }
+    }
 }
 
 /// A place where the code does something that was not understood.

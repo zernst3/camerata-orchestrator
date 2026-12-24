@@ -12,18 +12,22 @@
 //!
 //! - [`described`]: the tools a list gives a model.
 //! - [`schema`]: the fields of a JSON schema or a zod object.
+//! - [`parts`]: what becomes of a description after it was written.
 //! - [`roles`]: which expressions are the name and the arguments of a tool call.
 //! - [`flow`]: which names a piece of code can run for.
 //! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
+//! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
 mod described;
 mod dispatch;
 mod flow;
 mod libraries;
+mod missing;
 mod objects;
+mod parts;
 mod reads;
 mod roles;
 mod schema;

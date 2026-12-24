@@ -10,12 +10,14 @@
 //! its parameters).
 //!
 //! - [`described`]: the tools a list gives a model.
+//! - [`parts`]: what becomes of a description after it was written.
 //! - [`schema`]: the fields of a JSON schema or a model of pydantic.
 //! - [`roles`]: which expressions are the name and the arguments of a tool call.
 //! - [`flow`]: which names a piece of code can run for.
 //! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
+//! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
 mod described;
@@ -23,6 +25,8 @@ mod dicts;
 mod dispatch;
 mod flow;
 mod libraries;
+mod missing;
+mod parts;
 mod reads;
 mod roles;
 mod schema;

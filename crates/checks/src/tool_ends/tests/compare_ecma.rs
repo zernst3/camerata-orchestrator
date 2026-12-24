@@ -100,6 +100,11 @@ pub(super) fn silent(found: &Compared, agree: usize) {
     assert_eq!(found.agree, agree, "{found:#?}");
 }
 
+/// A line about a tool that a person or the reviewer has to look at.
+pub(super) fn is_open(line: &str) -> bool {
+    line.starts_with("Can't tell") || line.starts_with("Likely a fault")
+}
+
 /// No difference, and the reason for each tool that was not compared.
 #[track_caller]
 pub(super) fn open(found: &Compared) -> Vec<String> {

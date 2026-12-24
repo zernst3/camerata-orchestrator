@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use super::dicts::bare;
 use super::flow::{operator, Flow};
+use super::missing::instead_of;
 use super::roles::{operands, Role, Roles, ANY};
 use super::schema::checked_by;
 use super::uses::Use;
@@ -82,10 +83,15 @@ struct Found<'n> {
 impl Found<'_> {
     /// Code that runs for other tools as well can do without the field.
     fn read(&mut self, key: &str, need: Need, place: Place, is_for_it: bool) {
-        if is_for_it || need == Need::Copes {
-            add(&mut self.reads, key, need, place);
+        self.add(key, Read::new(need, place), is_for_it);
+    }
+
+    fn add(&mut self, key: &str, mut read: Read, is_for_it: bool) {
+        if is_for_it || read.need == Need::Copes {
+            add(&mut self.reads, key, read);
         } else {
-            add(&mut self.shared, key, Need::Copes, place);
+            read.need = Need::Copes;
+            add(&mut self.shared, key, read);
         }
     }
 }
@@ -258,7 +264,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
         match role {
             Role::Field(key) => {
                 if let Some(need) = need(program, self.flow.roles, at, &key, MAX_NAMES) {
-                    found.read(&key, need, program.place(at), is_for_it);
+                    let mut read = Read::new(need, program.place(at));
+                    read.instead_of = instead_of(self.flow, at, &key);
+                    found.add(&key, read, is_for_it);
                 }
             }
             Role::Checked(class, added) if found.checked.insert(class) => {
@@ -333,7 +341,7 @@ pub(super) fn of_parameters(program: &PythonProgram<'_>, function: At, name: &st
         match parameter.star {
             Star::None => {
                 let (need, place) = by_parameter(program, function, &parameter);
-                add(&mut reads, parameter.name, need, place);
+                add(&mut reads, parameter.name, Read::new(need, place));
             }
             Star::Two => lost = Some(KEYS_READ),
             Star::One => {}
@@ -368,7 +376,7 @@ fn by_parameter(
 }
 
 /// The key asked for in `"key" in args`.
-fn asked_for(flow: &Flow<'_, '_, '_>, tree: &Syntax<'_>, at: At) -> Option<String> {
+pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, tree: &Syntax<'_>, at: At) -> Option<String> {
     if !tree.is(at.node, "comparison_operator")
         || !matches!(operator(tree, at.node).as_str(), "in" | "not in")
     {
@@ -411,15 +419,22 @@ pub(super) fn call_of_own(
 }
 
 /// One read more of a field. Code that checks it once can do without it.
-fn add(reads: &mut BTreeMap<String, Read>, key: &str, need: Need, place: Place) {
+fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
     match reads.get_mut(key) {
         None => {
-            reads.insert(key.to_string(), Read { need, place });
+            reads.insert(key.to_string(), read);
         }
-        Some(known) if known.need != Need::Copes && (need == Need::Copes || need > known.need) => {
-            *known = Read { need, place };
+        Some(known) => {
+            // Read once whatever other fields there are, it is needed.
+            if known.instead_of != read.instead_of {
+                known.instead_of = None;
+            }
+            let is_new = read.need == Need::Copes || read.need > known.need;
+            if known.need != Need::Copes && is_new {
+                known.need = read.need;
+                known.place = read.place;
+            }
         }
-        Some(_) => {}
     }
 }
 
