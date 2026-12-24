@@ -1,5 +1,5 @@
 id = "ARCH-ONE-IMPORT-PATH-1"
-version = 6
+version = 7
 title = "Code outside a folder imports a symbol by one path, not at times from the barrel and at times from the file that defines it"
 domain = "javascript"
 layer = "language"
@@ -33,7 +33,7 @@ why = "A barrel is a file that passes on what other files define, so a symbol in
 [[option]]
 id = "one-import-home-per-symbol"
 label = "Code outside a barrel's folder imports each symbol by one path, except where a direct import has a reason"
-directive = "Application code outside a barrel's folder imports a given symbol by one path: from the barrel or from the file that defines it. Reported, always at low severity: a symbol that such code imports by both paths with no visible reason. This is a convention that makes renames and moves easier; the app runs the same either way. Make one finding for each symbol, with its places. These are correct and not a fault: files inside the barrel's folder that import each other directly; tests, stories, fixtures and mocks; type-only imports and dynamic imports; a relative path and a path alias to the same file; a direct import that keeps a bundle small, keeps a client component out of server code or keeps server code out of the browser; a direct import that avoids an import cycle; the entry point of a package that other packages or outside users import; different symbols of one folder that are imported by different paths; a single import of an inner file. An import that the repository itself forbids belongs to ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 alone where that rule is in your list. When you haven't seen the barrel and both imports, the answer is \"not determined\" and no fault is asserted."
+directive = "Application code outside a barrel's folder imports a given symbol by one path: from the barrel or from the file that defines it. Reported, always at low severity: a symbol that such code imports by both paths with no visible reason. This is a convention that makes renames and moves easier; the app runs the same either way. Make one finding for each symbol, with its places. These are correct and not a fault: files inside the barrel's folder that import each other directly; tests, stories, fixtures and mocks; type-only imports and dynamic imports; a relative path and a path alias to the same file; a direct import that keeps a bundle small, keeps a client component out of server code or keeps server code out of the browser; a direct import that avoids an import cycle; the entry point of a package that other packages or outside users import; different symbols of one folder that are imported by different paths; a symbol that is imported only from its inner file. An import that the repository itself forbids belongs to ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 alone where that rule is in your list. When you haven't seen the barrel and both imports, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Choose one path for the symbol and change the imports outside the folder to it. The file that
 defines it is the safer choice when the barrel also exports server code, client components or heavy

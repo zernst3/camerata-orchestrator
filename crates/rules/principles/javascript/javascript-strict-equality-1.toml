@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-STRICT-EQUALITY-1"
-version = 5
+version = 6
 title = "Values that can have different types are compared with === or !==, not with == or !="
 domain = "javascript"
 layer = "language"
@@ -38,7 +38,7 @@ form of an id or a number, because `Number('')` is 0. Then bring both sides to t
 undefined, keep `== null` or write `x === null || x === undefined`, and never `x === null` alone.
 Then replace `==` with `===` and `!=` with `!==`, a few places at a time and not in the whole project
 at once. ESLint's `eqeqeq` rule finds the places. Set to `["warn", "always", { "null": "ignore" }]`, it
-leaves `== null` alone and stops no build. Verify with a test
+leaves `== null` alone and only warns. Verify with a test
 that passes the value in the type it really arrives in, such as the text "3".
 """
 effort = "medium"
@@ -60,7 +60,7 @@ form of an id or a number, because `Number('')` is 0. Then bring both sides to t
 undefined, keep `== null` or write `x === null || x === undefined`, and never `x === null` alone.
 Then replace `==` with `===` and `!=` with `!==`, a few places at a time and not in the whole project
 at once. ESLint's `eqeqeq` rule finds the places. Set to `["warn", "always", { "null": "ignore" }]`, it
-leaves `== null` alone and stops no build. Verify with a test
+leaves `== null` alone and only warns. Verify with a test
 that passes the value in the type it really arrives in, such as the text "3".
 """
 effort = "medium"

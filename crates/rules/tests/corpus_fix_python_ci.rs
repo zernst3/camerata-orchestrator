@@ -51,7 +51,7 @@ const FIXES: &[Fix] = &[
         reported: &[
             "a private view with no check on any way to it",
             "`CsrfViewMiddleware` was taken out of `MIDDLEWARE`, the view carries `@csrf_exempt`, or it is a Django Ninja operation",
-            "except for Django REST Framework views, which it leaves out and which keep their own permission classes",
+            "except for the views of Django REST Framework 3.16 and newer, which it leaves out and which keep their own permission classes",
         ],
         gone: &[
             "Any view that neither declares `@login_required` / `LoginRequiredMixin` nor is explicitly intended to be public",

@@ -1,5 +1,5 @@
 id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
-version = 13
+version = 14
 title = "Browser code never holds the app's key for a model provider: no AI SDK client is built there with it and no browser request to a model API carries it"
 domain = "ai-app"
 layer = "universal"
@@ -78,10 +78,11 @@ working until they are reloaded or updated. If the provider's usage page shows c
 yours, revoke it at once. If the Gemini key is also the `apiKey` in the app's Firebase
 configuration, don't delete it, because the app needs it to reach Firebase: take the Gemini API
 (Generative Language API) off the APIs that key may call and use a separate key on the server.
-Verify in a test environment: search the built browser files for the first characters of the key and
-confirm that it isn't there. In the browser's network view, confirm that calls that need the app's key
-go to the app's own address and that it refuses a caller who isn't allowed to use it. A live audio
-connection may go to the provider, but only with a short-lived token.
+Verify in a test environment: search the built browser files for the first characters of the key
+and confirm that it isn't there. In the browser's network view, confirm that calls that need the
+app's key go to the app's own address and that it refuses a caller who isn't allowed to use it. A
+live audio connection may go to the provider, but only with a short-lived token or over a session
+that the app's server set up with its own key.
 """
 effort = "medium"
 why = "The key never leaves the server, and the endpoint is one place to check the caller, cap usage and log calls."
@@ -102,10 +103,11 @@ working until they are reloaded or updated. If the provider's usage page shows c
 yours, revoke it at once. If the Gemini key is also the `apiKey` in the app's Firebase
 configuration, don't delete it, because the app needs it to reach Firebase: take the Gemini API
 (Generative Language API) off the APIs that key may call and use a separate key on the server.
-Verify in a test environment: search the built browser files for the first characters of the key and
-confirm that it isn't there. In the browser's network view, confirm that calls that need the app's key
-go to the app's own address and that it refuses a caller who isn't allowed to use it. A live audio
-connection may go to the provider, but only with a short-lived token.
+Verify in a test environment: search the built browser files for the first characters of the key
+and confirm that it isn't there. In the browser's network view, confirm that calls that need the
+app's key go to the app's own address and that it refuses a caller who isn't allowed to use it. A
+live audio connection may go to the provider, but only with a short-lived token or over a session
+that the app's server set up with its own key.
 """
 effort = "medium"
 why = "The key ships in the browser bundle or the request, so any visitor can read it, spend on the app's account and call the model as the app."

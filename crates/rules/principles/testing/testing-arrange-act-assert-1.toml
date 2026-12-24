@@ -1,5 +1,5 @@
 id = "TESTING-ARRANGE-ACT-ASSERT-1"
-version = 9
+version = 10
 title = "A unit test covers one behavior, shows setup, action and checks in that order and always reaches its checks"
 domain = "testing"
 layer = "universal"
@@ -58,9 +58,9 @@ own machine, confirm that only its test fails and undo the change.
 
 When a condition decides whether a check runs, check the condition itself first (`assert result.ok`) and
 then the rest without an `if`. For an error that has to come, use `pytest.raises` or
-`expect(...).toThrow()`. In JavaScript `expect.assertions(n)` does it too, at the start of the test, with the
-number of checks that must run. The test may fail at once, because it never checked this before. Then
-look at the code and don't put the condition back.
+`expect(...).toThrow()`. In Jest and Vitest `expect.assertions(n)` does it too, at the start of the test,
+with the number of checks that must run. The test may fail at once, because it never
+checked this before. Then look at the code and don't put the condition back.
 """
 why = "A reader who has never seen the test finds the call and the expected result without searching."
 
@@ -116,7 +116,8 @@ remediation = """
 Check the condition itself first at <path>, such as `assert result.ok`, and then the rest without an
 `if`. For an error that has to come, use `pytest.raises` or `expect(...).toThrow()` in place of a
 check in the `except` or `catch`. When a `catch` has to check details of the error, put
-`expect.assertions(n)` at the start of the test, with the number of checks that must run. Before a
+`expect.assertions(n)` at the start of the test in Jest or Vitest, with the number of checks that must
+run. With another test runner keep the error in a variable and check it after the `catch`. Before a
 loop over a result, check that it isn't empty. The test may fail at once, because it never checked
 this before. Then look at the code and don't put the condition back. Verify by making the result
 wrong on your own machine, confirming that the test fails and undoing the change.

@@ -1,5 +1,5 @@
 id = "ARCH-EXPAND-CONTRACT-1"
-version = 6
+version = 7
 title = "A schema change that would break the running app is split over releases"
 domain = "sql"
 layer = "universal"
@@ -37,14 +37,15 @@ label = "A schema change that would break the running app is split over releases
 directive = "A change to a table in use that the running version of the app can't work with (a column or table that is dropped or renamed, a changed type, a column that becomes NOT NULL, a new NOT NULL column with no default) is split over releases: add the new shape and write to both, copy the existing rows in small batches, compare, move the reads, stop writing to the old shape and drop it in a later release. The fault is such a change in the same release as the code that needs it: while the new version rolls out, the old and the new code run against one database and one of them fails. These are correct and not a fault: a new table; a new column that allows NULL or has a default, also a NOT NULL one; a new index; dropping a column that no code has read or written since an earlier release; an app that isn't in use yet or that is stopped for the change; a migration that writes reference data, such as roles and permissions; a change whose release is over, because its harm is over too. When the code doesn't show whether the app is in use or how it is released, the answer is \"not determined\" and no fault is asserted. A change that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
 Split the change at <path> over several releases. First add the new column or table, which existing
-rows and the running code can do without, and write to the old and the new shape. Then copy the
-existing rows in small batches, outside the schema change, without overwriting rows that already
-have the new value, and check that none is left and that both shapes agree. Then move the reads.
-Drop the old shape in a later release, after a backup, when no running version reads or writes it.
-Don't put customer or test data in a migration. Verify on a copy of the production schema that,
-after each step, the version of the app that ran before it and the one that runs after it both work.
-Before you drop the old shape, confirm that no running version, and no older version that you may go
-back to, still reads or writes it.
+rows and the running code can do without, and write to the old and the new shape. When every
+running version writes both, copy the existing rows in small batches, outside the schema change,
+without overwriting rows that already have the new value, and check that none is left and that both
+shapes agree. Then move the reads, and after that stop writing to the old shape. Drop it in a later
+release, after a backup, when no running version reads or writes it. Don't put customer or test
+data in a migration. Verify on a copy of the production schema that, after each step, the version
+of the app that ran before it and the one that runs after it both work. Before you drop the old
+shape, confirm that no running version, and no older version that you may go back to, still reads
+or writes it.
 """
 effort = "medium"
 why = "Every step works with the version before it and the version after it, so no request fails during the rollout and each step can be undone."
@@ -62,14 +63,15 @@ label = "A schema change that the running version can't work with ships in one r
 directive = "A change to a table in use that the running version of the app can't work with ships in the same release as the code that needs it, while people use the app and it isn't stopped for the change."
 remediation = """
 Split the change at <path> over several releases. First add the new column or table, which existing
-rows and the running code can do without, and write to the old and the new shape. Then copy the
-existing rows in small batches, outside the schema change, without overwriting rows that already
-have the new value, and check that none is left and that both shapes agree. Then move the reads.
-Drop the old shape in a later release, after a backup, when no running version reads or writes it.
-Don't put customer or test data in a migration. Verify on a copy of the production schema that,
-after each step, the version of the app that ran before it and the one that runs after it both work.
-Before you drop the old shape, confirm that no running version, and no older version that you may go
-back to, still reads or writes it.
+rows and the running code can do without, and write to the old and the new shape. When every
+running version writes both, copy the existing rows in small batches, outside the schema change,
+without overwriting rows that already have the new value, and check that none is left and that both
+shapes agree. Then move the reads, and after that stop writing to the old shape. Drop it in a later
+release, after a backup, when no running version reads or writes it. Don't put customer or test
+data in a migration. Verify on a copy of the production schema that, after each step, the version
+of the app that ran before it and the one that runs after it both work. Before you drop the old
+shape, confirm that no running version, and no older version that you may go back to, still reads
+or writes it.
 """
 effort = "medium"
 why = "While the new version rolls out, the old and the new code run against one database, and one of them fails."

@@ -1,5 +1,5 @@
 id = "UI-STALE-RESPONSE-1"
-version = 2
+version = 3
 title = "A search or a filter shows the answer to the latest question, never an older one that arrived late"
 domain = "ui"
 layer = "universal"
@@ -55,8 +55,9 @@ show the `AbortError` that follows as a failure. When the call can't be canceled
 requests, remember the number of the latest and show an answer only if its number still fits. Check
 this for errors and for the loading state too, or an old failure hides the new list. With TanStack
 Query or SWR put the text into the key and let the library do it. In Vue, clean up inside the
-watcher (`onWatcherCleanup` from version 3.5). In Angular use `switchMap`. When the field is emptied, clear the list and also
-cancel the running request, or raise the number so that a late answer no longer fits. Keep a debounce if there is one, because it saves
+watcher (`onWatcherCleanup` from version 3.5). In Angular use `switchMap`. When the field is emptied, clear the list, stop
+a search that still waits in a debounce and cancel the running request, or raise the number so that
+a late answer no longer fits. Keep a debounce if there is one, because it saves
 requests. Cancel only reads this way: a canceled save may already have happened on the server.
 Verify in a test: let the first search answer after the second and confirm that the second result
 stays on the screen.
@@ -77,8 +78,9 @@ show the `AbortError` that follows as a failure. When the call can't be canceled
 requests, remember the number of the latest and show an answer only if its number still fits. Check
 this for errors and for the loading state too, or an old failure hides the new list. With TanStack
 Query or SWR put the text into the key and let the library do it. In Vue, clean up inside the
-watcher (`onWatcherCleanup` from version 3.5). In Angular use `switchMap`. When the field is emptied, clear the list and also
-cancel the running request, or raise the number so that a late answer no longer fits. Keep a debounce if there is one, because it saves
+watcher (`onWatcherCleanup` from version 3.5). In Angular use `switchMap`. When the field is emptied, clear the list, stop
+a search that still waits in a debounce and cancel the running request, or raise the number so that
+a late answer no longer fits. Keep a debounce if there is one, because it saves
 requests. Cancel only reads this way: a canceled save may already have happened on the server.
 Verify in a test: let the first search answer after the second and confirm that the second result
 stays on the screen.
