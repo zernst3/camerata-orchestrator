@@ -1381,6 +1381,11 @@ async fn a_clean_package_still_reaches_the_compiler() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_blank_client_name_blocks_the_package_before_typst_is_ever_run() {
+    if camerata_test_env::own_process(
+        a_blank_client_name_blocks_the_package_before_typst_is_ever_run,
+    ) {
+        return;
+    }
     let (fake_bin, marker) = recording_typst();
     let _path = camerata_test_env::EnvGuard::set("PATH", fake_bin.path());
     for blank in ["", "   "] {
