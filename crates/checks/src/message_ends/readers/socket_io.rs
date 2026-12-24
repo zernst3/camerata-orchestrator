@@ -1,7 +1,7 @@
 //! Socket.IO. Each direction is a road of its own, and a namespace is a channel. A room only
 //! says who gets a message, so it is no part of what must agree.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{Library, Trace};
 use crate::client_server::app::flow::{Act, Start};
@@ -115,7 +115,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         lists,
         open: Vec::new(),
         started: HashSet::new(),
-        seen: BTreeMap::new(),
+        found: BTreeMap::new(),
         files: HashSet::new(),
         not_sure: Vec::new(),
     };
@@ -131,6 +131,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             }
         }
     }
+    walk.add_found();
     walk.not_proven();
 }
 
@@ -139,14 +140,22 @@ fn is_own(package: &str) -> bool {
     package.starts_with("socket.io") || package.starts_with("@socket.io/")
 }
 
+struct Found {
+    side: Side,
+    part: Part,
+    names: Vec<Written>,
+    /// More than one when connections of several namespaces go through one function.
+    namespaces: BTreeSet<Pattern>,
+}
+
 struct Walk<'c, 'p, 's> {
     code: &'c Code<'p, 's>,
     lists: &'c mut Lists,
     open: Vec<(Start<'s>, Part, Pattern)>,
     /// The calls and the handlers a walk has started at.
     started: HashSet<(At, Part, Pattern)>,
-    /// The calls that are ends, with their namespaces.
-    seen: BTreeMap<At, HashSet<Pattern>>,
+    /// The calls that are ends, on the server's or the app's side.
+    found: BTreeMap<(At, bool), Found>,
     /// The files where the app's or the server's side is made or used.
     files: HashSet<(FileId, bool)>,
     /// Ends whose name a call gives that may run something else.
@@ -227,9 +236,11 @@ impl<'s> Walk<'_, '_, 's> {
                 return main();
             }
         }
-        let mut found: Vec<Pattern> = self
-            .code
-            .names(address)
+        let names = self.code.names(address);
+        if is_by_callers(&names) {
+            return vec![Pattern::open()];
+        }
+        let mut found: Vec<Pattern> = names
             .iter()
             .map(|name| namespace_in(&name.pattern))
             .collect();
@@ -315,7 +326,11 @@ impl<'s> Walk<'_, '_, 's> {
             (Part::AppSocket, "connect" | "open" | "off") => self.follow(call, part, namespace),
             (Part::Server, "of") => {
                 let names = code.argument(call, 0).map(|name| code.names(name));
-                for name in names.unwrap_or_else(|| vec![Written::open()]) {
+                let mut names = names.unwrap_or_else(|| vec![Written::open()]);
+                if is_by_callers(&names) {
+                    names = vec![Written::open()];
+                }
+                for name in names {
                     self.follow(call, Part::Server, &with_slash(name.pattern));
                 }
             }
@@ -364,11 +379,33 @@ impl<'s> Walk<'_, '_, 's> {
     }
 
     fn end(&mut self, side: Side, part: Part, namespace: &Pattern, names: &[Written], call: At) {
-        if !self.seen.entry(call).or_default().insert(namespace.clone()) {
-            return;
-        }
         self.files.insert((call.file, part.is_app()));
-        self.add(side, part, namespace, names, call, true);
+        let known = self.found.entry((call, part.is_app()));
+        let known = known.or_insert_with(|| Found {
+            side,
+            part,
+            names: names.to_vec(),
+            namespaces: BTreeSet::new(),
+        });
+        known.namespaces.insert(namespace.clone());
+    }
+
+    /// Which event goes to which of several namespaces only the callers know.
+    fn add_found(&mut self) {
+        let found = std::mem::take(&mut self.found);
+        for ((call, _), end) in &found {
+            let mut namespaces = end.namespaces.iter();
+            let namespace = match (namespaces.next(), namespaces.next()) {
+                (Some(only), None) => only.clone(),
+                _ => Pattern::open(),
+            };
+            self.add(end.side, end.part, &namespace, &end.names, *call, true);
+        }
+        self.found = found;
+    }
+
+    fn is_found(&self, call: At) -> bool {
+        self.found.contains_key(&(call, true)) || self.found.contains_key(&(call, false))
     }
 
     fn add(
@@ -416,7 +453,7 @@ impl<'s> Walk<'_, '_, 's> {
                 "on" | "once" => Side::Receives,
                 _ => continue,
             };
-            if self.seen.contains_key(&call) {
+            if self.is_found(call) {
                 continue;
             }
             let is_hidden = match self.code.maker(object) {
@@ -440,8 +477,9 @@ impl<'s> Walk<'_, '_, 's> {
         }
         // A call that is an end itself runs the library and no helper of the repository.
         let not_sure = std::mem::take(&mut self.not_sure).into_iter();
-        let ends = not_sure.filter(|(by, _)| !self.seen.contains_key(by));
-        self.lists.ends.extend(ends.map(|(_, end)| end));
+        let ends = not_sure.filter(|(by, _)| !self.is_found(*by));
+        let ends: Vec<End> = ends.map(|(_, end)| end).collect();
+        self.lists.ends.extend(ends);
     }
 
     /// Whether a file may run in the app and on the server.
@@ -465,6 +503,12 @@ impl<'s> Walk<'_, '_, 's> {
             sides => sides,
         }
     }
+}
+
+/// Whether several callers of a helper each give a namespace. Which of them an event is sent on
+/// is not followed.
+fn is_by_callers(names: &[Written]) -> bool {
+    names.len() > 1 && names.iter().any(|name| name.by.is_some())
 }
 
 /// `admin` and `/admin` are one namespace.

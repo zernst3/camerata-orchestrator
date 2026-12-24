@@ -1,11 +1,14 @@
 //! Each library has planted faults and, beside each, the same code written correctly.
 
+mod bullmq;
 mod compare;
+mod handed_on;
 mod inngest;
 mod pattern;
 mod reach;
 mod socket_io;
 mod supabase;
+mod whole_app;
 
 use super::compare::Outcome;
 use super::{read, Comparison, Difference, Lists, Source};

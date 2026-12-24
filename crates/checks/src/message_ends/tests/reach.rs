@@ -185,19 +185,6 @@ fn a_misspelled_name_is_found_beside_files_that_reach_nothing() {
     assert_eq!(repo(&files).differences(), expected);
 }
 
-#[test]
-fn a_library_without_a_reader_is_named_as_not_read() {
-    let queue = "import { Queue } from \"bullmq\";\nnew Queue(\"mail\").add(\"welcome\", {});\n";
-    let seen = repo(&[("jobs/a.ts", queue)]);
-    let gaps: Vec<_> = seen
-        .lists
-        .gaps
-        .iter()
-        .map(|g| (g.road, g.place.line))
-        .collect();
-    assert_eq!(gaps, [(Some("BullMQ jobs"), 1)]);
-}
-
 /// What the unread code names is not the connection, or is out of its reach.
 #[test]
 fn a_word_that_only_looks_like_the_connection_hides_nothing() {

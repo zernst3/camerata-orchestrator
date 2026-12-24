@@ -1,5 +1,6 @@
 //! The one form every reader fills. It knows no library.
 
+use super::code::Written;
 use super::pattern::Pattern;
 use crate::client_server::Place;
 
@@ -76,6 +77,16 @@ impl Gap {
             && self.road.is_none_or(|road| road == end.road.name)
             && self.channel.overlaps(&end.channel)
             && self.name.overlaps(&end.name)
+    }
+}
+
+impl Gap {
+    /// The same on each of these channels alone.
+    pub(super) fn on<'a>(self, channels: &'a [Written]) -> impl Iterator<Item = Gap> + 'a {
+        channels.iter().map(move |channel| Gap {
+            channel: channel.pattern.clone(),
+            ..self.clone()
+        })
     }
 }
 

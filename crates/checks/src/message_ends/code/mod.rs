@@ -1,0 +1,415 @@
+//! What every reader asks of the code: which text a name is, also through constants and helper
+//! functions, who made a value, and every place a value goes.
+
+mod makers;
+mod names;
+mod uses;
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use super::form::{End, Gap, OtherEnd, Road, Side};
+use super::pattern::{Pattern, Piece};
+use super::reach::Elsewhere;
+use crate::client_server::app::flow::{self, Act, Reach, Start};
+use crate::client_server::app::request::member_call;
+use crate::client_server::limits::MAX_FOLLOW;
+use crate::client_server::syntax::module::{is_function, Module};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::text::{given, Given, ParamRef, Piece as TextPiece, Reader, Text};
+use crate::client_server::Place;
+use crate::model_calls::normalize_specifier;
+
+/// Helper functions followed from a call of the library to the code that writes the name.
+const MAX_HELPERS: usize = 3;
+/// Names found for one place. Past them it counts as built at run time.
+const MAX_NAMES: usize = 200;
+/// Steps one walk may take. Past them the value counts as handed to code that isn't followed.
+const MAX_STEPS: usize = 50_000;
+/// Functions and lists followed for what is sent.
+const MAX_DEPTH: usize = 6;
+
+/// A name as the code writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Written {
+    pub(super) pattern: Pattern,
+    /// The call of a helper function that gives the name, when it is not written in place.
+    pub(super) by: Option<By>,
+}
+
+/// A call of a helper function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct By {
+    pub(super) call: At,
+    /// Whether the code shows that this call, and each one on the way, runs that very helper.
+    /// `bus.on(name)` may run any method `on` when nothing shows what `bus` is.
+    pub(super) sure: bool,
+}
+
+/// The helper that gives an object and the one that gives a name in it, the name's first.
+pub(super) fn both(name: Option<By>, object: Option<By>) -> Option<By> {
+    match (name, object) {
+        (Some(name), Some(object)) => Some(By {
+            call: name.call,
+            sure: name.sure && object.sure,
+        }),
+        (name, object) => name.or(object),
+    }
+}
+
+impl Written {
+    pub(super) fn open() -> Self {
+        Written {
+            pattern: Pattern::open(),
+            by: None,
+        }
+    }
+}
+
+/// Who made a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Maker<'s> {
+    /// A package: its name and what of it was called.
+    Package(String, Vec<&'s str>),
+    /// The code shows it, and it is no package.
+    Other,
+    /// It is imported from a file or a package of our own that this repository doesn't hold.
+    Hidden,
+    NotShown,
+}
+
+impl Maker<'_> {
+    /// Whether the code leaves open what the value is.
+    pub(super) fn is_open(&self) -> bool {
+        matches!(self, Maker::Hidden | Maker::NotShown)
+    }
+}
+
+/// One thing that is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Item {
+    /// An object, and the call of a helper function that gives it.
+    Object(At, Option<By>),
+    /// Any other expression that the code shows.
+    Code(At, Option<By>),
+    NotShown,
+}
+
+/// One use of something that has a name.
+pub(super) struct Used<'s> {
+    pub(super) path: Vec<&'s str>,
+    pub(super) act: Act,
+    pub(super) names: Vec<Written>,
+}
+
+/// The channels a call may be on, by the place that makes them.
+#[derive(Debug, Default)]
+pub(super) struct Channels {
+    made: Vec<(At, Vec<Written>)>,
+}
+
+impl Channels {
+    pub(super) fn add(&mut self, made: At, names: &[Written]) {
+        self.made.push((made, names.to_vec()));
+    }
+
+    /// The channels of something at `call` that the call `by` gives. When several are handed to
+    /// one function or class, only its callers know which message goes on which, so it is open.
+    pub(super) fn of(&self, code: &Code<'_, '_>, call: At, by: Option<By>) -> Vec<Pattern> {
+        let all = self.made.iter();
+        let mut found: Vec<Vec<Pattern>> = all
+            .map(|(made, names)| code.paired(*made, names, call, by))
+            .collect();
+        found.sort();
+        found.dedup();
+        match found.pop() {
+            Some(only) if found.is_empty() => only,
+            _ => vec![Pattern::open()],
+        }
+    }
+}
+
+/// The calls of a function, and whether those are all.
+struct Callers {
+    calls: Vec<By>,
+    complete: bool,
+}
+
+/// One repository.
+pub(super) struct Code<'p, 's> {
+    pub(super) program: &'p Program<'s>,
+    pub(super) repo: &'p str,
+    /// The names of the packages that the inspected repositories make themselves.
+    own: &'p HashSet<String>,
+    elsewhere: Elsewhere<'p>,
+    callers: RefCell<HashMap<At, Rc<Callers>>>,
+    /// Every call by the function of the repository it runs. Built on first use.
+    calls_of: OnceCell<HashMap<At, Vec<At>>>,
+}
+
+impl<'p, 's> Code<'p, 's> {
+    pub(super) fn new(
+        program: &'p Program<'s>,
+        repo: &'p str,
+        own: &'p HashSet<String>,
+        elsewhere: Elsewhere<'p>,
+    ) -> Self {
+        Code {
+            program,
+            repo,
+            own,
+            elsewhere,
+            callers: RefCell::default(),
+            calls_of: OnceCell::new(),
+        }
+    }
+
+    // ── places ───────────────────────────────────────────────────────────────
+
+    /// The lines of a call, from the method on: `.on(...)` of a long chain stands on its own
+    /// line.
+    pub(super) fn place(&self, at: At) -> Place {
+        let mut place = Place::of(self.program, at);
+        let method = called(self.program, at)
+            .and_then(|c| self.program.module(c.file)?.tree.child(c.node, "property"));
+        if let (Some(method), Some(module)) = (method, self.program.module(at.file)) {
+            place.line = module.tree.line(method);
+        }
+        place
+    }
+
+    pub(super) fn end(
+        &self,
+        side: Side,
+        road: Road,
+        channel: &Pattern,
+        name: &Written,
+        at: At,
+    ) -> End {
+        End {
+            side,
+            road,
+            channel: channel.clone(),
+            name: name.pattern.clone(),
+            other_end: OtherEnd::InTheCode,
+            handler: None,
+            proven: name.by.is_none_or(|by| by.sure),
+            repo: self.repo.to_string(),
+            place: self.place(name.by.map_or(at, |by| by.call)),
+        }
+    }
+
+    /// Something that may hold any name of the road.
+    pub(super) fn gap(&self, side: Option<Side>, road: Road, at: At, why: &str) -> Gap {
+        Gap {
+            repo: self.repo.to_string(),
+            place: self.place(at),
+            why: why.to_string(),
+            side,
+            road: Some(road.name),
+            channel: Pattern::any(),
+            name: Pattern::any(),
+        }
+    }
+
+    /// What code that isn't read may do with a connection, a client or a channel it can name.
+    pub(super) fn gap_elsewhere(&self, side: Option<Side>, road: Road, value: At) -> Option<Gap> {
+        let mention = self.elsewhere.reaches(self.program, value)?;
+        let why = "code that is not read may use this connection";
+        Some(Gap {
+            repo: mention.repo,
+            place: mention.place,
+            ..self.gap(side, road, value, why)
+        })
+    }
+
+    // ── calls ────────────────────────────────────────────────────────────────
+
+    /// Every call and every `new`.
+    pub(super) fn calls(&self) -> impl Iterator<Item = At> + use<'_, 'p, 's> {
+        self.program.files().flat_map(|(file, module)| {
+            let calls = module.calls.iter();
+            calls.map(move |node| At { file, node: *node })
+        })
+    }
+
+    /// The object and the method of a call `object.method(...)`.
+    pub(super) fn method(&self, call: At) -> Option<(At, &'s str)> {
+        member_call(self.program, call)
+    }
+
+    pub(super) fn arguments(&self, call: At) -> Vec<At> {
+        let Some(module) = self.program.module(call.file) else {
+            return Vec::new();
+        };
+        let nodes = module.arguments(call.node).into_iter();
+        nodes
+            .map(|node| At {
+                file: call.file,
+                node,
+            })
+            .collect()
+    }
+
+    /// The argument at `index`, or `None` when it isn't given or a spread stands before it.
+    pub(super) fn argument(&self, call: At, index: usize) -> Option<At> {
+        let arguments = self.arguments(call);
+        let is_spread = |at: &At| self.program.kind(*at) == "spread_element";
+        let found = arguments.get(index).copied()?;
+        (!arguments[..=index].iter().any(is_spread)).then_some(found)
+    }
+
+    /// The function an expression stands for, with `x.bind(this)` read as `x`.
+    pub(super) fn function(&self, at: At) -> Option<At> {
+        let Value::Code(found) = self.program.value(at) else {
+            return None;
+        };
+        if is_function(self.program.kind(found)) {
+            return Some(found);
+        }
+        match self.method(found) {
+            Some((of, "bind")) => match self.program.value(of) {
+                Value::Code(f) if is_function(self.program.kind(f)) => Some(f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The object and the key of `object.key`.
+    pub(super) fn member(&self, at: At) -> Option<(At, &'s str)> {
+        let module = self.program.module(at.file)?;
+        let node = module.bare(at.node);
+        if !module.tree.is(node, "member_expression") {
+            return None;
+        }
+        let object = module.tree.child(node, "object")?;
+        let key = module.tree.child(node, "property")?;
+        Some((
+            At {
+                file: at.file,
+                node: object,
+            },
+            module.tree.text(key),
+        ))
+    }
+
+    /// The functions an expression may stand for, each with the call that gives it to a helper.
+    pub(super) fn functions(&self, at: At) -> Vec<(Option<By>, Option<At>)> {
+        let Value::Param(file, param) = self.program.value(at) else {
+            return vec![(None, self.function(at))];
+        };
+        let param = ParamRef::new(file, &param);
+        let callers = self.callers(param.function);
+        let mut found = Vec::new();
+        if !callers.complete {
+            found.push((None, None));
+        }
+        for by in &callers.calls {
+            let function = match given(self.program, &param, &self.arguments(by.call)) {
+                Given::Code(at) => self.function(at),
+                _ => None,
+            };
+            found.push((Some(*by), function));
+        }
+        found
+    }
+
+    /// Whether any file loads a package whose name `wanted` takes.
+    pub(super) fn uses_package(&self, wanted: impl Fn(&str) -> bool) -> bool {
+        self.program
+            .files()
+            .flat_map(|(_, module)| module.specifiers())
+            .any(|s| wanted(&normalize_specifier(s)))
+    }
+
+    /// Whether an import leads to code of our own that this repository doesn't hold.
+    pub(super) fn has_hidden_imports(&self) -> bool {
+        self.program
+            .files()
+            .flat_map(|(_, module)| module.specifiers())
+            .any(|s| self.is_hidden(s))
+    }
+
+    /// A package of another inspected repository, a file that is missing (generated, or not
+    /// given), or a short name for a folder that no setting explains.
+    fn is_hidden(&self, package: &str) -> bool {
+        const SHORT: &[&str] = &[".", "/", "~", "#", "$", "@/"];
+        let is_own = |own: &String| {
+            let rest = package.strip_prefix(own.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        SHORT.iter().any(|start| package.starts_with(start)) || self.own.iter().any(is_own)
+    }
+
+    /// Where a message goes: the function, wherever it is written.
+    pub(super) fn handler(&self, at: At) -> Option<String> {
+        let function = self.function(at)?;
+        let module = self.program.module(function.file)?;
+        let (start, _) = module.tree.span(function.node);
+        Some(format!("{}:{start}", self.program.path(function.file)))
+    }
+
+    /// The package a call calls, and what of it. A name that no file declares is of no package.
+    pub(super) fn called_from(&self, call: At) -> Option<(String, Vec<&'s str>)> {
+        let module = self.program.module(call.file)?;
+        let node = called_node(module, call.node)?;
+        match self.program.value(At {
+            file: call.file,
+            node,
+        }) {
+            Value::Outside(outside) => Some((normalize_specifier(outside.specifier), outside.path)),
+            Value::Global(path) => Some((String::new(), path)),
+            _ => None,
+        }
+    }
+}
+
+/// Walks follow maps, whose order differs from run to run.
+fn in_order(uses: &mut Vec<(Vec<&str>, Act)>) {
+    uses.sort_by_key(|(path, act)| {
+        let at = match act {
+            Act::Called(at) | Act::Leaves(Some(at)) | Act::Written(Some(at)) => Some(*at),
+            Act::Replaced(at) => Some(*at),
+            Act::Leaves(None) | Act::Written(None) | Act::Copied => None,
+        };
+        (at, path.clone())
+    });
+    uses.dedup();
+}
+
+/// A caller of the helper that `inner` calls in turn.
+fn through(caller: By, inner: Option<By>) -> By {
+    By {
+        call: caller.call,
+        sure: caller.sure && inner.is_none_or(|by| by.sure),
+    }
+}
+
+/// What a call calls, or the class of a `new`.
+fn called_node(module: &Module<'_>, call: NodeId) -> Option<NodeId> {
+    let tree = &module.tree;
+    tree.child(call, "function")
+        .or_else(|| tree.child(call, "constructor"))
+}
+
+/// The expression a call calls.
+fn called(program: &Program<'_>, call: At) -> Option<At> {
+    let node = program
+        .module(call.file)?
+        .tree
+        .child(call.node, "function")?;
+    Some(At {
+        file: call.file,
+        node,
+    })
+}
+
+fn shown(text: &Text<'_>) -> Pattern {
+    Pattern::new(text.iter().map(|piece| match piece {
+        TextPiece::Text(text) => Piece::Text(text.clone()),
+        _ => Piece::Open,
+    }))
+}

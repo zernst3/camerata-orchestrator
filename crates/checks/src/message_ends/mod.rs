@@ -15,6 +15,7 @@
 //!
 //! Nothing calls this yet. The differences are no findings: they need the second look first.
 
+mod branches;
 mod code;
 pub mod compare;
 pub mod form;

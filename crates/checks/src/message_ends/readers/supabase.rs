@@ -8,10 +8,10 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::{Library, Trace};
-use crate::client_server::app::flow::{Act, Start};
+use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::At;
-use crate::message_ends::code::{both, Code, Item, Maker, Written};
-use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
+use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Written};
+use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Pattern, Piece};
 
 const BROADCAST: Road = Road {
@@ -22,6 +22,9 @@ const CHANGES: Road = Road {
     name: "Supabase database changes",
     back: None,
 };
+/// An end, and the call that gives its name to a helper.
+type Given = (Option<By>, End);
+
 /// Names followed for one channel. Past them its name counts as built at run time.
 const MAX_NAMES: usize = 8;
 
@@ -85,11 +88,14 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
                 None => on_road(code, Side::Sends, vec![Written::open()], call),
             },
         };
-        let open = [Pattern::open()];
-        for channel in known.map_or(&open[..], Vec::as_slice) {
-            for end in &found {
+        for (by, end) in &found {
+            let channels = match known {
+                Some(known) => known.of(code, call, *by),
+                None => vec![Pattern::open()],
+            };
+            for channel in channels {
                 lists.ends.push(End {
-                    channel: channel.clone(),
+                    channel,
                     ..end.clone()
                 });
             }
@@ -111,8 +117,8 @@ fn may_be_channel(code: &Code<'_, '_>, object: At) -> bool {
 }
 
 /// Every call on a channel whose name the code shows, with that name.
-fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Vec<Pattern>> {
-    let mut known: BTreeMap<At, Vec<Pattern>> = BTreeMap::new();
+fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Channels> {
+    let mut known: BTreeMap<At, Channels> = BTreeMap::new();
     for made in code.calls() {
         let Some((client, "channel")) = code.method(made) else {
             continue;
@@ -120,40 +126,36 @@ fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Vec<Pattern>
         if !may_be_channel(code, client) {
             continue;
         }
-        let mut names: Vec<Pattern> = match code.argument(made, 0) {
-            Some(name) => code.names(name).into_iter().map(|n| n.pattern).collect(),
-            None => vec![Pattern::open()],
+        let mut names = match code.argument(made, 0) {
+            Some(name) => code.names(name),
+            None => vec![Written::open()],
         };
-        names.sort();
-        names.dedup();
         if names.len() > MAX_NAMES {
-            names = vec![Pattern::open()];
+            names = vec![Written::open()];
         }
-        let mut open = vec![made];
+        let mut open = vec![(made, names)];
         let mut seen = HashSet::new();
-        while let Some(channel) = open.pop() {
+        while let Some((channel, names)) = open.pop() {
             if !seen.insert(channel) {
                 continue;
             }
             if let Some(gap) = code.gap_elsewhere(None, BROADCAST, channel) {
-                lists.gaps.extend(on_channels(&names, &gap));
+                lists.gaps.extend(gap.on(&names));
             }
-            for (path, act) in code.uses(Start::Made(channel)) {
-                match (path.as_slice(), act) {
+            for used in code.uses_by_name(channel, &names) {
+                match (used.path.as_slice(), used.act) {
                     ([method], Act::Called(call)) => {
                         let all = known.entry(call).or_default();
-                        all.extend(names.iter().cloned());
-                        all.sort();
-                        all.dedup();
+                        all.add(made, &used.names);
                         // Both give the channel back.
                         if matches!(*method, "on" | "subscribe") {
-                            open.push(call);
+                            open.push((call, used.names));
                         }
                     }
                     ([], Act::Leaves(Some(call))) if is_foreign(code, call) => {
                         let why = "a channel is handed to a package that is not read";
                         let gap = code.gap(None, BROADCAST, call, why);
-                        lists.gaps.extend(on_channels(&names, &gap));
+                        lists.gaps.extend(gap.on(&used.names));
                     }
                     _ => {}
                 }
@@ -161,13 +163,6 @@ fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Vec<Pattern>
         }
     }
     known
-}
-
-fn on_channels<'a>(names: &'a [Pattern], gap: &'a Gap) -> impl Iterator<Item = Gap> + 'a {
-    names.iter().map(|name| Gap {
-        channel: name.clone(),
-        ..gap.clone()
-    })
 }
 
 /// Whether a call runs code of a package that has nothing to do with Supabase or React.
@@ -178,7 +173,7 @@ fn is_foreign(code: &Code<'_, '_>, call: At) -> bool {
     }
 }
 
-fn received(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<End> {
+fn received(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<Given> {
     let Some(kind) = code.argument(call, 0) else {
         return Vec::new();
     };
@@ -201,7 +196,7 @@ fn received(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<End> {
                     "the database sends them, and which tables it does this for can be changed \
                      in the console",
                 );
-                found.push(end);
+                found.push((None, end));
             }
             Some(_) => {}
             None if is_channel => {
@@ -212,7 +207,7 @@ fn received(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<End> {
         }
     }
     let handler = code.argument(call, 2).and_then(|h| code.handler(h));
-    for end in &mut found {
+    for (_, end) in &mut found {
         end.handler.clone_from(&handler);
     }
     found
@@ -236,7 +231,7 @@ fn events(code: &Code<'_, '_>, filter: At) -> Vec<Written> {
     found
 }
 
-fn sent(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<End> {
+fn sent(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<Given> {
     let Some(message) = code.argument(call, 0) else {
         return Vec::new();
     };
@@ -265,7 +260,7 @@ fn sent(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<End> {
 }
 
 /// The library takes no notice of capitals, and `*` listens to every event.
-fn on_road(code: &Code<'_, '_>, side: Side, names: Vec<Written>, call: At) -> Vec<End> {
+fn on_road(code: &Code<'_, '_>, side: Side, names: Vec<Written>, call: At) -> Vec<Given> {
     let read = |mut name: Written| {
         let is_all = side == Side::Receives && name.pattern.plain() == Some("*");
         name.pattern = if is_all {
@@ -276,7 +271,8 @@ fn on_road(code: &Code<'_, '_>, side: Side, names: Vec<Written>, call: At) -> Ve
                 other => other.clone(),
             }))
         };
-        code.end(side, BROADCAST, &Pattern::any(), &name, call)
+        let end = code.end(side, BROADCAST, &Pattern::any(), &name, call);
+        (name.by, end)
     };
     names.into_iter().map(read).collect()
 }

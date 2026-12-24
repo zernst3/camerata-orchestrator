@@ -308,3 +308,28 @@ fn a_function_at_the_edge_loads_the_library_from_an_address() {
         assert_eq!(with("meal_raedy").differences().len(), 2, "{from}");
     }
 }
+
+/// The name of a channel and what is sent on it come from the same caller.
+#[test]
+fn a_helper_that_makes_channels_keeps_each_with_its_own_events() {
+    let helper = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\nexport const room = (name) => db.channel(name);\n";
+    let app = |event: &str| {
+        format!("import {{ room }} from \"./room\";\nroom(\"kitchen\").on(\"broadcast\", {{ event: \"ready\" }}, go);\nroom(\"hall\").on(\"broadcast\", {{ event: \"seated\" }}, go);\nroom(\"kitchen\").send({{ type: \"broadcast\", event: \"ready\", payload: 1 }});\nroom(\"hall\").send({{ type: \"broadcast\", event: \"{event}\", payload: 1 }});\n")
+    };
+    let with = |event: &str| repo(&[("app/room.ts", helper), ("app/a.ts", &app(event))]);
+    with("seated").is_right();
+    assert_eq!(
+        with("ready").differences(),
+        [
+            "NobodyReceives: app/a.ts:5 Sends hall#ready",
+            "NobodySends: app/a.ts:3 Receives hall#seated"
+        ]
+    );
+    // A class keeps the channel, and nothing here says which object is which.
+    let class = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\nexport class Room {\n  constructor(name) { this.line = db.channel(name); }\n  listen(event, run) { this.line.on(\"broadcast\", { event }, run); }\n  tell(event) { this.line.send({ type: \"broadcast\", event, payload: 1 }); }\n}\n";
+    let app = "import { Room } from \"./room\";\nconst kitchen = new Room(\"kitchen\");\nconst hall = new Room(\"hall\");\nkitchen.listen(\"ready\", go);\nhall.listen(\"seated\", go);\nkitchen.tell(\"ready\");\nhall.tell(\"seated\");\n";
+    assert_eq!(
+        repo(&[("app/room.ts", class), ("app/a.ts", app)]).differences(),
+        Vec::<String>::new()
+    );
+}

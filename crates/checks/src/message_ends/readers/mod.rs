@@ -1,6 +1,7 @@
 //! One small reader for each library. It says what the library sends and receives, and what it
 //! could not read. It compares nothing.
 
+mod bullmq;
 mod inngest;
 mod socket_io;
 mod supabase;
@@ -47,23 +48,8 @@ const LIBRARIES: [Library; 4] = [
     supabase::LIBRARY,
     inngest::LIBRARY,
     socket_io::LIBRARY,
-    BULLMQ,
+    bullmq::LIBRARY,
 ];
-
-/// It has no reader yet, so what uses it is named as not read.
-const BULLMQ: Library = Library {
-    read: |_, _| {},
-    settle: |_| {},
-    traces: &[Trace {
-        words: &["bullmq"],
-        side: None,
-        road: Road {
-            name: "BullMQ jobs",
-            back: None,
-        },
-        also_in_code: true,
-    }],
-};
 
 /// Read both sides of every library in all repositories.
 pub fn read(sources: &[Source<'_>]) -> Lists {
