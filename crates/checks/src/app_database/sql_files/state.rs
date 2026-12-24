@@ -204,7 +204,7 @@ impl State {
                     .triggers
                     .switch_on(trigger.as_deref(), name, place, sure),
                 Part::Switched { trigger, .. } => {
-                    let table = (&*name).into();
+                    let table = name.into();
                     let off = Take::Off {
                         name: trigger,
                         table,
