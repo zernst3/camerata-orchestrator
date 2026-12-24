@@ -19,10 +19,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use super::{
-    unknown_inspection, Access, InspectionRoute, INSPECTION_ROUTES, NOT_KEPT, NOT_REBUILT,
-    READ_ONLY,
-};
+use super::{unknown_inspection, Access, InspectionRoute, INSPECTION_ROUTES, NOT_KEPT, READ_ONLY};
 use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::{router, AppState};
@@ -467,10 +464,16 @@ async fn check_route(method: &str, path: &str) {
             assert_eq!(code(&body), "not_kept", "{method} {path}: {body}");
             assert_eq!(body["message"], NOT_KEPT, "{body}");
         }
-        Access::ClientReport => {
-            assert_eq!(status, StatusCode::CONFLICT, "{method} {path}: {body}");
-            assert_eq!(code(&body), "not_rebuilt", "{method} {path}: {body}");
-            assert_eq!(body["message"], NOT_REBUILT, "{body}");
+        Access::Export => {
+            // An earlier inspection is exported again (#1189): whatever the answer is, it is
+            // not a refusal for being earlier.
+            assert!(
+                !matches!(
+                    code(&body),
+                    "no_such_inspection" | "read_only" | "not_rebuilt" | "not_kept"
+                ),
+                "{method} {path} refused the earlier inspection: {body}"
+            );
         }
         Access::Read => {
             assert!(

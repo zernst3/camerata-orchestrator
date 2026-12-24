@@ -518,6 +518,7 @@ pub async fn recheck_saved_inspect(
         Some(model_record),
         &args.client,
         !args.client_engagement,
+        &camerata_server::export_recheck::RepoClones::from_sources(sources.iter().cloned()),
         // #897: the folders the run recorded its repo folders leading to stay roots too.
         &super::repo_folders::operator_roots(
             &args,

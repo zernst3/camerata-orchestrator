@@ -10,8 +10,8 @@
 //! kept review is served only while everything it was built from is as it was, and that is asked on
 //! EVERY read ([`Key`]):
 //!
-//! - the inspections, decisions, edits and Engine Check verdicts, each by the [`Stamp`] its store
-//!   gives itself whenever it is opened for change ([`crate::stamped`]). No write path has to
+//! - the inspections, decisions, edits, Engine Check verdicts and the holds the export re-check
+//!   recorded (#559), each by the [`Stamp`] its store gives itself whenever it is opened for change ([`crate::stamped`]). No write path has to
 //!   remember to say so, one added later included;
 //! - the project's review settings and models, by value;
 //! - the rules the inspection ran with, whose kept file is read and compared again, so a file
@@ -75,6 +75,8 @@ struct Key {
     decisions: Stamp,
     edits: Stamp,
     engine_check: Stamp,
+    /// The holds the export re-check recorded: an export that finds one changes the review.
+    recheck_holds: Stamp,
     engine_check_file: FileNow,
     settings: ReviewSettings,
     models: StepModels,
@@ -93,7 +95,8 @@ struct SealedKey {
 }
 
 /// What decides which rows the reviewed tree holds. A ruling that a problem is real (Confirmed or
-/// Tech debt) moves no row, so it is not in here; every other state is.
+/// Tech debt) moves no row, so it is not in here; every other state is. A hold the export re-check
+/// recorded marks a row and moves none ([`crate::export_recheck::mark_rows`]), so it is not either.
 #[derive(PartialEq)]
 struct MembersKey {
     sealed: SealedKey,
@@ -361,11 +364,12 @@ fn members<'a>(
 fn key_now(state: &AppState, id: &str, inspection: &str) -> Option<(Key, Option<Arc<RuleSet>>)> {
     // The stamps first: whatever changes after this line is not in the key, so the next read
     // builds again.
-    let (inspections, decisions, edits, engine_check) = (
+    let (inspections, decisions, edits, engine_check, recheck_holds) = (
         state.inspections.stamp(),
         state.decisions.stamp(),
         state.edits.stamp(),
         state.engine_check.stamp(),
+        state.recheck_holds.stamp(),
     );
     let project = state.projects.get(id)?;
     let run = state.inspections.named(id, Some(inspection))?.run_id;
@@ -376,6 +380,7 @@ fn key_now(state: &AppState, id: &str, inspection: &str) -> Option<(Key, Option<
         decisions,
         edits,
         engine_check,
+        recheck_holds,
         engine_check_file: state.engine_check.file_now(id),
         settings: project.review,
         models: project.step_models,

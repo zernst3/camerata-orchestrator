@@ -86,6 +86,11 @@ pub struct InspectionEntry {
     /// Copied from `report.provenance.started_at`.
     pub started_at: String,
     pub finished_at: String,
+    /// When this entry was put in the store ([`InspectionStore::append`]), which is when it
+    /// replaced the one before it as the latest. Later than `finished_at`: an imported run can be
+    /// recorded days after it finished. `None` for an entry saved before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
     /// `report.provenance.audited_refs`: per repo, the commit the inspection read.
     pub repos: Vec<AuditedRef>,
     pub rules_fingerprint: String,
@@ -132,6 +137,7 @@ impl InspectionEntry {
             kind,
             started_at: p.started_at.clone(),
             finished_at: p.finished_at.clone(),
+            recorded_at: None,
             repos: p.audited_refs.clone(),
             rules_fingerprint: p.rules_fingerprint.clone(),
             camerata_version: p.camerata_version.clone(),
@@ -323,17 +329,30 @@ impl InspectionStore {
         self.mem.stamp()
     }
 
-    /// Append a new entry for `entry.project_id`, assigning its unique id. Returns the stored
-    /// entry. A persistence failure is returned as `Err` AFTER the in-memory copy is updated, so
-    /// the running app keeps working; the caller logs it.
+    /// Append a new entry for `entry.project_id`, assigning its unique id and stamping when it was
+    /// recorded. Returns the stored entry. A persistence failure is returned as `Err` AFTER the
+    /// in-memory copy is updated, so the running app keeps working; the caller logs it.
     pub fn append(&self, mut entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
         entry.report.normalize_loaded();
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
         entry.id = unique_id(&entry, list);
+        // Whole seconds, as the decisions and edits it is compared with are stamped.
+        entry.recorded_at =
+            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         list.push(entry.clone());
         let result = self.persist_locked(&entry.project_id, list);
         result.map(|()| entry)
+    }
+
+    /// Give the entry `entry_id` another recorded moment, or none (an entry saved before the
+    /// moment was kept), for a test whose dates are fixed.
+    #[cfg(test)]
+    pub(crate) fn set_recorded_at(&self, project_id: &str, entry_id: &str, at: Option<&str>) {
+        let mut guard = self.lock();
+        let list = guard.get_mut(project_id).expect("the project");
+        let entry = list.iter_mut().find(|e| e.id == entry_id);
+        entry.expect("the entry").recorded_at = at.map(str::to_string);
     }
 
     /// The newest entry recorded for the saved run `run_id` (its report's `run_id`), in any
@@ -549,6 +568,28 @@ impl InspectionStore {
                 e.earlier_packages.push(earlier);
             }
         })
+    }
+
+    /// Record the client package generated from the entry `entry_id` (an earlier inspection
+    /// exported again, #1189). Same rule as [`Self::set_package`]: a package already recorded is
+    /// kept in [`InspectionEntry::earlier_packages`]. `Ok(false)` when the project has no such entry.
+    pub fn set_package_of(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        package: PackageRecord,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+            return Ok(false);
+        };
+        if let Some(earlier) = entry.package.replace(package) {
+            entry.earlier_packages.push(earlier);
+        }
+        self.persist_locked(project_id, list).map(|()| true)
     }
 
     fn update_latest(
