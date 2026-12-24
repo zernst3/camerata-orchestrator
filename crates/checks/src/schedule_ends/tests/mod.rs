@@ -3,6 +3,7 @@
 mod differences;
 mod doubt;
 pub(crate) mod proof_apps;
+mod review;
 
 use super::form::{Again, Comparison, Kind};
 use super::in_repo;
@@ -70,6 +71,16 @@ pub(super) fn lines(found: &Comparison) -> Vec<String> {
         format!("not compared: {address}: {}", n.why.words())
     });
     differences.chain(open).collect()
+}
+
+/// A Next.js app with `entry` as its one entry of the newer key.
+pub(super) fn scheduled(entry: &str, more: &[(&str, &str)]) -> Vec<String> {
+    let json = format!("{{\n  \"schedules\": {{\n    \"carts\": {entry}\n  }}\n}}");
+    let mut files = vec![NEXT, ("vercel.json", json.as_str())];
+    files.extend_from_slice(more);
+    let found = compared(&files);
+    assert_eq!(found.calls, 1, "the schedule was read");
+    lines(&found)
 }
 
 /// A Next.js app with one schedule: `path`, and the files beside it.

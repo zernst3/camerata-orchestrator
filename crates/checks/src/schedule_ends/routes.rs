@@ -2,7 +2,7 @@
 //! reads is used as it is; this turns it into the form and adds what a schedule needs besides.
 
 use super::form::{App, Does, Ending, Ends, Open, Route, Rule, Target, Why};
-use super::{next_settings, pages, unread_servers};
+use super::{in_front, next_settings, pages, unread_servers};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::pattern::Pattern;
 use crate::client_server::server::{Framework, OpenReason, Service};
@@ -97,6 +97,11 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
         routes,
         rules,
         opens,
+        fronts: if is_next {
+            in_front::read(files, &service.folder)
+        } else {
+            Vec::new()
+        },
         prefix: service.base_path.clone(),
         ending: both(own, of_host.map(|(_, ending)| ending)),
         any_case: !only_next,

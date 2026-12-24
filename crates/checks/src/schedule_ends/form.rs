@@ -64,6 +64,8 @@ pub struct Call {
     /// `None` when the file does not show it, or it holds a secret.
     pub address: Option<Address>,
     pub target: Target,
+    /// `None` when nothing shows it.
+    pub follows_redirects: Option<bool>,
     pub place: Place,
 }
 
@@ -118,6 +120,23 @@ pub struct Open {
     pub place: Option<Place>,
 }
 
+/// Which addresses reach the code in front of the routes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gate {
+    /// It may take more than what it gets, never less.
+    pub from: Pattern,
+    /// Starts of addresses, without the first slash, that are left out.
+    pub except: Vec<String>,
+}
+
+/// Code that sees a request before a route does and may answer it by itself, such as a check that
+/// sends whoever isn't signed in to the login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Front {
+    pub gates: Vec<Gate>,
+    pub place: Place,
+}
+
 /// One app that is deployed by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
@@ -125,6 +144,7 @@ pub struct App {
     pub routes: Vec<Route>,
     pub rules: Vec<Rule>,
     pub opens: Vec<Open>,
+    pub fronts: Vec<Front>,
     /// What every address of the app starts with.
     pub prefix: BasePath,
     pub ending: Ending,
@@ -159,6 +179,7 @@ pub enum Why {
     NoServer,
     NoRoute,
     FileDamaged,
+    AnotherForm,
     WrittenInCode,
     ListCutOff,
     PartNotRead,
@@ -170,6 +191,9 @@ pub enum Why {
     MayBeAFile,
     OnlyCatchAll,
     MethodNotShown,
+    CallMethodNotShown,
+    RedirectMayBeFollowed,
+    MayAnswerFirst,
 }
 
 impl Why {
@@ -181,6 +205,7 @@ impl Why {
             Why::NoServer => "the folder of the schedule holds no server that can be read",
             Why::NoRoute => "no route of the server could be read",
             Why::FileDamaged => "the file could not be read",
+            Why::AnotherForm => "the list of schedules has a form that is not read",
             Why::WrittenInCode => "the schedules are written in code that is not read",
             Why::ListCutOff => "not every file of the repository was looked at",
             Why::PartNotRead => "a part of the server that may answer the address is not read",
@@ -192,6 +217,11 @@ impl Why {
             Why::MayBeAFile => "the address may name a file",
             Why::OnlyCatchAll => "only a route that takes every address answers it",
             Why::MethodNotShown => "the route doesn't show which methods it takes",
+            Why::CallMethodNotShown => "the file doesn't show which method the schedule uses",
+            Why::RedirectMayBeFollowed => {
+                "the address is redirected, and nothing shows whether the schedule follows that"
+            }
+            Why::MayAnswerFirst => "code in front of the routes may answer the address first",
         }
     }
 }

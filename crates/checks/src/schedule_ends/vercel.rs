@@ -4,6 +4,11 @@
 //! your project's production deployment URL, using the path provided in your project's vercel.json
 //! file", <https://vercel.com/docs/cron-jobs>) and does not follow a redirect ("Cron jobs do not
 //! follow redirects", <https://vercel.com/docs/cron-jobs/manage-cron-jobs>), both read 2026-12-24.
+//!
+//! `crons` is the older key. An entry of the newer one, `schedules`, has a name, asks with `POST`
+//! unless `requestMethod` says `GET`, and may start a function or a queue instead of a path
+//! (<https://vercel.com/docs/schedules/configuration>, 2026-12-24, by search only). Whether it
+//! follows a redirect was not found there.
 
 use serde_json::Value;
 
@@ -42,19 +47,47 @@ fn settings(path: &str, text: &str, ends: &mut Ends) {
     };
     let folder = directory_of(path).to_string();
     let mut lines = Lines::new(path, text, "\"crons\"");
-    for cron in json
-        .get("crons")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let written = cron.get("path").and_then(Value::as_str);
-        ends.calls.push(Call {
-            method: Some("GET".to_string()),
-            address: written.and_then(Address::read),
-            target: Target::App(folder.clone()),
-            place: lines.next(written),
-        });
+    match json.get("crons") {
+        None => {}
+        Some(Value::Array(crons)) => {
+            for cron in crons {
+                let written = cron.get("path").and_then(Value::as_str);
+                ends.calls.push(Call {
+                    method: Some("GET".to_string()),
+                    address: written.and_then(Address::read),
+                    target: Target::App(folder.clone()),
+                    follows_redirects: Some(false),
+                    place: lines.next(written),
+                });
+            }
+        }
+        Some(_) => ends.not_read.push(NotRead {
+            place: lines.next(None),
+            why: Why::AnotherForm,
+        }),
+    }
+    let mut lines = Lines::new(path, text, "\"schedules\"");
+    match json.get("schedules") {
+        None => {}
+        Some(Value::Object(schedules)) => {
+            for (name, schedule) in schedules {
+                let written = schedule.get("path").and_then(Value::as_str);
+                ends.calls.push(Call {
+                    method: match schedule.get("requestMethod") {
+                        None => Some("POST".to_string()),
+                        Some(method) => method.as_str().map(str::to_string),
+                    },
+                    address: written.and_then(Address::read),
+                    target: Target::App(folder.clone()),
+                    follows_redirects: None,
+                    place: lines.below(name).next(written),
+                });
+            }
+        }
+        Some(_) => ends.not_read.push(NotRead {
+            place: lines.next(None),
+            why: Why::AnotherForm,
+        }),
     }
     for (key, does) in [("redirects", Does::Redirect), ("rewrites", Does::HandOn)] {
         let Some(rules) = json.get(key) else { continue };
@@ -161,6 +194,21 @@ impl<'a> Lines<'a> {
             path,
             text,
             from: text.find(key).unwrap_or(0),
+        }
+    }
+
+    /// The lines of the entry called `name`. The parser gives the entries in another order than
+    /// the file.
+    fn below(&self, name: &str) -> Lines<'a> {
+        let rest = self.text.get(self.from..).unwrap_or_default();
+        let key = format!("\"{name}\"");
+        let at = rest
+            .match_indices(&key)
+            .find(|(i, _)| rest[i + key.len()..].trim_start().starts_with(':'))
+            .map_or(0, |(i, _)| i);
+        Lines {
+            from: self.from + at,
+            ..*self
         }
     }
 

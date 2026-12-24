@@ -24,7 +24,13 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         ..Comparison::default()
     };
     for call in &ends.calls {
-        match judge(call, &ends.apps, files_whole) {
+        let outcome = match judge(call, &ends.apps, files_whole) {
+            Outcome::Differ(Kind::Redirected(_), at) if call.follows_redirects != Some(false) => {
+                Outcome::Not(Why::RedirectMayBeFollowed, at)
+            }
+            outcome => outcome,
+        };
+        match outcome {
             Outcome::Agree => found.agree += 1,
             Outcome::Differ(kind, other) => found.differences.push(Difference {
                 kind,
@@ -112,25 +118,28 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
             Outcome::Differ(Kind::NoRoute, nearest(app, inner))
         };
     }
-    if let Some(method) = &call.method {
-        let answers = |r: &Route| match &r.methods {
-            Methods::Any => true,
-            Methods::Of(names) => names.contains(method),
-            Methods::NotShown => false,
-        };
-        if !whole.iter().any(|r| answers(r)) {
-            let hidden = |r: &&&Route| r.methods == Methods::NotShown;
-            if let Some(route) = whole.iter().find(hidden) {
-                return Outcome::Not(Why::MethodNotShown, Some(route.place.clone()));
-            }
-            // The app may hand the method on to the route that takes everything.
-            if let Some(route) = rest.iter().find(|r| answers(r) || hidden(r)) {
-                return Outcome::Not(Why::OnlyCatchAll, Some(route.place.clone()));
-            }
-            return doubt.map_or_else(|| wrong_method(&whole), not);
+    let Some(method) = &call.method else {
+        return Outcome::Not(Why::CallMethodNotShown, None);
+    };
+    let answers = |r: &Route| match &r.methods {
+        Methods::Any => true,
+        Methods::Of(names) => names.contains(method),
+        Methods::NotShown => false,
+    };
+    if !whole.iter().any(|r| answers(r)) {
+        let hidden = |r: &&&Route| r.methods == Methods::NotShown;
+        if let Some(route) = whole.iter().find(hidden) {
+            return Outcome::Not(Why::MethodNotShown, Some(route.place.clone()));
         }
+        // The app may hand the method on to the route that takes everything.
+        if let Some(route) = rest.iter().find(|r| answers(r) || hidden(r)) {
+            return Outcome::Not(Why::OnlyCatchAll, Some(route.place.clone()));
+        }
+        return doubt.map_or_else(|| wrong_method(&whole), not);
     }
-    ending(app, address).unwrap_or(Outcome::Agree)
+    ending(app, address)
+        .or_else(|| in_front(app, inner))
+        .unwrap_or(Outcome::Agree)
 }
 
 fn fits(app: &App, route: &Route, segments: &[String]) -> bool {
@@ -150,10 +159,16 @@ fn wrong_method(routes: &[&Route]) -> Outcome {
     Outcome::Differ(Kind::Method { taken }, place)
 }
 
-/// What the end of the address does. A file keeps its address whatever the setting says.
+/// What the end of the address does. An app that wants the slash adds none to a file, and what it
+/// does with one that is there is not known; an app that wants none takes it from a file as well.
 fn ending(app: &App, address: &Address) -> Option<Outcome> {
-    if address.segments.is_empty() || address.names_a_file() {
+    if address.segments.is_empty() {
         return None;
+    }
+    if address.names_a_file() && matches!(app.ending, Ending::WithSlash(_)) {
+        return address
+            .trailing_slash
+            .then_some(Outcome::Not(Why::EndingNotShown, None));
     }
     let again =
         |again, at: &Option<Place>| Some(Outcome::Differ(Kind::Redirected(again), at.clone()));
@@ -163,6 +178,18 @@ fn ending(app: &App, address: &Address) -> Option<Outcome> {
         Ending::NotShown => Some(Outcome::Not(Why::EndingNotShown, None)),
         _ => None,
     }
+}
+
+/// Code that may answer the address before the route does.
+fn in_front(app: &App, segments: &[String]) -> Option<Outcome> {
+    let path = segments.join("/");
+    let front = app.fronts.iter().find(|front| {
+        front.gates.iter().any(|gate| {
+            takes(&gate.from, segments, true)
+                && !gate.except.iter().any(|e| path.starts_with(e.as_str()))
+        })
+    })?;
+    Some(Outcome::Not(Why::MayAnswerFirst, Some(front.place.clone())))
 }
 
 enum Taken {

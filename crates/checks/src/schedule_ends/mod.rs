@@ -7,9 +7,10 @@
 //!
 //! | Reader | What it reads |
 //! |---|---|
-//! | [`vercel`] | `vercel.json`: the schedules, and the rules that send an address elsewhere |
+//! | [`vercel`] | `vercel.json`: the schedules under both keys, and the rules that send an address elsewhere |
 //! | [`routes`] | the servers of [`crate::client_server::server_routes`] |
 //! | [`next_settings`], [`pages`] | what Next.js adds: redirects, the slash at the end, pages |
+//! | [`in_front`] | `middleware.ts` and `proxy.ts`, which may answer before a route does |
 //! | [`unread_servers`] | servers in the same app that are seen and not read |
 //!
 //! # The rule when in doubt
@@ -24,6 +25,7 @@
 
 pub mod compare;
 pub mod form;
+mod in_front;
 mod next_settings;
 mod pages;
 mod routes;
