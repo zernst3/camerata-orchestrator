@@ -1,5 +1,5 @@
 id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
-version = 3
+version = 4
 title = "Work done while a request is served does not stop an async server from serving others"
 domain = "api-layer"
 layer = "universal"
@@ -35,8 +35,8 @@ url = "https://projectreactor.io/docs/core/release/reference/faq.html"
 title = "Reactor reference FAQ: a synchronous blocking call is run on a scheduler made for blocking work"
 
 [[sources]]
-url = "https://docs.ruby-lang.org/en/3.4/Fiber/Scheduler.html"
-title = "Ruby documentation: Fiber::Scheduler: waiting on input and output gives way to other fibers, work that does not wait cannot be interrupted"
+url = "https://docs.ruby-lang.org/en/4.0/Fiber/Scheduler.html"
+title = "Ruby documentation: Fiber::Scheduler: waiting on input and output gives way to other fibers, and timeout_after cannot interrupt a block that invokes no non-blocking operations"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1322.html"

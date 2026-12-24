@@ -1,5 +1,5 @@
 id = "ARCH-ERROR-REPORTING-1"
-version = 1
+version = 2
 title = "When the live app fails, someone on the team is told or can look it up later"
 domain = "api-layer"
 layer = "universal"
@@ -28,7 +28,7 @@ url = "https://nextjs.org/docs/app/api-reference/file-conventions/instrumentatio
 title = "Next.js documentation: instrumentation.js: onRequestError passes server errors to an error service"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/howto/error-reporting/"
+url = "https://docs.djangoproject.com/en/6.1/howto/error-reporting/"
 title = "Django documentation: How to manage error reporting: with DEBUG off the people in ADMINS get an email for each server error, if email is set up"
 
 [[sources]]

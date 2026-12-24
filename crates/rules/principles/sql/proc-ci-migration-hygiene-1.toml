@@ -1,5 +1,5 @@
 id = "PROC-CI-MIGRATION-HYGIENE-1"
-version = 6
+version = 7
 title = "Schema changes go through a migration tool that records what has run"
 domain = "sql"
 extra_domains = ["api-layer"]
@@ -64,7 +64,21 @@ why = "The record decides what still has to run, so no change is skipped or run 
 [[option]]
 id = "the-project-relies-on-human-code-review-alone-to"
 label = "A migration tool records what has run, and people check each migration without a step in CI"
-directive = "A migration tool records what has run. Each migration is checked by a person before it is applied, and no step in CI runs or lints it."
+directive = "A migration tool records what has run. Each migration is checked by a person before it is applied, and no step in CI runs or lints it. That isn't a fault. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. It is the same fault when the live app or its deploy step makes the schema fit the code with no migration files, such as `prisma db push`. The change can then drop a column with its data, and nobody sees it beforehand. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
+remediation = """
+Put every change of the schema at <path> into a migration of one tool that records what it has
+applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database that is already in use,
+first take its present schema over as the starting point and mark that migration as applied, as the
+tool describes, so that it doesn't run again. Never edit a migration that has been applied; write a
+new one. Run each new migration in CI or on a preview database first, and mark statements that
+delete data so that a person has to agree. On a large PostgreSQL table in use, build an index with
+CREATE INDEX CONCURRENTLY in a migration of its own that runs outside a transaction, and after a
+failed build drop the invalid index before you try again, because IF NOT EXISTS would skip it. Add a
+foreign key or a check there as NOT VALID and validate it in a separate step. Verify on a throwaway
+database that all migrations run from the first to the last, that running the command a second time
+applies nothing and that the result matches the production schema.
+"""
+effort = "medium"
 why = "A legitimate choice for a small team with few migrations, because the tool still keeps the record. A step in CI finds a failing migration earlier and doesn't depend on who reviews."
 
 [[option]]

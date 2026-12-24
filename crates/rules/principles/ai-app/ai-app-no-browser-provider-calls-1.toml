@@ -1,5 +1,5 @@
 id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
-version = 12
+version = 13
 title = "Browser code never holds the app's key for a model provider: no AI SDK client is built there with it and no browser request to a model API carries it"
 domain = "ai-app"
 layer = "universal"
@@ -43,8 +43,8 @@ url = "https://cwe.mitre.org/data/definitions/522.html"
 title = "CWE-522: Insufficiently Protected Credentials"
 
 [[sources]]
-url = "https://github.com/openai/openai-realtime-console"
-title = "OpenAI Realtime Console, official sample: the server gets a short-lived token from OpenAI and the browser calls the Realtime API with it"
+url = "https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime#connecting-using-an-ephemeral-token"
+title = "OpenAI WebRTC guide: the server gets a short-lived key and the browser uses it to connect to the Realtime API"
 
 [[sources]]
 url = "https://github.com/googleapis/js-genai/blob/main/src/tokens.ts"
@@ -78,9 +78,10 @@ working until they are reloaded or updated. If the provider's usage page shows c
 yours, revoke it at once. If the Gemini key is also the `apiKey` in the app's Firebase
 configuration, don't delete it, because the app needs it to reach Firebase: take the Gemini API
 (Generative Language API) off the APIs that key may call and use a separate key on the server.
-Verify in a test environment: search the built browser files for the first characters of the key
-and for the provider's address, and confirm in the browser's network view that model requests go to
-the app's own address and that a call with no sign in is refused.
+Verify in a test environment: search the built browser files for the first characters of the key and
+confirm that it isn't there. In the browser's network view, confirm that calls that need the app's key
+go to the app's own address and that it refuses a caller who isn't allowed to use it. A live audio
+connection may go to the provider, but only with a short-lived token.
 """
 effort = "medium"
 why = "The key never leaves the server, and the endpoint is one place to check the caller, cap usage and log calls."
@@ -101,9 +102,10 @@ working until they are reloaded or updated. If the provider's usage page shows c
 yours, revoke it at once. If the Gemini key is also the `apiKey` in the app's Firebase
 configuration, don't delete it, because the app needs it to reach Firebase: take the Gemini API
 (Generative Language API) off the APIs that key may call and use a separate key on the server.
-Verify in a test environment: search the built browser files for the first characters of the key
-and for the provider's address, and confirm in the browser's network view that model requests go to
-the app's own address and that a call with no sign in is refused.
+Verify in a test environment: search the built browser files for the first characters of the key and
+confirm that it isn't there. In the browser's network view, confirm that calls that need the app's key
+go to the app's own address and that it refuses a caller who isn't allowed to use it. A live audio
+connection may go to the provider, but only with a short-lived token.
 """
 effort = "medium"
 why = "The key ships in the browser bundle or the request, so any visitor can read it, spend on the app's account and call the model as the app."

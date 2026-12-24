@@ -1,10 +1,11 @@
 id = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
-version = 7
+version = 8
 title = "Actions by outside publishers are fixed to one commit, in the workflow or by its lockfile"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 # Where this rule can apply, so it is sent only with these files: the workflow and action files that
 # have `uses:` lines. Other CI platforms don't have them.

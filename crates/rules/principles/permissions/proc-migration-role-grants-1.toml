@@ -1,10 +1,10 @@
 id = "PROC-MIGRATION-ROLE-GRANTS-1"
-version = 5
+version = 6
 title = "A new permission is also given to the roles that need it"
 domain = "permissions"
 layer = "universal"
 enforcement = "structured"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
 default = true
 verification = "policy"
@@ -59,3 +59,19 @@ id = "the-permission-row-is-added-in-a-migration-and-t"
 label = "The grants are written by a seed script that the deploy runs"
 directive = "The permission is added in a migration, and a seed script that runs with each deploy writes the grants."
 why = "A legitimate choice when the deploy runs the script every time and the script can run twice without harm."
+
+[[option]]
+id = "checked-permission-never-granted"
+violates = true
+label = "A permission that the code checks reaches no role, and the repository shows no other way to give it"
+directive = "The code checks a permission, the repository's migrations or its seed script write the grants of the other permissions, none writes one for this permission, and the repository has no screen or API where an admin can give it."
+why = "The deploy succeeds with no error, and still the feature is closed to everybody, because no role has the permission."
+remediation = """
+If the migration at <path> has not been applied anywhere yet, add the grants to it. If it has, don't
+edit it, because it won't run there again: write a new migration that adds the missing grants and
+skips the ones that exist. Grant the permission only to the roles that need it. If each customer's
+own admin gives permissions to roles, make sure that the new permission shows up in that screen and
+that somebody may already use the screen. Verify on a fresh database and on a copy of the production
+schema that the intended roles have the permission and that no other role got it.
+"""
+effort = "low"

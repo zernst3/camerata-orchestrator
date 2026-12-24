@@ -1,5 +1,5 @@
 id = "ARCH-EXPLICIT-TX-1"
-version = 7
+version = 8
 title = "Work whose writes belong together has one transaction with one owner"
 domain = "api-layer"
 layer = "universal"
@@ -60,13 +60,35 @@ why = "Making the transaction a parameter shows at every call whether it takes p
 [[option]]
 id = "the-transaction-handle-is-held-in-thread-local-o"
 label = "The transaction is held in the context of the request, and repository calls read it from there"
-directive = "The transaction is held in the context of the request or the thread, and repository calls read it from there instead of receiving it as a parameter."
+directive = "Work whose writes must succeed or fail together runs in one transaction with one clear owner: the context of the request or the thread holds it, and repository calls read it from there. Handing it over as a parameter is correct too. The fault is work of this kind that is split: repository calls that belong together each open and commit a transaction of their own, or one of them runs on the pool or the base client while the others use the transaction, so a failure in between leaves half of the work saved. These are correct and not a fault: a transaction that the framework or the context holds, such as Django's `transaction.atomic()`, Rails' `transaction`, Spring's `@Transactional` or a store built on Node's `AsyncLocalStorage`, when the calls take part in it; a database function that does all the writes, which is the way with Supabase, whose client can't open a transaction; a repository method that opens a transaction for its own writes when nothing else belongs to them; a single write; calls that don't depend on each other. When the code doesn't show whether a call takes part in the transaction, the answer is \"not determined\" and no fault is asserted. Writes that belong together and have no shared transaction are reported by ARCH-MULTI-WRITE-ATOMIC-1 where that rule is in your list, and not again here."
+remediation = """
+Move the start, the commit and the rollback of the transaction for the work at <path> into the
+service that coordinates it, and let every repository call of that work take part: hand it the
+transaction as a parameter, or use the framework's own transaction around all of them. No call in
+between may use the pool or the base client. The Supabase client can't open a transaction, so put
+the writes into one database function there: as `security invoker`, or with a check of the caller
+inside it, with `search_path` set and closed to `public` and `anon`. Keep calls to other services,
+such as sending an email or charging a card, outside the transaction. Verify in a test database by
+making the last write fail on purpose and confirming that none of the earlier ones is left.
+"""
+effort = "medium"
 why = "A legitimate choice, and the usual one in Django and Rails. It doesn't reach work that leaves the context, such as a new thread or a background job, so that work needs a transaction of its own."
 
 [[option]]
 id = "transactions-are-opened-by-framework-level-annot"
 label = "Transactions are opened by an annotation or a decorator of the framework on the service method"
-directive = "Transactions are opened by an annotation or a decorator of the framework, such as `@Transactional`, on the service methods."
+directive = "Work whose writes must succeed or fail together runs in one transaction with one clear owner: an annotation or a decorator of the framework, such as `@Transactional`, opens it on the service method. Handing it over as a parameter is correct too. The fault is work of this kind that is split: repository calls that belong together each open and commit a transaction of their own, or one of them runs on the pool or the base client while the others use the transaction, so a failure in between leaves half of the work saved. These are correct and not a fault: a transaction that the framework or the context holds, such as Django's `transaction.atomic()`, Rails' `transaction`, Spring's `@Transactional` or a store built on Node's `AsyncLocalStorage`, when the calls take part in it; a database function that does all the writes, which is the way with Supabase, whose client can't open a transaction; a repository method that opens a transaction for its own writes when nothing else belongs to them; a single write; calls that don't depend on each other. When the code doesn't show whether a call takes part in the transaction, the answer is \"not determined\" and no fault is asserted. Writes that belong together and have no shared transaction are reported by ARCH-MULTI-WRITE-ATOMIC-1 where that rule is in your list, and not again here."
+remediation = """
+Move the start, the commit and the rollback of the transaction for the work at <path> into the
+service that coordinates it, and let every repository call of that work take part: hand it the
+transaction as a parameter, or use the framework's own transaction around all of them. No call in
+between may use the pool or the base client. The Supabase client can't open a transaction, so put
+the writes into one database function there: as `security invoker`, or with a check of the caller
+inside it, with `search_path` set and closed to `public` and `anon`. Keep calls to other services,
+such as sending an email or charging a card, outside the transaction. Verify in a test database by
+making the last write fail on purpose and confirming that none of the earlier ones is left.
+"""
+effort = "medium"
 why = "A legitimate choice, and the usual one in Spring. A method that calls another annotated method of its own class goes past the annotation, so the outer method has to carry it."
 
 [[option]]

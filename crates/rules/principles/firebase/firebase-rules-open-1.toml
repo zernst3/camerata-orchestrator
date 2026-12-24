@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-OPEN-1"
-version = 6
+version = 7
 title = "No Firestore rule lets everyone write, and an always true read stands only on content that is meant to be public"
 domain = "firebase"
 layer = "platform"
@@ -57,8 +57,9 @@ to `resource.data.ownerId` and update compares it to `resource.data.ownerId` and
 in, allow only create and check the fields and their size in the condition. Before you deploy, add
 the owner to stored documents that lack it, from a script on a server and after an export, and
 release app code whose list queries filter on the owner. Without the field nobody can reach the
-document any more, and a list query without the filter is refused as a whole. A read of a document
-that doesn't exist is refused too. Verify in the emulator that an unauthenticated request and a
+document any more, and a list query without the filter is refused as a whole. Under a rule that compares the
+stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
+path it is allowed and returns nothing. Verify in the emulator that an unauthenticated request and a
 second signed in user are refused, that the owner can still create, read, change, delete and list
 and only then deploy.
 """
@@ -84,8 +85,9 @@ to `resource.data.ownerId` and update compares it to `resource.data.ownerId` and
 in, allow only create and check the fields and their size in the condition. Before you deploy, add
 the owner to stored documents that lack it, from a script on a server and after an export, and
 release app code whose list queries filter on the owner. Without the field nobody can reach the
-document any more, and a list query without the filter is refused as a whole. A read of a document
-that doesn't exist is refused too. Verify in the emulator that an unauthenticated request and a
+document any more, and a list query without the filter is refused as a whole. Under a rule that compares the
+stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
+path it is allowed and returns nothing. Verify in the emulator that an unauthenticated request and a
 second signed in user are refused, that the owner can still create, read, change, delete and list
 and only then deploy.
 """

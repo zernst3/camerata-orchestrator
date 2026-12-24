@@ -1,15 +1,16 @@
 id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
-version = 6
+version = 7
 title = "What a customer is charged is worked out on the server; the request only says what was chosen and how many"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 # Severity floor: a price that the client can set is a direct loss of money.
 min_severity = "high"
 default = true
-qualifies = "Applies to server code that creates a charge, a payment or an order total. The fault is a price, a total, a discount or a currency that comes from the request and that the server doesn't work out or check itself. Not a fault: an amount the customer is meant to decide, when the server checks its limits, and a price id of the payment provider whose amount is stored there. When the code doesn't show where the amount comes from, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to server code that creates a charge, a payment or an order total. The fault is a price, a total, a discount or a currency that comes from the request and that the server doesn't work out or check itself. Not a fault: an amount the customer is meant to decide, when the server checks its limits, an amount set by the side that is paid, when the server checks that this caller may set it, and a price id of the payment provider whose amount is stored there. When the code doesn't show where the amount comes from, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 verification = "grounded"
 
 [[sources]]
@@ -32,7 +33,7 @@ why = "A request can be changed by whoever sends it. If the price, the total or 
 [[option]]
 id = "recompute-amount-server-side-from-authoritative-records"
 label = "The server works out price, total and discount from its own records or the provider's price list; the request names only the items and how many"
-directive = "The amount of a charge comes from the server. The fault is a price, a line total, a total or a discount that is taken from the request body, the address or the browser's storage and reaches the charge or the stored order total, with no lookup of the real price on the server: whoever sends the request decides what they pay. It is the same fault when the currency comes from the request while the number stays the same, when the app multiplies a price by a quantity from the request that may be negative or a fraction of a piece, and when the plan that is unlocked is read from a different field of the request than the price that is paid. These are correct and not a fault: the client sends ids and quantities and the server looks up the prices; a discount code from the request that the server looks up and checks; an amount in the request that is only compared with the server's own and never charged; an amount that the customer is meant to decide (a donation, a tip, a top-up, a part payment), when the server checks a lower limit and, for a part payment, what is still owed; a price id of the payment provider chosen by the client (`line_items: [{ price: priceId, quantity: 1 }]`), because the amount is stored at the provider and what is unlocked follows the price that was paid. Such a price id is a fault only when the code shows prices that this client must not pick, such as a partner price and nothing checks it. When the code doesn't show where the amount comes from or what a price id stands for, the answer is \"not determined\" and no fault is asserted."
+directive = "The amount of a charge comes from the server. The fault is a price, a line total, a total or a discount that is taken from the request body, the address or the browser's storage and reaches the charge or the stored order total, with no lookup of the real price on the server: whoever sends the request decides what they pay. It is the same fault when the currency comes from the request while the number stays the same, when the app multiplies a price by a quantity from the request that may be negative or a fraction of a piece, and when the plan that is unlocked is read from a different field of the request than the price that is paid. These are correct and not a fault: the client sends ids and quantities and the server looks up the prices; a discount code from the request that the server looks up and checks; an amount in the request that is only compared with the server's own and never charged; an amount that the customer is meant to decide (a donation, a tip, a top-up, a part payment), when the server checks a lower limit and, for a part payment, what is still owed; an amount set by the side that is paid and not by the one who pays (a seller or a staff member who writes an invoice, a quote or a payment request), when the server checks that this caller may set it; a price id of the payment provider chosen by the client (`line_items: [{ price: priceId, quantity: 1 }]`), because the amount is stored at the provider and what is unlocked follows the price that was paid. Such a price id is a fault only when the code shows prices that this client must not pick, such as a partner price and nothing checks it. When the code doesn't show where the amount comes from or what a price id stands for, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 In the code at <path> that creates the charge, look up the price of each item on the server and work
 out the total there. Take from the request only the item ids, the quantity (checked to be a whole

@@ -1,5 +1,5 @@
 id = "SPIRIT-FILE-SIZE-1"
-version = 5
+version = 6
 title = "Source files written by hand stay small enough to find your way around in"
 domain = "universal"
 layer = "universal"
@@ -77,5 +77,17 @@ why = "Whoever looks for a fault has to search through subjects that have nothin
 [[option]]
 id = "the-human-reading-size-guideline-applies-to-auto"
 label = "The size guideline also counts generated files"
-directive = "A size limit, for example in the linter, also covers files that a tool writes, such as database types or an API client."
+directive = "A size limit, for example in the linter, also covers files that a tool writes, such as database types or an API client. That is the project's setting and is accepted. No file that a tool writes is pointed out here for its size. Point out a source file that people maintain by hand only when both are true: it has more than about 1,000 lines of code, and it holds several subjects that could stand alone, such as sign-in, billing and email in one `utils.ts` or a page component with five separate dialogs. Name the subjects. This is a recommendation and low at most, because nothing breaks for the users. These are correct and not a fault: a file below that size; a long file with one subject, such as a parser, a state machine or a big form; tests and their sample data; lists, tables of data, translations, style sheets and configuration; the one schema file that a tool expects; database migrations; everything that a tool writes, such as types from the database, an API client, lock files and build output; code copied in from a library. One file is one problem. When the code doesn't show whether a tool wrote the file, the answer is \"not determined\" and nothing is reported."
+remediation = """
+Split the file at <path> by subject, one subject for each change, and move code without altering it, so that a
+review can see that nothing else changed. Do it when no large pull request for this file is open. Change all
+imports in the same step, so that each function has one home. Keep one copy of what exists once in the module,
+such as a cache, a connection or a counter. Repeat `'use client'` or `'use server'` at the top of each new
+file that needs it. Look for names that are made from the path of the file. A Celery task without a name of
+its own gets a new name when it moves, and the worker throws away jobs that still wait under the old one, so
+give it its old name explicitly first. The same goes for paths in schedules and in test mocks. Never split or
+edit a migration that has already run. Verify by running the build, the type check and the tests, and by
+clicking through the moved functions on a test copy.
+"""
+effort = "medium"
 why = "Harmless, but it brings warnings that nobody can act on. A generated file that is split by hand comes back whole the next time the tool runs, so such files are better left out of the limit."

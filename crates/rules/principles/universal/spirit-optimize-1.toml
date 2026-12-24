@@ -1,5 +1,5 @@
 id = "SPIRIT-OPTIMIZE-1"
-version = 8
+version = 9
 title = "Costly work whose result is the same for every item is done once and not again in a loop"
 domain = "universal"
 layer = "universal"
@@ -39,7 +39,8 @@ id = "optimization-by-default"
 label = "The faster form is chosen at once where the code stays as easy to follow"
 directive = "Where the faster form is as easy to follow, new code uses it at once. The only thing to point out is a loop in code that serves requests or handles many items, and that repeats a costly step for each item although one run would do: it opens a new database connection or builds a new client for each item, reads and parses the same file again or asks an outside service for the same value again. This is a recommendation and low at most. These are correct and not a fault: simple code that is written first and made faster after measuring; code without a cache; a client that is made once for each request, as Supabase requires for signed-in users on the server; a connection that a loop borrows from a pool and gives back; a step whose result differs from item to item; a search in a short list inside a loop, or in a list whose length the code doesn't show; a loop over a few fixed items; scripts, migrations, seeds and tests; a result that the framework or a library remembers by itself. When the code doesn't show whether the step is costly or its result the same, the answer is \"not determined\" and nothing is reported. What has a rule of its own is reported there and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1). One database query for each row belongs to SQL-DB-NPLUSONE-1 and is pointed out here only when that convention isn't on this list."
 remediation = """
-Move the costly step at <path> in front of the loop, do it once and use its result for all items. First make
+Do the costly step at <path> once, in front of the loop or when the first item needs it, and use its result for
+all items. When there are no items, a run that opens nothing today still opens nothing. First make
 sure that it really is the same for every item. Whatever belongs to one user or one request, such as a
 database client with the user's session, stays inside that request: never move it to the top of the file,
 where all users would share it. Close a connection after the loop, also when an item fails. When one item
@@ -62,7 +63,8 @@ violates = true
 label = "A loop repeats a costly step for each item although one run would do"
 directive = "A loop in code that serves requests or handles many items opens a connection, builds a client, reads the same file or asks an outside service for the same value again for each item."
 remediation = """
-Move the costly step at <path> in front of the loop, do it once and use its result for all items. First make
+Do the costly step at <path> once, in front of the loop or when the first item needs it, and use its result for
+all items. When there are no items, a run that opens nothing today still opens nothing. First make
 sure that it really is the same for every item. Whatever belongs to one user or one request, such as a
 database client with the user's session, stays inside that request: never move it to the top of the file,
 where all users would share it. Close a connection after the loop, also when an item fails. When one item

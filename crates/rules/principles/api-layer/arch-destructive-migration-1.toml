@@ -1,5 +1,5 @@
 id = "ARCH-DESTRUCTIVE-MIGRATION-1"
-version = 2
+version = 3
 title = "A database change keeps the data that is already there and fits the rows that exist"
 domain = "api-layer"
 layer = "universal"
@@ -20,7 +20,7 @@ title = "PostgreSQL documentation: ALTER TABLE"
 
 # Source note: a renamed field generates a drop and a create that lose the data, and the page shows how to write RENAME COLUMN and expand-and-contract. Opened 2026-12-22.
 [[sources]]
-url = "https://www.prisma.io/docs/orm/prisma-migrate/workflows/customizing-migrations"
+url = "https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/customizing-migrations"
 title = "Prisma documentation: customizing migrations"
 
 # Source note: by default two null values are not considered equal, so a unique constraint accepts several of them. Opened 2026-12-22.

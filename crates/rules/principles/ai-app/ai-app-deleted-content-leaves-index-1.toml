@@ -1,10 +1,11 @@
 id = "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1"
-version = 1
+version = 2
 title = "Content that is deleted also leaves the AI search"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-459"]
 # Medium at least, because data that should be gone stays. High when it can still be found and is private.
@@ -68,7 +69,7 @@ remediation = """
 At `<path>`, let the delete reach the search copy and then clean up what older deletes left.
 1. Check that each stored passage names the document it came from. If not, store that for new ones first and fill it in for the old ones.
 2. In the same database, add a foreign key from the passages to the document with `ON DELETE CASCADE` and an index on its column. On PostgreSQL add it as `NOT VALID`: it works for new deletes at once, doesn't stop at old leftovers and locks the tables only for a moment. Run `VALIDATE CONSTRAINT` after step 4.
-3. In a separate vector store, save the wish to delete in the same database transaction as the delete, and let a job carry it out and try again until it worked. A direct call after the delete is lost when it fails. At OpenAI, delete the file itself, which also takes it out of all vector stores. Removing it only from a vector store leaves the file.
+3. In a separate vector store, save the wish to delete in the same database transaction as the delete, and let a job carry it out and try again until it worked. A direct call after the delete is lost when it fails. At OpenAI, first check whether another document that stays uses the same file. If none does, delete the file itself, which also takes it out of all vector stores. If one does, remove the file only from the vector stores where no such document needs it. That leaves the file itself in place.
 4. For old leftovers, first only list the passages whose document no longer exists and look at a sample. Take a backup. Then remove them in small batches. Leave out documents that are being added right now, for example everything newer than a day.
 5. Remove saved answers and caches made from the content too.
 Verify: store a test document with an invented word, find it in the search and delete it. After the job has run, the search finds nothing and the store holds no passage with that document's id. A second document is still found.
@@ -86,7 +87,7 @@ remediation = """
 At `<path>`, let the delete reach the search copy and then clean up what older deletes left.
 1. Check that each stored passage names the document it came from. If not, store that for new ones first and fill it in for the old ones.
 2. In the same database, add a foreign key from the passages to the document with `ON DELETE CASCADE` and an index on its column. On PostgreSQL add it as `NOT VALID`: it works for new deletes at once, doesn't stop at old leftovers and locks the tables only for a moment. Run `VALIDATE CONSTRAINT` after step 4.
-3. In a separate vector store, save the wish to delete in the same database transaction as the delete, and let a job carry it out and try again until it worked. A direct call after the delete is lost when it fails. At OpenAI, delete the file itself, which also takes it out of all vector stores. Removing it only from a vector store leaves the file.
+3. In a separate vector store, save the wish to delete in the same database transaction as the delete, and let a job carry it out and try again until it worked. A direct call after the delete is lost when it fails. At OpenAI, first check whether another document that stays uses the same file. If none does, delete the file itself, which also takes it out of all vector stores. If one does, remove the file only from the vector stores where no such document needs it. That leaves the file itself in place.
 4. For old leftovers, first only list the passages whose document no longer exists and look at a sample. Take a backup. Then remove them in small batches. Leave out documents that are being added right now, for example everything newer than a day.
 5. Remove saved answers and caches made from the content too.
 Verify: store a test document with an invented word, find it in the search and delete it. After the job has run, the search finds nothing and the store holds no passage with that document's id. A second document is still found.

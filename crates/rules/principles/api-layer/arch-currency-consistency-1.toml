@@ -1,10 +1,11 @@
 id = "ARCH-CURRENCY-CONSISTENCY-1"
-version = 6
+version = 7
 title = "An amount keeps its currency and its unit from where it is computed to the payment provider and into storage"
 domain = "api-layer"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
+min_severity = "medium"
 inspectable = true
 default = true
 qualifies = "Applies to code that computes, charges, compares, stores or shows amounts of money. The fault is a change of unit or currency on the way without a conversion: a factor of 100 used for a currency without decimals, amounts in two currencies added or compared as plain numbers, cents stored or shown as whole units. Not a fault: an app that sells in one currency, names it once and stores its amounts in cents without a currency column. When the code doesn't show which currencies are possible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."

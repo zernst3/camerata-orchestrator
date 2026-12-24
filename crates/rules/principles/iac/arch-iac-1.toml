@@ -1,10 +1,11 @@
 id = "ARCH-IAC-1"
-version = 6
+version = 7
 title = "Infrastructure files hold no working secrets and match the cloud resources they describe"
 domain = "iac"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"
@@ -23,7 +24,7 @@ url = "https://docs.aws.amazon.com/prescriptive-guidance/latest/terraform-aws-pr
 title = "AWS Prescriptive Guidance: Best practices for using the Terraform AWS Provider: Security best practices"
 
 [[sources]]
-url = "https://github.com/hashicorp/web-unified-docs/blob/main/content/terraform/v1.14.x/docs/language/import/index.mdx"
+url = "https://github.com/hashicorp/web-unified-docs/blob/main/content/terraform/v1.17.x/docs/language/import/index.mdx"
 title = "HashiCorp Terraform documentation: Import resources overview"
 
 [[sources]]

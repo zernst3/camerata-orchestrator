@@ -1,5 +1,5 @@
 id = "ARCH-CURSOR-PAGINATION-1"
-version = 5
+version = 6
 title = "How lists are split into pages: by cursor, by offset, whole when they stay small or in both ways"
 domain = "api-layer"
 layer = "universal"
@@ -40,8 +40,9 @@ it: changing its shape breaks them. Where the endpoint at <path> is to move, add
 the existing parameters, keep a request without a cursor working as today and remove the old way only
 after its last caller has moved. Sort by a unique order, such as the creation time and then the id,
 and put an index on it, on a large PostgreSQL table with `CREATE INDEX CONCURRENTLY`, so that writes
-aren't blocked. Verify in a test environment that all pages together hold each row once, also when a
-row is added between two requests.
+aren't blocked. Verify in a test environment that all pages together hold each row that was there
+at the first request once, also when a row is added between two requests. The new row may come on a
+later page or not at all.
 """
 effort = "medium"
 why = "Each page starts at a stable place, so a reader of a changing list neither skips nor repeats rows. It fits feeds and other lists that grow, and it can't jump to an arbitrary page."

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
-version = 5
+version = 6
 title = "Angular component organization: standalone components, or NgModule declarations"
 domain = "javascript:angular"
 layer = "framework"
@@ -24,7 +24,11 @@ title = "Angular: Migrate an existing Angular project to standalone (three steps
 
 [[sources]]
 url = "https://angular.dev/extended-diagnostics/NG8103"
-title = "Angular: NG8103 Missing control flow directive (a warning)"
+title = "Angular: NG8103 Missing control flow directive (fails at runtime, needs strictTemplates)"
+
+[[sources]]
+url = "https://angular.dev/extended-diagnostics"
+title = "Angular: Extended diagnostics (warnings by default, emitted only with strictTemplates)"
 
 [[sources]]
 url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/src/rules/prefer-standalone.ts"
@@ -62,8 +66,9 @@ the pages and commit before you go on.
 By hand, remove the component from the `declarations` of its module, make it standalone and list
 in its `imports` what its template uses. Then add the component to the `imports` of each module
 and test that used it, and keep it in `exports` where other modules get it from there. A missing
-import of a component stops the build, but a missing `*ngIf` or `*ngFor` gives only a warning and
-the part doesn't appear, so read the warnings. Verify by opening each changed page.
+import of a component stops the build. A missing `*ngIf` or `*ngFor` fails only when the page runs:
+by default the build gives no more than a warning, and only with `strictTemplates` on. So read the
+warnings, and verify by opening each changed page.
 """
 why = "Each component shows what it needs, and it can be loaded or tested without a module around it."
 

@@ -1,5 +1,5 @@
 id = "UI-AUTH-TOKEN-STORAGE-1"
-version = 8
+version = 9
 title = "The app's own code never puts a login token or a secret key where any script on the page can read it"
 domain = "ui"
 layer = "universal"
@@ -151,8 +151,9 @@ small. With Firebase Authentication, end the logins of an account on the server 
 device is lost or a login may be stolen. Moving a Supabase app to @supabase/ssr lets the server read the login as well, but its cookies are not HttpOnly,
 so a script that gets into the page can still read them.
 
-Verify in a test environment by signing in and looking for the token in the browser's storage and in document.cookie: a session that the
-app's own server issued must not be there, and with an auth library only the library's own entry may be.
+Verify in a test environment by signing in: a session that the app's own server issued must not be in localStorage,
+sessionStorage or IndexedDB, and document.cookie must not show it. The cookie itself still appears in the browser's
+list of cookies, marked HttpOnly, and that is right. With an auth library only the library's own entry may be there.
 """
 effort = "medium"
 why = "Any storage mechanism JavaScript can read is readable by any script that achieves execution on the page, including through a compromised dependency the application never wrote itself; HttpOnly is the one browser-enforced barrier that holds even when the application's own XSS defenses have already failed, which is exactly the scenario a session-credential storage decision needs to survive."
@@ -168,7 +169,8 @@ SameSite value, and let it accept the cookie as well as the old header while pag
 Check the origin or a token on every request that changes something. Then release the page that
 stores no token and deletes the stored one when it loads, and end the old tokens afterwards. If an
 auth library holds the login, ask it for the token when a request needs it and store no copy. Verify
-in a test environment that no token of the app is left in the browser's storage after signing in.
+in a test environment that after signing in no token of the app is in localStorage, sessionStorage or
+IndexedDB.
 """
 effort = "medium"
 why = "Rejected: any script that runs on the page can read Web Storage, so a single cross-site scripting flaw or one bad dependency hands the attacker a session token that works from any other machine until it expires. The app's own code put it there, so the app can also stop doing it."

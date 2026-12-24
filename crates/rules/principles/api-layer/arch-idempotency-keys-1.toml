@@ -1,5 +1,5 @@
 id = "ARCH-IDEMPOTENCY-KEYS-1"
-version = 5
+version = 6
 title = "A request that moves money or places an order has its effect once, even when it arrives twice"
 domain = "api-layer"
 layer = "universal"
@@ -40,11 +40,13 @@ why = "A request can arrive twice: the answer was lost and the browser or a libr
 [[option]]
 id = "non-get-writes-that-trigger-external-side-effects-require-an-idempotency-key"
 label = "The server recognizes a repeated charge, payout or order, by a key or by the record it belongs to"
-directive = "A request that charges a card, pays out, refunds a part of a payment, moves a balance or places an order at another service has its effect once, also when the same request arrives twice after a timeout, a double click or an automatic retry. The fault is an endpoint with such an effect where nothing on the server recognizes the repeat, so the customer pays twice. A button that is disabled after the click doesn't close it. Neither does a key that the server makes anew for each request (`idempotencyKey: randomUUID()` inside the handler), nor one made from a record that the same request has just created, because the repeat gets another key. Looking for an earlier payment and then charging doesn't close it either when two requests can arrive together and nothing else stops the second. It is the same fault when the code itself repeats a charge, an order or an email after a failure without a key, at low for an email. One endpoint is one problem. These are correct and not a fault: an `Idempotency-Key` header, or a key in the body or in a form field, that the server saves under a unique constraint or hands to a provider that honors it; a key made from a record that existed before the request (`idempotencyKey: 'order_' + order.id`), with or without the number of the try; a unique constraint that lets one order or invoice have one payment, when the row is saved before the charge; a change of status that only one request can win (`UPDATE ... WHERE id = ... AND status = 'open'`) before the effect; an effect that the provider refuses the second time, such as refunding a whole payment again; a call that hasn't taken any money yet, such as opening a checkout page or creating a payment that the customer still has to confirm; a contact form, a password reset, a login code or another message that a person asks for and can ask for again; a request that only saves a record in the app's own database and moves no money or credit; a PUT or a DELETE that leaves the same state; a retry inside the provider's own library; a helper for keys that nothing calls yet. A missing header is no fault by itself. When the code doesn't show whether the provider, the database or a called function recognizes the repeat, the answer is \"not determined\" and no fault is asserted. A payment provider's event belongs to the convention on recording its id, a job that runs again to the one on jobs and a charge whose record can be lost to the one on recording outside effects."
+directive = "A request that charges a card, pays out, refunds a part of a payment, moves a balance or places an order at another service has its effect once, also when the same request arrives twice after a timeout, a double click or an automatic retry. The fault is an endpoint with such an effect where nothing on the server recognizes the repeat, so the customer pays twice. It is high at least when a charge, a payout, a refund or a balance can move twice. A button that is disabled after the click doesn't close it. Neither does a key that the server makes anew for each request (`idempotencyKey: randomUUID()` inside the handler), nor one made from a record that the same request has just created, because the repeat gets another key. Looking for an earlier payment and then charging doesn't close it either when two requests can arrive together and nothing else stops the second. It is the same fault when the code itself repeats a charge, an order or an email after a failure without a key, at low for an email. One endpoint is one problem. These are correct and not a fault: an `Idempotency-Key` header, or a key in the body or in a form field, that the server saves under a unique constraint or hands to a provider that honors it; a key made from a record that existed before the request (`idempotencyKey: 'order_' + order.id`), with or without the number of the try; a unique constraint that lets one order or invoice have one payment, when the row is saved before the charge; a change of status that only one request can win (`UPDATE ... WHERE id = ... AND status = 'open'`) before the effect; an effect that the provider refuses the second time, such as refunding a whole payment again; a call that hasn't taken any money yet, such as opening a checkout page or creating a payment that the customer still has to confirm; a contact form, a password reset, a login code or another message that a person asks for and can ask for again; a request that only saves a record in the app's own database and moves no money or credit; a PUT or a DELETE that leaves the same state; a retry inside the provider's own library; a helper for keys that nothing calls yet. A missing header is no fault by itself. When the code doesn't show whether the provider, the database or a called function recognizes the repeat, the answer is \"not determined\" and no fault is asserted. A payment provider's event belongs to the convention on recording its id, a job that runs again to the one on jobs and a charge whose record can be lost to the one on recording outside effects."
 remediation = """
-Let the server recognize the repeat at <path>. When the effect belongs to a record that exists
-before the request, such as an order or an invoice, make the key from that record and hand it to the
-provider (`idempotencyKey: 'order_' + order.id` at Stripe). Stripe answers a known key with its
+Let the server recognize the repeat at <path>. When the effect happens at most once for a record
+that exists before the request, such as paying an order, make the key from that record and hand it to
+the provider (`idempotencyKey: 'order_' + order.id` at Stripe). When one order or invoice can have
+several effects, such as part refunds or installments, save a row for each of them first and make the
+key from that row, or the second one gets the answer of the first. Stripe answers a known key with its
 first answer, a declined card included, so add a number for the try to the key. Raise it only when
 the provider has said that the last try failed, and never after a timeout or a server error, because
 the money may have moved. When no such record exists, let the client make a random key once for each
@@ -71,9 +73,11 @@ label = "The same charge, payout or order can be sent twice and is carried out t
 directive = "An endpoint charges, pays out, moves a balance or places an order each time it is called, or code repeats such a call by itself, and no key, constraint or status on the server recognizes the repeat."
 why = "A lost answer, a double click or an automatic retry charges the customer twice or sends two orders. Nothing fails, so it is found when the customer complains or disputes the payment."
 remediation = """
-Let the server recognize the repeat at <path>. When the effect belongs to a record that exists
-before the request, such as an order or an invoice, make the key from that record and hand it to the
-provider (`idempotencyKey: 'order_' + order.id` at Stripe). Stripe answers a known key with its
+Let the server recognize the repeat at <path>. When the effect happens at most once for a record
+that exists before the request, such as paying an order, make the key from that record and hand it to
+the provider (`idempotencyKey: 'order_' + order.id` at Stripe). When one order or invoice can have
+several effects, such as part refunds or installments, save a row for each of them first and make the
+key from that row, or the second one gets the answer of the first. Stripe answers a known key with its
 first answer, a declined card included, so add a number for the try to the key. Raise it only when
 the provider has said that the last try failed, and never after a timeout or a server error, because
 the money may have moved. When no such record exists, let the client make a random key once for each
@@ -95,7 +99,30 @@ effort = "medium"
 [[option]]
 id = "the-api-deduplicates-requests-by-inspecting-natu"
 label = "The server recognizes a repeat by the record it belongs to, such as one payment for each order"
-directive = "The server recognizes a repeat without a key from the client: a unique constraint lets one order or invoice have one payment, only one request can win the change of status before the effect, or the provider gets a key made from the order's id."
+directive = "This project recognizes a repeat without a key from the client, by the record the effect belongs to. A key from the client is correct too. A request that charges a card, pays out, refunds a part of a payment, moves a balance or places an order at another service has its effect once, also when the same request arrives twice after a timeout, a double click or an automatic retry. The fault is an endpoint with such an effect where nothing on the server recognizes the repeat, so the customer pays twice. It is high at least when a charge, a payout, a refund or a balance can move twice. A button that is disabled after the click doesn't close it. Neither does a key that the server makes anew for each request (`idempotencyKey: randomUUID()` inside the handler), nor one made from a record that the same request has just created, because the repeat gets another key. Looking for an earlier payment and then charging doesn't close it either when two requests can arrive together and nothing else stops the second. It is the same fault when the code itself repeats a charge, an order or an email after a failure without a key, at low for an email. One endpoint is one problem. These are correct and not a fault: an `Idempotency-Key` header, or a key in the body or in a form field, that the server saves under a unique constraint or hands to a provider that honors it; a key made from a record that existed before the request (`idempotencyKey: 'order_' + order.id`), with or without the number of the try; a unique constraint that lets one order or invoice have one payment, when the row is saved before the charge; a change of status that only one request can win (`UPDATE ... WHERE id = ... AND status = 'open'`) before the effect; an effect that the provider refuses the second time, such as refunding a whole payment again; a call that hasn't taken any money yet, such as opening a checkout page or creating a payment that the customer still has to confirm; a contact form, a password reset, a login code or another message that a person asks for and can ask for again; a request that only saves a record in the app's own database and moves no money or credit; a PUT or a DELETE that leaves the same state; a retry inside the provider's own library; a helper for keys that nothing calls yet. A missing header is no fault by itself. When the code doesn't show whether the provider, the database or a called function recognizes the repeat, the answer is \"not determined\" and no fault is asserted. A payment provider's event belongs to the convention on recording its id, a job that runs again to the one on jobs and a charge whose record can be lost to the one on recording outside effects."
+remediation = """
+Let the server recognize the repeat at <path>. When the effect happens at most once for a record
+that exists before the request, such as paying an order, make the key from that record and hand it to
+the provider (`idempotencyKey: 'order_' + order.id` at Stripe). When one order or invoice can have
+several effects, such as part refunds or installments, save a row for each of them first and make the
+key from that row, or the second one gets the answer of the first. Stripe answers a known key with its
+first answer, a declined card included, so add a number for the try to the key. Raise it only when
+the provider has said that the last try failed, and never after a timeout or a server error, because
+the money may have moved. When no such record exists, let the client make a random key once for each
+action, when the form is opened and not when it is sent, and send the same key with every repeat: in
+an `Idempotency-Key` header or, from a plain form or a server action, in a hidden field. Save it in
+a new table under a unique constraint, together with the user or the team and with what was asked
+for, before the effect. Never look an answer up by the key alone, or one customer gets the answer of
+another. A repeat gets the saved answer, one that arrives while the first is still at work gets a
+409 and one with another content gets a 422. A key that stays at work longer than a request can take
+isn't freed: ask the provider whether the effect happened and settle it. Stripe may forget a key
+after 24 hours, so later repeats need the app's own record. Keep old clients working: accept the key
+first, change the clients and refuse requests without a key only when none arrive any more. Verify
+only in the provider's test mode with a test card and a test database, never with a live key: send
+the same request twice, one after the other and both at once, and confirm that there is one charge.
+Then confirm that a second real order is still charged.
+"""
+effort = "medium"
 why = "A good fit when the effect belongs to a record that exists before the request. It doesn't fit when the same person may rightly do the same thing twice, such as sending two equal payments, because the second one looks like a repeat."
 
 [[option]]
@@ -105,9 +132,11 @@ label = "Only the browser or the calling app keeps a charge, a payout or an orde
 directive = "The page disables the button or the caller is expected not to repeat the request, and the server carries out every charge, payout or order that arrives."
 why = "One caller that repeats a request after a timeout is enough for a double charge. The caller can't know that the first request worked, and the server doesn't look."
 remediation = """
-Let the server recognize the repeat at <path>. When the effect belongs to a record that exists
-before the request, such as an order or an invoice, make the key from that record and hand it to the
-provider (`idempotencyKey: 'order_' + order.id` at Stripe). Stripe answers a known key with its
+Let the server recognize the repeat at <path>. When the effect happens at most once for a record
+that exists before the request, such as paying an order, make the key from that record and hand it to
+the provider (`idempotencyKey: 'order_' + order.id` at Stripe). When one order or invoice can have
+several effects, such as part refunds or installments, save a row for each of them first and make the
+key from that row, or the second one gets the answer of the first. Stripe answers a known key with its
 first answer, a declined card included, so add a number for the try to the key. Raise it only when
 the provider has said that the last try failed, and never after a timeout or a server error, because
 the money may have moved. When no such record exists, let the client make a random key once for each

@@ -1,5 +1,5 @@
 id = "FIREBASE-FUNCTIONS-AUTH-1"
-version = 8
+version = 9
 title = "A Cloud Function checks who is calling before it reads private data or changes data with admin rights"
 domain = "firebase"
 layer = "platform"
@@ -8,7 +8,7 @@ kind = "defect"
 security = true
 inspectable = true
 cwe = ["CWE-306"]
-max_severity = "high"
+max_severity = "critical"
 min_severity = "medium"
 default = true
 verification = "grounded"
@@ -50,7 +50,7 @@ why = "The Admin SDK ignores security rules, so a function that uses it is the o
 [[option]]
 id = "functions-verify-the-caller-before-privileged-work"
 label = "Cloud Functions check the caller before they read private data or change data with the Admin SDK"
-directive = "The Admin SDK ignores security rules, so a function that uses it is the only check between a caller and the data. The fault is an HTTP function (`onRequest`) or a callable function (`onCall`) that changes data or returns private data with the Admin SDK for anyone who calls it, with no check of who that is. It is the same fault when a function reads or changes one user's private data by an id from the input and neither compares that id with the signed in user nor checks a role that may act for others. These are correct and not a fault: an HTTP function that verifies an ID token (`verifyIdToken`) or a session cookie (`verifySessionCookie`) and refuses with 401 or 403, in the handler, a helper or middleware in front of it; a callable function that refuses when `request.auth` (`context.auth` in the first generation, `req.auth` in Python) is missing, with any error code; an `authPolicy` that decides who may call, although Firebase has deprecated it; a function for another system that verifies a signature or a shared secret or has a private invoker; an admin function that checks the caller's role and takes another user's id; an id that names another person on purpose, as in follow, invite or send a message, when the caller is known; a function that is public on purpose and returns only public data, answers a yes or no question such as whether a name is free or only creates new records from checked fields, such as a contact form or a sign up; a function started by a schedule, a queue or a database event. An id that a model gives a tool inside the function belongs to AI-APP-TOOLS-ACT-AS-USER-1, which reports it alone. An App Check token shows which app is calling and not which user, so it is enough only where any user of the app may do the work. When the check may sit in code or a deploy setting that isn't shown, the answer is \"not determined\"."
+directive = "The Admin SDK ignores security rules, so a function that uses it is the only check between a caller and the data. The fault is an HTTP function (`onRequest`) or a callable function (`onCall`) that changes data or returns private data with the Admin SDK for anyone who calls it, with no check of who that is. It is critical when a caller with no sign in can read or change the private data of all users. It is the same fault when a function reads or changes one user's private data by an id from the input and neither compares that id with the signed in user nor checks a role that may act for others. These are correct and not a fault: an HTTP function that verifies an ID token (`verifyIdToken`) or a session cookie (`verifySessionCookie`) and refuses with 401 or 403, in the handler, a helper or middleware in front of it; a callable function that refuses when `request.auth` (`context.auth` in the first generation, `req.auth` in Python) is missing, with any error code; an `authPolicy` that decides who may call, although Firebase has deprecated it; a function for another system that verifies a signature or a shared secret or has a private invoker; an admin function that checks the caller's role and takes another user's id; an id that names another person on purpose, as in follow, invite or send a message, when the caller is known; a function that is public on purpose and returns only public data, answers a yes or no question such as whether a name is free or only creates new records from checked fields, such as a contact form or a sign up; a function started by a schedule, a queue or a database event. An id that a model gives a tool inside the function belongs to AI-APP-TOOLS-ACT-AS-USER-1, which reports it alone. An App Check token shows which app is calling and not which user, so it is enough only where any user of the app may do the work. When the check may sit in code or a deploy setting that isn't shown, the answer is \"not determined\"."
 remediation = """
 First decide who may call `<function-name>`. If users call it, verify them before any other work:
 in an HTTP function read the ID token from the Authorization header and call `verifyIdToken` (or
@@ -60,7 +60,9 @@ the user's id from the verified token. When an id from the input decides whose d
 changed, compare the two or check a role. If another system calls it, verify its signature or a
 shared secret, or make its invoker private and give that system the right to call. If it is public
 on purpose, return only public data, check every field and limit what it can create. Callable
-functions get the token of a signed in user by themselves, so the check can go live at once. For an
+functions get the token of a signed in user from the Firebase client SDK by themselves, so these
+callers need no update. Check first whether the app calls the function before the sign in has finished
+or something calls it without the SDK, because those calls fail from then on. For an
 HTTP function, release the client code that sends the token together with the check or just before
 it. App versions that are already installed fail until they are updated, so list the callers first,
 but don't leave a function open for that when it gives strangers private data or lets them change
@@ -84,7 +86,9 @@ the user's id from the verified token. When an id from the input decides whose d
 changed, compare the two or check a role. If another system calls it, verify its signature or a
 shared secret, or make its invoker private and give that system the right to call. If it is public
 on purpose, return only public data, check every field and limit what it can create. Callable
-functions get the token of a signed in user by themselves, so the check can go live at once. For an
+functions get the token of a signed in user from the Firebase client SDK by themselves, so these
+callers need no update. Check first whether the app calls the function before the sign in has finished
+or something calls it without the SDK, because those calls fail from then on. For an
 HTTP function, release the client code that sends the token together with the check or just before
 it. App versions that are already installed fail until they are updated, so list the callers first,
 but don't leave a function open for that when it gives strangers private data or lets them change

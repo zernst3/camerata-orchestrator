@@ -1,10 +1,11 @@
 id = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
-version = 8
+version = 9
 title = "An error response never carries raw error text, a stack trace or a path on the server"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

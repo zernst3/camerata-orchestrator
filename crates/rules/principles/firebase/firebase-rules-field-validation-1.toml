@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-FIELD-VALIDATION-1"
-version = 4
+version = 5
 title = "Rules keep users from writing fields they must not decide, and check documents that others rely on"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-915"]
 # High only where a user can write a field that is worth money or a right. Missing type checks alone are low.

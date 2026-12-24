@@ -1,11 +1,12 @@
 id = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
-version = 5
+version = 6
 title = "A row that is marked as deleted doesn't count as live: it isn't shown, gives no access and doesn't block a value that may be used again"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
+security = true
 # Medium as the lowest severity: a person who can't sign up again with an old address is a nuisance.
 # A removed membership that still gives access is a hole, and the directive calls it high.
 min_severity = "medium"

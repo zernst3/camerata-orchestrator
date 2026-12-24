@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
-version = 3
+version = 4
 title = "Storage buckets defined in Terraform are not public unless public hosting is their stated purpose"
 domain = "iac:terraform"
 layer = "platform"
@@ -69,8 +69,9 @@ No storage bucket declared in Terraform is open to the public unless its name, a
 use says it serves public files. The fault is a written public grant: a `public-read` or
 `public-read-write` ACL, an `Allow` statement for the principal `*` without a condition that
 narrows it, a Google Cloud grant to `allUsers` or `allAuthenticatedUsers`, or an Azure container
-with the access type `blob` or `container`. Everyone can then fetch the files without a login. It
-is critical when the bucket holds customer or private data or when everyone can write, and high
+with the access type `blob` or `container`. Unless a public access block on the bucket, the
+account or the organization stops it, everyone can then fetch the files without a login. The written
+grant is a fault also when such a block can't be seen. It is critical when the bucket holds customer or private data or when everyone can write, and high
 otherwise. A weaker form is medium: `aws_s3_bucket_public_access_block` has one of its four
 arguments set to `false` or left out, which means `false` and no public grant exists. Nothing is
 public then, but the guard against the next mistake is off.
@@ -135,4 +136,4 @@ Then remove the public grant and set all four arguments of `aws_s3_bucket_public
 without a login is refused and that the app can still read it.
 """
 effort = "medium"
-why = "With a public grant everyone can fetch the files without a login, and with public writing they can replace them. With only the block switched off, one more mistaken line makes the bucket public."
+why = "With a public grant that no block stops everyone can fetch the files without a login, and with public writing they can replace them. With only the block switched off, one more mistaken line makes the bucket public."

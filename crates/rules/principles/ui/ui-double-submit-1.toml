@@ -1,5 +1,5 @@
 id = "UI-DOUBLE-SUBMIT-1"
-version = 1
+version = 2
 title = "Pressing a button twice creates one order, one booking or one invitation"
 domain = "ui"
 layer = "universal"
@@ -61,8 +61,9 @@ that was saved, or the next real order from the same page is taken for a repeat.
 constraint, look for rows that already break it. Decide with a person which of them stay, because
 some may be real orders, and delete none automatically. In PostgreSQL build the unique index with
 `create unique index concurrently` so that customers can go on writing, and check that it is valid
-afterward. Verify in a test: send the same request twice at the same moment and confirm that there
-is one record and that both answers name it. Then confirm that a second real order still works.
+afterward. Verify in a test: send the same request twice at the same moment. Confirm that there
+is one record, and that the second answer names it or says that the request is a repeat or still
+being worked on. Send it once more afterward and confirm that there is still one record. Then confirm that a second real order still works.
 """
 effort = "medium"
 why = "An impatient second press does no harm, and nobody has to clean up doubled records."
@@ -86,7 +87,8 @@ that was saved, or the next real order from the same page is taken for a repeat.
 constraint, look for rows that already break it. Decide with a person which of them stay, because
 some may be real orders, and delete none automatically. In PostgreSQL build the unique index with
 `create unique index concurrently` so that customers can go on writing, and check that it is valid
-afterward. Verify in a test: send the same request twice at the same moment and confirm that there
-is one record and that both answers name it. Then confirm that a second real order still works.
+afterward. Verify in a test: send the same request twice at the same moment. Confirm that there
+is one record, and that the second answer names it or says that the request is a repeat or still
+being worked on. Send it once more afterward and confirm that there is still one record. Then confirm that a second real order still works.
 """
 effort = "medium"

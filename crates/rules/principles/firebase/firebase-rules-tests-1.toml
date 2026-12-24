@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-TESTS-1"
-version = 4
+version = 5
 title = "Security rules that let clients reach data are tested against the emulator"
 domain = "firebase"
 layer = "platform"
@@ -40,7 +40,9 @@ for the rules, or use the platform's own client against the emulator. Use a proj
 with `demo-`, so that no test can reach live data. Begin with the collections that hold private
 data and test for each one what its owner may do, what another signed in user may not and what a
 caller without sign in may not. Then run them in CI with `firebase emulators:exec` before the rules
-are deployed. A test that fails may have found an open rule: correct the rule and not the test.
+are deployed. A test that fails may have found an open rule: find out
+which of the two is wrong before you change either, and never loosen the rule or the test only to
+make it pass.
 Verify by opening one rule in a scratch branch and confirming that a test fails.
 """
 effort = "medium"
@@ -59,7 +61,9 @@ for the rules, or use the platform's own client against the emulator. Use a proj
 with `demo-`, so that no test can reach live data. Begin with the collections that hold private
 data and test for each one what its owner may do, what another signed in user may not and what a
 caller without sign in may not. Then run them in CI with `firebase emulators:exec` before the rules
-are deployed. A test that fails may have found an open rule: correct the rule and not the test.
+are deployed. A test that fails may have found an open rule: find out
+which of the two is wrong before you change either, and never loosen the rule or the test only to
+make it pass.
 Verify by opening one rule in a scratch branch and confirming that a test fails.
 """
 effort = "medium"

@@ -1,11 +1,11 @@
 id = "SUPABASE-RLS-INITPLAN-1"
-version = 8
+version = 9
 title = "RLS policies on tables that grow work out who is asking once per query, not once per row"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "structured"
 kind = "default_with_exceptions"
-security = true
+security = false
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in
@@ -92,12 +92,28 @@ why = "The value is worked out once and reused, so the policy adds almost nothin
 [[option]]
 id = "bare-auth-calls-in-policy-predicates"
 label = "RLS policies call the auth functions directly where that costs nothing, on small tables or against an indexed column"
-directive = "Policies call `auth.uid()` or `auth.jwt()` directly on tables that stay small, or compare the call with an indexed column, so PostgreSQL doesn't work it out for many rows."
+directive = "Policies call `auth.uid()`, `auth.jwt()`, `auth.role()`, `auth.email()` or `current_setting(...)` directly where that costs nothing, on tables that stay small or compared with an indexed column. That is accepted. The fault is a direct call in the `USING` condition of a policy on a table that grows with use (orders, messages, events) when it has to be worked out for every row, such as a comparison with a column that has no index or a test of a claim (`auth.jwt() ->> 'role' = 'admin'`), alone or beside other conditions with `or`: every list and count gets slower with each row the table gains. This is about speed only. Both forms let the same people see the same rows. These are correct and not a fault: a wrap with a cast or an operator around it (`(select auth.uid())::text`, `(select auth.jwt()) ->> 'role'`) or inside it (`(select auth.jwt() ->> 'role')`); a helper that writes the wrap, such as `authUid` of Drizzle; a direct call that is compared with an indexed column, a primary key included, when that comparison alone decides, because an index scan works the value out once; a direct call inside a subquery that names no column of the row, such as `team_id in (select team_id from members where user_id = auth.uid())`, when `members` stays small or has an index for it, because the subquery runs once; a policy on a table that stays small by nature, such as plans or settings; a policy only for `INSERT`, which checks just the new rows; a function that takes a column of the row and so can't be wrapped; a direct call in an old migration that a later one replaces. When the code doesn't show whether the table grows or the column has an index, the answer is \"not determined\"."
 remediation = """
-Leave the policies as they are. Look at them again when a table starts to grow with use or when an
-index that a policy relies on is removed. `EXPLAIN ANALYZE` on a test copy, run as the
-`authenticated` role with a user's claims set, shows how long a typical query takes.
+Leave the policies on small tables and on indexed columns as they are. The rest is for a direct call that is
+worked out for every row.
+
+In the policy on `<table>`, wrap each call by itself: `auth.uid() = user_id` becomes
+`(select auth.uid()) = user_id`. Don't wrap the whole comparison and don't wrap a function that
+takes a column of the row, because both still run for every row. A subquery that names a column of
+the row gains nothing from the wrap either: turn it round, so that it collects the ids the user may
+reach (`team_id in (select team_id from members where user_id = (select auth.uid()))`). Copy the
+rest of the condition word for word, because a slip here opens rows to others or hides them from
+their owners. Write it as a new migration with `ALTER POLICY`, which keeps the policy's name,
+command and roles and leaves a clause that you don't name as it was, so name `USING` and
+`WITH CHECK` both when both hold a call. If you drop and create the policy instead, do both in one
+transaction or users lose access in between. Either way the table is locked for a moment, so set a
+short `lock_timeout` and run it at a quiet time. An index on the compared column often helps more
+than the wrap. On a live table, build it with `CREATE INDEX CONCURRENTLY`, which can't run inside a
+transaction. Verify on a test copy: two different users and a caller with no sign in see exactly
+the same rows as before, and `EXPLAIN ANALYZE`, run as the `authenticated` role with a user's
+claims set, shows an `InitPlan` for the call.
 """
+effort = "low"
 why = "Fits while the tables stay small or the compared column has an index: the call is then worked out for few rows or once, and the wrap can be added later without a change in who sees what."
 
 [[option]]

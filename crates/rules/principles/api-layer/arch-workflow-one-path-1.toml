@@ -1,5 +1,5 @@
 id = "ARCH-WORKFLOW-ONE-PATH-1"
-version = 2
+version = 3
 title = "A workflow that the app already has a function for is not done again with other steps somewhere else"
 domain = "api-layer"
 layer = "universal"
@@ -91,11 +91,7 @@ url = "https://docs.djangoproject.com/en/6.1/misc/design-philosophies/"
 title = "Django documentation: Design philosophies: models include all relevant domain logic"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/misc/design-philosophies/"
-title = "Django documentation: Design philosophies: Include all relevant domain logic (models)"
-
-[[sources]]
-url = "https://docs.djangoproject.com/en/6.0/topics/db/managers/"
+url = "https://docs.djangoproject.com/en/6.1/topics/db/managers/"
 title = "Django documentation: Managers: extra manager methods are the preferred way to add table-level functionality"
 
 [[sources]]

@@ -1,10 +1,11 @@
 id = "ARCH-REQUEST-DATA-ISOLATION-1"
-version = 1
+version = 2
 title = "Data of one request stays where no other request can reach it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "medium"
 max_severity = "high"

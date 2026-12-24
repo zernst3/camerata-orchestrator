@@ -1,5 +1,5 @@
 id = "ARCH-UTC-TIMESTAMPS-1"
-version = 5
+version = 6
 title = "A point in time carries its zone or is UTC everywhere, so no part of the app reads it in another zone"
 domain = "api-layer"
 layer = "universal"
@@ -31,7 +31,7 @@ url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_
 title = "MDN: Date: a Date is one moment, and a date-time text without an offset is read as local time"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/topics/i18n/timezones/"
+url = "https://docs.djangoproject.com/en/6.1/topics/i18n/timezones/"
 title = "Django documentation: Time zones: with time zone support, times are stored in UTC and carry their zone in the code"
 
 [decision]
@@ -47,8 +47,8 @@ remediation = """
 First find out in which zone the values at <path> were written: compare a few stored rows with a moment you
 know, such as the time of a payment at the provider. Then create new values with their zone
 (`datetime.now(timezone.utc)` in Python; `new Date()` is right as it is) and send them with `Z` or an offset.
-Python raises an error when a time with a zone is compared with one without, so change every place that reads
-or compares the value in the same release, and attach UTC when a value is read from an old column only if it
+Between a time with a zone and one without, Python raises an error for `<`, `>` and a subtraction, but `==` is
+always false without an error. So change every place that reads or compares the value in the same release, and attach UTC when a value is read from an old column only if it
 was written in UTC. Don't shift stored rows, unless the comparison showed that they are wrong, and then only
 after a backup. Changing the column to `timestamptz` is a separate step after a backup: name the zone the rows
 were written in (`ALTER COLUMN created_at TYPE timestamptz USING created_at AT TIME ZONE 'UTC'`), because
@@ -74,8 +74,8 @@ remediation = """
 First find out in which zone the values at <path> were written: compare a few stored rows with a moment you
 know, such as the time of a payment at the provider. Then create new values with their zone
 (`datetime.now(timezone.utc)` in Python; `new Date()` is right as it is) and send them with `Z` or an offset.
-Python raises an error when a time with a zone is compared with one without, so change every place that reads
-or compares the value in the same release, and attach UTC when a value is read from an old column only if it
+Between a time with a zone and one without, Python raises an error for `<`, `>` and a subtraction, but `==` is
+always false without an error. So change every place that reads or compares the value in the same release, and attach UTC when a value is read from an old column only if it
 was written in UTC. Don't shift stored rows, unless the comparison showed that they are wrong, and then only
 after a backup. Changing the column to `timestamptz` is a separate step after a backup: name the zone the rows
 were written in (`ALTER COLUMN created_at TYPE timestamptz USING created_at AT TIME ZONE 'UTC'`), because

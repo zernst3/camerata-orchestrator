@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-WILDCARD-IAM-POLICY-1"
-version = 3
+version = 4
 title = "Roles and users for software in Terraform are never allowed every action on every resource"
 domain = "iac:terraform"
 layer = "platform"
@@ -79,8 +79,10 @@ means that key; actions such as `ec2:Describe*` or `cloudwatch:PutMetricData` on
 accept no narrower resource; a wildcard for one service such as `s3:*`, which is broad but isn't
 this fault; an administrator role, group or permission set for people; an emergency administrator
 role that is named as such; a role that runs Terraform for the account, when its trust policy
-admits only one repository with a protected branch or a named environment and a comment or
-document says why it has full access.
+admits only one repository and there one branch or one named environment, and a comment or
+document says why it has full access. Whether that branch or environment is protected is mostly set at
+the Git host, where the files don't show it, and then it isn't asked for. When the files show a branch
+that isn't protected, the role is a fault.
 When the code doesn't show who uses the role or user, the finding says so. When the policy text
 comes from a module or a variable that isn't visible, the answer is "not determined" and no fault
 is asserted.

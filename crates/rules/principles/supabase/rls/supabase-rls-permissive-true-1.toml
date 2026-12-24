@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
-version = 8
+version = 9
 title = "No policy lets everyone change rows or read private rows through a condition that is always true"
 domain = "supabase:rls"
 layer = "platform"
@@ -17,9 +17,6 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (the true predicate and the TO roles are facts of one CREATE or ALTER POLICY statement); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_policies" }
-# Severity ceiling. An always-true condition ranges from a table of public notes to customer
-# records. High is the top, so that this very common finding doesn't drown the critical ones.
-max_severity = "high"
 # Severity floor. A table that everyone can change is high. Private rows that everyone can read are
 # high too. Medium is for smaller cases, such as an update policy that lets a user hand a row to
 # someone else. Public reads are no fault at all.
@@ -52,7 +49,7 @@ why = "A policy with a condition that is always true lets its whole role through
 [[option]]
 id = "flag-true-predicate-severity-split"
 label = "No policy lets everyone change rows or read private rows through a condition that is always true"
-directive = "The fault is a policy for `anon` or `public` whose condition is always true (`using (true)`, `with check (true)`, `1 = 1`) and that lets everyone insert, update or delete, or lets everyone read rows that are plainly private, such as email addresses, messages, orders or tokens. A policy with no `TO` clause is for `public`, and one with no `FOR` clause covers all commands, so `create policy \"Service role full access\" on t using (true)` opens the table to everyone, whatever its name says. For `authenticated` the same condition is a fault when the rows belong to a user, a customer or a team, because everyone who signs up gets that role. An update policy with a real `using` and `with check (true)` is a smaller fault: a user can hand a row to someone else. These are correct and not a fault: `for select using (true)` on content that is made to be public, such as a catalog, published posts, reference data or public profiles; a policy `to service_role`; an insert that visitors are meant to make, such as a waitlist or contact form, when the policy covers only `insert`; an insert, update or delete by `authenticated` on a table that all signed-in users share by design, such as in an internal tool; a condition that is always true next to a restrictive policy that limits the same command; a policy for a command on which the role has no right. When the columns don't show whether the rows are private or belong to someone, the answer is \"not determined\" and no fault is asserted. Policies on `storage.objects` and `realtime.messages` are covered by the conventions on storage and realtime and not by this one."
+directive = "The fault is a policy for `anon` or `public` whose condition is always true (`using (true)`, `with check (true)`, `1 = 1`) and that lets everyone insert, update or delete, or lets everyone read rows that are plainly private, such as email addresses, messages, orders or tokens. A policy with no `TO` clause is for `public`, and one with no `FOR` clause covers all commands, so `create policy \"Service role full access\" on t using (true)` opens the table to everyone, whatever its name says. It is critical when visitors can read or change rows that are plainly private, and high or medium otherwise. For `authenticated` the same condition is a fault when the rows belong to a user, a customer or a team, because everyone who signs up gets that role. An update policy with a real `using` and `with check (true)` is a smaller fault: a user can hand a row to someone else. These are correct and not a fault: `for select using (true)` on content that is made to be public, such as a catalog, published posts, reference data or public profiles; a policy `to service_role`; an insert that visitors are meant to make, such as a waitlist or contact form, when the policy covers only `insert`; an insert, update or delete by `authenticated` on a table that all signed-in users share by design, such as in an internal tool; a condition that is always true next to a restrictive policy that limits the same command; a policy for a command on which the role has no right. When the columns don't show whether the rows are private or belong to someone, the answer is \"not determined\" and no fault is asserted. Policies on `storage.objects` and `realtime.messages` are covered by the conventions on storage and realtime and not by this one."
 remediation = """
 List who really uses `<table>`: visitors, signed-in users, admins and the server. Server code with
 the secret key passes every policy, so a policy that was meant for it can simply go. For the others

@@ -1,5 +1,5 @@
 id = "AI-APP-TOOLS-ACT-AS-USER-1"
-version = 2
+version = 3
 title = "An AI tool can do only what the user it works for may do"
 domain = "ai-app"
 layer = "universal"
@@ -13,7 +13,7 @@ min_severity = "high"
 max_severity = "critical"
 default = true
 verification = "grounded"
-qualifies = "Applies to tools and functions that a model can call and that read or change data belonging to users or customers. The problem is a tool with wider rights than the user, where only the model decides whose data it touches. Tools for public data and tools for staff who may see everything are correct. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to tools and functions that a model can call and that read or change data belonging to users or customers. The problem is a tool with wider rights than the user, where only the model decides whose data it touches or nothing checks a role that the app asks for elsewhere. Tools for public data and tools for staff who may see everything are correct. Coverage is by review of the code; there is no mechanical check."
 
 # Every source was opened on 2026-12-22.
 [[sources]]
@@ -48,12 +48,12 @@ why = "A tool lets the AI look things up and make changes. If the tool works wit
 [[option]]
 id = "tools-check-the-users-own-rights"
 label = "Each AI tool limits itself in code to what the signed-in user may read or change"
-directive = "The fault is a tool that a model can call, also on an MCP server, that reads or changes customers' data through a connection with wider rights (a Supabase secret key, the app's own database connection, an admin token) and takes the id of the user, the customer or the record from the model with nothing that ties it to the person in the session. It is the same fault when the tool returns rows of all customers and when only a sentence in the prompt limits it. One tool is one problem. Severity is critical when anyone who can sign up reaches or changes private data of other customers, and high otherwise. These are correct and not a fault: the user or team taken from the session, through a closure, `runtime.context` in LangChain, the context of the OpenAI Agents SDK or a checked token; an id from the model in a query that is also limited to the session's user or team; a check in the tool or the function it calls; a database client or another service used with the user's own token and its row policies; a lookup by something only the owner knows, such as an order number together with its email address; public data; an app with a single user or customer; a tool for staff who may all see this data; a job whose result goes only to people who may see it. When the function that a tool calls or the policies of its tables can't be seen, the answer is \"not determined\" and no fault is asserted. This rule reports a record or a file behind a tool alone, without the other access rules. A search over stored passages belongs to AI-APP-SEARCH-SCOPED-1, a statement, server path or address written by the model to AI-APP-MODEL-OUTPUT-CHECKED-1 and an allowed action that nobody confirms to AI-APP-TOOLS-ASK-FIRST-1."
+directive = "The fault is a tool that a model can call, also on an MCP server, that reads or changes customers' data through a connection with wider rights (a Supabase secret key, the app's own database connection, an admin token) and takes the id of the user, the customer or the record from the model with nothing that ties it to the person in the session. It is the same fault when the tool returns rows of all customers and when only a sentence in the prompt limits it. It is also the same fault when the tool does something that the app's own pages or routes allow only to a role, such as an owner or an admin, and neither the tool nor the function it calls checks that role, even if the team comes from the session. One tool is one problem. Severity is critical when anyone who can sign up reaches or changes private data of other customers, and high otherwise. These are correct and not a fault: the user or team taken from the session, through a closure, `runtime.context` in LangChain, the context of the OpenAI Agents SDK or a checked token; an id from the model in a query that is also limited to the session's user or team; a check in the tool or the function it calls; a database client or another service used with the user's own token and its row policies; a lookup by something only the owner knows, such as an order number together with its email address; public data; an app with a single user or customer; a tool for staff who may all see this data; a job whose result goes only to people who may see it. When the function that a tool calls or the policies of its tables can't be seen, the answer is \"not determined\" and no fault is asserted. This rule reports a record or a file behind a tool alone, without the other access rules. A search over stored passages belongs to AI-APP-SEARCH-SCOPED-1, a statement, server path or address written by the model to AI-APP-MODEL-OUTPUT-CHECKED-1 and an allowed action that nobody confirms to AI-APP-TOOLS-ASK-FIRST-1."
 remediation = """
 In the tool at `<path>`, take the person from the session and not from the model.
 1. Build the tools for each request, after the session is verified, and hand them the user's id and team from it. Remove those ids from the arguments the model can fill.
-2. Limit every query in the tool to that user or team. For a single record, load it with both the record id and the team, and answer "not found" if there is none.
-3. Better still, call the same service function your normal pages use, because it already checks. With Supabase, use a client that carries the user's token. First check that row level security lets this user see their own rows, or the tool finds nothing.
+2. Limit every query in the tool to that user or team. For a single record, load it with both the record id and the team, and answer "not found" if there is none. If your pages allow the action only to a role, check that role in the tool too.
+3. Better still, call the same service function your normal pages use, if the check of the user's rights stands in that function and not only in the page or a middleware. Hand it the user from the session. With Supabase, use a client that carries the user's token. First check that row level security lets this user see their own rows, or the tool finds nothing.
 4. Don't change the rights of the shared key or role, because other parts of the app use it.
 5. Conversations that are open during the release may still hold calls in the old form. Ignore an old id in them and use the session.
 6. Look in the logs for calls with ids that didn't belong to the caller. If there are any, treat it as a possible data leak.
@@ -66,13 +66,13 @@ why = "However the AI is asked, the tool shows and changes only what this user c
 id = "tools-run-with-full-rights"
 violates = true
 label = "An AI tool works with full rights and leaves it to the model whose data it touches"
-directive = "A tool that a model can call reads or changes customers' data with full rights and has no check that the data belongs to the signed-in user."
+directive = "A tool that a model can call reads or changes customers' data with full rights and has no check that the data belongs to the signed-in user or that this user has the role the app asks for."
 why = "A user can ask the AI for another customer's data or simply name another number. The tool then delivers it. The same way can change or remove what belongs to others."
 remediation = """
 In the tool at `<path>`, take the person from the session and not from the model.
 1. Build the tools for each request, after the session is verified, and hand them the user's id and team from it. Remove those ids from the arguments the model can fill.
-2. Limit every query in the tool to that user or team. For a single record, load it with both the record id and the team, and answer "not found" if there is none.
-3. Better still, call the same service function your normal pages use, because it already checks. With Supabase, use a client that carries the user's token. First check that row level security lets this user see their own rows, or the tool finds nothing.
+2. Limit every query in the tool to that user or team. For a single record, load it with both the record id and the team, and answer "not found" if there is none. If your pages allow the action only to a role, check that role in the tool too.
+3. Better still, call the same service function your normal pages use, if the check of the user's rights stands in that function and not only in the page or a middleware. Hand it the user from the session. With Supabase, use a client that carries the user's token. First check that row level security lets this user see their own rows, or the tool finds nothing.
 4. Don't change the rights of the shared key or role, because other parts of the app use it.
 5. Conversations that are open during the release may still hold calls in the old form. Ignore an old id in them and use the session.
 6. Look in the logs for calls with ids that didn't belong to the caller. If there are any, treat it as a possible data leak.

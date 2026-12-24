@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
-version = 6
+version = 7
 title = "Pages and files that an Express app sends to browsers carry protective headers, from the app or from the server in front of it"
 domain = "javascript:express"
 layer = "framework"
@@ -14,8 +14,8 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://expressjs.com/en/advanced/best-practice-security/"
-title = "Express.js: Production best practices: Security: Use Helmet, and Reduce fingerprinting (not itself a security issue)"
+url = "https://expressjs.com/en/security/response-sinks/"
+title = "Express.js: Security: Response sinks: Set security headers with Helmet; Express sets none by default, and removing X-Powered-By is not a protection in itself"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html"
@@ -37,7 +37,7 @@ why = "Express sends no protective headers by itself. For pages in a browser thr
 [[option]]
 id = "a-security-headers-middleware-is-mounted-app-wide"
 label = "Protective headers are set in one place for all pages and files, in the app or in front of it"
-directive = "An Express app that sends HTML pages, or files that users uploaded, to browsers sets protective headers for them in one place. The fault is such an app with neither a limit on framing (`X-Frame-Options` or `frame-ancestors` in a content policy) nor `X-Content-Type-Options: nosniff`, set nowhere in the repository: another site can then show the page in a frame and lead a signed-in user to click on something they don't see, and the browser may guess the type of an uploaded file and run it. It is medium when signed-in people change data on those pages or when uploaded files are served, otherwise low. These are correct and not a fault: helmet or a similar middleware, also with some of its headers switched off or adjusted; a small middleware of the app's own that sets the headers on every response; headers set by a reverse proxy, a CDN or the hosting service whose configuration is in the repository; an API that answers only with JSON and shows no pages; an app whose pages are served by another host; a page that is meant to be shown inside other sites; a missing content policy alone, a missing `Strict-Transport-Security` alone or an `X-Powered-By` header alone. When the repository shows a proxy, a CDN or a gateway in front of the app but not its header settings, the answer is \"not determined\"."
+directive = "An Express app that sends HTML pages, or files that users uploaded, to browsers sets protective headers for them in one place. The fault is such an app where one of these two is set nowhere in the repository: `X-Content-Type-Options: nosniff` for its pages and uploaded files, or a limit on framing (`X-Frame-Options` or `frame-ancestors` in a content policy) for its interactive pages. Without the limit, another site can show the page in a frame and lead a signed-in user to click on something they don't see. Without `nosniff`, the browser may guess the type of an uploaded file and run it. It is medium when the limit is missing on pages where signed-in people change data or when `nosniff` is missing for uploaded files, otherwise low. These are correct and not a fault: helmet or a similar middleware that sets these two, also with its other headers switched off or adjusted; a small middleware of the app's own that sets the headers on every response; headers set by a reverse proxy, a CDN or the hosting service whose configuration is in the repository; an API that answers only with JSON and shows no pages; an app whose pages are served by another host; a page that is meant to be shown inside other sites; a missing content policy alone, a missing `Strict-Transport-Security` alone or an `X-Powered-By` header alone. When the repository shows a proxy, a CDN or a gateway in front of the app but not its header settings, the answer is \"not determined\"."
 remediation = """
 First look at the headers that the live pages already send, because a proxy or the hosting service may
 set some of them. Set each header in one place only. Then mount helmet or a similar middleware before
@@ -59,8 +59,8 @@ why = "One place covers every page, including pages that are added later."
 [[option]]
 id = "protective-response-headers-are-set-ad-hoc-or-le"
 violates = true
-label = "Pages or uploaded files go to browsers without a frame limit and without nosniff"
-directive = "The app sends HTML pages or uploaded files to browsers, and neither the app nor a server configuration in the repository sets a limit on framing or `X-Content-Type-Options: nosniff` for them."
+label = "Pages or uploaded files go to browsers without a frame limit or without nosniff"
+directive = "The app sends HTML pages or uploaded files to browsers, and one of two headers is set neither by the app nor by a server configuration in the repository: `X-Content-Type-Options: nosniff`, or a limit on framing for interactive pages."
 why = "Without a limit on framing, another site can show the app's page inside its own and lead a signed-in user to click on something they don't see. Without `nosniff`, the browser may treat an uploaded file as something other than what it was sent as. Nobody notices it in normal use."
 remediation = """
 Look at the headers that the live pages already send and set each header in one place only. Mount a

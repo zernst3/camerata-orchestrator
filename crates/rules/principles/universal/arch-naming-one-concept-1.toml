@@ -1,5 +1,5 @@
 id = "ARCH-NAMING-ONE-CONCEPT-1"
-version = 7
+version = 8
 title = "A helper that does one thing exists once, under one name that says what it does"
 domain = "universal"
 layer = "universal"
@@ -25,7 +25,7 @@ title = "MITRE CWE-1041: Use of Redundant Code: with two copies of the same code
 
 [[sources]]
 url = "https://supabase.com/docs/guides/functions/development-tips"
-title = "Supabase documentation: Development tips: code shared between edge functions stands in a _shared folder inside the functions folder"
+title = "Supabase documentation: Development tips: code shared between edge functions can be stored in an underscore-prefixed folder, such as _shared inside functions"
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/data-security"

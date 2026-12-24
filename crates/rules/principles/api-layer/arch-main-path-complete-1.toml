@@ -1,5 +1,5 @@
 id = "ARCH-MAIN-PATH-COMPLETE-1"
-version = 1
+version = 2
 title = "Every step of a main path of the app leads somewhere and keeps what the person entered"
 domain = "api-layer"
 layer = "universal"
@@ -53,7 +53,8 @@ guess. People may have used the step already. Where the app said "Saved" and sto
 data is gone, so look in the logs for who was affected and let a person decide whom to tell. Check
 on the server who may do the action, because the step now changes data for the first time. Verify by
 going through the whole path as a new test customer, with a payment in the provider's test mode, and
-look in the database: every field that was filled in is there. Add a test that runs the path from
+look in the database: every field that is meant to be kept is there, and a
+password only as a hash. Add a test that runs the path from
 start to end.
 """
 effort = "medium"
@@ -76,7 +77,8 @@ guess. People may have used the step already. Where the app said "Saved" and sto
 data is gone, so look in the logs for who was affected and let a person decide whom to tell. Check
 on the server who may do the action, because the step now changes data for the first time. Verify by
 going through the whole path as a new test customer, with a payment in the provider's test mode, and
-look in the database: every field that was filled in is there. Add a test that runs the path from
+look in the database: every field that is meant to be kept is there, and a
+password only as a hash. Add a test that runs the path from
 start to end.
 """
 effort = "medium"

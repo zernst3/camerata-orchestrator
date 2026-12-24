@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-AUTH-ONLY-1"
-version = 6
+version = 7
 title = "Being signed in is not enough to reach data that belongs to one user, team or customer"
 domain = "firebase"
 layer = "platform"
@@ -57,8 +57,9 @@ user uses `auth != null && auth.uid === $uid`. For a record with an owner field,
 so without it a record that has no owner is open to everyone. Before you deploy, add the owner to
 stored documents that lack it, from a script on a server and after an export, and release app code
 whose list queries filter on the owner. Without the field nobody can reach the document any more,
-and a list query without the filter is refused as a whole. A read of a document that doesn't exist
-is refused too. Verify in the emulator that a second signed in user is refused for the first user's
+and a list query without the filter is refused as a whole. Under a rule that compares the
+stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
+path it is allowed and returns nothing. Verify in the emulator that a second signed in user is refused for the first user's
 documents and that the first user can still create, read, change, delete and list their own.
 """
 effort = "medium"
@@ -83,8 +84,9 @@ user uses `auth != null && auth.uid === $uid`. For a record with an owner field,
 so without it a record that has no owner is open to everyone. Before you deploy, add the owner to
 stored documents that lack it, from a script on a server and after an export, and release app code
 whose list queries filter on the owner. Without the field nobody can reach the document any more,
-and a list query without the filter is refused as a whole. A read of a document that doesn't exist
-is refused too. Verify in the emulator that a second signed in user is refused for the first user's
+and a list query without the filter is refused as a whole. Under a rule that compares the
+stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
+path it is allowed and returns nothing. Verify in the emulator that a second signed in user is refused for the first user's
 documents and that the first user can still create, read, change, delete and list their own.
 """
 effort = "medium"

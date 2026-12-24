@@ -1,5 +1,5 @@
 id = "PYTHON-TESTING-FILE-NAMING-1"
-version = 7
+version = 8
 title = "Each test has a name that the project's test runner collects"
 domain = "python:testing"
 layer = "language"
@@ -45,10 +45,12 @@ id = "test-prefix-convention"
 label = "Tests follow the names that their runner looks for by default"
 directive = "Test files, functions and classes have names that the project's test runner collects. The fault is a test that never runs because of its name while everyone believes that it passes. Examples with plain pytest settings: checks in a file named `tests.py` or `login_tests.py`; a function with checks in a test file whose name doesn't begin with `test` and that nothing calls; tests in a class named `LoginTests` that isn't a `unittest.TestCase`, or in a `Test...` class with an `__init__` method. With any settings: two test functions with the same name in one file, where the second replaces the first. These are correct and not a fault: `test_*.py` and `*_test.py`, also both in one project; any class name for a subclass of `unittest.TestCase`; for Django's own runner each file that matches `test*.py`, `tests.py` included; names that the project's settings (`python_files`, `python_classes`, `python_functions`) or its test command name; helper files and helper functions beside the tests (`conftest.py`, `factories.py`, `utils.py`); base classes for tests; scripts that people start by hand. Which pattern a project uses is its choice. When the code doesn't show which runner or settings are used, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-First list what runs today: `pytest --collect-only -q`, or `python manage.py test -v 2` with
-Django's own runner. Then give the missing file, function or class at <path> a name that the runner
+First see what runs today. With pytest, `pytest --collect-only -q` lists the tests without running
+them. Django's own runner has no such list: `python manage.py test -v 2` runs the suite and names each
+test, so first make sure that it uses a test database and test keys and reaches no live service. Then give the missing file, function or class at <path> a name that the runner
 looks for. If many files follow another pattern, add that pattern to the settings instead
-(`python_files = ["tests.py", "test_*.py"]`). Give the second of two tests with the same name a name
+and keep the ones in force, because the setting replaces pytest's default list
+(`python_files = ["test_*.py", "*_test.py", "tests.py"]`). Give the second of two tests with the same name a name
 of its own. For a pytest class, move the work of `__init__` into a fixture.
 
 Read each test before it runs for the first time. Make sure that it uses the test database and test
@@ -56,8 +58,7 @@ keys and that it reaches no live service. Expect some of them to fail. Find out 
 the app or the test is wrong, and don't delete a test only to get a green run. If you rename a file,
 change the places that name it too, such as the CI setup.
 
-Verify by listing again: the number of collected tests has grown by exactly the tests that were
-missing.
+Verify with the same command: the number of tests has grown by exactly the tests that were missing.
 """
 effort = "low"
 why = "The runner finds each test with no settings of its own."
@@ -74,10 +75,12 @@ violates = true
 label = "Some tests never run, because the test runner doesn't look for their names"
 directive = "A file, a function or a class with tests has a name that the runner doesn't collect with the project's settings, or a second test with the same name replaces the first."
 remediation = """
-First list what runs today: `pytest --collect-only -q`, or `python manage.py test -v 2` with
-Django's own runner. Then give the missing file, function or class at <path> a name that the runner
+First see what runs today. With pytest, `pytest --collect-only -q` lists the tests without running
+them. Django's own runner has no such list: `python manage.py test -v 2` runs the suite and names each
+test, so first make sure that it uses a test database and test keys and reaches no live service. Then give the missing file, function or class at <path> a name that the runner
 looks for. If many files follow another pattern, add that pattern to the settings instead
-(`python_files = ["tests.py", "test_*.py"]`). Give the second of two tests with the same name a name
+and keep the ones in force, because the setting replaces pytest's default list
+(`python_files = ["test_*.py", "*_test.py", "tests.py"]`). Give the second of two tests with the same name a name
 of its own. For a pytest class, move the work of `__init__` into a fixture.
 
 Read each test before it runs for the first time. Make sure that it uses the test database and test
@@ -85,8 +88,7 @@ keys and that it reaches no live service. Expect some of them to fail. Find out 
 the app or the test is wrong, and don't delete a test only to get a green run. If you rename a file,
 change the places that name it too, such as the CI setup.
 
-Verify by listing again: the number of collected tests has grown by exactly the tests that were
-missing.
+Verify with the same command: the number of tests has grown by exactly the tests that were missing.
 """
 effort = "low"
 why = "The run is green although these tests never ran, so a bug that they were written for can go live unnoticed."

@@ -1,5 +1,5 @@
 id = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
-version = 6
+version = 7
 title = "Every schema change of the Django app stands in a migration file in the repository"
 domain = "python:django"
 layer = "framework"
@@ -107,7 +107,7 @@ effort = "medium"
 why = "Django doesn't know about the change. A new environment never gets it, and a later migration that touches the same table can stop the deploy with an error."
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/topics/migrations/"
+url = "https://docs.djangoproject.com/en/6.1/topics/migrations/"
 title = "Django documentation: Migrations: commit the migration and the model change together; migrations may be written by hand; Adding migrations to apps"
 
 [[sources]]
@@ -115,15 +115,15 @@ url = "https://docs.djangoproject.com/en/6.1/ref/django-admin/"
 title = "Django documentation: django-admin: makemigrations --check, migrate --fake, --fake-initial and --plan, sqlmigrate"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/ref/models/options/"
+url = "https://docs.djangoproject.com/en/6.1/ref/models/options/"
 title = "Django documentation: Model Meta options: managed = False for a table or view created by other means"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/ref/migration-operations/"
+url = "https://docs.djangoproject.com/en/6.1/ref/migration-operations/"
 title = "Django documentation: Migration operations: RunSQL, RunPython and SeparateDatabaseAndState"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/ref/contrib/postgres/operations/"
+url = "https://docs.djangoproject.com/en/6.1/ref/contrib/postgres/operations/"
 title = "Django documentation: Database migration operations for PostgreSQL: AddIndexConcurrently, not inside a transaction"
 
 [[sources]]

@@ -1,11 +1,12 @@
 id = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
-version = 6
+version = 7
 title = "Logging, tracing and response shaping of a NestJS app sit in shared code, and a shared cache keeps users apart"
 domain = "javascript:nest"
 layer = "framework"
 enforcement = "structured"
 kind = "decision_with_floor"
 inspectable = true
+security = true
 # Where logging and response shaping live is a habit with no harm, so a mix of the ways is never
 # more than low. The marked fault about shared cached answers isn't a deviation and isn't capped.
 deviation_ceiling = "low"

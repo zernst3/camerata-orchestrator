@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
-version = 7
+version = 8
 title = "No focused test is committed, and a disabled test says why it is disabled"
 domain = "javascript:testing"
 layer = "language"
@@ -59,8 +59,10 @@ test environment. Then fix it and switch it on. If that has to wait, write the r
 next to the skip. Delete it only when the behavior is gone or another test covers it. When no such
 test is left, you can let the linter or the runner refuse new ones, for example
 `jest/no-focused-tests` in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or
-`noFocusedTests` in Biome. Setting such a rule to error earlier can stop every merge. Verify that the
-number of tests that run has gone up and that all of them pass.
+`noFocusedTests` in Biome. Setting such a rule to error earlier can stop every merge. Verify in
+the runner's list of tests that each test you switched on, and each one that a `.only` held back, now
+runs, and that all of them pass. Where you only deleted a test or wrote down a reason, the number of
+tests that run stays the same.
 """
 effort = "medium"
 why = "Every test in the repository runs, so a green run says something about all of them."
@@ -86,7 +88,9 @@ test environment. Then fix it and switch it on. If that has to wait, write the r
 next to the skip. Delete it only when the behavior is gone or another test covers it. When no such
 test is left, you can let the linter or the runner refuse new ones, for example
 `jest/no-focused-tests` in Jest, `allowOnly: false` in Vitest, `forbidOnly` in Playwright or
-`noFocusedTests` in Biome. Setting such a rule to error earlier can stop every merge. Verify that the
-number of tests that run has gone up and that all of them pass.
+`noFocusedTests` in Biome. Setting such a rule to error earlier can stop every merge. Verify in
+the runner's list of tests that each test you switched on, and each one that a `.only` held back, now
+runs, and that all of them pass. Where you only deleted a test or wrote down a reason, the number of
+tests that run stays the same.
 """
 effort = "medium"

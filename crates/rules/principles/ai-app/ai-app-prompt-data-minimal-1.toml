@@ -1,10 +1,11 @@
 id = "AI-APP-PROMPT-DATA-MINIMAL-1"
-version = 1
+version = 2
 title = "Prompts carry no secrets and only the personal data that the feature needs"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-212"]
 # Data that leaves the app is never mild, so medium at least. High for a secret and for health, payment or government id data.
@@ -46,7 +47,7 @@ At `<path>`, send less.
 2. If a whole record is sent, build a small object with only the fields the task uses, picked by name. Select only those columns in the query too.
 3. Look for copies: saved conversations, logs, traces and caches may hold the old prompts. Remove the secret or the extra fields there under your normal rules for deleting data, after a backup.
 4. Compare a handful of answers before and after. If one gets worse, add the single field that was missing.
-Verify: print the finished request in a test with an invented customer. It holds the named fields and nothing else, and a search for the start of any key finds nothing.
+Verify: in a test with an invented customer, check the body of the finished request. Don't print its headers, because they carry the provider's key. The body holds the named fields and nothing else, and a search for the start of any key finds nothing.
 """
 effort = "low"
 why = "Less data leaves your app, and an AI that repeats its prompt has nothing secret to say."
@@ -63,6 +64,6 @@ At `<path>`, send less.
 2. If a whole record is sent, build a small object with only the fields the task uses, picked by name. Select only those columns in the query too.
 3. Look for copies: saved conversations, logs, traces and caches may hold the old prompts. Remove the secret or the extra fields there under your normal rules for deleting data, after a backup.
 4. Compare a handful of answers before and after. If one gets worse, add the single field that was missing.
-Verify: print the finished request in a test with an invented customer. It holds the named fields and nothing else, and a search for the start of any key finds nothing.
+Verify: in a test with an invented customer, check the body of the finished request. Don't print its headers, because they carry the provider's key. The body holds the named fields and nothing else, and a search for the start of any key finds nothing.
 """
 effort = "low"

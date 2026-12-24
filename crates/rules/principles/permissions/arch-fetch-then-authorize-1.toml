@@ -1,5 +1,5 @@
 id = "ARCH-FETCH-THEN-AUTHORIZE-1"
-version = 7
+version = 8
 title = "An action on one record checks that this caller may act on this record"
 domain = "permissions"
 layer = "universal"
@@ -8,6 +8,7 @@ enforcement = "structured"
 # fine. What is left as the fault (no check of the record at all) has no exception: `defect`.
 kind = "defect"
 security = true
+min_severity = "high"
 inspectable = true
 default = true
 cwe = ["CWE-639"]
@@ -59,12 +60,6 @@ delete the other's and nothing of it has changed afterwards.
 """
 effort = "low"
 why = "When the query or a check ties the record to the caller, another id in the request leads nowhere."
-
-[[option]]
-id = "checks-in-business-logic"
-label = "The check of the record stands inline in the business code, after the record is loaded"
-directive = "The code loads the record and compares its owner, its team or its state with the caller right there, before it changes or returns anything."
-why = "A legitimate way that is easy to read in a small app. Each new handler has to remember it, so with many handlers a shared function, a policy or a limited query is easier to keep complete."
 
 [[option]]
 id = "request-only-authz"

@@ -1,5 +1,5 @@
 id = "ARCH-APP-DATABASE-AGREE-1"
-version = 3
+version = 4
 title = "Queries ask the database only for what its schema holds, and models claim only rules that the schema has"
 domain = "api-layer"
 layer = "universal"
@@ -39,7 +39,7 @@ title = "Supabase documentation: Managing JSON and unstructured data: JSON paths
 
 [[sources]]
 url = "https://raw.githubusercontent.com/sqlalchemy/alembic/main/docs/build/autogenerate.rst"
-title = "Alembic documentation: Auto generating migrations: detects a changed nullable and named unique constraints, and not constraints without a name"
+title = "Alembic documentation: Auto generating migrations: detects a changed nullable and named unique constraints, compares unnamed unique constraints by their columns and skips unnamed check constraints"
 
 [[sources]]
 url = "https://docs.sqlalchemy.org/en/20/core/metadata.html"
@@ -65,9 +65,11 @@ creates what the query needs and run it before the code that uses it is released
 table with rows allows null or has a default. If the live database has the name, someone added it by
 hand: write that change down as a migration that doesn't fail where it already exists
 (`ADD COLUMN IF NOT EXISTS`), with the type the live column really has. Never reset the live database
-to test the migrations, because a reset deletes all its data. For a unique or required field that only the model
-claims, look for rows that break the rule first, correct them and then add it in a migration, or take the
-claim out of the model when the rule isn't meant. Verify by building an empty local or
+to test the migrations, because a reset deletes all its data. For a rule that only the model claims, such as a
+unique or required field, first decide whether it is meant. If it isn't, take the claim out of the model. If it is,
+stop new writes that break it, or pause those writes during the change. Take a backup, agree with the owner of the
+data how to correct the rows that break the rule, correct them and look once more. Then add the rule in a migration
+before the writes go on. Verify by building an empty local or
 test database from the migrations alone and running the query against it.
 """
 effort = "medium"
@@ -99,13 +101,14 @@ directive = "A model in the code marks a column as unique, as required or as a f
 remediation = """
 Look first in the live database whether the constraint is there, because somebody may have added it by hand. If
 it is, write it down as a migration that doesn't fail where it exists already. If it isn't, decide whether the
-rule is meant. When it is, find the rows that break it (duplicates, empty values, ids that lead to nothing), correct them after a backup and
-add the constraint in a migration. On a large PostgreSQL table in use, build a unique index with CREATE UNIQUE
+rule is meant. When it is, stop new writes that break it, or pause those writes during the change. Find the rows that
+break it (duplicates, empty values, ids that lead to nothing), agree with the owner of the data how to correct them, correct
+them after a backup and look once more. Then add the constraint in a migration before the writes go on. On a large PostgreSQL table in use, build a unique index with CREATE UNIQUE
 INDEX CONCURRENTLY outside a transaction. Add a foreign key with NOT VALID and validate it in a separate step. For a
 required column do the same with `CHECK (<column> IS NOT NULL)` and then run SET NOT NULL. Never reset the live
 database for this, because a reset deletes all its data. Handle the database's error in the app with a clear message. When the
-rule isn't meant, take the claim out of the model. With Alembic give each constraint a name, because it doesn't
-notice one without a name.
+rule isn't meant, take the claim out of the model. With Alembic give each constraint a name, because it
+skips a check constraint without a name and compares a unique constraint without a name only by its columns.
 Verify in a test database that is built from the migrations alone: a write that breaks the rule is refused.
 """
 effort = "medium"

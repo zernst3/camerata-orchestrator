@@ -1,5 +1,5 @@
 id = "CICD-LEAST-PRIVILEGE-TOKEN-1"
-version = 8
+version = 9
 title = "The token of a CI job can write only what the job needs to write"
 domain = "ci-cd"
 layer = "universal"
@@ -10,7 +10,7 @@ inspectable = true
 # Where this rule can apply, so it is sent only with these files. Only workflow files have a
 # `permissions` key. An action's own action.yml has none, and other CI platforms set the rights of
 # their job token elsewhere.
-applies_to = { paths = [".github/workflows/**", ".gitea/workflows/**", ".forgejo/workflows/**"] }
+applies_to = { paths = [".github/workflows/**", ".gitea/workflows/**"] }
 default = true
 verification = "grounded"
 qualifies = "Applies to GitHub Actions workflows and to platforms that read the same files. The fault is a workflow file that gives the job token more than its jobs need: write-all, or a write permission for the whole workflow that also reaches jobs which only build, lint or test. A workflow with no permissions key takes the repository's default, which is a setting that the files don't show. It counts only when the workflow itself shows that the default can write. An action's own action.yml has no permissions key. Coverage is by review of the workflow files."
@@ -44,10 +44,10 @@ directive = """
 The token of a CI job can write only what the job needs. The fault is a workflow that gives more:
 `permissions: write-all`, or a write permission for the whole workflow that also reaches jobs which
 only build, lint or test. Everything that runs in such a job, a package's install script included, can
-then push code or publish under the project's name. It is the same fault when a workflow with
-several jobs has no `permissions` key and a step of one job writes to the repository with the job's
-token (a push, a release, a comment), because this shows that the default can write and that the jobs
-which only build or test get the same token. These are correct and not a fault: `permissions: {}`, `permissions: read-all` or
+then push code or publish under the project's name. It is the same fault when a workflow has no
+`permissions` key at the top, a job without a key of its own writes to the repository with the job's
+token (a push, a release, a comment) and another job that only builds, lints or tests has no key of
+its own either, because this shows that the default can write and reaches that job too. A step that may fail (`continue-on-error: true`) shows nothing about the default. These are correct and not a fault: `permissions: {}`, `permissions: read-all` or
 `contents: read` for the workflow with more on single jobs; permissions on each job and none at the
 top; a write permission for the whole workflow when it has one job or when every job needs it;
 `id-token: write` on a job that signs in to a cloud provider; `packages: write` on the job that
@@ -81,7 +81,7 @@ why = "A step that is taken over can do only what its job was allowed to do. A t
 id = "no-explicit-permissions-block-inherit-platform-default"
 violates = true
 label = "The job token can write more than its jobs need, by a wide permission in the workflow or by a default that can write"
-directive = "A workflow gives its token `write-all`, gives a write permission to all jobs although only one needs it or has several jobs and no `permissions` key while a step of one job shows that the default can write."
+directive = "A workflow gives its token `write-all`, gives a write permission to all jobs although only one needs it or has no `permissions` key at the top while a step of one job shows that the default can write and a job that only builds or tests takes that default too."
 why = "Everything that runs in the job can use its token, also the install script of a package. If one of them is taken over, it can push code, change a release or publish a package under the project's name, although the job only had to run the tests."
 remediation = """
 Give each job at <path> what its steps use before you lower the default. A job that checks out the code
