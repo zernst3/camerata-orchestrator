@@ -3,45 +3,40 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::{Library, Trace};
+use super::{Library, Use};
 use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::{At, Value};
 use crate::message_ends::branches::{takes, Takes};
-use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Written};
-use crate::message_ends::form::{Lists, OtherEnd, Road, Side};
-use crate::message_ends::pattern::Pattern;
+use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Run, Written};
+use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
+use crate::message_ends::pattern::{Fit, Pattern};
 
 const JOBS: Road = Road {
     name: "BullMQ jobs",
     back: None,
+    any_case: false,
+    takes_whole_channels: true,
 };
 /// Children of children in a flow.
 const MAX_CHILDREN: usize = 5;
+/// Functions between a place where something fails and the queue.
+const MAX_HELPERS: usize = 4;
 /// What a queue adds jobs with.
 const ADDS: &[&str] = &["add", "addBulk", "upsertJobScheduler"];
 const ASIDE: &str = "jobs that failed are put aside there, for a person to look at";
 
 pub(super) const LIBRARY: Library = Library {
     read,
-    settle: |_| {},
-    traces: &[
-        // The package has the same name in Python, and other files may load it too.
-        trace(&["bullmq"], false),
-        // Workers that are classes: with a decorator, or made from the class of the library.
-        trace(&["@nestjs/bullmq"], true),
-        trace(&["extends Worker", "bullmq"], true),
-        trace(&["extends Queue", "bullmq"], true),
-    ],
+    settle,
+    roads: &[JOBS],
+    family: "bullmq",
+    follows: |package, name| match (package, name) {
+        ("bullmq", "Queue" | "Worker" | "FlowProducer") => Use::Followed,
+        ("bullmq", "Job" | "QueueEvents" | "QueueEventsListener" | "MetricsTime") => Use::Harmless,
+        ("bullmq", name) if name.ends_with("Error") => Use::Harmless,
+        _ => Use::NotFollowed,
+    },
 };
-
-const fn trace(words: &'static [&'static str], also_in_code: bool) -> Trace {
-    Trace {
-        words,
-        side: None,
-        road: JOBS,
-        also_in_code,
-    }
-}
 
 fn is_bullmq(package: &str) -> bool {
     package == "bullmq"
@@ -65,6 +60,10 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             Some(&"Queue") => queue(code, made, &mut adding, lists),
             Some(&"Worker") => worker(code, made, lists),
             Some(&"FlowProducer") => flows(code, made, &mut seen, lists),
+            // It only tells what becomes of the jobs.
+            Some(&"QueueEvents") => {
+                queue_names(code, made);
+            }
             _ => {}
         }
     }
@@ -73,7 +72,8 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         for name in added(code, *call, method).unwrap_or_default() {
             for queue in queues.of(code, *call, name.by) {
                 let mut end = code.end(Side::Sends, JOBS, &queue, &name, *call);
-                if is_for_failed_jobs(code, *call) {
+                let is_by_failure = name.by.is_some_and(|by| is_for_failed_jobs(code, by.call));
+                if is_by_failure || is_for_failed_jobs(code, *call) {
                     end.other_end = OtherEnd::Outside(ASIDE);
                 }
                 lists.ends.push(end);
@@ -91,6 +91,12 @@ fn not_shown() -> Vec<Written> {
 
 /// The name of a queue, also when another queue gives it: `new Worker(mail.name, ...)`.
 fn queue_names(code: &Code<'_, '_>, made: At) -> Vec<Written> {
+    let names = queue_names_in(code, made);
+    code.mark_read(&names);
+    names
+}
+
+fn queue_names_in(code: &Code<'_, '_>, made: At) -> Vec<Written> {
     let Some(name) = code.argument(made, 0) else {
         return not_shown();
     };
@@ -182,17 +188,64 @@ fn given_by(mut names: Vec<Written>, by: Option<By>) -> Vec<Written> {
     names
 }
 
-/// Whether a call stands in what a worker does with a job that failed.
+/// Whether a call only runs when something fails: in a `catch`, in a function that `failed` or
+/// `error` starts, or in one that only such places call.
 fn is_for_failed_jobs(code: &Code<'_, '_>, call: At) -> bool {
-    code.around(call).iter().any(|function| {
-        let handed_to = code.handed_to(*function);
-        handed_to.is_some_and(|to| {
-            let event = code.argument(to, 0).map(|name| code.names(name));
-            let is_failed = event
-                .is_some_and(|names| names.iter().any(|n| n.pattern.plain() == Some("failed")));
-            is_failed && matches!(code.method(to), Some((_, "on" | "once")))
+    runs_on_failure(code, call, MAX_HELPERS)
+}
+
+fn runs_on_failure(code: &Code<'_, '_>, at: At, left: usize) -> bool {
+    if code.is_in_catch(at) {
+        return true;
+    }
+    let (Some(function), Some(left)) = (code.around(at).first().copied(), left.checked_sub(1))
+    else {
+        return false;
+    };
+    if let Some(call) = code.handed_to(function) {
+        return starts_on_failure(code, call, function);
+    }
+    let runs = code.runs_of(function);
+    !runs.is_empty()
+        && runs.iter().all(|run| match run {
+            Run::Called(call) => runs_on_failure(code, *call, left),
+            Run::Handed(call) => starts_on_failure(code, *call, function),
+            Run::NotShown => false,
         })
-    })
+}
+
+/// `worker.on("failed", putAside)`, `send().catch(putAside)`.
+fn starts_on_failure(code: &Code<'_, '_>, call: At, function: At) -> bool {
+    let is_at = |index: usize| {
+        let argument = code.argument(call, index);
+        argument.and_then(|at| code.function(at)) == Some(function)
+    };
+    match code.method(call) {
+        Some((_, "on" | "once")) => {
+            let event = code.argument(call, 0).map(|name| code.names(name));
+            let is_failure = |n: &Written| matches!(n.pattern.plain(), Some("failed" | "error"));
+            event.is_some_and(|names| !names.is_empty() && names.iter().all(is_failure))
+        }
+        Some((_, "catch")) => is_at(0),
+        Some((_, "then")) => is_at(1),
+        _ => false,
+    }
+}
+
+/// Only a queue that gets nothing but jobs that failed, and that nobody reads, is one to look at
+/// by hand.
+fn settle(lists: &mut Lists) {
+    let is_aside = |end: &End| end.other_end == OtherEnd::Outside(ASIDE);
+    let jobs = lists.ends.iter().filter(|end| end.road == JOBS);
+    let used: Vec<Pattern> = jobs
+        .filter(|end| !is_aside(end))
+        .map(|end| end.channel.clone())
+        .collect();
+    for end in &mut lists.ends {
+        if is_aside(end) && used.iter().any(|c| c.fits(&end.channel) == Fit::Yes) {
+            end.other_end = OtherEnd::InTheCode;
+        }
+    }
 }
 
 fn flows(code: &Code<'_, '_>, made: At, seen: &mut HashSet<At>, lists: &mut Lists) {
@@ -227,6 +280,7 @@ fn flow_jobs(code: &Code<'_, '_>, at: At, call: At, left: usize, lists: &mut Lis
         };
         let names = code.names_of_member(object, "name");
         let queues = code.names_of_member(object, "queueName");
+        code.mark_read(queues.as_deref().unwrap_or_default());
         let queues = given_by(queues.unwrap_or_else(not_shown), by);
         for name in given_by(names.unwrap_or_else(not_shown), by) {
             for queue in code.paired(object, &queues, object, name.by) {
@@ -249,7 +303,13 @@ fn worker(code: &Code<'_, '_>, made: At, lists: &mut Lists) {
         None => vec![(None, None)],
     };
     for (by, function) in runs {
-        let every = |pattern: Pattern| vec![(Written { pattern, by }, made, None)];
+        let every = |pattern: Pattern| {
+            let name = Written {
+                by,
+                ..Written::of(pattern)
+            };
+            vec![(name, made, None)]
+        };
         let names = match function.map(|f| takes(code, f, "name")) {
             Some(Takes::Every) => every(Pattern::any()),
             // Also a file of its own that BullMQ starts.

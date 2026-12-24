@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::code::{Code, Written};
+use super::code::{Code, Maker, Written};
 use super::pattern::{Pattern, Piece};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::NodeId;
@@ -15,7 +15,9 @@ use crate::client_server::syntax::{At, Value};
 
 /// Functions of the repository that are walked into.
 const MAX_FUNCTIONS: usize = 4;
-/// What `console` can do. A logger calls it the same, and only says that a name is unknown.
+/// Uses of one table that are looked at.
+const MAX_USES: usize = 200;
+/// What `console` can do. The logger of a package calls it the same.
 const LOGS: &[&str] = &["log", "debug", "info", "warn", "error", "trace"];
 
 /// One name a function takes.
@@ -541,7 +543,12 @@ impl Walk<'_, '_, '_> {
         let Value::Code(table) = self.code.program.value(object) else {
             return Val::FromName;
         };
-        if self.kind(table) != "object" {
+        if self.kind(table) != "object"
+            || self.may_get_more(object)
+            || self
+                .name_of(table)
+                .is_some_and(|name| self.may_get_more(name))
+        {
             return Val::FromName;
         }
         let entries = self.children(table);
@@ -565,14 +572,63 @@ impl Walk<'_, '_, '_> {
             let name = self.text(key).trim_matches(['"', '\'']).to_string();
             self.names.push(Taken {
                 name: Written {
-                    pattern: Pattern::text(&name),
-                    by: None,
+                    from: vec![key],
+                    ..Written::of(Pattern::text(&name))
                 },
                 at: key,
                 handler,
             });
         }
         Val::Nothing
+    }
+
+    /// The name in `const handlers = { ... }`, which may stand in another file.
+    fn name_of(&self, value: At) -> Option<At> {
+        let tree = &self.code.program.module(value.file)?.tree;
+        let mut up = tree.parent(value.node);
+        while matches!(tree.kind(up), "as_expression" | "satisfies_expression") {
+            up = tree.parent(up);
+        }
+        let name = tree.child(up, "name")?;
+        tree.is(up, "variable_declarator").then_some(At {
+            node: name,
+            ..value
+        })
+    }
+
+    /// Whether something is put into the table after it is made, or may be: `handlers.refund = f`,
+    /// `register(handlers)`.
+    fn may_get_more(&self, table: At) -> bool {
+        let Some(module) = self.code.program.module(table.file) else {
+            return true;
+        };
+        let tree = &module.tree;
+        let name = module.bare(table.node);
+        if !tree.is(name, "identifier") {
+            return false;
+        }
+        let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
+        !all || uses.into_iter().any(|node| {
+            let up = tree.parent(node);
+            match tree.kind(up) {
+                "member_expression" | "subscript_expression" => {
+                    let set = tree.parent(up);
+                    tree.is(set, "assignment_expression") && tree.child(set, "left") == Some(up)
+                }
+                "arguments" => {
+                    let call = At {
+                        file: table.file,
+                        node: tree.parent(up),
+                    };
+                    // `Object.keys(handlers)` only looks at it.
+                    let of = self.code.called_from(call);
+                    !matches!(of, Some((package, path)) if package.is_empty()
+                        && path.first() == Some(&"Object")
+                        && path.last() != Some(&"assign"))
+                }
+                _ => false,
+            }
+        })
     }
 
     fn value(&mut self, at: At, env: &mut Env) -> Val {
@@ -700,7 +756,27 @@ impl Walk<'_, '_, '_> {
         let Some((object, method)) = self.code.method(call) else {
             return false;
         };
-        LOGS.contains(&method) || self.value(object, env) == Val::Whole
+        if self.value(object, env) == Val::Whole {
+            return true;
+        }
+        if !LOGS.contains(&method) {
+            return false;
+        }
+        match self.code.called_from(call) {
+            Some((package, path)) if package.is_empty() => path.first() == Some(&"console"),
+            // Something else may call what it does `log`. What is waited for is no line in a log.
+            _ => {
+                self.code.program.callee(call).is_none()
+                    && matches!(self.code.maker(object), Maker::Package(..))
+                    && self.is_dropped(call)
+            }
+        }
+    }
+
+    /// Whether nothing waits for a call or takes what it gives.
+    fn is_dropped(&self, call: At) -> bool {
+        let module = self.code.program.module(call.file);
+        module.is_some_and(|m| m.tree.is(m.tree.parent(call.node), "expression_statement"))
     }
 
     /// What is done with an expression that stands by itself or is given back.

@@ -1,6 +1,6 @@
 //! Holds the two sides against each other. Sees the form and no library.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use super::form::{End, Gap, Lists, OtherEnd, Side};
@@ -86,6 +86,8 @@ pub enum Like {
     /// The names differ in a letter or two. It may be one name with a mistake in it, or two
     /// names (`cell.lock`, `cell.unlock`).
     Spelling,
+    /// It has the same name, and nothing starts it.
+    NotStarted,
 }
 
 /// What a difference looks like the other half of.
@@ -93,8 +95,7 @@ pub enum Like {
 pub struct Alike {
     pub why: Like,
     pub ends: Vec<usize>,
-    /// The difference of those ends. `None` when the code does not show that they belong to the
-    /// library.
+    /// The difference of those ends. `None` when they were not compared.
     pub difference: Option<usize>,
 }
 
@@ -161,6 +162,8 @@ struct Index<'l> {
     others: HashMap<(&'static str, Side), Vec<usize>>,
     /// The ends whose own name is no plain text look at all of the other side.
     all: HashMap<(&'static str, Side), Vec<usize>>,
+    /// The sides that the code has at all.
+    sides: HashSet<(&'static str, Side)>,
 }
 
 impl<'l> Index<'l> {
@@ -170,11 +173,18 @@ impl<'l> Index<'l> {
             plain: HashMap::new(),
             others: HashMap::new(),
             all: HashMap::new(),
+            sides: HashSet::new(),
         };
         for (at, end) in ends.iter().enumerate() {
             let road = (end.road.name, end.side);
             // An app may use a name of the library too (`ping`), so it can still be met. It shows
             // nothing of the other side.
+            if end.other_end != OtherEnd::TheLibrary {
+                index.sides.insert(road);
+            }
+            if matches!(end.other_end, OtherEnd::NotStarted(_)) {
+                continue;
+            }
             if end.other_end != OtherEnd::TheLibrary {
                 index.all.entry(road).or_default().push(at);
             }
@@ -219,6 +229,9 @@ impl<'l> Index<'l> {
         if end.other_end == OtherEnd::TheLibrary {
             return Some(Outcome::Silent(Silence::TheLibrary));
         }
+        if let OtherEnd::NotStarted(why) = end.other_end {
+            return Some(Outcome::NotCompared(Reason::Outside(why)));
+        }
         let others = self.other_ends(end);
         if others.iter().any(|(_, fit)| *fit == Fit::Yes) {
             return Some(Outcome::Met);
@@ -241,7 +254,7 @@ impl<'l> Index<'l> {
                 place: gap.place.clone(),
                 why: gap.why.clone(),
             }
-        } else if !self.all.contains_key(&(end.road.name, end.side.other())) {
+        } else if !self.sides.contains(&(end.road.name, end.side.other())) {
             Reason::NoOtherSide
         } else {
             return None;
@@ -267,30 +280,44 @@ fn same_handler_is_met(lists: &Lists, outcomes: &[Outcome], at: usize) -> bool {
 /// All ends of one name that have no other end.
 struct Group<'l> {
     end: &'l End,
+    /// Whether it is a difference, and not only something that looks like the other half of one.
+    is_left: bool,
     ends: Vec<usize>,
     alike: Option<(Like, usize)>,
 }
 
-/// `left` are the ends without another end. An end that is not proven may be what one of them was
+/// `left` are the ends without another end. One that was not compared may be what one of them was
 /// meant for.
 fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Difference> {
     if left.is_empty() {
         return Vec::new();
     }
     let left: BTreeSet<usize> = left.iter().copied().collect();
-    let not_proven = |at: usize| {
-        !lists.ends[at].proven && outcomes[at] == Outcome::NotCompared(Reason::NotProven)
+    let is_not_started = |end: &End| matches!(end.other_end, OtherEnd::NotStarted(_));
+    let is_open = |at: usize| match &outcomes[at] {
+        Outcome::NotCompared(Reason::NotProven) => !lists.ends[at].proven,
+        Outcome::NotCompared(Reason::NotRead { .. }) => true,
+        _ => is_not_started(&lists.ends[at]),
     };
     let mut groups: Vec<Group<'_>> = Vec::new();
-    let mut known: HashMap<(Side, &str, &Pattern, &Pattern, bool), usize> = HashMap::new();
+    let mut known: HashMap<(Side, &str, &Pattern, &Pattern, bool, bool), usize> = HashMap::new();
     for (at, end) in lists.ends.iter().enumerate() {
-        if !left.contains(&at) && !not_proven(at) {
+        let is_left = left.contains(&at);
+        if !is_left && !is_open(at) {
             continue;
         }
-        let key = (end.side, end.road.name, &end.channel, &end.name, end.proven);
+        let key = (
+            end.side,
+            end.road.name,
+            &end.channel,
+            &end.name,
+            is_left,
+            is_not_started(end),
+        );
         let group = *known.entry(key).or_insert_with(|| {
             groups.push(Group {
                 end,
+                is_left,
                 ends: Vec::new(),
                 alike: None,
             });
@@ -308,35 +335,35 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
         }
         let why = match distance {
             None => Like::SameSide,
+            Some(_) if is_not_started(groups[receiver].end) => Like::NotStarted,
             Some(_) => Like::Spelling,
         };
         groups[sender].alike = Some((why, receiver));
         groups[receiver].alike = Some((why, sender));
     }
-    // The groups stand in the order of the ends, and each one that is proven is a difference.
+    // The groups stand in the order of the ends.
     let mut count = 0;
     let difference_of: Vec<Option<usize>> = groups
         .iter()
         .map(|group| {
-            count += usize::from(group.end.proven);
-            group.end.proven.then(|| count - 1)
+            count += usize::from(group.is_left);
+            group.is_left.then(|| count - 1)
         })
         .collect();
-    let proven = groups.iter().filter(|g| g.end.proven);
-    proven
-        .map(|group| Difference {
-            kind: match group.end.side {
-                Side::Sends => Kind::NobodyReceives,
-                Side::Receives => Kind::NobodySends,
-            },
-            ends: group.ends.clone(),
-            alike: group.alike.map(|(why, other)| Alike {
-                why,
-                ends: groups[other].ends.clone(),
-                difference: difference_of[other],
-            }),
-        })
-        .collect()
+    let left = groups.iter().filter(|g| g.is_left);
+    left.map(|group| Difference {
+        kind: match group.end.side {
+            Side::Sends => Kind::NobodyReceives,
+            Side::Receives => Kind::NobodySends,
+        },
+        ends: group.ends.clone(),
+        alike: group.alike.map(|(why, other)| Alike {
+            why,
+            ends: groups[other].ends.clone(),
+            difference: difference_of[other],
+        }),
+    })
+    .collect()
 }
 
 /// A sender and a receiver that were meant for each other: with no distance when they stand on
@@ -355,7 +382,13 @@ fn pairs(groups: &[Group<'_>]) -> Vec<(Option<usize>, usize, usize)> {
     for sender in &senders {
         for receiver in &receivers {
             let (one, other) = (groups[*sender].end, groups[*receiver].end);
-            if !one.proven && !other.proven {
+            if !groups[*sender].is_left && !groups[*receiver].is_left {
+                continue;
+            }
+            // One name that nothing starts is no name with a mistake in it.
+            if matches!(other.other_end, OtherEnd::NotStarted(_))
+                && one.name.fits(&other.name) != Fit::Yes
+            {
                 continue;
             }
             if one.road.name == other.road.name {

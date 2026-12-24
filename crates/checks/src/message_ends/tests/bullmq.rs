@@ -23,7 +23,11 @@ const NAMES: (&str, &str) = (
 
 fn with(body: &str) -> Seen {
     let worker = worker(body);
-    repo(&[QUEUE, NAMES, SENDER, ("jobs/worker.ts", &worker)])
+    let mut files = vec![QUEUE, SENDER, ("jobs/worker.ts", &worker)];
+    if body.contains("JOBS") {
+        files.push(NAMES);
+    }
+    repo(&files)
 }
 
 #[test]
@@ -119,7 +123,7 @@ fn a_job_that_nothing_adds_and_a_worker_of_another_queue_are_found() {
     );
     let worker = worker("  await receipt(job.data);").replace("\"mail\"", "\"mails\"");
     assert_eq!(
-        repo(&[QUEUE, NAMES, SENDER, ("jobs/worker.ts", &worker)]).differences(),
+        repo(&[QUEUE, SENDER, ("jobs/worker.ts", &worker)]).differences(),
         linked(
             "Spelling",
             "app/order.ts:3 Sends mail#send-receipt",
@@ -312,4 +316,110 @@ fn what_a_worker_takes() {
         found.dedup();
         assert_eq!(found, takes, "{body}");
     }
+}
+
+const TWO: &str = "import { Queue } from \"bullmq\";\nnew Queue(\"mail\").add(\"welcome\", {});\nnew Queue(\"stock\").add(\"count\", {});\n";
+
+/// The queues are names from a setting there, so that only the use of the package can tell.
+#[test]
+fn a_use_of_the_package_that_is_not_followed_leaves_its_jobs_open() {
+    let stock = "import { Worker } from \"bullmq\";\nnew Worker(\"stock\", async (job) => { await count(job.data); });\n";
+    assert_eq!(
+        repo(&[("a.ts", TWO), ("s.ts", stock)]).differences(),
+        ["NobodyReceives: a.ts:2 Sends mail#welcome"]
+    );
+    for text in [
+        "import { Worker as BullWorker } from \"bullmq\";\nexport class Base extends BullWorker { constructor(name) { super(name, (job) => this.go(job)); } }\n",
+        "import * as bullmq from \"bullmq\";\nexport class Base extends bullmq.Worker {}\n",
+        "const bullmq = require(\"bullmq\");\nclass Base extends bullmq.Worker {}\n",
+        "import { WorkerPro } from \"@taskforcesh/bullmq-pro\";\nnew WorkerPro(NAME, run);\n",
+        "import { Processor } from \"@nestjs/bullmq\";\n@Processor(NAME)\nclass Mail {}\n",
+        "import { Worker } from \"bullmq\";\nstart(Worker, NAME, run);\n",
+        "import * as bullmq from \"bullmq\";\nstart(bullmq);\n",
+        "import { Worker } from \"bullmq\";\nconst all = { Worker };\nnew all[kind](NAME, run);\n",
+        "import(\"bullmq\").then(({ Worker }) => new Worker(NAME, run));\n",
+    ] {
+        repo(&[("a.ts", TWO), ("s.ts", stock), ("b.ts", text)])
+            .is_not_compared("a.ts:2 Sends mail#welcome", "b.ts");
+    }
+    // Followed, a type, or nothing that takes a job.
+    for text in [
+        "import { Job, Worker } from \"bullmq\";\nexport let w: Worker;\nexport const f = (job: Job) => job.data;\n",
+        "import type { WorkerPro } from \"@taskforcesh/bullmq-pro\";\nexport let w: WorkerPro;\n",
+        "import { QueueEvents, UnrecoverableError } from \"bullmq\";\nnew QueueEvents(\"mail\").on(\"completed\", log);\nexport const f = (e) => { if (e instanceof UnrecoverableError) throw new UnrecoverableError(\"no\"); };\n",
+        "import { Worker as W } from \"bullmq\";\nconst Mine = W;\nnew Mine(\"other\", async (job) => { await go(job.data); });\n",
+    ] {
+        let seen = repo(&[("a.ts", TWO), ("s.ts", stock), ("b.ts", text)]);
+        let found = seen.differences();
+        assert!(
+            found.contains(&"NobodyReceives: a.ts:2 Sends mail#welcome".to_string()),
+            "{text}{found:?} {:?}",
+            seen.not_compared()
+        );
+    }
+}
+
+/// Jobs that failed are put aside for a person, and nobody reads that queue.
+#[test]
+fn a_queue_that_only_gets_jobs_that_failed_needs_no_worker() {
+    let with = |body: &str| {
+        let text = format!("import {{ Queue, Worker }} from \"bullmq\";\nconst dead = new Queue(\"aside\");\nnew Queue(\"mail\").add(\"welcome\", {{}});\n{body}\n");
+        repo(&[("a.ts", &text)])
+    };
+    for body in [
+        "const w = new Worker(\"mail\", async (job) => { await send(job.data); });\nw.on(\"failed\", putAside);\nasync function putAside(job) { await dead.add(\"job\", job.data); }",
+        "const w = new Worker(\"mail\", async (job) => { await send(job.data); });\nw.on(\"failed\", (job) => putAside(job));\nconst putAside = async (job) => { await dead.add(\"job\", job.data); };",
+        "new Worker(\"mail\", async (job) => { try { await send(job.data); } catch (e) { await dead.add(\"job\", job.data); throw e; } });",
+        "new Worker(\"mail\", async (job) => { try { await send(job.data); } catch (e) { await putAside(\"job\", job); } });\nconst putAside = (name, job) => dead.add(name, job.data);",
+        "new Worker(\"mail\", async (job) => { await send(job.data).catch(() => dead.add(\"job\", job.data)); });",
+    ] {
+        let seen = with(body);
+        assert_eq!(seen.differences(), Vec::<String>::new(), "{body}");
+        let all = seen.not_compared();
+        assert!(all.iter().any(|l| l.contains("aside#job") && l.contains("failed")), "{all:?}");
+    }
+    // Other jobs go there too, or somebody reads it and knows no such job.
+    let worker = "new Worker(\"mail\", async (job) => { try { await send(job.data); } catch (e) { await dead.add(\"job\", job.data); } });";
+    let seen = with(&format!("{worker}\ndead.add(\"report\", {{}});"));
+    assert_eq!(seen.differences().len(), 2);
+    let seen = with(&format!("{worker}\nnew Worker(\"aside\", async (job) => {{ if (job.name === \"jop\") await look(job); }});"));
+    assert_eq!(seen.differences().len(), 2);
+    let seen = with("new Worker(\"mail\", async (job) => { await send(job.data); await dead.add(\"job\", {}); });");
+    assert_eq!(seen.differences().len(), 1);
+}
+
+#[test]
+fn a_table_that_gets_more_later_takes_names_that_nobody_can_tell() {
+    for more in [
+        "handlers.receipt = sendReceipt;",
+        "handlers[kind] = sendReceipt;",
+        "Object.assign(handlers, more());",
+        "register(handlers);",
+    ] {
+        let text = format!("import {{ Queue, Worker }} from \"bullmq\";\nconst handlers = {{ welcome: send }};\n{more}\nnew Worker(\"mail\", async (job) => {{ const run = handlers[job.name]; if (!run) throw new Error(\"no\"); await run(job.data); }});\nnew Queue(\"mail\").add(\"receipt\", {{}});\n");
+        assert_eq!(
+            repo(&[("a.ts", &text)]).differences(),
+            Vec::<String>::new(),
+            "{more}"
+        );
+    }
+}
+
+/// `log` of something that keeps a history is work. That of a logger isn't.
+#[test]
+fn a_method_with_the_name_of_a_logger_is_followed() {
+    let with = |rest: &str, more: &str| {
+        let text = format!("import {{ Queue, Worker }} from \"bullmq\";\n{more}\nnew Worker(\"audit\", async (job) => {{ switch (job.name) {{ case \"login\": await mark(job.data); break; default: {rest} }} }});\nconst q = new Queue(\"audit\");\nq.add(\"login\", {{}});\nq.add(\"export\", {{}});\n");
+        repo(&[("a.ts", &text)]).differences().len()
+    };
+    let own = "const history = { async log(name, data) { await db.insert(name, data); } };";
+    assert_eq!(with("await history.log(job.name, job.data);", own), 0);
+    let package = "import { audit } from \"some-package\";";
+    assert_eq!(with("await audit.log(job.name, job.data);", package), 0);
+    assert_eq!(with("return audit.log(job.name, job.data);", package), 0);
+    assert_eq!(with("console.warn(\"unknown\", job.name);", ""), 1);
+    let logger = "import pino from \"pino\";\nconst logger = pino();";
+    assert_eq!(with("logger.warn(\"unknown\", job.name);", logger), 1);
+    let own = "const logger = { warn(...all) { console.warn(...all); } };";
+    assert_eq!(with("logger.warn(\"unknown\", job.name);", own), 1);
 }

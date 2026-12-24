@@ -240,7 +240,7 @@ fn a_sender_in_python_hides_what_nothing_else_sends() {
         ("inngest/stock.ts", &stock),
         ("api/main.py", "import inngest\nclient = inngest.Inngest(app_id=\"shop\")\nclient.send_sync(inngest.Event(name=\"shop/stock\"))\n"),
     ]);
-    seen.is_not_compared("inngest/stock.ts:4 Receives", "api/main.py:1");
+    seen.is_not_compared("inngest/stock.ts:4 Receives", "api/main.py:3");
 }
 
 #[test]
@@ -291,6 +291,87 @@ fn an_event_that_a_name_built_at_run_time_may_be_says_so_and_names_no_webhook() 
     with.push(("app/tell.ts", app));
     repo(&with).is_not_compared("inngest/mail.ts:4 Receives", "at run time could fit");
     let mut with = files.to_vec();
-    with.push(("app/tell.py", "import inngest\n"));
-    repo(&with).is_not_compared("inngest/mail.ts:4 Receives", "not read (app/tell.py:1)");
+    with.push(("app/tell.py", "tell(\"mail/welcome\")\n"));
+    repo(&with).is_not_compared(
+        "inngest/mail.ts:4 Receives",
+        "not read as a sender or a receiver (app/tell.py:1)",
+    );
+}
+
+/// Inngest runs only the functions that `serve` gives it.
+#[test]
+fn a_function_that_serve_does_not_name_receives_nothing() {
+    let functions = "import { Inngest } from \"inngest\";\nexport const inngest = new Inngest({ id: \"s\" });\nexport const f = inngest.createFunction({ id: \"f\" }, { event: \"shop/a\" }, w);\nexport const h = inngest.createFunction({ id: \"h\" }, { event: \"shop/b\" }, w);\ninngest.send({ name: \"shop/a\", data: {} });\ninngest.send({ name: \"shop/b\", data: {} });\n";
+    let with = |functions: &str, list: &str, more: &str| {
+        let route = format!("import {{ serve }} from \"inngest/next\";\nimport * as all from \"./a\";\nimport {{ inngest, f, h }} from \"./a\";\n{more}\nexport const {{ GET, POST }} = serve({{ client: inngest, functions: {list} }});\n");
+        repo(&[("src/a.ts", functions), ("src/route.ts", &route)])
+    };
+    let seen = with(functions, "[f]", "");
+    assert_eq!(
+        seen.differences(),
+        ["NobodyReceives: src/a.ts:6 Sends shop/b / NotStarted: src/a.ts:4 Receives shop/b"]
+    );
+    assert!(!seen.found.differences[0].is_held());
+    let all = seen.not_compared();
+    assert!(
+        all.iter()
+            .any(|l| l.contains("src/a.ts:4") && l.contains("serve")),
+        "{all:?}"
+    );
+
+    with(functions, "[f, h]", "").is_right();
+    // The list isn't shown whole, or something else gets the function.
+    for (list, more) in [
+        ("Object.values(all)", ""),
+        ("[f, ...others()]", ""),
+        ("functions", "const functions = [f];\nfunctions.push(h);"),
+        ("functions", "const functions = [f, h];"),
+        ("[f]", "register(h);"),
+        (
+            "[f]",
+            "export const { PUT } = serve({ client: inngest, functions: [h] });",
+        ),
+    ] {
+        with(functions, list, more).is_right();
+    }
+    // Without `serve` nothing says which ones run.
+    repo(&[("src/a.ts", functions)]).is_right();
+}
+
+/// The library's own description of events sends nothing and receives nothing.
+#[test]
+fn a_description_of_the_events_is_no_other_text() {
+    let schemas = "import { EventSchemas, Inngest } from \"inngest\";\nimport { z } from \"zod\";\nconst schemas = new EventSchemas().fromZod({ \"shop/a\": { data: z.object({}) }, \"shop/late\": { data: z.object({}) } });\nconst inngest = new Inngest({ id: \"s\", schemas });\ninngest.createFunction({ id: \"f\" }, { event: \"shop/a\" }, w);\ninngest.send({ name: \"shop/a\", data: {} });\ninngest.send({ name: \"shop/late\", data: {} });\n";
+    assert_eq!(
+        repo(&[("a.ts", schemas)]).differences(),
+        ["NobodyReceives: a.ts:7 Sends shop/late"]
+    );
+}
+
+/// Lists that are put together before `serve` gets them.
+#[test]
+fn a_function_in_any_list_that_serve_may_get_is_no_fault() {
+    let client = "import { Inngest } from \"inngest\";\nexport const inngest = new Inngest({ id: \"a\" });\ninngest.send({ name: \"shop/a\", data: {} });\ninngest.send({ name: \"shop/b\", data: {} });\n";
+    let functions = "import { inngest } from \"./client\";\nexport const a = inngest.createFunction({ id: \"a\" }, { event: \"shop/a\" }, run);\nexport const b = inngest.createFunction({ id: \"b\" }, { event: \"shop/b\" }, run);\n";
+    let with = |serve: &str| {
+        let route = format!("import {{ serve }} from \"inngest/next\";\nimport {{ inngest }} from \"./client\";\nimport * as all from \"./functions\";\nimport {{ a, b }} from \"./functions\";\n{serve}\n");
+        repo(&[
+            ("src/client.ts", client),
+            ("src/functions.ts", functions),
+            ("src/route.ts", &route),
+        ])
+    };
+    for serve in [
+        "serve({ client: inngest, functions: [a, b] });",
+        "serve({ client: inngest, functions: Object.values(all) });",
+        "const first = [a]; const second = [b];\nserve({ client: inngest, functions: [...first, ...second] });",
+        "serve({ client: inngest, functions: [a] });\nserve({ client: inngest, functions: [b] });",
+        "const make = (functions) => serve({ client: inngest, functions });\nmake([a, b]);",
+        "const list = []; for (const f of Object.values(all)) list.push(f);\nserve({ client: inngest, functions: list });",
+    ] {
+        println!("{serve}");
+        with(serve).is_right();
+    }
+    let seen = with("const functions = [a];\nserve({ client: inngest, functions });");
+    assert_eq!(seen.differences().len(), 1, "{:?}", seen.differences());
 }

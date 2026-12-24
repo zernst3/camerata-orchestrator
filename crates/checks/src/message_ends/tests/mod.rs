@@ -4,6 +4,7 @@ mod bullmq;
 mod compare;
 mod handed_on;
 mod inngest;
+mod mentions;
 mod pattern;
 mod reach;
 mod socket_io;

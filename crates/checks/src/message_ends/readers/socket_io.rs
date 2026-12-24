@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::{Library, Trace};
+use super::{Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::message_ends::code::{Code, Maker, Written};
@@ -13,24 +13,34 @@ use crate::message_ends::pattern::{Pattern, Piece};
 const TO_APP: Road = Road {
     name: "Socket.IO, server to app",
     back: Some("Socket.IO, app to server"),
+    any_case: false,
+    takes_whole_channels: false,
 };
 const TO_SERVER: Road = Road {
     name: "Socket.IO, app to server",
     back: Some("Socket.IO, server to app"),
+    any_case: false,
+    takes_whole_channels: false,
 };
+/// What ends a listener.
+const STOPS: &[&str] = &["off", "removeListener", "removeAllListeners", "offAny"];
 /// The namespace of a connection that names none.
 const MAIN: &str = "/";
-/// What the library tells a socket itself (`RESERVED_EVENTS` in its code), with the names of
-/// version 2.
+/// What the library tells every socket itself (`RESERVED_EVENTS` in its code).
 const OWN: &[&str] = &[
     "connect",
     "connect_error",
-    "connect_timeout",
     "disconnect",
     "disconnecting",
-    "error",
     "newListener",
     "removeListener",
+];
+/// What only the server's side is told, when a function of `socket.use` fails.
+const OWN_OF_SERVER: &str = "error";
+/// What the app's side was told up to version 2, and isn't any more.
+const OWN_UP_TO_2: &[&str] = &[
+    "error",
+    "connect_timeout",
     "reconnect",
     "reconnect_attempt",
     "reconnecting",
@@ -39,43 +49,31 @@ const OWN: &[&str] = &[
     "ping",
     "pong",
 ];
+const MAY_BE_OWN: &str = "only version 2 of the library and older ones send this themselves, and \
+                          the code does not show which version it uses";
 
 pub(super) const LIBRARY: Library = Library {
     read,
     settle,
-    traces: &[
-        // A component or a page with code in it. The end of the word, for `useSocket` too.
-        trace(&[".emit(", "ocket"], Some(Side::Sends), TO_SERVER, false),
-        trace(&[".on(", "ocket"], Some(Side::Receives), TO_APP, false),
-        // Other languages have packages with these names.
-        trace(&["socketio"], None, TO_APP, false),
-        trace(&["socketio"], None, TO_SERVER, false),
-        trace(&["socket_io"], None, TO_APP, false),
-        trace(&["socket_io"], None, TO_SERVER, false),
-        trace(&["go-socket.io"], None, TO_APP, false),
-        trace(&["go-socket.io"], None, TO_SERVER, false),
-        // The name that Python gives its server, in a file that only imports it.
-        trace(&["sio."], None, TO_APP, false),
-        trace(&["sio."], None, TO_SERVER, false),
-        // Its handlers are methods with a decorator.
-        trace(&["@nestjs/websockets"], None, TO_APP, true),
-        trace(&["@nestjs/websockets"], None, TO_SERVER, true),
-    ],
+    roads: &[TO_APP, TO_SERVER],
+    family: "socket.io",
+    follows: |package, name| match (package, name) {
+        ("socket.io", "" | "Server" | "listen")
+        | ("socket.io-client", "" | "io" | "connect" | "lookup" | "Manager")
+        | (
+            "@socket.io/redis-emitter" | "@socket.io/postgres-emitter" | "socket.io-emitter",
+            "" | "Emitter",
+        ) => Use::Followed,
+        // Types, and the parts between the library's own servers.
+        (
+            "socket.io" | "socket.io-client",
+            "Socket" | "Namespace" | "RemoteSocket" | "protocol",
+        ) => Use::Harmless,
+        ("socket.io-adapter" | "socket.io-redis" | "socket.io-parser", _) => Use::Harmless,
+        _ if package.starts_with("@socket.io/") => Use::Harmless,
+        _ => Use::NotFollowed,
+    },
 };
-
-const fn trace(
-    words: &'static [&'static str],
-    side: Option<Side>,
-    road: Road,
-    also_in_code: bool,
-) -> Trace {
-    Trace {
-        words,
-        side,
-        road,
-        also_in_code,
-    }
-}
 
 /// What a value of the library is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -137,7 +135,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
 
 /// The library or one of its own additions, which send and receive nothing of the app.
 fn is_own(package: &str) -> bool {
-    package.starts_with("socket.io") || package.starts_with("@socket.io/")
+    matches!(package, "socket.io" | "socket.io-client") || package.starts_with("@socket.io/")
 }
 
 struct Found {
@@ -237,6 +235,7 @@ impl<'s> Walk<'_, '_, 's> {
             }
         }
         let names = self.code.names(address);
+        self.code.mark_read(&names);
         if is_by_callers(&names) {
             return vec![Pattern::open()];
         }
@@ -295,10 +294,7 @@ impl<'s> Walk<'_, '_, 's> {
                 self.end(Side::Sends, part, namespace, &names, call);
             }
             (_, "send" | "write") => {
-                let message = Written {
-                    pattern: Pattern::text("message"),
-                    by: None,
-                };
+                let message = Written::of(Pattern::text("message"));
                 self.end(Side::Sends, part, namespace, &[message], call);
             }
             (Part::Server, "on" | "once" | "addListener") => {
@@ -312,21 +308,24 @@ impl<'s> Walk<'_, '_, 's> {
                 self.follow(call, part, namespace);
             }
             (Part::ServerSocket | Part::AppSocket, "onAny" | "prependAny") => {
-                let every = Written {
-                    pattern: Pattern::any(),
-                    by: None,
-                };
+                let every = Written::of(Pattern::any());
                 self.end(Side::Receives, part, namespace, &[every], call);
                 self.follow(call, part, namespace);
             }
             (Part::Server | Part::ServerSocket, "to" | "in" | "except") => {
                 self.follow(call, Part::Server, namespace);
             }
+            // It only ends what `on` began.
+            (_, method) if STOPS.contains(&method) => {
+                self.stopped(call);
+                self.follow(call, part, namespace);
+            }
             (_, "timeout" | "compress") => self.follow(call, part, namespace),
-            (Part::AppSocket, "connect" | "open" | "off") => self.follow(call, part, namespace),
+            (Part::AppSocket, "connect" | "open") => self.follow(call, part, namespace),
             (Part::Server, "of") => {
                 let names = code.argument(call, 0).map(|name| code.names(name));
                 let mut names = names.unwrap_or_else(|| vec![Written::open()]);
+                code.mark_read(&names);
                 if is_by_callers(&names) {
                     names = vec![Written::open()];
                 }
@@ -344,6 +343,22 @@ impl<'s> Walk<'_, '_, 's> {
                 self.lists.gaps.push(gap);
             }
             _ => {}
+        }
+    }
+
+    /// Whether the app's side of the library made it.
+    fn is_apps(&self, at: At) -> bool {
+        let Value::Code(made) = self.code.program.value(at) else {
+            return false;
+        };
+        self.code.called_from(made).is_some_and(|(package, path)| {
+            package == "socket.io-client" || (package.is_empty() && path.first() == Some(&"io"))
+        })
+    }
+
+    fn stopped(&self, call: At) {
+        if let Some(name) = self.code.argument(call, 0) {
+            self.code.mark_read(&self.code.names(name));
         }
     }
 
@@ -427,8 +442,8 @@ impl<'s> Walk<'_, '_, 's> {
             let mut end = self.code.end(side, road, namespace, name, call);
             if side == Side::Receives {
                 end.handler.clone_from(&handler);
-                if name.pattern.plain().is_some_and(|n| OWN.contains(&n)) {
-                    end.other_end = OtherEnd::TheLibrary;
+                if let Some(name) = name.pattern.plain() {
+                    end.other_end = self.sent_by_the_library(part, name, call);
                 }
             }
             end.proven &= proven;
@@ -436,6 +451,20 @@ impl<'s> Walk<'_, '_, 's> {
                 Some(by) if !by.sure => self.not_sure.push((by.call, end)),
                 _ => self.lists.ends.push(end),
             }
+        }
+    }
+
+    fn sent_by_the_library(&self, part: Part, name: &str, at: At) -> OtherEnd {
+        if OWN.contains(&name) || (!part.is_app() && name == OWN_OF_SERVER) {
+            return OtherEnd::TheLibrary;
+        }
+        if !part.is_app() || !OWN_UP_TO_2.contains(&name) {
+            return OtherEnd::InTheCode;
+        }
+        match self.code.version(at.file, "socket.io-client") {
+            Some(0..=2) => OtherEnd::TheLibrary,
+            Some(_) => OtherEnd::InTheCode,
+            None => OtherEnd::Outside(MAY_BE_OWN),
         }
     }
 
@@ -449,8 +478,9 @@ impl<'s> Walk<'_, '_, 's> {
                 continue;
             };
             let side = match method {
-                "emit" | "emitWithAck" => Side::Sends,
-                "on" | "once" => Side::Receives,
+                "emit" | "emitWithAck" => Some(Side::Sends),
+                "on" | "once" => Some(Side::Receives),
+                method if STOPS.contains(&method) => None,
                 _ => continue,
             };
             if self.is_found(call) {
@@ -460,6 +490,16 @@ impl<'s> Walk<'_, '_, 's> {
                 Maker::Hidden => true,
                 Maker::NotShown => false,
                 Maker::Package(..) | Maker::Other => continue,
+            };
+            // `socket.io.on("reconnect", ...)`: what holds the connection has only events of the
+            // library. `this.io` may be the server.
+            let is_manager = self
+                .code
+                .member(object)
+                .is_some_and(|(of, key)| key == "io" && self.is_apps(of));
+            let Some(side) = side.filter(|_| !is_manager) else {
+                self.stopped(call);
+                continue;
             };
             let Some(name) = self.code.argument(call, 0) else {
                 continue;

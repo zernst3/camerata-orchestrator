@@ -17,7 +17,7 @@ use crate::client_server::app::request::member_call;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef, Piece as TextPiece, Reader, Text};
 use crate::client_server::Place;
 use crate::model_calls::normalize_specifier;
@@ -37,6 +37,8 @@ pub(super) struct Written {
     pub(super) pattern: Pattern,
     /// The call of a helper function that gives the name, when it is not written in place.
     pub(super) by: Option<By>,
+    /// The texts, the keys and the expressions in the code that it was read from.
+    pub(super) from: Vec<At>,
 }
 
 /// A call of a helper function.
@@ -61,9 +63,15 @@ pub(super) fn both(name: Option<By>, object: Option<By>) -> Option<By> {
 
 impl Written {
     pub(super) fn open() -> Self {
+        Written::of(Pattern::open())
+    }
+
+    /// A name that the reader knows, and that stands nowhere in the code.
+    pub(super) fn of(pattern: Pattern) -> Self {
         Written {
-            pattern: Pattern::open(),
+            pattern,
             by: None,
+            from: Vec::new(),
         }
     }
 }
@@ -104,6 +112,15 @@ pub(super) struct Used<'s> {
     pub(super) names: Vec<Written>,
 }
 
+/// One way a function is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Run {
+    Called(At),
+    /// It is an argument of this call.
+    Handed(At),
+    NotShown,
+}
+
 /// The channels a call may be on, by the place that makes them.
 #[derive(Debug, Default)]
 pub(super) struct Channels {
@@ -137,16 +154,35 @@ struct Callers {
     complete: bool,
 }
 
+/// A `package.json`.
+#[derive(Debug)]
+pub(super) struct Package {
+    /// The folder it stands in, with a `/` at the end, or nothing.
+    pub(super) folder: String,
+    pub(super) content: serde_json::Value,
+}
+
+impl Package {
+    fn version_of(&self, package: &str) -> Option<&str> {
+        let kinds = ["dependencies", "devDependencies", "peerDependencies"];
+        let mut all = kinds.iter().filter_map(|kind| self.content.get(kind));
+        all.find_map(|of| of.get(package)?.as_str())
+    }
+}
+
 /// One repository.
 pub(super) struct Code<'p, 's> {
     pub(super) program: &'p Program<'s>,
     pub(super) repo: &'p str,
     /// The names of the packages that the inspected repositories make themselves.
     own: &'p HashSet<String>,
-    elsewhere: Elsewhere<'p>,
+    pub(super) elsewhere: Elsewhere<'s>,
     callers: RefCell<HashMap<At, Rc<Callers>>>,
     /// Every call by the function of the repository it runs. Built on first use.
     calls_of: OnceCell<HashMap<At, Vec<At>>>,
+    /// The texts, keys and expressions that an end or a channel was read from.
+    read: RefCell<HashSet<At>>,
+    packages: &'p [Package],
 }
 
 impl<'p, 's> Code<'p, 's> {
@@ -154,7 +190,8 @@ impl<'p, 's> Code<'p, 's> {
         program: &'p Program<'s>,
         repo: &'p str,
         own: &'p HashSet<String>,
-        elsewhere: Elsewhere<'p>,
+        elsewhere: Elsewhere<'s>,
+        packages: &'p [Package],
     ) -> Self {
         Code {
             program,
@@ -163,6 +200,8 @@ impl<'p, 's> Code<'p, 's> {
             elsewhere,
             callers: RefCell::default(),
             calls_of: OnceCell::new(),
+            read: RefCell::default(),
+            packages,
         }
     }
 
@@ -188,6 +227,7 @@ impl<'p, 's> Code<'p, 's> {
         name: &Written,
         at: At,
     ) -> End {
+        self.mark_read(std::slice::from_ref(name));
         End {
             side,
             road,
@@ -201,6 +241,46 @@ impl<'p, 's> Code<'p, 's> {
         }
     }
 
+    /// These names were read as those of an end or of its channel.
+    pub(super) fn mark_read(&self, names: &[Written]) {
+        let places = names.iter().flat_map(|name| &name.from);
+        self.read.borrow_mut().extend(places);
+    }
+
+    /// Everything in here was read, and is known to send and receive nothing.
+    pub(super) fn mark_all_read(&self, at: At) {
+        if let Some(module) = self.program.module(at.file) {
+            let all = module.tree.subtree(at.node);
+            let all = all.map(|node| At {
+                file: at.file,
+                node,
+            });
+            self.read.borrow_mut().extend(all);
+        }
+    }
+
+    pub(super) fn read_texts(&self) -> Vec<At> {
+        let read = self.read.borrow();
+        let is_text = |at: &&At| matches!(self.program.kind(**at), "string" | "template_string");
+        read.iter().filter(is_text).copied().collect()
+    }
+
+    pub(super) fn is_read_as_an_end(&self, at: At) -> bool {
+        self.read.borrow().contains(&at)
+    }
+
+    /// The first number of the version of a package that the nearest `package.json` asks for.
+    pub(super) fn version(&self, file: FileId, package: &str) -> Option<u32> {
+        let path = self.program.path(file);
+        let above = self.packages.iter().filter(|p| path.starts_with(&p.folder));
+        let mut above: Vec<&Package> = above.collect();
+        above.sort_by_key(|p| std::cmp::Reverse(p.folder.len()));
+        let wanted = above.into_iter().find_map(|p| p.version_of(package))?;
+        let number = wanted.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let end = number.find(|c: char| !c.is_ascii_digit());
+        number[..end.unwrap_or(number.len())].parse().ok()
+    }
+
     /// Something that may hold any name of the road.
     pub(super) fn gap(&self, side: Option<Side>, road: Road, at: At, why: &str) -> Gap {
         Gap {
@@ -212,6 +292,11 @@ impl<'p, 's> Code<'p, 's> {
             channel: Pattern::any(),
             name: Pattern::any(),
         }
+    }
+
+    /// Whether code that isn't read names a value.
+    pub(super) fn is_named_elsewhere(&self, value: At) -> bool {
+        self.elsewhere.reaches(self.program, value).is_some()
     }
 
     /// What code that isn't read may do with a connection, a client or a channel it can name.

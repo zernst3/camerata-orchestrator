@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::{Library, Trace};
+use super::{Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, Value};
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
@@ -14,32 +14,38 @@ use crate::message_ends::pattern::{Pattern, Piece};
 const EVENTS: Road = Road {
     name: "Inngest events",
     back: None,
+    any_case: false,
+    takes_whole_channels: false,
 };
 /// What Inngest sends itself begins like this.
 const OWN: &str = "inngest/";
 const BY_HAND: &str = "the function runs on a schedule, and somebody may send the event by hand";
 const DIRECTLY: &str = "another function starts it directly";
+const NOT_SERVED: &str = "no `serve` in the code is given this function, so Inngest never runs it";
 const WEBHOOK: &str = "nothing in the code sends an event that begins like this one: a webhook \
                        that is set up at Inngest may send it";
 
 pub(super) const LIBRARY: Library = Library {
     read,
     settle,
-    traces: &[
-        Trace {
-            words: &["inngest"],
-            side: None,
-            road: EVENTS,
-            also_in_code: false,
-        },
-        // The addresses that take events without the library.
-        Trace {
-            words: &["inn.gs/e/"],
-            side: Some(Side::Sends),
-            road: EVENTS,
-            also_in_code: true,
-        },
-    ],
+    roads: &[EVENTS],
+    family: "inngest",
+    follows: |package, name| match (package, name) {
+        ("inngest", "Inngest" | "eventType" | "cron" | "invoke" | "EventSchemas") => Use::Followed,
+        // `serve` is given functions that are read where they are made. The others are types,
+        // errors and what stands between the library and a function.
+        ("inngest", name) if name.ends_with("Error") || name.contains("Middleware") => {
+            Use::Harmless
+        }
+        ("inngest", "staticSchema" | "referenceFunction" | "slugify" | "headerKeys") => {
+            Use::Harmless
+        }
+        ("inngest", "GetEvents" | "GetStepTools" | "EventPayload") => Use::Harmless,
+        _ if package.starts_with("inngest/") => Use::Harmless,
+        ("@inngest/realtime" | "@inngest/test", _) => Use::Harmless,
+        _ if package.starts_with("@inngest/middleware") => Use::Harmless,
+        _ => Use::NotFollowed,
+    },
 };
 
 fn is_inngest(package: &str) -> bool {
@@ -61,6 +67,17 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         }
     }
     let functions = found.functions.clone();
+    let not_served = not_served(code, &functions);
+    // `new EventSchemas().fromZod({ ... })` says what the events look like.
+    for call in code.calls() {
+        let schemas = matches!(code.maker(call), Maker::Package(package, path)
+            if is_inngest(&package) && path == ["EventSchemas"]);
+        if schemas {
+            for argument in code.arguments(call) {
+                code.mark_all_read(argument);
+            }
+        }
+    }
     for call in &functions {
         steps(code, *call, &mut found);
     }
@@ -88,12 +105,59 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             // Version 2 had no name for the step.
             "sendEvent" => sent(code, *call, code.arguments(*call).len().min(2) - 1, lists),
             "waitForEvent" => waited_for(code, *call, lists),
-            _ => starts(code, *call, started.contains(call), lists),
+            _ => {
+                starts(code, *call, started.contains(call), lists);
+                if not_served.contains(call) {
+                    for end in &mut lists.ends[from..] {
+                        end.other_end = OtherEnd::NotStarted(NOT_SERVED);
+                    }
+                }
+            }
         }
         for end in &mut lists.ends[from..] {
             end.proven &= proven;
         }
     }
+}
+
+/// The functions that no `serve` is given. Empty when a list is not shown whole, or when there is
+/// no `serve`: then nothing says which ones run.
+fn not_served(code: &Code<'_, '_>, functions: &[At]) -> HashSet<At> {
+    let serves = code.calls().filter(|call| {
+        let of = code.called_from(*call);
+        of.is_some_and(|(package, path)| {
+            is_inngest(&package) && matches!(path.last(), Some(&("serve" | "connect")))
+        })
+    });
+    let serves: HashSet<At> = serves.collect();
+    let mut served = HashSet::new();
+    for serve in &serves {
+        let options = code.argument(*serve, 0).map(|at| code.program.value(at));
+        let list = options.map(
+            |options| match code.program.member_of(options, "functions") {
+                Value::Code(list) => code.sent(list),
+                _ => vec![Item::NotShown],
+            },
+        );
+        for item in list.unwrap_or_else(|| vec![Item::NotShown]) {
+            match item {
+                Item::Code(function, _) if functions.contains(&function) => {
+                    served.insert(function);
+                }
+                _ => return HashSet::new(),
+            }
+        }
+    }
+    if serves.is_empty() {
+        return HashSet::new();
+    }
+    // One that goes anywhere else may be served there.
+    let is_alone = |function: &At| {
+        let mut uses = code.uses(Start::Made(*function)).into_iter();
+        uses.all(|(_, act)| !matches!(act, Act::Leaves(_))) && !code.is_named_elsewhere(*function)
+    };
+    let left = functions.iter().filter(|f| !served.contains(*f));
+    left.filter(|f| is_alone(f)).copied().collect()
 }
 
 #[derive(Default)]
@@ -247,9 +311,14 @@ fn event_type<'s>(code: &Code<'_, 's>, value: &Value<'s>) -> Option<Vec<Written>
     }
 }
 
-/// The names of an event that is given as text or as an event type.
-fn event<'s>(code: &Code<'_, 's>, value: &Value<'s>) -> Vec<Written> {
-    event_type(code, value).unwrap_or_else(|| code.names_of(value))
+/// The names under `event` in an object, given as text or as an event type.
+fn event(code: &Code<'_, '_>, object: At) -> Vec<Written> {
+    let value = code.program.member_of(Value::Code(object), "event");
+    let names = || {
+        code.names_of_member(object, "event")
+            .unwrap_or_else(not_shown)
+    };
+    event_type(code, &value).unwrap_or_else(names)
 }
 
 fn received(code: &Code<'_, '_>, names: Vec<Written>, at: At, lists: &mut Lists) -> usize {
@@ -271,9 +340,7 @@ fn received(code: &Code<'_, '_>, names: Vec<Written>, at: At, lists: &mut Lists)
 fn waited_for(code: &Code<'_, '_>, call: At, lists: &mut Lists) {
     let options = code.argument(call, 1).map(|at| code.program.value(at));
     let names = match options {
-        Some(Value::Code(object)) => {
-            event(code, &code.program.member_of(Value::Code(object), "event"))
-        }
+        Some(Value::Code(object)) => event(code, object),
         _ => not_shown(),
     };
     received(code, names, call, lists);
@@ -327,8 +394,8 @@ fn events_of<'s>(code: &Code<'_, 's>, value: &Value<'s>, call: At, lists: &mut L
                     Value::Absent => {
                         has_schedule |= !matches!(member("cron"), Value::Absent);
                     }
-                    value => {
-                        let names = given_by(event(code, &value), by);
+                    _ => {
+                        let names = given_by(event(code, object), by);
                         received(code, names, object, lists);
                     }
                 }
@@ -339,7 +406,11 @@ fn events_of<'s>(code: &Code<'_, 's>, value: &Value<'s>, call: At, lists: &mut L
                     // It has no event: only another function starts it.
                     ["invoke"] => {}
                     _ => {
-                        let names = given_by(event(code, &Value::Code(made)), by);
+                        let names = given_by(
+                            event_type(code, &Value::Code(made))
+                                .unwrap_or_else(|| code.names(made)),
+                            by,
+                        );
                         received(code, names, made, lists);
                     }
                 },

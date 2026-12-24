@@ -107,6 +107,45 @@ impl<'p, 's> Code<'p, 's> {
         }
     }
 
+    /// Whether a place stands in a `catch` of its function.
+    pub(in crate::message_ends) fn is_in_catch(&self, at: At) -> bool {
+        let Some(tree) = self.program.module(at.file).map(|m| &m.tree) else {
+            return false;
+        };
+        let mut node = at.node;
+        while !is_function(tree.kind(node)) && tree.parent(node) != node {
+            if tree.is(node, "catch_clause") {
+                return true;
+            }
+            node = tree.parent(node);
+        }
+        false
+    }
+
+    /// Everything that starts a function.
+    pub(in crate::message_ends) fn runs_of(&self, function: At) -> Vec<Run> {
+        let reach = Reach {
+            everywhere: true,
+            copies: false,
+            steps: MAX_STEPS,
+        };
+        let walked = flow::uses(self.program, &[Start::Made(function)], reach);
+        let mut found: Vec<Run> = walked
+            .uses
+            .into_iter()
+            .filter_map(|used| match used.act {
+                Act::Called(call) if used.path.is_empty() => Some(Run::Called(call)),
+                Act::Leaves(Some(call)) => Some(Run::Handed(call)),
+                Act::Leaves(None) => Some(Run::NotShown),
+                _ => None,
+            })
+            .collect();
+        if self.is_named_elsewhere(function) {
+            found.push(Run::NotShown);
+        }
+        found
+    }
+
     /// The call that a function is written into as an argument.
     pub(in crate::message_ends) fn handed_to(&self, function: At) -> Option<At> {
         let tree = &self.program.module(function.file)?.tree;

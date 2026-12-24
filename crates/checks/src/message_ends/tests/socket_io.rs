@@ -233,8 +233,8 @@ fn a_table_of_handlers_and_decorators_are_not_compared() {
                    @WebSocketGateway()\n\
                    export class Orders {\n\
                    \x20 @WebSocketServer() server;\n\
-                   \x20 @SubscribeMessage(\"order:join\")\n\
-                   \x20 join(client, id) { this.server.emit(\"order:paid\", id); }\n\
+                   \x20 @SubscribeMessage(\"table:leave\")\n\
+                   \x20 leave(client, id) { this.server.emit(\"order:paid\", id); }\n\
                    }\n";
     let seen = repo(&[
         ("server/orders.gateway.ts", gateway),
@@ -243,7 +243,7 @@ fn a_table_of_handlers_and_decorators_are_not_compared() {
         ("web/Order.tsx", &page),
         (
             "web/b.ts",
-            "import { socket } from \"./socket\";\nsocket.emit(\"other\");\n",
+            "import { socket } from \"./socket\";\nsocket.emit(\"table:leave\");\n",
         ),
     ]);
     seen.is_not_compared("web/b.ts:2 Sends", "server/orders.gateway.ts");
@@ -341,10 +341,10 @@ fn what_is_not_read_hides_the_other_end() {
         ])
     };
     assert_eq!(with(("a.md", "socketio")).differences().len(), 2);
-    let python = "import socketio\nsio = socketio.AsyncServer()\n";
+    let python = "@sio.on(\"lonely\")\ndef a(sid):\n    sio.emit(\"alone\")\n";
     let seen = with(("api/main.py", python));
     seen.is_not_compared("web/lonely.ts:2 Sends", "api/main.py:1");
-    seen.is_not_compared("web/lonely.ts:3 Receives", "api/main.py:1");
+    seen.is_not_compared("web/lonely.ts:3 Receives", "api/main.py:3");
     let handed = "import { io } from \"./io\";\nimport { wire } from \"some-plugin\";\nwire(io);\n";
     let seen = with(("server/plugin.ts", handed));
     seen.is_not_compared("web/lonely.ts:2 Sends", "server/plugin.ts:3");
@@ -452,7 +452,7 @@ fn a_python_file_that_only_imports_its_server_hides_both_sides() {
     assert_eq!(repo(&files).differences().len(), 2);
     let seen = repo(&[files[0], files[1], ("api/chat.py", python)]);
     seen.is_not_compared("web/a.ts:5 Sends", "api/chat.py:3");
-    seen.is_not_compared("web/a.ts:6 Receives", "api/chat.py:3");
+    seen.is_not_compared("web/a.ts:6 Receives", "api/chat.py:5");
 }
 
 #[test]
@@ -473,4 +473,70 @@ fn a_socket_from_our_own_package_in_another_repository_still_counts() {
     assert!(seen
         .ends("app to server")
         .contains(&"web/b.ts:2 Sends /#order:late?".to_string()));
+}
+
+/// Its name begins like that of the library, and it isn't the library.
+#[test]
+fn a_package_that_gets_the_connection_may_listen_to_everything() {
+    let server = format!("{SMALL_SERVER}io.emit(\"order:late\");\n");
+    let socket = "import { io } from \"socket.io-client\";\nexport const s = io();\ns.emit(\"order:join\");\ns.on(\"order:paid\", go);\n";
+    let files = [("server/io.ts", server.as_str()), ("web/a.ts", socket)];
+    assert_eq!(repo(&files).differences().len(), 1);
+    for text in [
+        "import { useSocketEvent } from \"socket.io-react-hook\";\nimport { s } from \"./a\";\nexport const useAll = () => useSocketEvent(s, NAME);\n",
+        "import { IoProvider } from \"socket.io-react-hook\";\nexport const A = () => <IoProvider><B /></IoProvider>;\n",
+        "import { Server } from \"socket.io\";\nclass Hub extends Server {}\n",
+    ] {
+        repo(&[files[0], files[1], ("web/b.tsx", text)])
+            .is_not_compared("server/io.ts:7 Sends /#order:late", "web/b.tsx");
+    }
+    let adapter = "import { createAdapter } from \"@socket.io/redis-adapter\";\nimport { s } from \"./a\";\nexport const a = createAdapter(x, y);\n";
+    let seen = repo(&[files[0], files[1], ("web/b.tsx", adapter)]);
+    assert_eq!(seen.differences().len(), 1);
+}
+
+/// Up to version 2 the connection itself told of `reconnect` and `ping`. Since version 3 it
+/// doesn't, so a listener for them waits for nothing.
+#[test]
+fn what_the_library_sends_itself_depends_on_its_version() {
+    let app = format!("{SMALL_APP}s.on(\"reconnect\", go);\ns.on(\"ping\", go);\n");
+    let with = |package: Option<&str>| {
+        let mut files = vec![("server/io.ts", SMALL_SERVER), ("web/a.ts", app.as_str())];
+        files.extend(package.map(|text| ("web/package.json", text)));
+        repo(&files)
+    };
+    for version in ["^4.8.4", "~3.0.0", ">=4", "4"] {
+        let package = format!("{{\"dependencies\":{{\"socket.io-client\":\"{version}\"}}}}");
+        assert_eq!(
+            with(Some(&package)).differences(),
+            [
+                "NobodySends: web/a.ts:5 Receives /#reconnect",
+                "NobodySends: web/a.ts:6 Receives /#ping"
+            ],
+            "{version}"
+        );
+    }
+    let old = with(Some("{\"dependencies\":{\"socket.io-client\":\"^2.5.0\"}}"));
+    old.is_right();
+    for package in [
+        None,
+        Some("{\"dependencies\":{\"socket.io-client\":\"latest\"}}"),
+    ] {
+        let seen = with(package);
+        seen.is_not_compared("web/a.ts:5 Receives /#reconnect", "version 2");
+        seen.is_not_compared("web/a.ts:6 Receives /#ping", "version 2");
+    }
+}
+
+/// `socket.io` is what holds the connection. `this.io` may be the server itself.
+#[test]
+fn only_the_events_of_the_library_are_taken_from_what_holds_the_connection() {
+    let app = format!("{SMALL_APP}s.io.on(\"reconnect\", go);\n");
+    repo(&[("server/io.ts", SMALL_SERVER), ("web/a.ts", &app)]).is_right();
+    let app = format!("{SMALL_APP}s.on(\"order:late\", go);\n");
+    let class = "export class Bill {\n  constructor(io) { this.io = io; }\n  late() { this.io.emit(\"order:late\"); }\n}\n";
+    let files = [("server/io.ts", SMALL_SERVER), ("web/a.ts", &app[..])];
+    assert_eq!(repo(&files).differences().len(), 1);
+    let seen = repo(&[files[0], files[1], ("server/bill.ts", class)]);
+    assert_eq!(seen.differences(), Vec::<String>::new());
 }

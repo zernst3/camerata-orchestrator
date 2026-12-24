@@ -1,0 +1,260 @@
+//! A name that stands in a text that isn't read as an end: nobody can tell what that text does
+//! with it. No list of languages, libraries or words decides that.
+
+use super::{repo, Seen};
+
+const SERVER: &str = "import { Server } from \"socket.io\";\nconst io = new Server(3000);\nio.on(\"connection\", (socket) => { socket.on(\"join\", join); });\nio.emit(\"version\");\nio.emit(\"order:paid\");\n";
+const APP: &str = "import { io } from \"socket.io-client\";\nconst s = io();\ns.emit(\"join\");\ns.on(\"version\", check);\n";
+const FOUND: [&str; 1] = ["NobodyReceives: server/io.ts:5 Sends /#order:paid"];
+
+fn with(path: &str, text: &str) -> Seen {
+    repo(&[("server/io.ts", SERVER), ("web/a.ts", APP), (path, text)])
+}
+
+#[test]
+fn a_name_in_any_text_that_is_not_read_as_an_end_means_that_nobody_can_tell() {
+    assert_eq!(with("web/b.ts", "").differences(), FOUND);
+    for (path, text) in [
+        // Any language, whatever it calls its library.
+        (
+            "kiosk/Live.cs",
+            "client.On(\"order:paid\", r => Show(r));\n",
+        ),
+        (
+            "shop/pay.php",
+            "$emitter->emit('order:paid', ['id' => $id]);\n",
+        ),
+        ("jobs/a.py", "Emitter(redis).Emit(\"order:paid\", 1)\n"),
+        ("shop/pay.rb", "emitter.emit(:x) if kind == 'order:paid'\n"),
+        ("lib/a.ex", "push(socket, \"order:paid\", %{})\n"),
+        // The same name as that language writes the names of its functions.
+        (
+            "api/ns.py",
+            "class Orders(Namespace):\n    def on_order_paid(self, sid):\n        pass\n",
+        ),
+        ("app/Live.kt", "fun onOrderPaid(id: String) {}\n"),
+        // The name is put together there.
+        ("jobs/b.py", "bus.send(f\"order:{kind}\")\n"),
+        ("shop/b.php", "$bus->send('order:' . $kind);\n"),
+        // Data, settings and what somebody runs by hand.
+        (".github/workflows/a.yml", "run: node tell.js order:paid\n"),
+        (
+            "package.json",
+            "{\"scripts\":{\"tell\":\"tell '{\\\"name\\\":\\\"order:paid\\\"}'\"}}\n",
+        ),
+        ("docs/run.md", "Then run `tell order:paid`.\n"),
+        // Read code that does something else with it.
+        (
+            "web/b.ts",
+            "import { useEvent } from \"some-package\";\nuseEvent(\"order:paid\", show);\n",
+        ),
+        (
+            "web/c.ts",
+            "export const component = { sockets: { \"order:paid\"(o) { show(o); } } };\n",
+        ),
+        (
+            "web/d.ts",
+            "db.run(sql`select tell('order:paid', ${id})`);\n",
+        ),
+        ("web/e.js", "socket.on(\"order:paid\", show);\n"),
+        (
+            "web/f.ts",
+            "// The kiosk listens to order:paid.\nexport {};\n",
+        ),
+    ] {
+        let seen = with(path, text);
+        seen.is_not_compared("server/io.ts:5 Sends /#order:paid", path);
+    }
+}
+
+#[test]
+fn a_text_that_does_not_name_it_or_can_do_nothing_hides_nothing() {
+    for (path, text) in [
+        // The library is there, and the name isn't.
+        ("jobs/a.py", "import socketio\nsio = socketio.Server()\nsio.emit(\"order:late\")\n"),
+        // Longer names, and a part of it.
+        ("jobs/b.py", "f(\"order:paid:v2\", \"preorder:paid\", \"order\", \"paid\")\n"),
+        // A type sends and receives nothing.
+        ("web/types.ts", "export interface Events { \"order:paid\": (id: string) => void }\nexport type Name = \"order:paid\";\n"),
+        ("web/types.d.ts", "interface Events { \"order:paid\": () => void }\n"),
+        // It is no comment, and ends before the name.
+        ("web/h.ts", "const a = `https://x.test/${b}/*`; order: paid();\n"),
+        // The console sends nothing.
+        ("web/i.ts", "console.log(\"order:paid\", `order:paid`);\n"),
+        // No part of the app.
+        ("web/a.test.ts", "expect(\"order:paid\");\n"),
+        ("node_modules/x/a.js", "on(\"order:paid\");\n"),
+    ] {
+        assert_eq!(with(path, text).differences(), FOUND, "{path}");
+    }
+}
+
+/// `paid` is a word of its own. In prose and in a sentence it says nothing.
+#[test]
+fn a_plain_word_counts_where_it_stands_as_a_name() {
+    let server = SERVER.replace("order:paid", "paid");
+    let with = |path: &str, text: &str| {
+        repo(&[("server/io.ts", &server), ("web/a.ts", APP), (path, text)])
+    };
+    for (path, text) in [
+        ("a.md", "The kiosk listens to `paid`.\n"),
+        ("a.py", "@sio.event\ndef paid(sid):\n    pass\n"),
+        ("a.py", "def on_paid(self, sid):\n    pass\n"),
+        ("a.yml", "event: paid\n"),
+        ("b.ts", "tell(\"paid\");\n"),
+        ("b.ts", "db.run(\"select tell('paid')\");\n"),
+        ("b.ts", "listen({ paid: show, late() {} });\n"),
+        ("b.ts", "listen({ paid() { show(); } });\n"),
+        ("b.ts", "table.paid = show;\n"),
+    ] {
+        with(path, text).is_not_compared("server/io.ts:5 Sends /#paid", path);
+    }
+    for (path, text) in [
+        ("a.md", "Orders that are paid go to the kitchen.\n"),
+        ("b.ts", "import \"./paid\";\nlog(\"The order is paid.\");\n// It is paid now.\nif (order.paid) go({ paid: true });\n"),
+        ("a.py", "if order.paid: go()\n"),
+    ] {
+        assert_eq!(
+            with(path, text).differences(),
+            ["NobodyReceives: server/io.ts:5 Sends /#paid"],
+            "{text}"
+        );
+    }
+}
+
+/// The names that ends are read from stand in the code too: constants, tables, helpers.
+#[test]
+fn the_text_that_an_end_is_read_from_is_no_other_text() {
+    let names = "export const EVENTS = { paid: \"order:paid\", late: \"order:late\" } as const;\nexport enum Kind { Gone = \"order:gone\" }\n";
+    let server = "import { Server } from \"socket.io\";\nimport { EVENTS, Kind } from \"./names\";\nconst io = new Server(3000);\nio.on(\"connection\", (socket) => { socket.on(\"join\", join); });\nconst tell = (name, data) => io.emit(name, data);\nio.emit(\"version\");\ntell(EVENTS.paid, 1);\nio.emit(EVENTS.late);\nio.emit(Kind.Gone);\n[\"order:a\", \"order:b\"].forEach((name) => io.emit(name));\n";
+    let seen = repo(&[
+        ("server/names.ts", names),
+        ("server/io.ts", server),
+        ("web/a.ts", APP),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        [
+            "NobodyReceives: server/io.ts:10 Sends /#order:a",
+            "NobodyReceives: server/io.ts:10 Sends /#order:b",
+            "NobodyReceives: server/io.ts:7 Sends /#order:paid",
+            "NobodyReceives: server/io.ts:8 Sends /#order:late",
+            "NobodyReceives: server/io.ts:9 Sends /#order:gone",
+        ]
+    );
+}
+
+/// The other one of two spellings is told, also when nobody can tell what became of it.
+#[test]
+fn a_misspelled_name_is_still_found_when_the_right_one_stands_elsewhere() {
+    let app = format!("{APP}s.on(\"order:payed\", show);\n");
+    let seen = repo(&[
+        ("server/io.ts", SERVER),
+        ("web/a.ts", &app),
+        ("docs/events.md", "`order:paid` tells the app.\n"),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["NobodySends: web/a.ts:5 Receives /#order:payed / Spelling: server/io.ts:5 Sends /#order:paid"]
+    );
+    assert!(seen.found.differences[0].is_held());
+}
+
+/// A worker may take every job of a queue, so a text that names the queue is enough.
+#[test]
+fn a_text_that_names_the_queue_or_the_channel_may_take_every_message() {
+    let jobs = "import { Queue, Worker } from \"bullmq\";\nnew Queue(\"mail\").add(\"welcome\", {});\nnew Queue(\"stock\").add(\"count\", {});\nnew Worker(\"stock\", async (job) => { await count(job.data); });\n";
+    assert_eq!(
+        repo(&[("a.ts", jobs)]).differences(),
+        ["NobodyReceives: a.ts:2 Sends mail#welcome"]
+    );
+    for (path, text) in [
+        ("w.py", "Worker(\"mail\", process)\n"),
+        (
+            "services/build/w.ts",
+            "start(\"mail\", async (job) => { await go(job.data); });\n",
+        ),
+        (
+            "w.ts",
+            "start(\"mail\", async (job) => { await go(job.data); });\n",
+        ),
+    ] {
+        repo(&[("a.ts", jobs), (path, text)]).is_not_compared("a.ts:2 Sends mail#welcome", path);
+    }
+    let live = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\ndb.channel(\"kitchen\").send({ type: \"broadcast\", event: \"Ready\", payload: 1 });\ndb.channel(\"hall\").on(\"broadcast\", { event: \"x\" }, go);\ndb.channel(\"hall\").send({ type: \"broadcast\", event: \"x\", payload: 1 });\n";
+    assert_eq!(repo(&[("a.ts", live)]).differences().len(), 1);
+    for text in [
+        "supabase.channel('kitchen').on('broadcast', { event: '*' }, show)\n",
+        // The library takes no notice of capitals.
+        "line.on('broadcast', { event: 'READY' }, show)\n",
+    ] {
+        repo(&[("a.ts", live), ("b.vue", text)]).is_not_compared("a.ts:3 Sends", "b.vue");
+    }
+}
+
+/// Tools that no reader reads are named, so that nobody takes silence for "all is right".
+#[test]
+fn a_tool_that_is_not_read_is_named() {
+    for (path, text, tool) in [
+        ("a.ts", "import Pusher from \"pusher\";\nnew Pusher({}).trigger(\"orders\", \"paid\", {});\n", "Pusher"),
+        ("a.ts", "import Pusher from \"pusher-js\";\nnew Pusher(key).subscribe(\"orders\").bind(\"paid\", show);\n", "Pusher"),
+        ("a.ts", "import { WebSocketServer } from \"ws\";\nnew WebSocketServer({ port: 1 });\n", "Web sockets"),
+        ("a.ts", "const ws = new WebSocket(\"wss://x\");\n", "Web sockets"),
+        ("a.js", "const Bull = require(\"bull\");\nnew Bull(\"mail\").add(\"welcome\", {});\n", "Bull"),
+        ("a.ts", "new EventSource(\"/api/a\").addEventListener(\"progress\", show);\n", "Server-sent events"),
+    ] {
+        let seen = repo(&[(path, text)]);
+        let named = seen.lists.gaps.iter().any(|gap| {
+            gap.road.is_some_and(|road| road.starts_with(tool)) && gap.why.contains("not read")
+        });
+        assert!(named, "{tool}: {:?}", seen.lists.gaps);
+        // It hides nothing of the others.
+        assert_eq!(with(path, text).differences(), FOUND, "{tool}");
+    }
+}
+
+/// The text stands once, in a constant that an end is read from, and the constant goes elsewhere
+/// too.
+#[test]
+fn a_constant_that_also_goes_elsewhere_means_that_nobody_can_tell() {
+    let names = "export const EVENTS = { version: \"version\", paid: \"order:paid\" } as const;\nexport const PAID = EVENTS.paid;\n";
+    let server = SERVER.replace("\"order:paid\"", "EVENTS.paid").replace(
+        "const io =",
+        "import { EVENTS } from \"../names\";\nconst io =",
+    );
+    let app = format!("import {{ EVENTS }} from \"../names\";\n{APP}")
+        .replace("\"version\"", "EVENTS.version");
+    let with = |path: &str, text: &str| {
+        repo(&[
+            ("names.ts", names),
+            ("server/io.ts", &server),
+            ("web/a.ts", &app),
+            (path, text),
+        ])
+    };
+    for (path, text) in [
+        ("web/B.vue", "<script setup>\nimport { EVENTS } from \"../names\";\nuseEvent(EVENTS.paid, show);\n</script>\n"),
+        ("web/B.vue", "<script setup>\nimport { PAID } from \"../names\";\nuseEvent(PAID, show);\n</script>\n"),
+        ("web/B.vue", "<script setup>\nimport { EVENTS } from \"../names\";\nfor (const e in EVENTS) useEvent(EVENTS[e], show);\n</script>\n"),
+        ("web/b.ts", "import { useEvent } from \"some-package\";\nimport { EVENTS } from \"../names\";\nuseEvent(EVENTS.paid, show);\n"),
+        ("web/b.ts", "import { wire } from \"some-package\";\nimport { PAID } from \"../names\";\nwire({ events: [PAID] });\n"),
+        ("web/b.ts", "import { wire } from \"some-package\";\nimport { EVENTS } from \"../names\";\nwire(EVENTS);\n"),
+        ("web/b.ts", "import { wire } from \"some-package\";\nimport { PAID } from \"../names\";\nwire({ [PAID]: show });\n"),
+        ("web/b.ts", "import { EVENTS } from \"../names\";\nexport const table = { [EVENTS.paid]: show };\n"),
+    ] {
+        let seen = with(path, text);
+        println!("{path} {text}");
+        seen.is_not_compared("server/io.ts:6 Sends /#order:paid", path);
+    }
+    for (path, text) in [
+        ("web/B.vue", "<script setup>\nimport { EVENTS } from \"../names\";\nuseEvent(EVENTS.version, show);\n</script>\n"),
+        ("web/b.ts", "import { EVENTS } from \"../names\";\nconsole.log(EVENTS.paid, \"order:paid\");\n"),
+        ("web/b.ts", "import { EVENTS } from \"../names\";\nexport type Name = (typeof EVENTS)[\"paid\"];\n"),
+    ] {
+        println!("{path} {text}");
+        assert_eq!(
+            with(path, text).differences(),
+            ["NobodyReceives: server/io.ts:6 Sends /#order:paid"]
+        );
+    }
+}

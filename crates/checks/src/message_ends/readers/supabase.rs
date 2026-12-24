@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::{Library, Trace};
+use super::{Library, Use};
 use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::At;
 use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Written};
@@ -17,10 +17,15 @@ use crate::message_ends::pattern::{Pattern, Piece};
 const BROADCAST: Road = Road {
     name: "Supabase broadcast",
     back: None,
+    any_case: true,
+    // `event: "*"`
+    takes_whole_channels: true,
 };
 const CHANGES: Road = Road {
     name: "Supabase database changes",
     back: None,
+    any_case: false,
+    takes_whole_channels: false,
 };
 /// An end, and the call that gives its name to a helper.
 type Given = (Option<By>, End);
@@ -31,35 +36,10 @@ const MAX_NAMES: usize = 8;
 pub(super) const LIBRARY: Library = Library {
     read,
     settle: |_| {},
-    traces: &[
-        Trace {
-            // `sendBroadcastMessage` and `onBroadcast` in other languages.
-            words: &["roadcast", "hannel"],
-            side: None,
-            road: BROADCAST,
-            also_in_code: false,
-        },
-        // Functions of the database that send.
-        Trace {
-            words: &["realtime.send"],
-            side: Some(Side::Sends),
-            road: BROADCAST,
-            also_in_code: false,
-        },
-        Trace {
-            words: &["realtime.broadcast_changes"],
-            side: Some(Side::Sends),
-            road: BROADCAST,
-            also_in_code: false,
-        },
-        // The address that sends without the library.
-        Trace {
-            words: &["realtime/v1/api/broadcast"],
-            side: Some(Side::Sends),
-            road: BROADCAST,
-            also_in_code: true,
-        },
-    ],
+    roads: &[BROADCAST],
+    // A broadcast is known by its shape, whatever gives the client.
+    family: "",
+    follows: |_, _| Use::Harmless,
 };
 
 fn read(code: &Code<'_, '_>, lists: &mut Lists) {
@@ -130,6 +110,7 @@ fn channels(code: &Code<'_, '_>, lists: &mut Lists) -> BTreeMap<At, Channels> {
             Some(name) => code.names(name),
             None => vec![Written::open()],
         };
+        code.mark_read(&names);
         if names.len() > MAX_NAMES {
             names = vec![Written::open()];
         }
@@ -187,10 +168,7 @@ fn received(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<Given> {
                 found.extend(on_road(code, Side::Receives, events, call));
             }
             Some("postgres_changes") => {
-                let name = Written {
-                    pattern: Pattern::any(),
-                    by: None,
-                };
+                let name = Written::of(Pattern::any());
                 let mut end = code.end(Side::Receives, CHANGES, &Pattern::any(), &name, call);
                 end.other_end = OtherEnd::Outside(
                     "the database sends them, and which tables it does this for can be changed \

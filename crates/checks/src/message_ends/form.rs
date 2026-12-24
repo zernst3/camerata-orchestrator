@@ -26,6 +26,10 @@ pub struct Road {
     /// The road of the other direction. An end that sends on this road and one that receives on
     /// that one stand on the same side.
     pub back: Option<&'static str>,
+    /// Whether the library takes `Paid` and `paid` for one name.
+    pub any_case: bool,
+    /// Whether a receiver may take everything on a channel, whatever its name.
+    pub takes_whole_channels: bool,
 }
 
 /// Where the other end is.
@@ -36,6 +40,8 @@ pub enum OtherEnd {
     TheLibrary,
     /// Outside the code, with the reason.
     Outside(&'static str),
+    /// Nothing starts this end, with the reason. It is nobody's other end.
+    NotStarted(&'static str),
 }
 
 /// One place that sends or receives.

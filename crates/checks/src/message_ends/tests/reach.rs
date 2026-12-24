@@ -131,7 +131,7 @@ fn another_repository_may_call_the_helper() {
     // The same name in a repository that doesn't use the package.
     let other = [(
         "src/a.ts",
-        "import { useEvent } from \"some-package\";\nuseEvent(\"order:paid\", show);\n",
+        "import { useEvent } from \"some-package\";\nuseEvent(\"order:late\", show);\n",
     )];
     assert_eq!(
         repos(&[("acme/live", &own), ("acme/admin", &other)]).differences(),
@@ -201,9 +201,9 @@ fn a_word_that_only_looks_like_the_connection_hides_nothing() {
     assert_eq!(repo(&files).differences().len(), 2);
 
     // A name that only the function around it sees.
-    let ready = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\nexport async function ready() {\n  const line = db.channel(\"kitchen\");\n  await line.send({ type: \"broadcast\", event: \"redy\", payload: 1 });\n}\n";
+    let ready = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\nexport async function tell() {\n  const line = db.channel(\"kitchen\");\n  await line.send({ type: \"broadcast\", event: \"redy\", payload: 1 });\n}\n";
     let screen = "import { createClient } from \"@supabase/supabase-js\";\ncreateClient(a, b).channel(\"kitchen\").on(\"broadcast\", { event: \"ready\" }, go);\n";
-    let vue = "<script setup>\nconst line = 1;\nawait ready();\n</script>\n";
+    let vue = "<script setup>\nconst line = 1;\nawait tell();\n</script>\n";
     let files = [
         ("app/ready.ts", ready),
         ("app/screen.ts", screen),
@@ -240,4 +240,23 @@ fn a_file_that_cannot_be_read_may_call_the_helper() {
         with(HELPER, &[("web/order.ts", broken)]).differences(),
         Vec::<String>::new()
     );
+}
+
+/// `docker.io` and a setting are no use of the connection `io`.
+#[test]
+fn a_setting_with_the_word_of_the_connection_hides_nothing() {
+    let server = "import { Server } from \"socket.io\";\nexport const io = new Server(1);\nio.on(\"connection\", (s) => { s.on(\"join\", go); });\nio.emit(\"order:paid\");\n";
+    let app = "import { io } from \"socket.io-client\";\nconst s = io();\ns.emit(\"join\");\ns.on(\"order:late\", go);\n";
+    for (path, text) in [
+        ("Dockerfile", "FROM docker.io/node:22\n"),
+        ("infra/main.tf", "image = \"docker.io/node\"\n"),
+        (".gitignore", "io\n"),
+        (
+            "package.json",
+            "{\"dependencies\":{\"socket.io\":\"^4.8.0\"}}\n",
+        ),
+    ] {
+        let seen = repo(&[("server/io.ts", server), ("web/a.ts", app), (path, text)]);
+        assert_eq!(seen.differences().len(), 2, "{path}");
+    }
 }

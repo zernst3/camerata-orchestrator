@@ -18,7 +18,9 @@
 mod branches;
 mod code;
 pub mod compare;
+mod constants;
 pub mod form;
+mod mentions;
 mod near;
 pub mod pattern;
 mod reach;

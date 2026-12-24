@@ -121,6 +121,11 @@ fn main() {
         found.differences.len()
     );
     println!("places not read: {}", lists.gaps.len());
+    let open = found.outcomes.iter();
+    let open = open
+        .filter(|o| matches!(o, Outcome::NotCompared(_)))
+        .count();
+    println!("nobody can tell: {open} of {} ends", lists.ends.len());
 }
 
 fn words(outcome: &Outcome) -> String {

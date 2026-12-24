@@ -5,17 +5,20 @@ mod bullmq;
 mod inngest;
 mod socket_io;
 mod supabase;
+mod unfollowed;
 
 use std::collections::HashSet;
 
-use super::code::Code;
-use super::form::{Gap, Lists, Road, Side};
+use super::code::{Code, Package};
+use super::form::{Gap, Lists, Road};
+use super::mentions;
 use super::pattern::Pattern;
 use super::reach::{Elsewhere, Unread};
-use crate::client_server::syntax::{is_ecma, Program};
+use crate::client_server::syntax::{is_ecma, At, Program};
 use crate::client_server::Place;
 use crate::extract::paths::is_test_path;
-use crate::model_calls::skipped;
+use crate::model_calls::{normalize_specifier, skipped};
+use unfollowed::Use;
 
 /// One repository, as the caller holds it.
 #[derive(Debug, Clone, Copy)]
@@ -27,21 +30,16 @@ pub struct Source<'a> {
     pub not_given: &'a [(String, String)],
 }
 
-/// A file that no reader reads holds these words: an end of the road may stand there.
-struct Trace {
-    /// All of them stand in the file. The first one gives the line.
-    words: &'static [&'static str],
-    side: Option<Side>,
-    road: Road,
-    /// Whether JavaScript and TypeScript are looked at too: for a way around the library.
-    also_in_code: bool,
-}
-
 struct Library {
     read: fn(&Code<'_, '_>, &mut Lists),
     /// Runs once, when all repositories are read.
     settle: fn(&mut Lists),
-    traces: &'static [Trace],
+    roads: &'static [Road],
+    /// What the names of the library's packages and of additions to it have in common. Empty when
+    /// the reader knows its ends by their shape alone.
+    family: &'static str,
+    /// What the reader makes of a name that one of those packages gives.
+    follows: fn(package: &str, name: &str) -> Use,
 }
 
 const LIBRARIES: [Library; 4] = [
@@ -51,26 +49,39 @@ const LIBRARIES: [Library; 4] = [
     bullmq::LIBRARY,
 ];
 
+/// Tools without a reader, by package or by what a browser has. They only give a note that they
+/// are not read. No difference depends on this list.
+const NOT_READ: &[(&str, &str)] = &[
+    ("pusher", "Pusher events"),
+    ("pusher-js", "Pusher events"),
+    ("ws", "Web sockets without a library"),
+    ("WebSocket", "Web sockets without a library"),
+    ("bull", "Bull jobs"),
+    ("EventSource", "Server-sent events"),
+];
+
 /// Read both sides of every library in all repositories.
 pub fn read(sources: &[Source<'_>]) -> Lists {
     let mut lists = Lists::default();
     let own = own_packages(sources);
-    for source in sources {
+    let packages: Vec<Vec<Package>> = sources.iter().map(packages_of).collect();
+    let mut others = Vec::new();
+    for (source, packages) in sources.iter().zip(&packages) {
         // A test is no sender and no receiver of the app.
         let (program, unread) = Program::read(source.files, |path| !skipped(path));
         let elsewhere = elsewhere(source, sources, |path| unread.contains_key(path));
-        let code = Code::new(&program, source.spec, &own, elsewhere);
+        let code = Code::new(&program, source.spec, &own, elsewhere, packages);
         for library in &LIBRARIES {
             (library.read)(&code, &mut lists);
+            lists.gaps.extend(unfollowed::gaps(&code, library));
         }
+        lists.gaps.extend(not_read(&code));
+        mentions::of_code(&code, source.spec, &mut others);
         for (path, text) in source.files {
-            let why = match unread.get(path) {
-                Some(why) => Some(*why),
-                None if is_ecma(path) && !skipped(path) => None,
-                None if may_be_code(path) => Some("messages in this file are not read"),
-                None => continue,
-            };
-            lists.gaps.extend(traces(source.spec, path, text, why));
+            let is_read = is_ecma(path) && !skipped(path) && !unread.contains_key(path);
+            if !is_read && may_tell(path) {
+                others.push(mentions::of_file(source.spec, path, text));
+            }
         }
         for (path, why) in source.not_given {
             lists.gaps.push(Gap {
@@ -84,6 +95,7 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
             });
         }
     }
+    mentions::add(&mut lists, &others);
     for library in &LIBRARIES {
         (library.settle)(&mut lists);
     }
@@ -92,15 +104,25 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
 
 /// The names that the repositories give their own packages. One may use a package of another one.
 fn own_packages(sources: &[Source<'_>]) -> HashSet<String> {
-    let files = sources.iter().flat_map(|s| s.files);
-    files
-        .filter(|(path, _)| path == "package.json" || path.ends_with("/package.json"))
-        .filter(|(path, _)| !is_installed(path))
-        .filter_map(|(_, text)| {
-            let package: serde_json::Value = serde_json::from_str(text).ok()?;
-            Some(package.get("name")?.as_str()?.to_string())
-        })
+    let packages = sources.iter().flat_map(packages_of);
+    packages
+        .filter_map(|p| Some(p.content.get("name")?.as_str()?.to_string()))
         .filter(|name| !name.is_empty())
+        .collect()
+}
+
+fn packages_of(source: &Source<'_>) -> Vec<Package> {
+    let files = source.files.iter();
+    files
+        .filter(|(path, _)| !is_installed(path))
+        .filter_map(|(path, text)| {
+            let folder = path.strip_suffix("package.json")?;
+            (folder.is_empty() || folder.ends_with('/')).then_some(())?;
+            Some(Package {
+                folder: folder.to_string(),
+                content: serde_json::from_str(text).ok()?,
+            })
+        })
         .collect()
 }
 
@@ -142,14 +164,53 @@ fn elsewhere<'a>(
     Elsewhere::new(found, read.map(|(_, text)| text.as_str()).collect())
 }
 
-/// Text and data hold no code. A folder that builds write to may hold code of the app's own. A test is no part of the app, and a package of somebody else
-/// neither.
+/// Text, data and settings hold no code of JavaScript. A folder that builds write to may hold code
+/// of the app's own. A test is no part of the app, and a package of somebody else neither.
 fn may_be_code(path: &str) -> bool {
     const NO_CODE: &[&str] = &[
-        ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".lock", ".css", ".scss", ".svg", ".map",
-        ".csv", ".d.ts", ".min.js", ".snap",
+        ".md",
+        ".txt",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".lock",
+        ".css",
+        ".scss",
+        ".svg",
+        ".map",
+        ".csv",
+        ".d.ts",
+        ".min.js",
+        ".snap",
+        ".tf",
+        ".prisma",
+        ".graphql",
+        ".ini",
+        ".conf",
+        ".env",
+        "Dockerfile",
+        "ignore",
     ];
     !is_installed(path) && !is_test_path(path) && !NO_CODE.iter().any(|end| path.ends_with(end))
+}
+
+/// Whether a file that isn't read may name a message on purpose. A type, a picture and what a
+/// package manager writes never do, and a test is no part of the app.
+fn may_tell(path: &str) -> bool {
+    const NOTHING: &[&str] = &[
+        ".lock",
+        "-lock.json",
+        "-lock.yaml",
+        ".css",
+        ".scss",
+        ".svg",
+        ".map",
+        ".d.ts",
+        ".min.js",
+        ".snap",
+    ];
+    !is_installed(path) && !is_test_path(path) && !NOTHING.iter().any(|end| path.ends_with(end))
 }
 
 /// A folder that a package manager or a framework fills.
@@ -165,29 +226,39 @@ fn is_installed(path: &str) -> bool {
     .any(|folder| path.contains(folder))
 }
 
-/// `why` is `None` for a file that is read.
-fn traces(repo: &str, path: &str, text: &str, why: Option<&str>) -> Vec<Gap> {
-    let traces = LIBRARIES.iter().flat_map(|l| l.traces);
-    traces
-        .filter(|trace| why.is_some() || trace.also_in_code)
-        .filter(|trace| trace.words.iter().all(|word| text.contains(word)))
-        .map(|trace| {
-            let at = text.find(trace.words[0]).unwrap_or_default();
-            let before = text.get(..at).unwrap_or_default().matches('\n').count();
-            let line = u32::try_from(before + 1).unwrap_or(u32::MAX);
-            Gap {
-                repo: repo.to_string(),
-                place: Place {
-                    file: path.to_string(),
-                    line,
-                    end_line: line,
-                },
-                why: why.unwrap_or("what stands here is not read").into(),
-                side: trace.side,
-                road: Some(trace.road.name),
-                channel: Pattern::any(),
-                name: Pattern::any(),
+/// The first use of each tool without a reader in each file.
+fn not_read(code: &Code<'_, '_>) -> Vec<Gap> {
+    let mut found = Vec::new();
+    for (file, module) in code.program.files() {
+        let packages = module.specifiers().into_iter().map(normalize_specifier);
+        let packages: HashSet<String> = packages.collect();
+        let mut roads = HashSet::new();
+        for (name, road) in NOT_READ {
+            let is_new = |call: &At| {
+                let of = code.called_from(*call);
+                code.program.kind(*call) == "new_expression"
+                    && of.is_some_and(|(package, path)| package.is_empty() && path == [*name])
+            };
+            let mut calls = module.calls.iter().map(|node| At { file, node: *node });
+            let at = match packages.contains(*name) {
+                true => Some(At {
+                    file,
+                    node: module.tree.root(),
+                }),
+                false => calls.find(is_new),
+            };
+            if let Some(at) = at.filter(|_| roads.insert(*road)) {
+                found.push(Gap {
+                    repo: code.repo.to_string(),
+                    place: code.place(at),
+                    why: "messages of this kind are not read".to_string(),
+                    side: None,
+                    road: Some(road),
+                    channel: Pattern::any(),
+                    name: Pattern::any(),
+                });
             }
-        })
-        .collect()
+        }
+    }
+    found
 }

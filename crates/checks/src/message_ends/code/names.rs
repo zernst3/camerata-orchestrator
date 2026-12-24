@@ -6,7 +6,10 @@ impl<'p, 's> Code<'p, 's> {
     /// Every name an expression may be. A part that a helper function gets from its callers is
     /// filled in from each of them.
     pub(in crate::message_ends) fn names(&self, at: At) -> Vec<Written> {
-        self.filled(Reader::new(self.program).read(at))
+        let reader = Reader::new(self.program);
+        let texts = reader.read(at);
+        let from = reader.into_seen().into_iter().chain([at]).collect();
+        self.filled(texts, from)
     }
 
     /// The names of the member `key` of an object, or `None` when the object has no such key.
@@ -17,8 +20,31 @@ impl<'p, 's> Code<'p, 's> {
     ) -> Option<Vec<Written>> {
         match self.program.member_of(Value::Code(object), key) {
             Value::Absent => None,
-            value => Some(self.names_of(&value)),
+            value => {
+                let mut names = self.names_of(&value);
+                if let (Some(at), Some(name)) = (self.member_in(object, key), names.first_mut()) {
+                    name.from.push(at);
+                }
+                Some(names)
+            }
         }
+    }
+
+    /// The expression that an object gives a key: `EVENTS.paid` in `{ name: EVENTS.paid }`.
+    fn member_in(&self, object: At, key: &str) -> Option<At> {
+        let tree = &self.program.module(object.file)?.tree;
+        let node = tree
+            .children(object.node)
+            .find_map(|part| match tree.kind(part) {
+                "shorthand_property_identifier" => (tree.text(part) == key).then_some(part),
+                "pair" => {
+                    let is_it =
+                        tree.child(part, "key").map(|k| plain_key(tree.text(k))) == Some(key);
+                    is_it.then(|| tree.child(part, "value")).flatten()
+                }
+                _ => None,
+            })?;
+        Some(At { node, ..object })
     }
 
     pub(in crate::message_ends) fn names_of(&self, value: &Value<'s>) -> Vec<Written> {
@@ -26,23 +52,29 @@ impl<'p, 's> Code<'p, 's> {
             Value::Code(at) => self.names(*at),
             Value::Param(file, param) => {
                 let param = ParamRef::new(*file, param);
-                self.filled(vec![vec![TextPiece::Param(param)]])
+                self.filled(vec![vec![TextPiece::Param(param)]], Vec::new())
             }
             _ => vec![Written::open()],
         }
     }
 
-    pub(super) fn filled(&self, texts: Vec<Text<'s>>) -> Vec<Written> {
+    /// `from` are the places the texts were read from.
+    pub(super) fn filled(&self, texts: Vec<Text<'s>>, from: Vec<At>) -> Vec<Written> {
         let mut found = Vec::new();
         let left = Cell::new(MAX_NAMES);
-        self.fill(texts, None, MAX_HELPERS, &left, &mut found);
+        self.fill(texts, None, &from, MAX_HELPERS, &left, &mut found);
         if left.get() == 0 {
-            return vec![Written::open()];
+            return vec![Written {
+                from: found.into_iter().flat_map(|one| one.from).collect(),
+                ..Written::open()
+            }];
         }
         let mut names: Vec<Written> = Vec::new();
         for one in found {
-            if !names.contains(&one) {
-                names.push(one);
+            let is_same = |n: &&mut Written| n.pattern == one.pattern && n.by == one.by;
+            match names.iter_mut().find(is_same) {
+                Some(known) => known.from.extend(one.from),
+                None => names.push(one),
             }
         }
         if names.is_empty() {
@@ -55,6 +87,7 @@ impl<'p, 's> Code<'p, 's> {
         &self,
         texts: Vec<Text<'s>>,
         by: Option<By>,
+        from: &[At],
         helpers: usize,
         left: &Cell<usize>,
         found: &mut Vec<Written>,
@@ -67,37 +100,51 @@ impl<'p, 's> Code<'p, 's> {
             if text == [TextPiece::Nothing] {
                 continue;
             }
-            let param = text.iter().find_map(|piece| match piece {
-                TextPiece::Param(param) => Some(param.function),
-                _ => None,
-            });
+            let params = || {
+                text.iter().filter_map(|piece| match piece {
+                    TextPiece::Param(param) => Some(param),
+                    _ => None,
+                })
+            };
+            let param = params().next().map(|param| param.function);
             let shown = |found: &mut Vec<Written>| {
                 found.push(Written {
                     pattern: shown(&text),
                     by,
+                    from: from.to_vec(),
                 });
             };
             let (Some(function), Some(helpers)) = (param, helpers.checked_sub(1)) else {
                 shown(found);
                 continue;
             };
+            let mut with = |arguments: &[At], by: Option<By>| {
+                let reader = Reader::new(self.program);
+                let texts = reader.filled(std::slice::from_ref(&text), function, arguments);
+                let given = params().filter(|p| p.function == function).filter_map(|p| {
+                    let argument = *arguments.get(p.index)?;
+                    match p.path.as_slice() {
+                        [] => Some(argument),
+                        [key] => self.member_in(argument, key),
+                        _ => None,
+                    }
+                });
+                let from = from.iter().copied().chain(reader.into_seen());
+                let from: Vec<At> = from.chain(given).collect();
+                self.fill(texts, by, &from, helpers, left, found);
+            };
             if let Some(items) = self.items_given_to(function) {
                 for item in items {
-                    let one = [text.clone()];
-                    let texts = Reader::new(self.program).filled(&one, function, &[item]);
-                    self.fill(texts, by, helpers, left, found);
+                    with(&[item], by);
                 }
                 continue;
             }
             let callers = self.callers(function);
+            for call in &callers.calls {
+                with(&self.arguments(call.call), Some(through(*call, by)));
+            }
             if !callers.complete {
                 shown(found);
-            }
-            for call in &callers.calls {
-                let one = [text.clone()];
-                let arguments = self.arguments(call.call);
-                let texts = Reader::new(self.program).filled(&one, function, &arguments);
-                self.fill(texts, Some(through(*call, by)), helpers, left, found);
             }
         }
     }

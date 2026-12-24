@@ -2,7 +2,7 @@
 //! repository that uses a package of this one. Such code must name what it uses, so a name it
 //! nowhere mentions is out of its reach. What it does with a name it does mention is not known.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::NodeId;
@@ -114,6 +114,37 @@ impl<'p> Elsewhere<'p> {
             }
         }
         None
+    }
+
+    /// Where code that isn't read uses the constant `name`: the first place for each key that
+    /// follows (`EVENTS.late`), and under `None` the first one that may use all of it. An import
+    /// alone is no use.
+    pub(super) fn uses_of_constant(&self, name: &str) -> BTreeMap<Option<&'p str>, (usize, usize)> {
+        let mut found = BTreeMap::new();
+        if !self.words.contains_key(name) {
+            return found;
+        }
+        for (file, unread) in self.files.iter().enumerate() {
+            let text = unread.text;
+            for (at, _) in text.match_indices(name) {
+                let (before, after) = (&text[..at], &text[at + name.len()..]);
+                let is_whole = !before.chars().next_back().is_some_and(is_word)
+                    && !after.chars().next().is_some_and(is_word);
+                if is_whole && !is_imported(before, after) {
+                    found.entry(key_after(after)).or_insert((file, at));
+                }
+            }
+        }
+        found
+    }
+
+    /// Where code that isn't read imports a file.
+    pub(super) fn uses_file(&self, path: &str) -> Option<(usize, usize)> {
+        self.paths.get(file_name(path)).copied()
+    }
+
+    pub(super) fn file(&self, file: usize) -> Unread<'p> {
+        self.files[file]
     }
 
     fn mention(&self, (file, at): (usize, usize)) -> Mention {
@@ -286,6 +317,23 @@ fn given_back(
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$')
+}
+
+/// Whether a name only stands in an import, without another name for it.
+fn is_imported(before: &str, after: &str) -> bool {
+    let start = before.rfind("import");
+    let is_inside = start.is_some_and(|at| !before[at..].contains([';', '"', '\'', '(', '=']));
+    is_inside && !after.trim_start().starts_with("as ")
+}
+
+/// `paid` in `EVENTS.paid`.
+fn key_after(after: &str) -> Option<&str> {
+    let after = after
+        .trim_start()
+        .trim_start_matches('?')
+        .strip_prefix('.')?;
+    let len = after.find(|c| !is_word(c)).unwrap_or(after.len());
+    (len > 0).then(|| &after[..len])
 }
 
 /// The runs of letters and signs that may be a path, with their places.

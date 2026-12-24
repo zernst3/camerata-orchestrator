@@ -10,14 +10,20 @@ use crate::client_server::Place;
 const JOBS: Road = Road {
     name: "jobs",
     back: None,
+    any_case: false,
+    takes_whole_channels: false,
 };
 const DOWN: Road = Road {
     name: "server to app",
     back: Some("app to server"),
+    any_case: false,
+    takes_whole_channels: false,
 };
 const UP: Road = Road {
     name: "app to server",
     back: Some("server to app"),
+    any_case: false,
+    takes_whole_channels: false,
 };
 
 fn place(line: u32) -> Place {
