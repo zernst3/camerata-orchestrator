@@ -188,6 +188,14 @@ pub(crate) fn review_corpus_with_problem(
     }
 }
 
+/// What the strict corpus loader's caller is about to do, so a refusal says what was not
+/// recorded or planned and the way on in that caller's own words.
+#[derive(Clone, Copy)]
+enum StrictCorpusUse {
+    Decision,
+    Remediation,
+}
+
 /// The rules for a decision that must not misjudge which rows the release gate holds: the same
 /// rules as [`review_corpus_with_problem`], but any problem is an error in plain words, never a
 /// quiet fallback to fewer rules. A group decision made on rules that read short could overwrite a
@@ -197,18 +205,61 @@ pub(crate) async fn load_review_corpus_strict(
     id: &str,
     run_id: Option<&str>,
 ) -> Result<camerata_rules::RuleSet, String> {
+    load_review_corpus_strict_for(state, id, run_id, StrictCorpusUse::Decision).await
+}
+
+/// [`load_review_corpus_strict`] for the remediation work set, which words the refusal in its own
+/// terms: no remediation work was planned, never a decision recorded or a row decided by name.
+pub(crate) async fn load_review_corpus_strict_for_remediation(
+    state: &AppState,
+    id: &str,
+    run_id: Option<&str>,
+) -> Result<camerata_rules::RuleSet, String> {
+    load_review_corpus_strict_for(state, id, run_id, StrictCorpusUse::Remediation).await
+}
+
+async fn load_review_corpus_strict_for(
+    state: &AppState,
+    id: &str,
+    run_id: Option<&str>,
+    purpose: StrictCorpusUse,
+) -> Result<camerata_rules::RuleSet, String> {
     match review_corpus_with_problem(state, id, run_id) {
         (Some(set), None) => Ok(Arc::unwrap_or_clone(set)),
+        (_, Some(problem)) => Err(strict_corpus_error(problem, purpose)),
+        (None, None) => Err(match purpose {
+            StrictCorpusUse::Decision => {
+                "The rules this inspection ran with could not be read.".to_string()
+            }
+            StrictCorpusUse::Remediation => {
+                "The rules this inspection ran with could not be read. \
+                 No remediation work was planned."
+                    .to_string()
+            }
+        }),
+    }
+}
+
+/// The refusal's words for `purpose`: the snapshot's own reason, then what was not done and the
+/// way on for that caller.
+fn strict_corpus_error(problem: CorpusProblem, purpose: StrictCorpusUse) -> String {
+    match (problem, purpose) {
         // The refusal already says what to do (fix the corpus, inspect again); restoring the
         // rules or deciding rows one at a time would not make this inspection exportable.
-        (_, Some(CorpusProblem::NotLoaded(problem))) => {
-            Err(format!("{problem} Nothing was recorded."))
+        (CorpusProblem::NotLoaded(problem), StrictCorpusUse::Decision) => {
+            format!("{problem} Nothing was recorded.")
         }
-        (_, Some(CorpusProblem::Unreadable(problem))) => Err(format!(
+        (CorpusProblem::NotLoaded(problem), StrictCorpusUse::Remediation) => {
+            format!("{problem} No remediation work was planned.")
+        }
+        (CorpusProblem::Unreadable(problem), StrictCorpusUse::Decision) => format!(
             "{problem} Nothing was recorded. Restore the rules the inspection ran with, or decide \
              the rows one at a time."
-        )),
-        (None, None) => Err("The rules this inspection ran with could not be read.".to_string()),
+        ),
+        (CorpusProblem::Unreadable(problem), StrictCorpusUse::Remediation) => format!(
+            "{problem} No remediation work was planned. Restore the rules the inspection ran \
+             with, then plan again."
+        ),
     }
 }
 

@@ -1047,3 +1047,14 @@ fn review_flags_of_reads_the_capture_and_ignores_anything_unreadable() {
         .insert(REVIEW_FLAGS_CAPTURE.to_string(), "not json".to_string());
     assert!(review_flags_of(&f).is_empty());
 }
+
+#[test]
+fn a_held_row_given_its_own_answer_again_is_told_how_to_be_decided() {
+    assert_eq!(
+        held_same_answer_message(TriageState::Confirmed, 1),
+        "This finding was already Confirmed when it was held, so the same answer records nothing \
+         and the hold stands. Move it to Unresolved, then decide it again. Nothing was decided."
+    );
+    assert!(held_same_answer_message(TriageState::FalsePositive, 3)
+        .starts_with("3 of these findings were already False positive when they were held"));
+}

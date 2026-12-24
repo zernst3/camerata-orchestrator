@@ -38,6 +38,10 @@ mod held_tree;
 #[path = "clickthrough/major_held.rs"]
 mod major_held;
 
+/// #559: a client export holds a decided row whose quoted code is not in the inspected commit.
+#[path = "clickthrough/recheck_hold.rs"]
+mod recheck_hold;
+
 /// #785: delivery controls refuse on a client engagement.
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;
@@ -195,6 +199,10 @@ mod key_hint_height;
 /// restart with a decision waiting.
 #[path = "clickthrough/queue_store.rs"]
 mod queue_store;
+
+/// #559 with #1730: a client export is refused while a decision waits to be stored.
+#[path = "clickthrough/recheck_unsent.rs"]
+mod recheck_unsent;
 
 /// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
 /// a toolbar button, and the Tree at 10,000 more sites.

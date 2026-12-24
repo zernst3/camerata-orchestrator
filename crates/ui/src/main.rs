@@ -34,10 +34,12 @@ mod features;
 mod gallery;
 pub mod loading;
 pub mod md;
+mod port_holder;
 mod provider_safety;
 mod readiness_gate;
 mod routines;
 mod run_hold_notice;
+mod server_line;
 mod server_process;
 mod source_ui;
 mod style;
@@ -136,8 +138,7 @@ fn App() -> Element {
     // the exact same HTTP server that will run in the cloud — without the UI compiling
     // against the server crate.  `ensure_server_running` reuses a healthy BFF already
     // on :8787 (e.g. a standalone `camerata-server`), otherwise spawns the resolved
-    // binary, waits for /api/health, and reclaims the port from unhealthy squatters
-    // (the old PORT-TAKEOVER retry loop, preserved in `server_process`).  The runtime
+    // binary and waits for /api/health.  The runtime
     // lives only for the launch sequence; the guard is parked for the app's lifetime
     // and the spawned child is SIGTERMed on app exit by the watchdog subprocess
     // (tao exits via `process::exit`, so Drop alone would leak the server).
@@ -157,11 +158,9 @@ fn App() -> Element {
         std::thread::spawn(|| match tokio::runtime::Runtime::new() {
             Ok(rt) => rt.block_on(async {
                 let cfg = server_process::ServerLaunchConfig::for_addr(&bff_addr());
-                match server_process::ensure_server_running(&cfg).await {
+                match server_process::ensure_server_running(&cfg, &server_line::LINE).await {
                     Ok(guard) => server_process::hold_for_app_lifetime(guard),
-                    // ensure_server_running already exhausted the takeover retries;
-                    // its error carries the loud FATAL banner.  Print and give up —
-                    // the cockpit will show its connection-health toasts.
+                    // The screen's line already says why.
                     Err(e) => eprintln!("{e}"),
                 }
             }),
@@ -235,6 +234,9 @@ fn AppShell() -> Element {
         // while the global loading count > 0.  Mounted BEFORE app-root so it paints
         // below the app shell (z-index 1).
         bombe_bg::BombeBg {}
+
+        // Says why there is no server, over every screen.
+        server_line::ServerLine {}
 
         // The cockpit and its floating panels show only when the server answering on the BFF
         // address is from the same build as this app (build_guard).

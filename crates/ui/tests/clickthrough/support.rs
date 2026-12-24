@@ -823,7 +823,13 @@ struct Proxy {
     late: Late,
     /// The write whose answer never comes, when a test has asked for one.
     lost: Lost,
+    /// How the path ends of the writes that are cut off, while a test has asked for it.
+    cut: Cut,
 }
+
+/// How the path ends of every write that is cut off before it reaches the server, while anything
+/// else is answered ([`Stack::cut_writes`]).
+type Cut = Arc<Mutex<Option<String>>>;
 
 /// How the path ends of the next write whose ANSWER is lost: the server does it and the app never
 /// hears of it ([`Stack::lose_answer`]).
@@ -875,6 +881,8 @@ impl Proxy {
         let late_all = late.clone();
         let lost = Lost::default();
         let lost_all = lost.clone();
+        let cut = Cut::default();
+        let cut_all = cut.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -901,6 +909,7 @@ impl Proxy {
                     late: late_all.clone(),
                     answer_wait: answer_wait.clone(),
                     lost: lost_all.clone(),
+                    cut: cut_all.clone(),
                     answer_lost: Arc::new(AtomicBool::new(false)),
                 };
                 let answer_lost = hooks.answer_lost.clone();
@@ -953,6 +962,7 @@ impl Proxy {
             away,
             late,
             lost,
+            cut,
         }
     }
 }
@@ -972,11 +982,21 @@ struct Hooks {
     /// How long this connection's next answer waits.
     answer_wait: Arc<Mutex<Duration>>,
     lost: Lost,
+    cut: Cut,
     /// This connection ends in place of its next answer.
     answer_lost: Arc<AtomicBool>,
 }
 
 impl Hooks {
+    /// Whether this request is a write that must not reach the server.
+    fn cuts(&self, req: &Req) -> bool {
+        let cut = self.cut.lock().unwrap_or_else(PoisonError::into_inner);
+        req.method == "POST"
+            && cut
+                .as_ref()
+                .is_some_and(|ending| req.path().ends_with(ending.as_str()))
+    }
+
     /// A request goes up: when it is the one whose answer comes late or never, say so to the way
     /// down.
     fn sent(&self, req: &Req) {
@@ -1069,6 +1089,10 @@ fn pump_requests(
             } else {
                 heads.push(req);
             }
+        }
+        // The end of a cut write never goes up, so the server drops what it has of it.
+        if heads.iter().any(|req| hooks.cuts(req)) {
+            break;
         }
         // A read told to fail once is answered here and never reaches the server.
         if let Some((needle, delay, _)) = hold {
@@ -2712,6 +2736,16 @@ impl Stack {
     #[allow(dead_code)]
     pub fn server_away(&self, away: bool) {
         self._proxy.away.store(away, Ordering::SeqCst);
+    }
+
+    /// Cut off every write to a path that ends with `ending` before it reaches the server, or let
+    /// them through again (`None`). Reads and other writes are answered meanwhile.
+    pub fn cut_writes(&self, ending: Option<&str>) {
+        *self
+            ._proxy
+            .cut
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = ending.map(str::to_string);
     }
 
     /// Every request the liveview build made of the server so far.

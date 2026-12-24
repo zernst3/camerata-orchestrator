@@ -145,6 +145,8 @@ pub(crate) struct ReviewIndex {
     held: HashMap<String, HoldReason>,
     /// The site keys of the rows the gate needs a decision on, decided or not.
     needs_own: HashSet<String>,
+    /// Cache of [`ReviewComposer::kept_own_after_holds`], filled on first use.
+    kept_own_after_holds: std::sync::OnceLock<(HashSet<String>, HashSet<String>)>,
     /// The Engine Check verdicts by site key: where each sits in the inputs' verdicts.
     verdicts: HashMap<String, usize>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
@@ -308,6 +310,7 @@ impl ReviewIndex {
             gate,
             held,
             needs_own,
+            kept_own_after_holds: std::sync::OnceLock::new(),
             verdicts,
             fp: crate::possible_false_positive::FpIndex::new(&report.findings),
             dup: crate::possible_duplicate::DupIndex::new(
@@ -561,6 +564,32 @@ impl<'a> ReviewComposer<'a> {
     /// The rows the gate refuses, as the held lookup the row builder reads.
     fn hold_of(&self, key: &str) -> Option<HoldReason> {
         self.index.held.get(key).copied()
+    }
+
+    /// The rows the current holds leave open to apply-to-kept for a decision on `node_id`: the
+    /// same check the apply route makes ([`crate::release_gate::holds::kept_out_for_node`]),
+    /// worked out once for each scope kind (a Fix or rule group, every other node).
+    fn kept_own_after_holds(&self, node_id: &str) -> &HashSet<String> {
+        let (fix, other) = self.index.kept_own_after_holds.get_or_init(|| {
+            let fix = crate::release_gate::holds::kept_out_for_node(
+                self.inputs.reviewed,
+                "fix:",
+                self.inputs.corpus,
+            )
+            .kept_own;
+            let other = crate::release_gate::holds::kept_out_for_node(
+                self.inputs.reviewed,
+                "rule:",
+                self.inputs.corpus,
+            )
+            .kept_own;
+            (fix, other)
+        });
+        if crate::release_gate::needs_decision::is_fix_scope(node_id) {
+            fix
+        } else {
+            other
+        }
     }
 
     // ── section 9: settings ───────────────────────────────────────────────────────────────

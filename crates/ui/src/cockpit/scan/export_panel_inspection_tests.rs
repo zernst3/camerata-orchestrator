@@ -156,3 +156,63 @@ async fn the_triage_log_and_the_deep_report_ask_for_the_opened_inspection() {
         Ok("# the latest deep report")
     );
 }
+
+/// The panel beside a review screen, with the counter every write bumps to have the gate read
+/// again.
+fn panel_with_a_refresh() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let refresh = use_signal(|| 0u32);
+    use_context_provider(|| crate::cockpit::tree::ShellRefresh(refresh));
+    let dispositions = use_signal(HashMap::new);
+    rsx! {
+        AuditReportExportPanel { project_id: "p1".to_string(), dispositions }
+    }
+}
+
+/// #559: a client export can find holds the gate did not have when the panel read it. The refusal
+/// has the gate read again, so the panel shows the held rows and not the button that was refused.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refused_export_has_the_gate_read_again_and_the_panel_shows_the_new_hold() {
+    use camerata_api_types::review_view::{HeldRow, HoldReason};
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/export-gate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ExportGateView::default()))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let mut after = ExportGateView::default();
+    after.held.push(HeldRow {
+        key: "k1".to_string(),
+        path: "src/db.ts".to_string(),
+        line: 4,
+        rule_id: "AI-RULE-1".to_string(),
+        reason: HoldReason::EvidenceUnverified,
+        detail: String::new(),
+        node_id: String::new(),
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/export-gate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(after))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p1/product-export"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "ok": false, "message": "the evidence re-check held 1 finding(s) for review: src/db.ts."
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(panel_with_a_refresh);
+    page.until("the export button", |h| h.contains(EXPORT_CONTROL))
+        .await;
+    page.pump(200).await;
+    page.click(EXPORT_CONTROL);
+    page.until("the held line", |h| {
+        h.contains("Export blocked: 1 held row needs a decision")
+    })
+    .await;
+}
