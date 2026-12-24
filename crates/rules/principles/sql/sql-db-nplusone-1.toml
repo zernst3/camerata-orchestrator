@@ -1,5 +1,5 @@
 id = "SQL-DB-NPLUSONE-1"
-version = 6
+version = 7
 title = "A list is loaded with a fixed number of queries, not with one for each item"
 domain = "sql"
 # Offered wherever ARCH-PARALLEL-INDEPENDENT-1 is (#1642): that rule leaves a loop with one query for
@@ -18,8 +18,8 @@ url = "https://guides.rubyonrails.org/active_record_querying.html"
 title = "Rails Guides: Active Record Querying: the N + 1 queries problem and eager loading, and find_each, which loads records in batches"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/topics/db/optimization/"
-title = "Django: Database Access Optimization: a query in a loop could end up doing many database queries when only one was needed, and bulk updates don't call the save() method"
+url = "https://docs.djangoproject.com/en/6.1/topics/db/optimization/"
+title = "Django: Database Access Optimization: a query in a loop could end up doing many database queries when only one is needed, and bulk updates don't call the save() method"
 
 [[sources]]
 url = "https://www.sqlite.org/np1queryprob.html"
@@ -100,13 +100,13 @@ url = "https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/"
 title = "Django documentation: Fetch modes: FETCH_PEERS loads a missing field for the whole batch"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/ref/models/querysets/"
+url = "https://docs.djangoproject.com/en/6.1/ref/models/querysets/"
 title = "Django documentation: QuerySet API: prefetch_related and filters in the loop; select_for_update with of"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/topics/db/aggregation/"
+url = "https://docs.djangoproject.com/en/6.1/topics/db/aggregation/"
 title = "Django documentation: Aggregation: Combining multiple aggregations yields the wrong results without distinct"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/topics/testing/tools/"
+url = "https://docs.djangoproject.com/en/6.1/topics/testing/tools/"
 title = "Django documentation: Testing tools: assertNumQueries"

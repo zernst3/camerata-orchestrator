@@ -28,7 +28,7 @@ url = "https://www.postgresql.org/docs/current/sql-createindex.html"
 title = "PostgreSQL: CREATE INDEX: a standard build locks out writes, and CONCURRENTLY can't run in a transaction"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/ref/models/fields/"
+url = "https://docs.djangoproject.com/en/6.1/ref/models/fields/"
 title = "Django documentation: Model field reference: an index is created on a ForeignKey automatically"
 
 [[sources]]

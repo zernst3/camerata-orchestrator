@@ -37,7 +37,7 @@ url = "https://supabase.com/docs/guides/database/functions"
 title = "Supabase documentation: Database functions: called from the app with rpc(), security invoker is preferred and any role can call a new function until execute is revoked"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/topics/db/transactions/"
+url = "https://docs.djangoproject.com/en/6.1/topics/db/transactions/"
 title = "Django documentation: Database transactions: atomic commits the block of code or rolls its changes back on an exception"
 
 [[sources]]

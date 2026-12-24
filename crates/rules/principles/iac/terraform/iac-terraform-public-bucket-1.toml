@@ -70,7 +70,8 @@ use says it serves public files. The fault is a written public grant: a `public-
 `public-read-write` ACL, an `Allow` statement for the principal `*` without a condition that
 narrows it, a Google Cloud grant to `allUsers` or `allAuthenticatedUsers`, or an Azure container
 with the access type `blob` or `container`. Unless a public access block on the bucket, the
-account or the organization stops it, everyone can then fetch the files without a login. The written
+account or the organization stops it, everyone can then fetch the files without a login. `allAuthenticatedUsers` asks for a login, but any
+Google account will do, so it protects nothing. The written
 grant is a fault also when such a block can't be seen. It is critical when the bucket holds customer or private data or when everyone can write, and high
 otherwise. A weaker form is medium: `aws_s3_bucket_public_access_block` has one of its four
 arguments set to `false` or left out, which means `false` and no public grant exists. Nothing is
@@ -136,4 +137,4 @@ Then remove the public grant and set all four arguments of `aws_s3_bucket_public
 without a login is refused and that the app can still read it.
 """
 effort = "medium"
-why = "With a public grant that no block stops everyone can fetch the files without a login, and with public writing they can replace them. With only the block switched off, one more mistaken line makes the bucket public."
+why = "With a public grant that no block stops everyone can fetch the files, without a login or with any Google account, and with public writing they can replace them. With only the block switched off, one more mistaken line makes the bucket public."

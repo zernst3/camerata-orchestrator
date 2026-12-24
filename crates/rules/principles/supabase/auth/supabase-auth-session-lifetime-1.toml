@@ -13,7 +13,7 @@ applies_to = { paths = ["**/supabase/config.toml", "**/supabase/config.jsonc", "
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to the settings of Supabase Auth in `supabase/config.toml`, `config.jsonc` or Terraform. The fault is `enable_refresh_token_rotation = false`, or an access token (`jwt_expiry`) that lives longer than a day, in settings that reach a live project. Not a fault: a lifetime of up to a day, the default reuse interval, a missing setting, because the defaults are safe, and a file for the local stack. The live values can differ from the file. Logins that the app issues itself belong to ARCH-TOKEN-REFRESH-ROTATION-1. Coverage is by review of the code."
+qualifies = "Applies to the settings of Supabase Auth in `supabase/config.toml`, `config.jsonc` or Terraform. The fault is `enable_refresh_token_rotation = false`, or an access token (`jwt_expiry`) that lives longer than a day, in settings that reach a live project. Not a fault: a lifetime of up to a day, the default reuse interval and a file for the local stack. When a setting is missing, the answer is \"not determined\", because the defaults are safe but the live values can differ from the file. Logins that the app issues itself belong to ARCH-TOKEN-REFRESH-ROTATION-1. Coverage is by review of the code."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/local-development/cli/config"
@@ -43,11 +43,16 @@ why = "Supabase gives each login two tokens. The access token proves who the use
 [[option]]
 id = "rotate-refresh-tokens-and-bound-jwt-expiry"
 label = "Refresh tokens are replaced at each use, and access tokens live for a day at most"
-directive = "A Supabase project replaces refresh tokens at each use and keeps access tokens short-lived. The fault is `enable_refresh_token_rotation = false` (`refresh_token_rotation_enabled` in Terraform) in the `[auth]` settings of a live project: the same refresh token can then be used again and again until the session is ended, and nothing notices when a stolen copy is used beside the real one. This is high at least. It is also a fault when `jwt_expiry` (`jwt_exp` in Terraform) is longer than a day (86400 seconds), because the database accepts such a token until it expires, also after the user has signed out. This is medium. A value counts when the code shows that it reaches a live project: a script or a workflow runs `supabase config push`, a `[remotes.<name>]` entry in the file names the live project, or Terraform sets it. These are correct and not a fault: a setting that isn't in the file, because the defaults are safe (rotation on, 3600 seconds); an access token that lives for up to a day; a `refresh_token_reuse_interval` near the default of 10 seconds, which two tabs and a server that renders pages need; no limit for the length of a session, because that is a choice of the product; a settings file that only serves the local stack or a preview, such as the one `supabase init` writes. A login that the app issues itself, without Supabase, belongs to ARCH-TOKEN-REFRESH-ROTATION-1. When nothing shows that the file reaches a live project, the answer is \"not determined\" and no fault is asserted, because the live settings are often made in the dashboard."
+directive = "A Supabase project replaces refresh tokens at each use and keeps access tokens short-lived. The fault is `enable_refresh_token_rotation = false` (`refresh_token_rotation_enabled` in Terraform) in the `[auth]` settings of a live project: the same refresh token can then be used again and again until the session is ended, and nothing notices when a stolen copy is used beside the real one. This is high at least. It is also a fault when `jwt_expiry` (`jwt_exp` in Terraform) is longer than a day (86400 seconds), because the database accepts such a token until it expires, also after the user has signed out. This is medium. A value counts when the code shows that it reaches a live project: a script or a workflow runs `supabase config push`, a `[remotes.<name>]` entry in the file names the live project, or Terraform sets it. These are correct and not a fault: an access token that lives for up to a day; a `refresh_token_reuse_interval` near the default of 10 seconds, which two tabs and a server that renders pages need; no limit for the length of a session, because that is a choice of the product; a settings file that only serves the local stack or a preview, such as the one `supabase init` writes. A login that the app issues itself, without Supabase, belongs to ARCH-TOKEN-REFRESH-ROTATION-1. When nothing shows that the file reaches a live project, or when a file that does lacks one of these settings, the answer for it is \"not determined\" and no fault is asserted: the defaults are safe (rotation on, 3600 seconds), but the live settings are often made in the dashboard."
 remediation = """
-Look at the live value in the Supabase dashboard first, because it can differ from the file. Set `enable_refresh_token_rotation = true` in the settings file that is applied to the live project, also when it is on in the dashboard, because the next push would switch it off there. If it is off in the dashboard, push the file. `supabase config push` applies the whole file and shows the differences before it asks: read them, and stop when it would change something else, such as `site_url` to an address on `localhost`. Before that, look whether anything
-uses one refresh token more than once, such as a script, a second server or a mobile app that keeps
-the old one. It has to store the new token after each refresh, or its login ends.
+Look at the live value in the Supabase dashboard first, because it can differ from the file. Set
+`enable_refresh_token_rotation = true` in the settings file that is applied to the live project,
+also when it is on in the dashboard, because the next push would switch it off there. If it is off
+in the dashboard, push the file. `supabase config push` applies the whole file and shows the
+differences before it asks: read them, and stop when it would change something else, such as
+`site_url` to an address on `localhost`. Before that, look whether anything uses one refresh token
+more than once, such as a script, a second server or a mobile app that keeps the old one. It has to
+store the new token after each refresh, or its login ends.
 
 For the lifetime of the access token, set `jwt_expiry = 3600`, the default, unless there is a reason
 for more. The client library refreshes by itself. Code that stores an access token and never
@@ -67,9 +72,14 @@ violates = true
 label = "Refresh tokens are never replaced, or access tokens live longer than a day"
 directive = "The settings of a live project have `enable_refresh_token_rotation = false`, or a `jwt_expiry` of more than 86400 seconds."
 remediation = """
-Look at the live value in the Supabase dashboard first, because it can differ from the file. Set `enable_refresh_token_rotation = true` in the settings file that is applied to the live project, also when it is on in the dashboard, because the next push would switch it off there. If it is off in the dashboard, push the file. `supabase config push` applies the whole file and shows the differences before it asks: read them, and stop when it would change something else, such as `site_url` to an address on `localhost`. Before that, look whether anything
-uses one refresh token more than once, such as a script, a second server or a mobile app that keeps
-the old one. It has to store the new token after each refresh, or its login ends.
+Look at the live value in the Supabase dashboard first, because it can differ from the file. Set
+`enable_refresh_token_rotation = true` in the settings file that is applied to the live project,
+also when it is on in the dashboard, because the next push would switch it off there. If it is off
+in the dashboard, push the file. `supabase config push` applies the whole file and shows the
+differences before it asks: read them, and stop when it would change something else, such as
+`site_url` to an address on `localhost`. Before that, look whether anything uses one refresh token
+more than once, such as a script, a second server or a mobile app that keeps the old one. It has to
+store the new token after each refresh, or its login ends.
 
 For the lifetime of the access token, set `jwt_expiry = 3600`, the default, unless there is a reason
 for more. The client library refreshes by itself. Code that stores an access token and never

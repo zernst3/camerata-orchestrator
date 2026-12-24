@@ -12,7 +12,7 @@ max_severity = "high"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Deterministic over Firestore and Realtime Database rules the project deploys (Storage rules are reported by the Storage rule). A condition that is exactly the signed in check (request.auth != null and its spelled out equivalents, or auth != null in Realtime Database) is reported; any extra condition, such as a verified email or a membership lookup, makes it narrower and is not reported, and helper functions are expanded before the check. A grant at the root is asserted as high, a write side grant on a named path is asserted as high, and a read on a named path is held, because shared data among signed in users is a legitimate design. Paths with a public word are silent for reads, and a signed in only write there is held at medium (shared public folders are a legitimate design, so the client confirms). A rules file that firebase.json does not name (found only by its conventional name, or in a repository with no firebase.json) or that sits under an examples, example, samples, sample or docs folder is held for review with the reason stated, never asserted, and a critical severity is lowered to high. Rules edited in the Firebase console never land in the repository, so a repository scan reads only the rules file the project deploys."
+qualifies = "Deterministic over Firestore and Realtime Database rules the project deploys (Storage rules are reported by the Storage rule). A condition that is exactly the signed in check (request.auth != null and its spelled out equivalents, or auth != null in Realtime Database) is reported; helper functions are expanded before the check, and a condition joined with a function that always returns true counts as absent. Any other extra condition makes it narrower for the mechanical check, which then stays silent. The review of the code follows the directive and reports a rule on private data that only asks for a verified email as well. A grant at the root is asserted as high, a write side grant on a named path is asserted as high, and a read on a named path is held, because shared data among signed in users is a legitimate design. Paths with a public word are silent for reads, and a signed in only write there is held at medium (the review decides it by the directive, which calls an update or delete by any account a fault on shared content too). A rules file that firebase.json does not name (found only by its conventional name, or in a repository with no firebase.json) or that sits under an examples, example, samples, sample or docs folder is held for review with the reason stated, never asserted, and a critical severity is lowered to high. Rules edited in the Firebase console never land in the repository, so a repository scan reads only the rules file the project deploys."
 
 [[sources]]
 url = "https://firebase.google.com/docs/rules/insecure-rules"
@@ -46,21 +46,21 @@ directive = "Rules on data that belongs to one user, a team or a customer name t
 remediation = """
 First compare the rules in the repository with the ones that are live in the Firebase console and
 keep a copy of the live ones, because a deploy replaces them. On `<path>`, keep the signed in
-condition only for what every account holder is meant to see. For all other operations add an
-owner, member or role check. In Firestore, split the rule by operation: create compares
-`request.auth.uid` to `request.resource.data.ownerId`, read and delete compare it to
-`resource.data.ownerId` and update compares it to `resource.data.ownerId` and also requires
-`request.resource.data.ownerId == resource.data.ownerId`. A path that holds the user's id, such as
-`/users/{userId}`, needs only `request.auth.uid == userId`. In Realtime Database, a node for each
-user uses `auth != null && auth.uid === $uid`. For a record with an owner field, always keep
-`auth != null` beside the owner check: a missing owner and a missing sign in are both null there,
-so without it a record that has no owner is open to everyone. Before you deploy, add the owner to
-stored documents that lack it, from a script on a server and after an export, and release app code
-whose list queries filter on the owner. Without the field nobody can reach the document any more,
-and a list query without the filter is refused as a whole. Under a rule that compares the
-stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
-path it is allowed and returns nothing. Verify in the emulator that a second signed in user is refused for the first user's
-documents and that the first user can still create, read, change, delete and list their own.
+condition only for what every account holder is meant to see. For all other operations add an owner,
+member or role check. In Firestore, split the rule by operation: create compares `request.auth.uid`
+to `request.resource.data.ownerId`, read and delete compare it to `resource.data.ownerId` and update
+compares it to `resource.data.ownerId` and also requires `request.resource.data.ownerId ==
+resource.data.ownerId`. A path that holds the user's id, such as `/users/{userId}`, needs only
+`request.auth.uid == userId`. In Realtime Database, a node for each user uses `auth != null &&
+auth.uid === $uid`. For a record with an owner field, always keep `auth != null` beside the owner
+check: a missing owner and a missing sign in are both null there, so without it a record that has no
+owner is open to everyone. Before you deploy, add the owner to stored documents that lack it, from a
+script on a server and after an export, and release app code whose list queries filter on the owner.
+Without the field nobody can reach the document any more, and a list query without the filter is
+refused as a whole. Under a rule that compares the stored owner, a read of a document that doesn't
+exist is refused too. Under a rule on the id in the path it is allowed and returns nothing. Verify
+in the emulator that a second signed in user is refused for the first user's documents and that the
+first user can still create, read, change, delete and list their own.
 """
 effort = "medium"
 why = "Naming the owner, a member or a role keeps one user's data out of reach of every other account."
@@ -73,21 +73,21 @@ directive = "A rule on data that belongs to one user, team or customer lets in e
 remediation = """
 First compare the rules in the repository with the ones that are live in the Firebase console and
 keep a copy of the live ones, because a deploy replaces them. On `<path>`, keep the signed in
-condition only for what every account holder is meant to see. For all other operations add an
-owner, member or role check. In Firestore, split the rule by operation: create compares
-`request.auth.uid` to `request.resource.data.ownerId`, read and delete compare it to
-`resource.data.ownerId` and update compares it to `resource.data.ownerId` and also requires
-`request.resource.data.ownerId == resource.data.ownerId`. A path that holds the user's id, such as
-`/users/{userId}`, needs only `request.auth.uid == userId`. In Realtime Database, a node for each
-user uses `auth != null && auth.uid === $uid`. For a record with an owner field, always keep
-`auth != null` beside the owner check: a missing owner and a missing sign in are both null there,
-so without it a record that has no owner is open to everyone. Before you deploy, add the owner to
-stored documents that lack it, from a script on a server and after an export, and release app code
-whose list queries filter on the owner. Without the field nobody can reach the document any more,
-and a list query without the filter is refused as a whole. Under a rule that compares the
-stored owner, a read of a document that doesn't exist is refused too. Under a rule on the id in the
-path it is allowed and returns nothing. Verify in the emulator that a second signed in user is refused for the first user's
-documents and that the first user can still create, read, change, delete and list their own.
+condition only for what every account holder is meant to see. For all other operations add an owner,
+member or role check. In Firestore, split the rule by operation: create compares `request.auth.uid`
+to `request.resource.data.ownerId`, read and delete compare it to `resource.data.ownerId` and update
+compares it to `resource.data.ownerId` and also requires `request.resource.data.ownerId ==
+resource.data.ownerId`. A path that holds the user's id, such as `/users/{userId}`, needs only
+`request.auth.uid == userId`. In Realtime Database, a node for each user uses `auth != null &&
+auth.uid === $uid`. For a record with an owner field, always keep `auth != null` beside the owner
+check: a missing owner and a missing sign in are both null there, so without it a record that has no
+owner is open to everyone. Before you deploy, add the owner to stored documents that lack it, from a
+script on a server and after an export, and release app code whose list queries filter on the owner.
+Without the field nobody can reach the document any more, and a list query without the filter is
+refused as a whole. Under a rule that compares the stored owner, a read of a document that doesn't
+exist is refused too. Under a rule on the id in the path it is allowed and returns nothing. Verify
+in the emulator that a second signed in user is refused for the first user's documents and that the
+first user can still create, read, change, delete and list their own.
 """
 effort = "medium"
 why = "Anyone who can make an account can read or change the data of every other user under the path, and where anonymous sign in is on, that takes no more than a call. Firebase's guide lists access for any signed in user among the patterns it doesn't recommend."

@@ -1,5 +1,5 @@
 id = "SQL-INVARIANTS-CONSTRAINTS-1"
-version = 6
+version = 7
 title = "What the code relies on in stored data is also enforced by the database"
 domain = "sql"
 layer = "universal"
@@ -23,7 +23,7 @@ url = "https://raw.githubusercontent.com/ankane/strong_migrations/master/README.
 title = "Strong Migrations: adding a unique constraint, a check or NOT NULL directly blocks reads and writes on a large table"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/6.0/ref/models/fields/"
+url = "https://docs.djangoproject.com/en/6.1/ref/models/fields/"
 title = "Django documentation: Model field reference: ForeignKey creates the constraint unless db_constraint is False"
 
 [[sources]]
