@@ -80,7 +80,7 @@ ARCH-READ-NEEDED-COLUMNS-1	defect	-	yes	-	medium	-	*lists-load-no-unread-large-c
 ARCH-REFUND-AUTHORIZATION-1	defect	yes	yes	high	-	-	*scoped-authorization-and-amount-bound !role-permission-check-only-no-amount-bound
 ARCH-REPO-PER-AGGREGATE-1	decision_with_floor	-	yes	-	low	-	*one-repository-abstraction-per-aggregate-declared-in-the-domain-layer the-domain-layer-declares-a-single-generic-repos the-domain-layer-declares-one-repository-abstrac the-domain-layer-declares-no-repository-abstract cqrs-read-model-queries-bypass-the-aggregate-rep !the-same-query-stands-in-several-repositories
 ARCH-REPO-RETURNS-DOMAIN-1	decision_with_floor	-	yes	-	medium	-	*repositories-return-domain-types-never-persistence-representations !repository-methods-return-the-persistence-librar repository-methods-return-a-thin-wrapper-over-th repository-methods-return-persistence-types-from
-ARCH-REQUEST-DATA-ISOLATION-1	defect	yes	yes	medium	high	-	*request-data-stays-with-its-request !request-data-is-kept-in-a-shared-place
+ARCH-REQUEST-DATA-ISOLATION-1	defect	yes	yes	medium	-	-	*request-data-stays-with-its-request !request-data-is-kept-in-a-shared-place
 ARCH-REQUEST-LIMITS-1	default_with_exceptions	-	yes	-	medium	-	*incoming-requests-have-size-and-time-limits !incoming-requests-have-no-limit
 ARCH-RESOURCE-LIFECYCLE-1	defect	-	yes	-	-	-	*the-app-owns-its-subprocess-and-temp-artifact-lifecycle !subprocess-and-temp-lifecycle-are-left-implicit
 ARCH-RESPONSE-FIELD-PROJECTION-1	defect	yes	yes	medium	-	-	*explicit-allowlist-projection-not-default-serialize-all !default-serialize-whole-model-rely-on-client-to-not-use-extra-fields !strip-sensitive-fields-client-side-after-hydration

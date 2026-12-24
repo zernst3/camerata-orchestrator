@@ -1,5 +1,5 @@
 id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
-version = 1
+version = 2
 title = "A larger server records its errors with a level that tells them from ordinary notices"
 domain = "universal"
 layer = "universal"
@@ -44,15 +44,17 @@ why = "Among thousands of lines an error looks like any other line when it carri
 [[option]]
 id = "errors-are-recorded-with-a-level"
 label = "A larger server records its errors with a level, so that they stand out from ordinary notices"
-directive = "A server program that runs all the time records its errors with a level and, where it helps, with named fields such as the id of the order or the request. The fault is such a program with about ten request handlers or more, or a worker of that size, whose errors go out only as loose text: `print(e)` or `print(f\"Error saving order: {e}\")` in an `except` block, `console.log(err)` or `console.log('Error saving order', err)` in a `catch` block, in most of the places that record an error. The word \"error\" somewhere in the text is no level. Nothing tells an error from a notice there, so an alert can't tell them apart and a search has to guess the words. It is one problem for the whole project, with two or three places as examples and never one for each place, and it is low. These are correct and not a fault: `console.error` and `console.warn`, also with loose text; Python's `logging` in any form, also without settings of its own; the logger of the framework (`app.logger`, `fastify.log`, the `Logger` of NestJS); any logging library, with or without fields; `traceback.print_exc()` and `print(..., file=sys.stderr)`, which write to the error output; a level that the program writes in the same form into each line, such as `[ERROR]` at its start or a JSON line with `level`; an error that goes to an error tracker such as Sentry, or that is raised on to a framework which logs it; `print` and `console.log` for notices, such as the port at the start; a few places among many that do it well; a small program with fewer handlers; edge functions and serverless functions, whose platform collects the console; a script, a command line tool, a notebook, a job that runs and ends, a seed, a test, a prototype or an example; code in the browser. Missing fields alone are no fault, and no particular logger is required. When the code doesn't show how the program is run or whether something around it adds the level, the answer is \"not determined\" and no fault is asserted. A program that has adopted a structured logger and still has bare calls beside it belongs to ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 alone. An error that isn't recorded at all belongs to ARCH-OBSERVABILITY-SILENT-FAILURE-1; `print` and `console.log` do record it. What a line gives away is another fault and belongs to ARCH-NO-LEAKY-ERROR-DETAILS-1 and SEC-NO-SENSITIVE-DATA-IN-LOGS-1."
+directive = "A server program that runs all the time records its errors with a level and, where it helps, with named fields such as the id of the order or the request. The fault is such a program with about ten request handlers or more, or a worker of that size, whose errors go out only as loose text: `print(e)` or `print(f\"Error saving order: {e}\")` in an `except` block, `console.log(err)` or `console.log('Error saving order', err)` in a `catch` block, in most of the places that record an error. The word \"error\" somewhere in the text is no level. Nothing tells an error from a notice there, so an alert can't tell them apart and a search has to guess the words. It is one problem for the whole project, with two or three places as examples and never one for each place, and it is low. These are correct and not a fault: `console.error` and `console.warn`, also with loose text; Python's `logging` in any form, also without settings of its own; the logger of the framework (`app.logger`, `fastify.log`, the `Logger` of NestJS); any logging library, with or without fields; `traceback.print_exc()` and `print(..., file=sys.stderr)`, which write to the error output; a level that the program writes in the same form into each line, such as `[ERROR]` at its start or a JSON line with `level`; an error that goes to an error tracker such as Sentry, or that is raised on to a framework which logs it; `print` and `console.log` for notices, such as the port at the start; a few places among many that do it well; a small program with fewer handlers; edge functions and serverless functions, whose platform collects the console; a script, a command line tool, a notebook, a job that runs and ends, a seed, a test, a prototype or an example; code in the browser. Missing fields alone are no fault, and no particular logger is required. When the code doesn't show how the program is run or whether something around it adds the level, the answer is \"not determined\" and no fault is asserted. A program that has adopted a structured logger and still has bare calls beside it belongs to ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 alone where that rule is in your list. An error that isn't recorded at all belongs to ARCH-OBSERVABILITY-SILENT-FAILURE-1; `print` and `console.log` do record it. What a line gives away is another fault and belongs to ARCH-NO-LEAKY-ERROR-DETAILS-1 and SEC-NO-SENSITIVE-DATA-IN-LOGS-1."
 remediation = """
-Take what the language brings along. In Python set `logging.basicConfig(level=logging.INFO)` once where the
-program starts, and with httpx also `logging.getLogger('httpx').setLevel(logging.WARNING)`, because it writes
-whole addresses at INFO, with any key that stands in them. Write `logger = logging.getLogger(__name__)` at the top of each file and replace `print(e)` in an
-`except` block at <path> with `logger.exception('Sending the receipt failed')`, which adds the stack. If the server
-or the framework already sets up logging, use its settings and add none. In Node.js replace
-`console.log(err)` with `console.error('Sending the receipt failed', { orderId }, err)`, or use the framework's logger. After a failed
-database call write only the error's code, the name of the constraint and the stack without its first line,
+Take what the language brings along. In Python set `logging.basicConfig(level=logging.INFO)` once
+where the program starts, and with httpx also
+`logging.getLogger('httpx').setLevel(logging.WARNING)`, because it writes whole addresses at INFO,
+with any key that stands in them. Write `logger = logging.getLogger(__name__)` at the top of each
+file and replace `print(e)` in an `except` block at <path> with `logger.exception('Sending the
+receipt failed')`, which adds the stack. If the server or the framework already sets up logging, use
+its settings and add none. In Node.js replace `console.log(err)` with `console.error('Sending the
+receipt failed', { orderId }, err)`, or use the framework's logger. After a failed database call
+write only the error's code, the name of the constraint and the stack without its first line,
 because the message and the detail can repeat a customer's value.
 
 Start with the places that handle payments, sign-in and jobs; the others can follow. Keep passwords, tokens and
@@ -61,7 +63,8 @@ the old text or read only the normal output, because Python's `logging` and `con
 output. If your host marks everything there as an error, hand `stream=sys.stdout` to `basicConfig` and put the
 level into its `format`.
 
-Verify on a test copy: cause one error and confirm that it appears once in the log, with its level and its stack.
+Verify on a test copy: cause one error and confirm that it appears once in the log, with its level
+and its stack.
 """
 effort = "low"
 why = "An alert can wait for errors, and a search finds them without knowing their words."
@@ -72,13 +75,15 @@ violates = true
 label = "A larger server records its errors only as loose text with `print` or `console.log`"
 directive = "A server program that runs all the time, with about ten request handlers or more, writes its errors with `print` or `console.log` and nothing marks them as errors."
 remediation = """
-Take what the language brings along. In Python set `logging.basicConfig(level=logging.INFO)` once where the
-program starts, and with httpx also `logging.getLogger('httpx').setLevel(logging.WARNING)`, because it writes
-whole addresses at INFO, with any key that stands in them. Write `logger = logging.getLogger(__name__)` at the top of each file and replace `print(e)` in an
-`except` block at <path> with `logger.exception('Sending the receipt failed')`, which adds the stack. If the server
-or the framework already sets up logging, use its settings and add none. In Node.js replace
-`console.log(err)` with `console.error('Sending the receipt failed', { orderId }, err)`, or use the framework's logger. After a failed
-database call write only the error's code, the name of the constraint and the stack without its first line,
+Take what the language brings along. In Python set `logging.basicConfig(level=logging.INFO)` once
+where the program starts, and with httpx also
+`logging.getLogger('httpx').setLevel(logging.WARNING)`, because it writes whole addresses at INFO,
+with any key that stands in them. Write `logger = logging.getLogger(__name__)` at the top of each
+file and replace `print(e)` in an `except` block at <path> with `logger.exception('Sending the
+receipt failed')`, which adds the stack. If the server or the framework already sets up logging, use
+its settings and add none. In Node.js replace `console.log(err)` with `console.error('Sending the
+receipt failed', { orderId }, err)`, or use the framework's logger. After a failed database call
+write only the error's code, the name of the constraint and the stack without its first line,
 because the message and the detail can repeat a customer's value.
 
 Start with the places that handle payments, sign-in and jobs; the others can follow. Keep passwords, tokens and
@@ -87,7 +92,8 @@ the old text or read only the normal output, because Python's `logging` and `con
 output. If your host marks everything there as an error, hand `stream=sys.stdout` to `basicConfig` and put the
 level into its `format`.
 
-Verify on a test copy: cause one error and confirm that it appears once in the log, with its level and its stack.
+Verify on a test copy: cause one error and confirm that it appears once in the log, with its level
+and its stack.
 """
 effort = "low"
 why = "An error looks like any other line, so no alert notices it and it is hard to find among thousands of lines. Customers report the outage first."

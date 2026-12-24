@@ -87,7 +87,7 @@ const AI_APP: &[Case] = &[
         allowed: "<documents>${documents}</documents>",
         fault: "Use these documents:\\n${documents}`",
         named: "an uploaded document, a web page, an email, a review or a stored text that customers or strangers can write, put into a `system` or `developer` message",
-        accepted: "the user's own name, company or profile",
+        accepted: "the name, company or profile of the user who makes this call",
     },
     Case {
         rule: "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
@@ -179,7 +179,7 @@ const APP_BEHAVIOR: &[Case] = &[
         ext: "ts",
         allowed: "createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY",
         fault: "await fetch(\"https://api.resend.com/emails\", {",
-        named: "the same service set up in three or more files of one program in ways that differ",
+        named: "three or more files write their requests by hand, with the address, the headers and the handling of errors repeated and not the same",
         accepted: "the browser, server, proxy and admin clients of Supabase",
     },
     Case {

@@ -14,7 +14,7 @@ min_severity = "high"
 default = true
 cwe = ["CWE-488"]
 verification = "grounded"
-qualifies = "Applies to caches on the server that more than one person's requests share. The fault is an answer that differs between people, kept under a key that names neither the person nor the team. Not a fault: an id in the key or in the arguments that form it, a cache that lives for one request, data that is the same for everyone and a cache in one person's browser. When the key or the cached function isn't visible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to caches on the server that more than one person's requests share, the cache interceptor of NestJS included. The fault is an answer that differs between people, kept under a key that names neither the person nor the team. Not a fault: an id in the key or in the arguments that form it, a cache that lives for one request, data that is the same for everyone and a cache in one person's browser. When the key or the cached function isn't visible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://nextjs.org/docs/app/api-reference/functions/unstable_cache"
@@ -48,6 +48,10 @@ title = "React documentation: cache: the results are cleared for each server req
 url = "https://cwe.mitre.org/data/definitions/488.html"
 title = "CWE-488: Exposure of Data Element to Wrong Session"
 
+[[sources]]
+url = "https://docs.nestjs.com/data/caching"
+title = "NestJS documentation: Caching: CacheInterceptor stores answers under the request address, and trackBy adds other factors such as the Authorization header"
+
 [decision]
 question = "Can a cache on the server hand one person's data to another?"
 default = "the-key-names-the-person-or-the-team"
@@ -56,13 +60,14 @@ why = "A cache keeps an answer so that the next request gets it faster. When the
 [[option]]
 id = "the-key-names-the-person-or-the-team"
 label = "An answer that differs between people is kept in a shared cache under a key that names the person or the team"
-directive = "An answer that belongs to one person or team is cached on the server only under a key that names them. Everyone the server answers shares such a cache: Redis, `unstable_cache` and `use cache` in Next.js, a variable, an object or a `Map` at the top of a server file, Django's `cache.set()` and `{% cache %}`, `functools.lru_cache` and a TanStack `QueryClient` at the top of a file that loads personal data while rendering on the server. The fault is a personal answer in one of them whose key leaves the person out: `redis.set('dashboard', ...)` with the signed-in user's figures, `unstable_cache(() => getOrders(userId), ['orders'])` with `userId` from outside the function (an id in `tags` keeps nobody apart), `lru_cache` on a function that reads the current user from anywhere but its arguments, `{% cache 500 sidebar %}` around a user's name or `let currentUser` that each request sets. It is the same fault when the answer depends on a role or a team that the key lacks. Show the entry, what in it is personal and the key. One entry is one problem, critical when contact, payment or health data, private messages or a login token can reach another person and high otherwise. These are correct and not a fault: a key with the user's id, with the team's id when everyone in the team may see the answer or with a record's id when the right to read it is checked before each read of the cache; an id passed as an argument of `unstable_cache` or `lru_cache`, because arguments are part of the key; an argument of a function under `use cache` or a value it takes from the function around it, because Next.js adds both to the key (a variable at the top of a file or a value from a request store isn't added), and `use cache: private`; `React.cache`, a DataLoader or another cache that lives for one request; a `QueryClient` made for each request, used only in the browser or into which the server loads nothing; an answer that is the same for everyone; a figure over all customers that names nobody; a session or a login code under its own random key. When you can't see the key, the cached function or whether the answer differs between people, the answer is \"not determined\". A whole page or answer that a CDN, a proxy or the framework keeps belongs to ARCH-NO-STORE-SENSITIVE-RESPONSES-1, the cache interceptor of NestJS to JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1 and an entry that is never renewed to ARCH-HOT-READ-CACHE-1."
+directive = "An answer that belongs to one person or team is cached on the server only under a key that names them. Everyone the server answers shares such a cache: Redis, `unstable_cache` and `use cache` in Next.js, a variable, an object or a `Map` at the top of a server file, Django's `cache.set()` and `{% cache %}`, `functools.lru_cache` NestJS's `CacheInterceptor` or one of the app's own, which keeps the answer of a route under its address, and a TanStack `QueryClient` at the top of a file that loads personal data while rendering on the server. The fault is a personal answer in one of them whose key leaves the person out: `redis.set('dashboard', ...)` with the signed-in user's figures, `unstable_cache(() => getOrders(userId), ['orders'])` with `userId` from outside the function (an id in `tags` keeps nobody apart), `lru_cache` on a function that reads the current user from anywhere but its arguments, `{% cache 500 sidebar %}` around a user's name or a NestJS interceptor on a route whose answer depends on who is signed in (guards run before it and let the next signed-in person through to the stored answer). It is the same fault when the answer depends on a role or a team that the key lacks. Show the entry, what in it is personal and the key. One entry is one problem, critical when contact, payment or health data, private messages or a login token can reach another person and high otherwise. These are correct and not a fault: a key with the user's id, with the team's id when everyone in the team may see the answer or with a record's id when the right to read it is checked before each read of the cache; an id passed as an argument of `unstable_cache` or `lru_cache`, because arguments are part of the key; a `trackBy` of its own that adds the user or the team to the interceptor's key, or an address that holds the user's id and is checked by a guard; an argument of a function under `use cache` or a value it takes from the function around it, because Next.js adds both to the key (a variable at the top of a file or a value from a request store isn't added), and `use cache: private`; `React.cache`, a DataLoader or another cache that lives for one request; a `QueryClient` made for each request, used only in the browser or into which the server loads nothing; an answer that is the same for everyone; a figure over all customers that names nobody; a session or a login code under its own random key. When you can't see the key, the cached function or whether the answer differs between people, the answer is \"not determined\". A whole page or answer that a CDN, a proxy or the framework keeps belongs to ARCH-NO-STORE-SENSITIVE-RESPONSES-1 (what a NestJS interceptor keeps is judged here) and an entry that is never renewed to ARCH-HOT-READ-CACHE-1. Data that is set for one request and read by another without being meant as a cache, such as `let currentUser` in a server file, and a query client that a Vue app shares between requests belong to ARCH-REQUEST-DATA-ISOLATION-1 where that rule is in your list."
 remediation = """
 At <path> put the id of the signed-in user or the team into the key, and take it from the checked
 session and never from the request body. Add the role when the answer depends on it. With
 `unstable_cache`, pass the id as an argument or add it to the list of keys; `tags` don't count. In
-Django, add it to the `{% cache %}` tag. Create a `QueryClient` for each request on the server, and
-keep the current user in the request and never in a variable at the top of a file. If you aren't
+Django, add it to the `{% cache %}` tag. Create a `QueryClient` for each request on the server. In
+NestJS, take the interceptor off the routes whose answer depends on the user, bind it only to those that
+are the same for everyone, or give it a `trackBy` that adds the id. If you aren't
 sure that every personal value is in the key, stop caching this answer today and add the cache again
 later. Give the keys a new prefix, such as `v2:orders:`, so that no old mixed entry is read after
 the release. During the release, old servers go on handing out mixed entries. Switch this cache off for
@@ -87,8 +92,9 @@ remediation = """
 At <path> put the id of the signed-in user or the team into the key, and take it from the checked
 session and never from the request body. Add the role when the answer depends on it. With
 `unstable_cache`, pass the id as an argument or add it to the list of keys; `tags` don't count. In
-Django, add it to the `{% cache %}` tag. Create a `QueryClient` for each request on the server, and
-keep the current user in the request and never in a variable at the top of a file. If you aren't
+Django, add it to the `{% cache %}` tag. Create a `QueryClient` for each request on the server. In
+NestJS, take the interceptor off the routes whose answer depends on the user, bind it only to those that
+are the same for everyone, or give it a `trackBy` that adds the id. If you aren't
 sure that every personal value is in the key, stop caching this answer today and add the cache again
 later. Give the keys a new prefix, such as `v2:orders:`, so that no old mixed entry is read after
 the release. During the release, old servers go on handing out mixed entries. Switch this cache off for

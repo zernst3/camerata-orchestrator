@@ -77,19 +77,19 @@ why = "A file name from a request can hold more than a name. With `../` or a ful
 [[option]]
 id = "the-path-stays-inside-its-folder"
 label = "File names and paths from outside are checked or replaced, so they stay inside the folder that the code chose"
-directive = "A name or a path that comes from a request, an upload or an archive never leaves the folder that the code chose. The fault is such a text in a path on the server's disk, to read, write or delete, with no check of the result: `readFile(path.join(dir, req.params.name))`, `open(f\"uploads/{file.filename}\", \"wb\")` in FastAPI, an entry of an archive written to `path.join(dest, entry.name)` or a template that the request picks. It is the same fault when the name was stored first and is used later. These don't close it: `path.join` or `path.normalize` alone, `../` cut out of the text, `startsWith(dir)` without the separator (`/uploads-old` passes) and `os.path.join`, where a part that begins with `/` drops the folder. Show where the text comes from and where the file is opened. One handler is one problem, critical when it works without a login and high otherwise. These are correct and not a fault: a path from a list or a name that the server made (`crypto.randomUUID()`, Multer's `dest`); a path that is resolved and then compared with the folder (`path.relative`, `startsWith(dir + path.sep)`, `is_relative_to` after `resolve()`, `os.path.commonpath`); `res.sendFile(name, { root })`, `send_from_directory`, `safe_join` or a server for static files; a bare name, as from `path.basename`, `secure_filename`, Multer's `originalname` without `preservePath` or Django's `request.FILES` (when it names a folder or something to delete or move, the code must also refuse an empty name, `.` and `..`); a value limited to a number, a UUID, a fixed choice or letters and digits; `extract()` and `extractall()` of Python's `zipfile`, `tarfile` extraction with the `data` filter (the default from Python 3.14) or another library that refuses or strips such names (names read from the archive and written by the code's own `open()` are the fault unless the resulting path is checked); a bundled `import()` with a fixed folder; a page built only for known names; a script whose paths come from the developer. When the check may stand in code that you can't see, the answer is \"not determined\". A file in Supabase Storage belongs to SUPABASE-STORAGE-KEY-SANITIZATION-1, a path that an AI model wrote to AI-APP-MODEL-OUTPUT-CHECKED-1 and a name inside a command to SEC-NO-COMMAND-INJECTION-1."
+directive = "A name or a path that comes from a request, an upload or an archive never leaves the folder that the code chose. The fault is such a text in a path on the server's disk, to read, write or delete, with no check of the result: `readFile(path.join(dir, req.params.name))`, `open(f\"uploads/{file.filename}\", \"wb\")` in FastAPI, an entry of an archive written to `path.join(dest, entry.name)` or a template that the request picks. It is the same fault when the name was stored first and is used later. These don't close it: `path.join` or `path.normalize` alone, `../` cut out of the text, `startsWith(dir)` without the separator (`/uploads-old` passes) and `os.path.join`, where a part that begins with `/` drops the folder. Show where the text comes from and where the file is opened. One handler is one problem, critical when it works without a login and high otherwise. These are correct and not a fault: a path from a list or a name that the server made (`crypto.randomUUID()`, Multer's `dest`); a path that is resolved and then compared with the folder (`path.relative`, `startsWith(dir + path.sep)`, `is_relative_to` after `resolve()`, `os.path.commonpath`); `res.sendFile(name, { root })`, `send_from_directory`, `safe_join` or a server for static files; a bare name, as from `path.basename`, `secure_filename`, Multer's `originalname` without `preservePath` or Django's `request.FILES` (when it names a folder or something to delete or move, the code must also refuse an empty name, `.` and `..`); a value limited to a number, a UUID, a fixed choice or letters and digits; `extract()` and `extractall()` of Python's `zipfile`, `tarfile` extraction with the `data` filter (the default from Python 3.14) or another library that refuses or strips such names (names read from the archive and written by the code's own `open()` are the fault unless the resulting path is checked); a bundled `import()` with a fixed folder; a page built only for known names; a script whose paths come from the developer. When the check may stand in code that you can't see, the answer is \"not determined\". A file in Supabase Storage belongs to SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1, a path that an AI model wrote to AI-APP-MODEL-OUTPUT-CHECKED-1 and a name inside a command to SEC-NO-COMMAND-INJECTION-1."
 remediation = """
 At <path> take the text out of the path. Store each upload under a random name that the server
 makes, keep the original name in a column for display and find the file through its record, after
 checking that the caller may have it. Existing files stay where they are, because their saved paths
 go on working. Where the name has to come from the request, join it to the fixed folder, resolve the
 result and compare it with the folder before the file is opened. In Node.js take
-`path.relative(base, path.resolve(base, name))` and refuse a result that is empty, is `..`,
-begins with `..` and the separator or is absolute. Where links can lie inside the folder, also check
-that `fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`.
-In Python use `(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In Express pass `{ root }` to
-`res.sendFile` and in Flask use `send_from_directory`. Open the path that you checked and don't
-build it again.
+`path.relative(base, path.resolve(base, name))` and refuse a result that is empty, is `..`, begins
+with `..` and the separator or is absolute. Where links can lie inside the folder, also check that
+`fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`. In
+Python use `(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In
+Express pass `{ root }` to `res.sendFile` and in Flask use `send_from_directory`. Open the path that
+you checked and don't build it again.
 
 For an archive, unpack into a new empty folder, check every name first and refuse the whole archive
 when one fails. Skip links, and limit the number and the total size of the files. In Python call
@@ -99,8 +99,8 @@ Before the check goes live, run it over the names that are already stored and ha
 those it refuses, because some may be in use. Delete none automatically. Then look in the access
 logs for `..` and `%2e`. If someone could read the app's settings, make new keys, put them in place
 and switch the old ones off after that. Verify on a test copy: `../`, `%2e%2e%2f` and a full path
-outside the folder, such as `/etc/passwd`, are refused with a 400 or a 404 that doesn't name the path, and an ordinary name with a space or an
-accent still works.
+outside the folder, such as `/etc/passwd`, are refused with a 400 or a 404 that doesn't name the
+path, and an ordinary name with a space or an accent still works.
 """
 effort = "medium"
 why = "Whatever name a request carries, the server only touches files in the folder that is meant for it."
@@ -117,12 +117,12 @@ makes, keep the original name in a column for display and find the file through 
 checking that the caller may have it. Existing files stay where they are, because their saved paths
 go on working. Where the name has to come from the request, join it to the fixed folder, resolve the
 result and compare it with the folder before the file is opened. In Node.js take
-`path.relative(base, path.resolve(base, name))` and refuse a result that is empty, is `..`,
-begins with `..` and the separator or is absolute. Where links can lie inside the folder, also check
-that `fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`.
-In Python use `(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In Express pass `{ root }` to
-`res.sendFile` and in Flask use `send_from_directory`. Open the path that you checked and don't
-build it again.
+`path.relative(base, path.resolve(base, name))` and refuse a result that is empty, is `..`, begins
+with `..` and the separator or is absolute. Where links can lie inside the folder, also check that
+`fs.realpath` of the file, or of its folder when the file is new, is inside `fs.realpath(base)`. In
+Python use `(base / name).resolve().is_relative_to(base.resolve())` and refuse the base itself. In
+Express pass `{ root }` to `res.sendFile` and in Flask use `send_from_directory`. Open the path that
+you checked and don't build it again.
 
 For an archive, unpack into a new empty folder, check every name first and refuse the whole archive
 when one fails. Skip links, and limit the number and the total size of the files. In Python call
@@ -132,7 +132,7 @@ Before the check goes live, run it over the names that are already stored and ha
 those it refuses, because some may be in use. Delete none automatically. Then look in the access
 logs for `..` and `%2e`. If someone could read the app's settings, make new keys, put them in place
 and switch the old ones off after that. Verify on a test copy: `../`, `%2e%2e%2f` and a full path
-outside the folder, such as `/etc/passwd`, are refused with a 400 or a 404 that doesn't name the path, and an ordinary name with a space or an
-accent still works.
+outside the folder, such as `/etc/passwd`, are refused with a 400 or a 404 that doesn't name the
+path, and an ordinary name with a space or an accent still works.
 """
 effort = "medium"

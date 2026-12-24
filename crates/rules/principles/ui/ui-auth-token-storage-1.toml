@@ -93,7 +93,9 @@ Secure (HTTPS only) and an explicit SameSite value (Lax for most apps, Strict wh
 a cross-site app uses SameSite=None). No code of the app calls localStorage.setItem, sessionStorage.setItem or an
 IndexedDB write with such a token (one that signs somebody in) or sets one through document.cookie, which cannot carry
 HttpOnly. No secret key (a Supabase secret or service_role key, a payment or email provider's secret key) reaches the
-browser at all. Breaking this is usually high severity, because any script that gets into the page can then use the
+browser at all. One that gets there through a variable with a public prefix or a build setting belongs to
+JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 alone where that rule is in your list. One that a server hands out or that code
+writes to localStorage or a cookie is reported here. Breaking this is usually high severity, because any script that gets into the page can then use the
 login or the key elsewhere. A cookie that has HttpOnly and Secure and only lacks an explicit SameSite value is low
 severity.
 
@@ -157,9 +159,9 @@ Moving a Supabase app to @supabase/ssr lets the server read the login as well, b
 not HttpOnly, so a script that gets into the page can still read them.
 
 Verify in a test environment by signing in: a session that the app's own server issued must not be
-in localStorage, sessionStorage or IndexedDB. The text of `document.cookie` must not show it either.
-The cookie itself still appears in the browser's list of cookies, marked HttpOnly. That is right.
-With an auth library only the library's own entry may be there.
+in localStorage, sessionStorage or IndexedDB. The text of `document.cookie` must not show it either. The cookie
+itself still appears in the browser's list of cookies, marked HttpOnly. That is right. With an
+auth library only the library's own entry may be there.
 """
 effort = "medium"
 why = "Any storage mechanism JavaScript can read is readable by any script that achieves execution on the page, including through a compromised dependency the application never wrote itself; HttpOnly is the one browser-enforced barrier that holds even when the application's own XSS defenses have already failed, which is exactly the scenario a session-credential storage decision needs to survive."

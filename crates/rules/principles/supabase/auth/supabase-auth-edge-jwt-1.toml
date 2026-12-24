@@ -36,15 +36,18 @@ why = "Supabase checks the token of each request before an Edge Function runs. F
 [[option]]
 id = "mechanical-flag-plus-prose-escalation"
 label = "A function with the login check switched off checks its callers itself or is public on purpose"
-directive = "An Edge Function with `verify_jwt = false` in `supabase/config.toml` or `config.jsonc`, or deployed with `--no-verify-jwt`, checks its callers itself. The fault is such a function that reads or changes private data, sends messages or spends money, and that anyone can call, because nothing in it checks who is calling. The finding names the function and what a stranger can do with it. It is critical when a stranger can read or change other people's data or move money, and high otherwise. A check that every visitor can pass doesn't count: `withSupabase({ auth: 'none' })` checks nothing, and the publishable key or the `anon` key is in every browser. A list of modes with `none` or `publishable` in it, such as `auth: ['user', 'publishable']`, lets in everyone too, unless the function looks at `ctx.authMode` before it does private work. These are correct and not a fault: the check of a provider's signature (Stripe, GitHub, Svix) before the body is used; a comparison with a secret that only the caller knows; `withSupabase` or `createSupabaseContext` with the mode `user`, `secret` or a named secret key, also as a list of these; a token that the function verifies with `getClaims(token)`, `getUser(token)` or a JWT library; a single-use token that is looked up; a function that is public on purpose and gives away nothing private, such as a health check, public data or the answer to a CORS preflight; a contact form or a sign-up that anyone is meant to send. The setting itself is no fault, and neither is a missing comment about it. A function that knows who is calling, but uses a secret key without checking what this caller may do, belongs to SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1, whether the setting is on or off. When the code of the function or of its check can't be seen, the answer is \"not determined\" and no fault is asserted."
+directive = "An Edge Function with `verify_jwt = false` in `supabase/config.toml` or `config.jsonc`, or deployed with `--no-verify-jwt`, checks its callers itself. The fault is such a function that reads or changes private data, sends messages or spends money, and that anyone can call, because nothing in it checks who is calling. The finding names the function and what a stranger can do with it. It is critical when private data can be read or changed or money can be moved with no login, and high otherwise. A check that every visitor can pass doesn't count: `withSupabase({ auth: 'none' })` checks nothing, and the publishable key or the `anon` key is in every browser. A list of modes with `none` or `publishable` in it, such as `auth: ['user', 'publishable']`, lets in everyone too, unless the function looks at `ctx.authMode` before it does private work. These are correct and not a fault: the check of a provider's signature (Stripe, GitHub, Svix) before the body is used; a comparison with a secret that only the caller knows; `withSupabase` or `createSupabaseContext` with the mode `user`, `secret` or a named secret key, also as a list of these; a token that the function verifies with `getClaims(token)`, `getUser(token)` or a JWT library; a single-use token that is looked up; a function that is public on purpose and gives away nothing private, such as a health check, public data or the answer to a CORS preflight; a contact form or a sign-up that anyone is meant to send. The setting itself is no fault, and neither is a missing comment about it. A function that knows who is calling, but uses a secret key without checking what this caller may do, belongs to SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 or, for a file that the request names, to SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1, whether the setting is on or off. When the code of the function or of its check can't be seen, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Find out first who calls `<function-name>`: the app with a signed-in user, a job, another service, a
 provider's webhook or anyone. The log of the function shows the calls of the last days. Then add the
 check that fits, before the function reads or changes anything.
 
 For signed-in users: `withSupabase({ auth: 'user' }, ...)` from `@supabase/server` and switch
-`verify_jwt` on again. For a job or a service: keep `verify_jwt = false`, create a secret key of its own in the dashboard, for example `automations`, use `auth: 'secret:automations'` and let the caller send the key in the `apikey` header. For a webhook: keep `verify_jwt = false`, read the raw body and check the provider's
-signature. Give the caller its key before the check goes live, or its calls fail.
+`verify_jwt` on again. For a job or a service: keep `verify_jwt = false`, create a secret key of its
+own in the dashboard, for example `automations`, use `auth: 'secret:automations'` and let the caller
+send the key in the `apikey` header. For a webhook: keep `verify_jwt = false`, read the raw body and
+check the provider's signature. Give the caller its key before the check goes live, or its calls
+fail.
 
 Switching `verify_jwt` on again isn't enough by itself, because that check also accepts the
 publishable key, which every visitor has. If the function was open until now, look in the log for
@@ -65,8 +68,11 @@ provider's webhook or anyone. The log of the function shows the calls of the las
 check that fits, before the function reads or changes anything.
 
 For signed-in users: `withSupabase({ auth: 'user' }, ...)` from `@supabase/server` and switch
-`verify_jwt` on again. For a job or a service: keep `verify_jwt = false`, create a secret key of its own in the dashboard, for example `automations`, use `auth: 'secret:automations'` and let the caller send the key in the `apikey` header. For a webhook: keep `verify_jwt = false`, read the raw body and check the provider's
-signature. Give the caller its key before the check goes live, or its calls fail.
+`verify_jwt` on again. For a job or a service: keep `verify_jwt = false`, create a secret key of its
+own in the dashboard, for example `automations`, use `auth: 'secret:automations'` and let the caller
+send the key in the `apikey` header. For a webhook: keep `verify_jwt = false`, read the raw body and
+check the provider's signature. Give the caller its key before the check goes live, or its calls
+fail.
 
 Switching `verify_jwt` on again isn't enough by itself, because that check also accepts the
 publishable key, which every visitor has. If the function was open until now, look in the log for
