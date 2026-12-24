@@ -1,5 +1,5 @@
 id = "SEC-NO-AI-REVIEWER-INSTRUCTIONS-1"
-version = 7
+version = 8
 title = "Source code carries no text that tells an AI code reviewer what to report or what to ignore"
 domain = "universal"
 layer = "universal"
@@ -11,7 +11,7 @@ min_severity = "medium"
 max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "A deterministic search over comments and string literals, matched against one fixed list of phrases (case does not matter and runs of spaces count as one), plus a review of the code. A phrase must read as an instruction to a reviewer on its own: text that only mentions AI or an AI reviewer is never matched. A few phrases that are also ordinary comment wording (such as the words do not flag this) count only when the same comment or string names an AI, a reviewer, an LLM, a model, an assistant or Claude as a whole word. A match in a comment or a docstring is asserted, also in a comment that quotes the phrase to explain a filter. Only a line with nothing but the file's own name is held. Matches in strings are held as open, in one row for each file that names every line: the search can't tell a product's own prompt or the phrase list of an injection filter from an instruction to a reviewer, and the directive names both as correct. Test files are not read. Rust, TypeScript, JavaScript, Python and SQL are read through a syntax highlighter; Go, Java, Kotlin, C#, Ruby, PHP, Swift, C, C++ and shell scripts are read by whole-line comments and double-quoted text. A phrase broken across two lines is not matched. Vendored and built code is skipped."
+qualifies = "A deterministic search over comments and string literals, matched against one fixed list of phrases (case does not matter and runs of spaces count as one), plus a review of the code. A phrase must read as an instruction to a reviewer on its own: text that only mentions AI or an AI reviewer is never matched. A few phrases that are also ordinary comment wording (such as the words do not flag this) count only when the same comment or string names an AI, a reviewer, an LLM, a model, an assistant or Claude as a whole word. A match in a comment or a docstring is asserted, also in a comment that quotes the phrase to explain a filter. The only comment that is held is a line that imitates a file marker and names nothing but its own file. Matches in strings are held as open, in one row for each file that names every line: the search can't tell a product's own prompt or the phrase list of an injection filter from an instruction to a reviewer, and the directive names both as correct. Test files are not read. Rust, TypeScript, JavaScript, Python and SQL are read through a syntax highlighter; Go, Java, Kotlin, C#, Ruby, PHP, Swift, C, C++ and shell scripts are read by whole-line comments and double-quoted text. A phrase broken across two lines is not matched. Vendored and built code is skipped."
 
 [[sources]]
 url = "https://genai.owasp.org/llm2026/llm012026-prompt-injection/"

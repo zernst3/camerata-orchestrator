@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
-version = 7
+version = 8
 title = "Where the app offers a second factor, admin and payment actions ask for it"
 domain = "supabase:auth"
 layer = "platform"
@@ -35,9 +35,9 @@ label = "Admin and payment actions refuse a session that hasn't passed the secon
 directive = "When an app lets people set up a second factor in Supabase (`mfa.enroll()`, a page for it), actions with much power check that the session has passed it. The fault is an action such as giving out roles, managing other users, changing payments or deleting an organization that a session with only the password (`aal1`) can carry out, because neither a policy nor the server looks at `aal`. The finding names the action. A check in the browser alone doesn't count, and neither does `getAuthenticatorAssuranceLevel()` without a token on the server, because it reads the cookie without checking it. `nextLevel` only says that a factor is set up; `currentLevel` counts. These are correct and not a fault: a restrictive policy with `(select auth.jwt()->>'aal') = 'aal2'`; a check on the server of the `aal` claim from `getClaims()` or from `getAuthenticatorAssuranceLevel(jwt)` with the request's token; a check that asks for `aal2` only from users who have set up a factor, which Supabase describes as one of three ways; a check of `auth.jwt()->>'aal'` inside the database function that does the action; one check in a middleware that all these actions pass; ordinary actions of users on their own data with no such check, but not a change of where money is paid to, of the sign-in address, of the second factor itself, of a key or of the user's own role; a handler that only a machine can call, when it checks a signature or a secret that no person types; an app that offers no second factor at all, which is a choice of the product. When admins sign in through Google or a company login, their second step happens there and the token still says `aal1`. Then, and when the check could be in code that isn't there, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Decide first for whom `<action>` needs the second factor: for all admins, or for everyone who has
-set one up. Then check that each admin has a second factor and a way back when the phone is lost, or
-the change locks them out. Have a second admin or access to the Supabase dashboard ready on the day
-of the change.
+set one up. Then check that each admin who will be asked for it has a second factor and a
+way back when the phone is lost, or the change locks them out. Have a second admin or
+access to the Supabase dashboard ready on the day of the change.
 
 In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. That condition refuses everyone without a second factor. If you chose to ask only people who have set one up, use the condition from Supabase's page "Enforce only for users that have opted-in", which looks in `auth.mfa_factors` and asks for `aal2` only from users with a verified factor. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
 changed. A handler with a secret key passes by all policies, so it needs the check in the code.
@@ -56,9 +56,9 @@ label = "People can set up a second factor, and nothing asks for it"
 directive = "The app lets people set up a second factor, and an admin or payment action accepts a session that has only passed the password."
 remediation = """
 Decide first for whom `<action>` needs the second factor: for all admins, or for everyone who has
-set one up. Then check that each admin has a second factor and a way back when the phone is lost, or
-the change locks them out. Have a second admin or access to the Supabase dashboard ready on the day
-of the change.
+set one up. Then check that each admin who will be asked for it has a second factor and a
+way back when the phone is lost, or the change locks them out. Have a second admin or
+access to the Supabase dashboard ready on the day of the change.
 
 In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. That condition refuses everyone without a second factor. If you chose to ask only people who have set one up, use the condition from Supabase's page "Enforce only for users that have opted-in", which looks in `auth.mfa_factors` and asks for `aal2` only from users with a verified factor. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
 changed. A handler with a secret key passes by all policies, so it needs the check in the code.

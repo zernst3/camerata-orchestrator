@@ -1,5 +1,5 @@
 id = "PROC-MIGRATION-ROLE-GRANTS-1"
-version = 6
+version = 7
 title = "A new permission is also given to the roles that need it"
 domain = "permissions"
 layer = "universal"
@@ -30,7 +30,7 @@ why = "A permission that no role has closes the feature behind it to everybody. 
 [[option]]
 id = "adding-a-permission-seeds-its-role-grants-in-the"
 label = "The migration that adds a permission also gives it to the built-in roles that need it"
-directive = "A new permission reaches the roles that need it. The simplest way for built-in roles is to write the grants in the migration that adds the permission. The fault is a permission that the code checks and that is missing where the repository itself gives all the others: its migrations or its seed script write the grants of the other permissions, none writes one for this permission, and the repository has no screen or API where an admin can give it. The feature behind it is then closed to everybody, with no error that says why. Name the permission and the place that checks it. These are correct and not a fault: grants in a later migration or in a seed script that the deploy runs; a screen, an API or a tool where an admin gives permissions to roles, also with no comment about it in the migration; roles that each customer defines; a role that has every permission by a rule in the code; a permission that no code checks yet. An admin tool may live in another application, so when the repository doesn't show how permissions are given, the answer is \"not determined\" and no fault is asserted."
+directive = "A new permission reaches the roles that need it. The simplest way for built-in roles is to write the grants in the migration that adds the permission. The fault is a permission that the code checks and that is missing where the repository itself gives all the others: its migrations or its seed script write the grants of the other permissions, none writes one for this permission, and the repository has no screen, API or other tool where an admin can give it. The feature behind it is then closed to everybody, with no error that says why. Name the permission and the place that checks it. These are correct and not a fault: grants in a later migration or in a seed script that the deploy runs; a screen, an API or a tool where an admin gives permissions to roles, also with no comment about it in the migration; roles that each customer defines; a role that has every permission by a rule in the code; a permission that no code checks yet. An admin tool may live in another application, so when the repository doesn't show how permissions are given, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 If the migration at <path> has not been applied anywhere yet, add the grants to it. If it has, don't
 edit it, because it won't run there again: write a new migration that adds the missing grants and
@@ -64,7 +64,7 @@ why = "A legitimate choice when the deploy runs the script every time and the sc
 id = "checked-permission-never-granted"
 violates = true
 label = "A permission that the code checks reaches no role, and the repository shows no other way to give it"
-directive = "The code checks a permission, the repository's migrations or its seed script write the grants of the other permissions, none writes one for this permission, and the repository has no screen or API where an admin can give it."
+directive = "The code checks a permission, the repository's migrations or its seed script write the grants of the other permissions, none writes one for this permission, no rule in the code gives a role every permission, and the repository has no screen, API or other tool where an admin can give it."
 why = "The deploy succeeds with no error, and still the feature is closed to everybody, because no role has the permission."
 remediation = """
 If the migration at <path> has not been applied anywhere yet, add the grants to it. If it has, don't

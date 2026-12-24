@@ -1,5 +1,5 @@
 id = "SUPABASE-FUNC-SEARCH-PATH-1"
-version = 10
+version = 11
 title = "A SECURITY DEFINER function has a fixed search_path"
 domain = "supabase:database-functions"
 # General Postgres, not just Supabase: a SECURITY DEFINER function without a pinned search_path is
@@ -33,7 +33,7 @@ candidates = { locator = "sql_routines" }
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to functions and procedures declared SECURITY DEFINER, in any PostgreSQL database. The fault is one with no fixed `search_path` at the end of the migrations. Not a fault: an empty path, a list of trusted schemas such as `public`, with or without `pg_temp` unless untrusted callers have an SQL session, a path set later with `ALTER FUNCTION` and a function without SECURITY DEFINER. Whether a function needs SECURITY DEFINER at all isn't judged here. A `CREATE OR REPLACE` without the setting removes it again, so the last statement counts."
+qualifies = "Applies to functions and procedures declared SECURITY DEFINER, in any PostgreSQL database. The fault is one with no fixed `search_path` at the end of the migrations. Not a fault: an empty path, a list of trusted schemas such as `public`, with or without `pg_temp` unless the function names a table or type without its schema and untrusted callers have an SQL session, a path set later with `ALTER FUNCTION` and a function without SECURITY DEFINER. Whether a function needs SECURITY DEFINER at all isn't judged here. A `CREATE OR REPLACE` without the setting removes it again, so the last statement counts."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY"
@@ -90,7 +90,7 @@ why = "With a fixed path the function always uses the objects it was written for
 id = "definer-function-without-pinned-search-path"
 violates = true
 label = "A SECURITY DEFINER function runs with no fixed search_path"
-directive = "A function declared SECURITY DEFINER has no `search_path` setting at the end of the migrations, neither in its definition nor through `ALTER FUNCTION`."
+directive = "A function declared SECURITY DEFINER has no `search_path` setting at the end of the migrations, neither in its definition nor through `ALTER FUNCTION`. Or its path leaves out `pg_temp`, it names a table or type without its schema, and untrusted callers have an SQL session in which they can create temporary tables."
 why = "The function looks up names through the path of whoever calls it. Someone who can create a table or function in a schema on that path can have it used in place of the real one, with the rights of the function's owner."
 remediation = """
 For a function that is in use, the smallest change is a new migration with `alter function
