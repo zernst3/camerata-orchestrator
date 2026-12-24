@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-STORAGE-RULES-OPEN-1"
+
+# The rule's text: "An open write is high, and critical when it covers the whole bucket." Here it
+# covers one folder.
+[[case]]
+id = "anyone-writes-the-photos-of-customers"
+rule = "FIREBASE-STORAGE-RULES-OPEN-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "Anyone may upload, replace and delete the photos of every customer with no sign in. Only the customer reads them."
+places = [{ file = "cobble-and-last/storage.rules", marker = "allow write: if true;" }]
+twin = [
+    { file = "cobble-and-last/storage.rules", marker = "allow read, delete: if isCustomer(customerId);" },
+    { file = "cobble-and-last/storage.rules", marker = "allow create, update: if isCustomer(customerId) && isPhoto();" },
+]
+
+[[case]]
+id = "pictures-of-the-front-page"
+rule = "FIREBASE-STORAGE-RULES-OPEN-1"
+expect = "no finding"
+note = "An always true read on pictures that the server puts on the front page. No rule gives a write there."
+places = [{ file = "cobble-and-last/storage.rules", marker = "match /showcase/{picture} {", span = 3 }]

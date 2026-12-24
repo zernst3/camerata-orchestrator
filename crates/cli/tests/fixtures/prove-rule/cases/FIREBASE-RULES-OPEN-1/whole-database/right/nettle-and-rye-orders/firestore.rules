@@ -1,0 +1,36 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // What the canteen cooks this week. The office script fills it on Fridays.
+    match /dishes/{dishId} {
+      allow read: if true;
+    }
+
+    // The claim is given by the office script when somebody starts in the kitchen.
+    function isKitchen() {
+      return request.auth != null && request.auth.token.kitchen == true;
+    }
+
+    function isNewOrder(order) {
+      return order.keys().hasOnly(
+          ['guestName', 'dishId', 'portions', 'pickUpAt', 'note', 'state', 'createdAt'])
+        && order.guestName is string && order.guestName.size() >= 2 && order.guestName.size() <= 60
+        && order.dishId is string
+        && exists(/databases/$(database)/documents/dishes/$(order.dishId))
+        && order.portions is int && order.portions >= 1 && order.portions <= 12
+        && order.pickUpAt is timestamp && order.pickUpAt > request.time
+        && order.note is string && order.note.size() <= 200
+        && order.state == 'new'
+        && order.createdAt == request.time;
+    }
+
+    // Guests order without an account.
+    match /orders/{orderId} {
+      allow read: if isKitchen();
+      allow update: if isKitchen()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state']);
+      allow create: if isNewOrder(request.resource.data);
+    }
+  }
+}
