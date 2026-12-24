@@ -9,10 +9,13 @@
 //!
 //! A wrong problem costs more than a missed one. What the code does not show is a value of its own
 //! and never an absence: a list that is not whole, a tool that may run under any name
-//! ([`form::Dispatch::any_name`]).
+//! ([`form::Dispatch::any_name`]), a name that stands somewhere the reader does not recognise
+//! ([`form::ToolEnds::mentions`]).
 
+pub mod compare;
 mod ecma;
 pub mod form;
+mod mentions;
 
 #[cfg(test)]
 mod tests;
@@ -23,5 +26,7 @@ use crate::arch_checker::RepoView;
 /// Read both ends of the AI tools of a repository. Test code and vendored or built code are not
 /// the product's own and are left out.
 pub fn tool_ends(repo: &RepoView<'_>) -> ToolEnds {
-    ecma::read(repo.files)
+    let mut ends = ecma::read(repo.files);
+    mentions::find(repo.files, ecma::reads, &mut ends);
+    ends
 }

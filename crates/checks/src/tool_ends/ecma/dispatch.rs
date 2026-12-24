@@ -123,7 +123,7 @@ fn build<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, found: Vec<Found>) ->
                     )
                 }
                 // With several names in one function the rest is not one tool's alone.
-                Branch::Rest(_) if names > 1 => (Reads::new(), true),
+                Branch::Rest(_) if names > 1 => (Reads::not_shown(), true),
                 Branch::Rest(all) => (
                     reads::of_code(program, roles, &[*all]),
                     uses_arguments(program, roles, *all),
@@ -132,12 +132,13 @@ fn build<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, found: Vec<Found>) ->
                     reads::of_function(program, roles, *function),
                     call.is_some(),
                 ),
-                Branch::NotShown => (Reads::new(), true),
+                Branch::NotShown => (Reads::not_shown(), true),
             };
             dispatch.uses_arguments |= uses;
             dispatch.runs.push(Run {
                 name,
-                reads,
+                reads: reads.fields,
+                reads_all: reads.all,
                 place: Place::of(program, one.place),
             });
         }

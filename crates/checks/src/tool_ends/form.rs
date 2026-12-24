@@ -77,12 +77,14 @@ pub struct Read {
     pub place: Place,
 }
 
-/// The code that runs one tool, and the fields it reads. More may be read than is listed; a field
-/// the code gives itself is not listed.
+/// The code that runs one tool, and the fields it reads. A field the code gives itself is not
+/// listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub name: String,
     pub reads: BTreeMap<String, Read>,
+    /// False when code that is not read gets the arguments as a whole and may read more.
+    pub reads_all: bool,
     pub place: Place,
 }
 
@@ -98,11 +100,13 @@ pub struct Dispatch {
     pub place: Place,
 }
 
-/// Code or a description that was not read, so a tool may be described or run there.
+/// Code or a description that was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotRead {
     pub place: Place,
     pub reason: String,
+    /// Whether code that runs a tool may stand there. Otherwise only a description does.
+    pub hides_code: bool,
 }
 
 /// Both ends of the AI tools of one repository.
@@ -111,5 +115,22 @@ pub struct ToolEnds {
     pub described: Vec<Described>,
     pub lists: Vec<ToolList>,
     pub dispatches: Vec<Dispatch>,
+    /// Where the name of a described tool that nothing is seen to run stands as a text or a key:
+    /// code that is not recognised may run it there.
+    pub mentions: BTreeMap<String, Place>,
     pub unread: Vec<NotRead>,
+}
+
+impl ToolEnds {
+    /// The code that picks by name and does something with the arguments, so it runs tools.
+    pub(crate) fn confirmed(&self) -> impl Iterator<Item = &Dispatch> {
+        self.dispatches.iter().filter(|d| d.uses_arguments)
+    }
+
+    /// Every piece of code that runs `name`.
+    pub(crate) fn runs_of<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Run> + 'a {
+        self.confirmed()
+            .flat_map(|d| &d.runs)
+            .filter(move |r| r.name == name)
+    }
 }

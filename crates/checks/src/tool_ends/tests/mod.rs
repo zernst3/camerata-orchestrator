@@ -1,6 +1,7 @@
 //! Both ends of AI tools, one way of writing at a time. Every way that is read has a twin that
 //! must not be, and every one that is not read must say so.
 
+mod compare_ecma;
 mod described_ecma;
 mod run_ecma;
 

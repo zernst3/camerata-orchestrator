@@ -30,7 +30,29 @@ const HOLDERS: &[&str] = &[
     "toolCall",
 ];
 
-pub(super) type Reads = BTreeMap<String, Read>;
+/// What some code reads.
+pub(super) struct Reads {
+    pub(super) fields: BTreeMap<String, Read>,
+    /// False when code that is not read gets the arguments as a whole.
+    pub(super) all: bool,
+}
+
+impl Reads {
+    /// The code is not shown.
+    pub(super) fn not_shown() -> Self {
+        Reads {
+            fields: BTreeMap::new(),
+            all: false,
+        }
+    }
+
+    fn none() -> Self {
+        Reads {
+            fields: BTreeMap::new(),
+            all: true,
+        }
+    }
+}
 
 /// What the code an object holds beside its description reads. `key` is where it stands.
 pub(super) fn by_itself<'s>(
@@ -40,7 +62,7 @@ pub(super) fn by_itself<'s>(
     at: At,
 ) -> Reads {
     let Some(code) = function(program, at) else {
-        return Reads::new();
+        return Reads::not_shown();
     };
     if !handed_by_calls_of(program, roles, key, code) {
         let parameters =
@@ -52,13 +74,13 @@ pub(super) fn by_itself<'s>(
                 });
         // With more than one parameter the arguments may be any of them.
         if parameters != 1 {
-            return Reads::new();
+            return Reads::not_shown();
         }
         roles.hand(code, 0, Role::Args(Vec::new()));
     }
     let reads = of_function(program, roles, code);
-    if reads.keys().any(|k| HOLDERS.contains(&k.as_str())) {
-        return Reads::new();
+    if reads.fields.keys().any(|k| HOLDERS.contains(&k.as_str())) {
+        return Reads::not_shown();
     }
     reads
 }
@@ -96,7 +118,7 @@ fn handed_by_calls_of<'s>(
 
 /// What a function reads from the arguments its parameters are known to get.
 pub(super) fn of_function<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, function: At) -> Reads {
-    let mut reads = Reads::new();
+    let mut reads = Reads::none();
     let mut seen = HashSet::from([function]);
     collect(
         program,
@@ -111,7 +133,7 @@ pub(super) fn of_function<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, func
 
 /// What the code at `nodes` reads.
 pub(super) fn of_code<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, nodes: &[At]) -> Reads {
-    let mut reads = Reads::new();
+    let mut reads = Reads::none();
     let mut seen = HashSet::new();
     for node in nodes {
         collect(program, roles, *node, &mut reads, &mut seen, MAX_FUNCTIONS);
@@ -141,7 +163,8 @@ fn collect<'s>(
             | "shorthand_property_identifier"
             | "member_expression"
             | "subscript_expression"
-            | "call_expression" => {}
+            | "call_expression"
+            | "object" => {}
             _ => continue,
         }
         match roles.of(at) {
@@ -157,6 +180,7 @@ fn collect<'s>(
                     add(reads, &key, need, Place::of(program, at));
                 }
             }
+            Some(role) if role.is_whole() && leaves(program, roles, at) => reads.all = false,
             _ => {}
         }
         if !tree.is(node, "call_expression") {
@@ -184,11 +208,72 @@ fn collect<'s>(
     }
 }
 
+/// Whether the arguments as a whole, which `at` stands for, go somewhere this reader does not
+/// follow them.
+fn leaves(program: &Program<'_>, roles: &Roles<'_, '_>, at: At) -> bool {
+    let Some(module) = program.module(at.file) else {
+        return true;
+    };
+    let tree = &module.tree;
+    let mut node = at.node;
+    for _ in 0..MAX_UP {
+        let up = tree.parent(node);
+        let here = At {
+            file: at.file,
+            node: up,
+        };
+        match tree.kind(up) {
+            "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "await_expression"
+            | "ternary_expression"
+            | "binary_expression" => node = up,
+            // A key of it is read, and a call or an object made of it speaks for itself.
+            "member_expression" | "subscript_expression" => return false,
+            "variable_declarator" | "unary_expression" => return false,
+            "assignment_expression" => {
+                return !tree
+                    .child(up, "left")
+                    .is_some_and(|l| tree.is(l, "identifier"));
+            }
+            "spread_element" => {
+                return roles
+                    .of(At {
+                        file: at.file,
+                        node: tree.parent(up),
+                    })
+                    .is_none();
+            }
+            "arguments" => {
+                let call = At {
+                    file: at.file,
+                    node: tree.parent(up),
+                };
+                let callee = tree.child(call.node, "function");
+                return roles.of(call).is_none()
+                    && program.callee(call).is_none()
+                    && !callee.is_some_and(|c| is_log(tree.text(c)));
+            }
+            "if_statement" | "expression_statement" => return false,
+            _ => {
+                // The place a name is declared is no use of it.
+                return !matches!(
+                    tree.kind(here.node),
+                    "for_in_statement" | "switch_statement"
+                );
+            }
+        }
+    }
+    true
+}
+
 /// One read more of a field. Code that checks it once can do without it.
 fn add(reads: &mut Reads, key: &str, need: Need, place: Place) {
-    match reads.get_mut(key) {
+    match reads.fields.get_mut(key) {
         None => {
-            reads.insert(key.to_string(), Read { need, place });
+            reads.fields.insert(key.to_string(), Read { need, place });
         }
         Some(known) if known.need != Need::Copes && (need == Need::Copes || need > known.need) => {
             *known = Read { need, place };

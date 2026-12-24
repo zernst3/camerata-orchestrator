@@ -26,9 +26,14 @@ mod types;
 
 use self::roles::Roles;
 use super::form::{NotRead, ToolEnds};
-use crate::client_server::syntax::Program;
+use crate::client_server::syntax::{is_ecma, Program};
 use crate::client_server::Place;
 use crate::model_calls::skipped;
+
+/// Whether this reader takes the file at `path`.
+pub(super) fn reads(path: &str) -> bool {
+    is_ecma(path)
+}
 
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
@@ -39,6 +44,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
         .extend(unread.into_iter().map(|(file, reason)| NotRead {
             place: Place::top(&file),
             reason: reason.to_string(),
+            hides_code: true,
         }));
     ends
 }

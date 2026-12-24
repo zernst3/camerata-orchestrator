@@ -202,7 +202,8 @@ impl<'s> Reader<'_, 's> {
                 let reads = reads::by_itself(self.program, self.roles, key, function);
                 RunBy::Itself(Some(Run {
                     name: name.clone(),
-                    reads,
+                    reads: reads.fields,
+                    reads_all: reads.all,
                     place: Place::of(self.program, function),
                 }))
             }
@@ -265,6 +266,7 @@ impl<'s> Reader<'_, 's> {
             self.ends.unread.push(NotRead {
                 place: Place::of(self.program, code),
                 reason: "the name of a tool is made while the app runs".to_string(),
+                hides_code: false,
             });
         }
         found
