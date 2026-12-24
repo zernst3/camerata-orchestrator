@@ -2,7 +2,7 @@
 //! live database may differ, and does not say which side is wrong: the comparison cannot know.
 //! [`crate::two_ends::rows`] makes the row.
 
-use camerata_api_types::app_database::{Difference, What, Why};
+use camerata_api_types::app_database::{DatabaseOf, Difference, Does, Used, What, Why};
 use camerata_api_types::app_server::ComparedWith;
 
 use super::review::name_of;
@@ -55,11 +55,34 @@ pub fn spelled(d: &Difference) -> Spelled {
         None => String::new(),
     };
     Spelled {
-        call: format!("`{}`", d.place.path),
+        call: format!("{} in `{}`", doing(d), d.place.path),
         line: d.place.line,
         names: format!("`{}`{of} and `{other}`", name_of(d)),
         there,
         worked_out: false,
+    }
+}
+
+/// What the query does, and with the name when that is not the same.
+fn doing(d: &Difference) -> String {
+    let word = |does: &Does| match does {
+        Does::Read => "read",
+        Does::Insert => "insert",
+        Does::Update => "update",
+        Does::Upsert => "upsert",
+        Does::Delete => "delete",
+        Does::Call => "call",
+    };
+    let does: Vec<&str> = d.does.iter().map(word).collect();
+    let does = match does.is_empty() {
+        true => "query".to_string(),
+        false => does.join(" or "),
+    };
+    let is_read = |does: &Does| matches!(does, Does::Read | Does::Delete);
+    match d.used {
+        Some(Used::Read) if !d.does.iter().all(is_read) => format!("{does} that reads the name"),
+        Some(Used::Both) => format!("{does} that writes and reads the name"),
+        _ => does,
     }
 }
 
@@ -73,19 +96,17 @@ pub fn kind(d: &Difference) -> &'static str {
 }
 
 /// The database by the folder that its files stand in, since a repository can have more than one.
-/// Its next migration gets another file and maybe a folder of its own, and it is the same database.
+/// When the code does not show which one a query goes to, each one that has the name.
 pub fn database(d: &Difference) -> String {
-    let Some(there) = &d.schema else {
-        return d.repo.clone();
+    let named = |one: &DatabaseOf| match one.database.strip_suffix('/') {
+        Some(folder) => format!("{} `{folder}`", one.repo),
+        // Files outside of a folder of migrations. The first one names them, and it may change.
+        None => one.repo.clone(),
     };
-    let folders: Vec<&str> = there.place.path.split('/').collect();
-    let folders = &folders[..folders.len().saturating_sub(1)];
-    let holds_files = |folder: &&str| ["migrations", "schemas"].contains(folder);
-    let end = folders.iter().position(holds_files);
-    let own = folders[..end.unwrap_or(folders.len())].join("/");
-    match own.is_empty() {
-        true => there.repo.clone(),
-        false => format!("{} `{own}`", there.repo),
+    let all: Vec<String> = d.databases.iter().map(named).collect();
+    match all.is_empty() {
+        true => d.repo.clone(),
+        false => all.join(" or "),
     }
 }
 

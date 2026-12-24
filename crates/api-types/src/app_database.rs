@@ -15,8 +15,8 @@
 
 mod comparison;
 pub use comparison::{
-    AlreadyReported, Comparison, Difference, InTypesOnly, NotCompared, NotConfirmed, SchemaPlace,
-    SecondLook, SecondMeasure, TablesUsed, What, Why,
+    AlreadyReported, Comparison, DatabaseOf, Difference, InTypesOnly, NotCompared, NotConfirmed,
+    SchemaPlace, SecondLook, SecondMeasure, TablesUsed, Used, What, Why,
 };
 
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,9 @@ pub struct Query {
     pub database: Option<String>,
     #[serde(flatten)]
     pub place: Place,
+    /// More than one when a condition decides, none when the code does not show it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub does: Vec<Does>,
     pub asks: Asks,
     /// It asks for every column of a table and names none of them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -135,6 +138,19 @@ pub struct Query {
     /// Empty when the lists that say so ([`Fields::all`]) say it well enough.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<String>,
+}
+
+/// What a query does with the rows of a table, or that it calls a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Does {
+    Read,
+    Insert,
+    Update,
+    /// It inserts a row, or updates the one that is there.
+    Upsert,
+    Delete,
+    Call,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

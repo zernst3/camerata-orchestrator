@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 
+use camerata_api_types::app_database::Does;
+
 use super::callers::Callers;
 use super::query;
 use crate::client_server::limits::MAX_USES;
@@ -21,6 +23,30 @@ pub(super) struct Link<'s> {
     pub(super) arguments: Vec<At>,
     /// It stands apart from the start of the query, so a condition may decide whether it runs.
     pub(super) is_later: bool,
+}
+
+impl Chain<'_> {
+    /// What the query does that starts with `start`: `from` or `rpc`.
+    pub(super) fn does(&self, start: &str) -> Vec<Does> {
+        if start != "from" {
+            return vec![Does::Call];
+        }
+        let known = self.links.iter().filter_map(|link| {
+            Some(match link.method {
+                "insert" => Does::Insert,
+                "update" => Does::Update,
+                "upsert" => Does::Upsert,
+                "delete" => Does::Delete,
+                _ => return None,
+            })
+        });
+        let known: BTreeSet<Does> = known.collect();
+        let reads = self.links.iter().any(|link| link.method == "select");
+        match known.is_empty() && reads {
+            true => vec![Does::Read],
+            false => known.into_iter().collect(),
+        }
+    }
 }
 
 impl Link<'_> {

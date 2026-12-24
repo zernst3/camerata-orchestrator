@@ -18,6 +18,7 @@ impl Reader for Lines {
                         line: i + 1,
                         end_line: i + 1,
                     },
+                    does: vec![Does::Read],
                     all_columns: false,
                     open: Vec::new(),
                     asks: Asks::Table {
@@ -63,6 +64,7 @@ fn the_comparison_knows_no_client() {
     for path in [
         format!("{own}/compare.rs"),
         format!("{own}/compare/look.rs"),
+        format!("{own}/compare/look/holders.rs"),
         format!("{api}.rs"),
         format!("{api}/comparison.rs"),
     ] {

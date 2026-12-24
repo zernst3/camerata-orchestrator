@@ -85,6 +85,7 @@ fn a_repository_comes_back_as_it_was_saved() {
         Query {
             database: None,
             place: place(),
+            does: vec![Does::Insert, Does::Upsert],
             all_columns: false,
             open: Vec::new(),
             asks: Asks::Table {
@@ -103,6 +104,7 @@ fn a_repository_comes_back_as_it_was_saved() {
         Query {
             database: Some("db".to_string()),
             place: place(),
+            does: Vec::new(),
             all_columns: false,
             open: Vec::new(),
             asks: Asks::Function {

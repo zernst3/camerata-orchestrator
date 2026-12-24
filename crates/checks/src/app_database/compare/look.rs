@@ -1,5 +1,6 @@
 //! Looking a name up in the schemas of all repositories.
 
+mod holders;
 mod new_rows;
 mod ways;
 

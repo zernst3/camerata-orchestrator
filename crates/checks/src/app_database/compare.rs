@@ -15,9 +15,9 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Argument, Asks, Comparison, Difference, Fields, Function, InTypesOnly, Name, NotCompared,
-    Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, TablesUsed, What, Why,
-    FORMAT,
+    Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, Name, NotCompared,
+    Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, TablesUsed, Used, What,
+    Why, FORMAT,
 };
 
 use self::look::{Database, Found, Look, Seen};
@@ -49,6 +49,8 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
         look: &look,
         repo: "",
         place: None,
+        does: &[],
+        database: None,
         whole: true,
         is_said: false,
         rests_on_measure: false,
@@ -104,6 +106,9 @@ struct Pass<'a> {
     look: &'a Look<'a>,
     repo: &'a str,
     place: Option<&'a Place>,
+    /// What the query at hand does, and the database it goes to.
+    does: &'a [Does],
+    database: Database<'a>,
     /// Whether every name of the query at hand was compared.
     whole: bool,
     /// Whether the query itself said why names are missing.
@@ -186,7 +191,9 @@ impl<'a> Pass<'a> {
 
     fn query(&mut self, query: &'a Query) {
         self.place = Some(&query.place);
+        self.does = &query.does;
         let database = (self.look).database_of(self.repo, query.database.as_deref());
+        self.database = database;
         for why in &query.open {
             self.leave_open(None, why);
         }
@@ -207,7 +214,7 @@ impl<'a> Pass<'a> {
                 adds_rows,
                 related,
             } => {
-                let seen = self.table(database, table);
+                let seen = self.table(database, table, None);
                 self.columns(database, &seen, table, [reads, writes]);
                 if *adds_rows && writes.all {
                     self.new_rows(database, table, &writes.names);
@@ -222,7 +229,7 @@ impl<'a> Pass<'a> {
     }
 
     /// Look the table up and say it when it is missing.
-    fn table(&mut self, database: Database<'_>, table: &Name) -> Seen<'a> {
+    fn table(&mut self, database: Database<'_>, table: &Name, used: Option<Used>) -> Seen<'a> {
         let seen = self.look.table(database, table);
         self.used.insert(table.clone());
         match &seen {
@@ -237,14 +244,14 @@ impl<'a> Pass<'a> {
                 self.leave_open(Some(table.to_string()), why);
             }
             Seen::Hidden(why) => self.leave_open(Some(table.to_string()), why),
-            Seen::Gone(gone) => self.missing(What::Table, table, None, gone.clone()),
+            Seen::Gone(gone) => self.missing(What::Table, table, (None, used), gone.clone()),
             Seen::Never(other_spelling) => {
                 self.made_by_none.insert(table.clone());
                 let gone = look::Gone {
                     other_spelling: other_spelling.clone(),
                     ..look::Gone::never()
                 };
-                self.missing(What::Table, table, None, gone);
+                self.missing(What::Table, table, (None, used), gone);
             }
         }
         seen
@@ -263,13 +270,25 @@ impl<'a> Pass<'a> {
         if !self.is_said && asked.iter().any(|fields| !fields.all) {
             self.leave_open(None, reasons::NOT_ALL_NAMES);
         }
-        let names: BTreeSet<&String> = asked.iter().flat_map(|fields| &fields.names).collect();
+        let [reads, writes] = asked.map(|fields| &fields.names);
+        let names: BTreeSet<&String> = reads.iter().chain(writes).collect();
         for name in names {
-            self.column(database, seen, table, name);
+            let used = match (reads.contains(name), writes.contains(name)) {
+                (true, true) => Used::Both,
+                (false, true) => Used::Written,
+                _ => Used::Read,
+            };
+            self.column(database, seen, table, (name, used));
         }
     }
 
-    fn column(&mut self, database: Database<'_>, seen: &Seen<'a>, table: &Name, name: &str) {
+    fn column(
+        &mut self,
+        database: Database<'_>,
+        seen: &Seen<'a>,
+        table: &Name,
+        (name, used): (&str, Used),
+    ) {
         match self.look.column(database, seen, table, name) {
             Found::There => {
                 if let Some(why) = self.look.may_be_gone(database, table, Some(name)) {
@@ -277,7 +296,9 @@ impl<'a> Pass<'a> {
                 }
             }
             Found::Hidden(why) => self.leave_open(Some(format!("{table}.{name}")), &why),
-            Found::Gone(gone) => self.missing(What::Column, table, Some(name), gone),
+            Found::Gone(gone) => {
+                self.missing(What::Column, table, (Some(name), Some(used)), gone);
+            }
         }
     }
 
@@ -303,7 +324,7 @@ impl<'a> Pass<'a> {
                 at: Some(needed.at),
                 other_spelling: None,
             };
-            self.missing(What::ColumnLeftOut, table, Some(needed.name), gone);
+            self.missing(What::ColumnLeftOut, table, (Some(needed.name), None), gone);
         }
     }
 
@@ -328,7 +349,7 @@ impl<'a> Pass<'a> {
                 .look
                 .no_way(database, (table, &to), one.through.as_deref(), is_key);
             let is_there = |s: &Seen<'_>| matches!(s, Seen::Found { .. });
-            let found = self.table(database, &to);
+            let found = self.table(database, &to, Some(Used::Read));
             if let Some(why) = way.filter(|_| is_there(seen) && is_there(&found)) {
                 self.leave_open(Some(format!("{table}.{}", one.name)), &why);
             }
@@ -352,7 +373,9 @@ impl<'a> Pass<'a> {
         let overloads = match self.look.functions(database, function) {
             Ok(found) => found,
             Err(Found::Hidden(why)) => return self.leave_open(Some(function.to_string()), &why),
-            Err(Found::Gone(gone)) => return self.missing(What::Function, function, None, gone),
+            Err(Found::Gone(gone)) => {
+                return self.missing(What::Function, function, (None, None), gone)
+            }
             Err(Found::There) => return,
         };
         if let Some(why) = self.look.may_be_gone(database, function, None) {
@@ -419,13 +442,19 @@ impl<'a> Pass<'a> {
                     at: Some(closest.at()),
                     other_spelling,
                 };
-                self.missing(what, function, Some(&name), gone);
+                self.missing(what, function, (Some(&name), None), gone);
             }
         }
     }
 
     /// A name that no schema has: a difference, unless the live database is known to have it.
-    fn missing(&mut self, what: What, of: &Name, name: Option<&str>, gone: look::Gone) {
+    fn missing(
+        &mut self,
+        what: What,
+        of: &Name,
+        (name, used): (Option<&str>, Option<Used>),
+        gone: look::Gone,
+    ) {
         let Some(place) = self.place else {
             return;
         };
@@ -440,7 +469,12 @@ impl<'a> Pass<'a> {
             });
             return;
         }
+        let spelled = gone.other_spelling.as_deref();
+        let databases = spelled.map(|name| self.look.holders(self.database, (what, of), name));
         let difference = Difference {
+            does: self.does.to_vec(),
+            used,
+            databases: databases.unwrap_or_default(),
             repo: self.repo.to_string(),
             place: place.clone(),
             what,

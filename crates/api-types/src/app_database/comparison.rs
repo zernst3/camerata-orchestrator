@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Name, Place};
+use super::{Does, Name, Place};
 use crate::app_server::ReportRow;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +111,31 @@ pub struct Difference {
     /// name either.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_in_types: bool,
+    /// What the query does ([`super::Query::does`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub does: Vec<Does>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<Used>,
+    /// For a name that the schema has in another spelling: the database that the query goes to. When
+    /// the code does not show it, each one that has the name so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<DatabaseOf>,
+}
+
+/// How a query uses a column. An insert may write one name and ask for another one back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Used {
+    Read,
+    Written,
+    Both,
+}
+
+/// A database by its repository and [`super::Schema::database`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct DatabaseOf {
+    pub repo: String,
+    pub database: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
