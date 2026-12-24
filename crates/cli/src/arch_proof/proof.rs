@@ -70,6 +70,9 @@ pub struct RunProof {
     /// For a package: the saved inspection beside it that it was matched to, which gave it its id
     /// and whether it finished. `None` for a package without one, which proves less.
     pub saved_beside: Option<PathBuf>,
+    /// The inspections of a run read as one (`app/state+twin/state`), each with what it proves.
+    /// Empty for a run of one inspection.
+    pub parts: Vec<RunProof>,
 }
 
 /// How the export writes the start of an inspection (`generated_at`; the export's own
@@ -126,6 +129,7 @@ impl RunProof {
             finished: Finished::NotKnown,
             no_record: false,
             saved_beside: None,
+            parts: Vec::new(),
         }
     }
 
@@ -166,11 +170,15 @@ impl RunProof {
     }
 
     /// The package's run as the saved inspection beside it records it: its id, its start and
-    /// whether it finished. The package keeps its own commits and rule library.
+    /// whether it finished. The package keeps its own commits and rule library, and its own mark
+    /// of a run that did not finish: a package exported while the run was stopped holds the rows
+    /// of the stopped run, even when the run was resumed and finished since.
     pub fn with_saved_beside(mut self, saved: &RunProof, at: &Path) -> Self {
         self.run_id.clone_from(&saved.run_id);
         self.started.clone_from(&saved.started);
-        self.finished = saved.finished.clone();
+        if !matches!(self.finished, Finished::No(_)) {
+            self.finished = saved.finished.clone();
+        }
         self.saved_beside = Some(at.to_path_buf());
         self
     }
@@ -226,6 +234,136 @@ impl RunProof {
     pub fn proven(&self) -> bool {
         self.run_id.is_some() || self.started.is_some()
     }
+
+    /// The inspections the run is made of: its parts, or itself.
+    fn inspections(&self) -> Vec<&RunProof> {
+        if self.parts.is_empty() {
+            vec![self]
+        } else {
+            self.parts.iter().collect()
+        }
+    }
+
+    /// One run of two or more inspections (an app and its server inspected as one project, their
+    /// twins as another). It is as proven as its least proven part: it finished when every part
+    /// did, it has an id when every part has one. Parts that are one inspection, that loaded
+    /// different rule libraries or that read one app at two commits are refused.
+    pub fn join(parts: Vec<RunProof>, run: &str) -> Result<Self, ProofError> {
+        let refuse = |problem: String| ProofError::Refused {
+            run: run.to_string(),
+            problem,
+        };
+        for (i, b) in parts.iter().enumerate() {
+            for a in &parts[..i] {
+                if let Some(why) = same_inspection(a, b) {
+                    return Err(refuse(format!(
+                        "two of its parts are one inspection ({why})"
+                    )));
+                }
+            }
+        }
+        let all = |f: fn(&RunProof) -> Option<&String>| -> Option<String> {
+            parts
+                .iter()
+                .map(f)
+                .collect::<Option<Vec<&String>>>()
+                .map(|v| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("+"))
+        };
+        let run_id = all(|p| p.run_id.as_ref());
+        let started = all(|p| p.started.as_ref());
+        let mut commits: BTreeMap<String, String> = BTreeMap::new();
+        for part in &parts {
+            for (app, commit) in &part.commits {
+                match commits.get(app) {
+                    Some(at) if at != commit => {
+                        return Err(refuse(format!(
+                            "its parts read {app} at {at} and at {commit}"
+                        )))
+                    }
+                    Some(_) => {}
+                    None => {
+                        commits.insert(app.clone(), commit.clone());
+                    }
+                }
+            }
+        }
+        let mut versions: Vec<Option<&String>> =
+            parts.iter().map(|p| p.corpus_version.as_ref()).collect();
+        versions.dedup();
+        if versions.len() > 1 {
+            return Err(refuse(
+                "its parts were inspected with different rule libraries".to_string(),
+            ));
+        }
+        let corpus_version = versions.first().copied().flatten().cloned();
+        // The least finished part says how far the run got.
+        let rank = |f: &Finished| match f {
+            Finished::No(_) => 0,
+            Finished::NotKnown => 1,
+            Finished::HeldForDecisions => 2,
+            Finished::Yes => 3,
+        };
+        let finished = parts
+            .iter()
+            .map(|p| &p.finished)
+            .min_by_key(|f| rank(f))
+            .cloned()
+            .unwrap_or_default();
+        let form = parts
+            .iter()
+            .map(|p| p.form)
+            .find(|f| *f == Form::FindingsFile)
+            .or_else(|| parts.first().map(|p| p.form))
+            .unwrap_or_default();
+        Ok(RunProof {
+            form,
+            run_id,
+            started,
+            commits,
+            corpus_version,
+            finished,
+            no_record: parts.iter().any(|p| p.no_record),
+            // A package part without its saved run beside it leaves the run less proven.
+            saved_beside: if parts
+                .iter()
+                .all(|p| p.form != Form::Package || p.saved_beside.is_some())
+            {
+                parts.iter().find_map(|p| p.saved_beside.clone())
+            } else {
+                None
+            },
+            parts,
+        })
+    }
+}
+
+/// Why two inspections are one, when they are: the same id, or the same start on the same
+/// commits.
+fn same_inspection(a: &RunProof, b: &RunProof) -> Option<String> {
+    if let (Some(x), Some(y)) = (&a.run_id, &b.run_id) {
+        // Two ids decide: a run id is never shared by two runs.
+        return (x == y).then(|| format!("the same run id {x}"));
+    }
+    if let (Some(x), Some(y)) = (&a.started, &b.started) {
+        // A package without its saved run knows its start to the minute only, so the two are
+        // compared to the minute then: two runs that start in one minute on the same commits read
+        // as one, which errs on the safe side (their run folders tell them apart).
+        let coarse = [a, b]
+            .iter()
+            .any(|p| p.form == Form::Package && p.saved_beside.is_none());
+        let (x, y) = if coarse {
+            (
+                start_minute(x).unwrap_or_else(|| x.clone()),
+                start_minute(y).unwrap_or_else(|| y.clone()),
+            )
+        } else {
+            (x.clone(), y.clone())
+        };
+        if x == y && a.commits == b.commits {
+            return Some(format!("the same start {x} on the same commits"));
+        }
+    }
+    None
 }
 
 /// The rows of a run as a sorted list, to tell two unproven runs apart by what they found.
@@ -240,27 +378,12 @@ fn rows_key(input: &RunInput) -> (Vec<String>, Vec<String>) {
 /// Why `a` and `b` are one run, when they are.
 pub fn same_run(a: &RunInput, b: &RunInput) -> Option<String> {
     let (pa, pb) = (&a.proof, &b.proof);
-    if let (Some(x), Some(y)) = (&pa.run_id, &pb.run_id) {
-        // Two ids decide: a run id is never shared by two runs.
-        return (x == y).then(|| format!("the same run id {x}"));
-    }
-    if let (Some(x), Some(y)) = (&pa.started, &pb.started) {
-        // A package without its saved run knows its start to the minute only, so the two are
-        // compared to the minute then: two runs that start in one minute on the same commits read
-        // as one, which errs on the safe side (their run folders tell them apart).
-        let coarse = [pa, pb]
-            .iter()
-            .any(|p| p.form == Form::Package && p.saved_beside.is_none());
-        let (x, y) = if coarse {
-            (
-                start_minute(x).unwrap_or_else(|| x.clone()),
-                start_minute(y).unwrap_or_else(|| y.clone()),
-            )
-        } else {
-            (x.clone(), y.clone())
-        };
-        if x == y && pa.commits == pb.commits {
-            return Some(format!("the same start {x} on the same commits"));
+    // A run of two inspections shares one with another run when any of their parts is one.
+    for x in pa.inspections() {
+        for y in pb.inspections() {
+            if let Some(why) = same_inspection(x, y) {
+                return Some(why);
+            }
         }
     }
     if (!pa.proven() || !pb.proven()) && rows_key(a) == rows_key(b) {

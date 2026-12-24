@@ -64,12 +64,16 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             verdict_words(&v.verdict)
         );
         for c in &v.cases {
+            if c.runs == 0 {
+                let _ = writeln!(out, "  {} not judged: no run inspected its key", c.case);
+                continue;
+            }
             let _ = writeln!(
                 out,
                 "  {} found in {} of {} ({})",
                 c.case,
                 c.found,
-                super::runs(v.runs_judged),
+                super::runs(c.runs),
                 c.class.words()
             );
         }
@@ -86,6 +90,13 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
                     let _ = writeln!(out, "  missed: {} in {run} at {} {}", m.case, m.app, m.at);
                 }
             }
+        }
+        for (run, m) in &v.silent {
+            let _ = writeln!(
+                out,
+                "  said nothing: {} in {run} at {} {}",
+                m.case, m.app, m.at
+            );
         }
         for (run, w) in &v.wrong {
             let _ = writeln!(out, "  wrongly reported: {run} at {}", wrong_place(w));
@@ -166,7 +177,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
             .map(|c| {
                 (
                     c.case.clone(),
-                    json!({ "found": c.found, "class": c.class.words() }),
+                    json!({ "found": c.found, "runs": c.runs, "class": c.class.words() }),
                 )
             })
             .collect();
@@ -181,6 +192,11 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 }
                 one
             })
+            .collect();
+        let silent: Vec<Value> = v
+            .silent
+            .iter()
+            .map(|(run, m)| json!({ "run": run, "case": m.case, "app": m.app, "at": m.at }))
             .collect();
         let wrong: Vec<Value> = v
             .wrong
@@ -201,6 +217,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 "runs_judged": v.runs_judged,
                 "cases": cases,
                 "missed": missed,
+                "said_nothing": silent,
                 "wrong": wrong,
                 "not_assessed": not_assessed,
                 "severity_range": v.range.words(),

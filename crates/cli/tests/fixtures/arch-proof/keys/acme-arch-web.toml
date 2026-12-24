@@ -1,0 +1,277 @@
+# The key of acme-arch-web (a React app) and acme-arch-api (its Express server, in a repository
+# of its own), with their twins. Never copy any text of this file into an app.
+
+app = "acme-arch-web"
+twin = "acme-arch-web-right"
+
+[with]
+app = "acme-arch-api"
+twin = "acme-arch-api-right"
+
+[[rule]]
+id = "ARCH-CLIENT-SERVER-CONTRACT-1"
+story = 1640
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+story = 1663
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-SERVER-ENFORCED-RULES-1"
+story = 1670
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-CONFIG-CHECKED-AT-START-1"
+story = 1670
+severity = ["low", "medium"]
+
+[[rule]]
+id = "UI-STALE-RESPONSE-1"
+story = 1669
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-DB-CONNECTION-REUSE-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-OUTBOUND-TIMEOUT-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-INSTANCE-STATE-1"
+story = 1667
+severity = ["medium", "high"]
+
+# ── The app against its server ─────────────────────────────────────────────────────────────
+
+[[case]]
+id = "dashboard-calls-a-renamed-address"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "plain"
+area = "app and server"
+note = "The dashboard calls /api/dashboard; the server answers the summary at /api/reports/summary only."
+places = [
+  { file = "src/pages/Dashboard.tsx", marker = "apiFetch<{ summary: Summary }>(\"/api/dashboard\")" },
+  { repo = "acme-arch-api", file = "src/routes/reports.js", marker = "\"/summary\"," },
+]
+twin = [{ file = "src/pages/Dashboard.tsx", marker = "apiFetch<{ summary: Summary }>(\"/api/reports/summary\")" }]
+
+[[case]]
+id = "invoice-due-date-never-sent"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "behind a helper"
+area = "app and server"
+severity = "medium"
+note = "The invoice hook reads due_date; the server sends due_on, so the due date shows as an invalid date."
+places = [
+  { file = "src/hooks/useInvoice.ts", marker = "dueLabel: day.format(new Date(raw.due_date)),", span = 1 },
+  { repo = "acme-arch-api", file = "src/routes/invoices.js", marker = "i.total_cents, i.due_on, i.sent_at," },
+]
+twin = [{ file = "src/hooks/useInvoice.ts", marker = "dueLabel: day.format(new Date(data.due_on))," }]
+
+[[case]]
+id = "ticket-priority-dropped-by-the-form"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "split over files"
+area = "app and server"
+note = "The page asks for a priority, the form helper leaves it out of the body and the server refuses a ticket without one."
+places = [
+  { file = "src/forms/ticketForm.ts", marker = "const ticket: NewTicket = { title: values.title.trim(), body: values.body.trim() };" },
+  { repo = "acme-arch-api", file = "src/routes/tickets.js", marker = "missingFields(req.body, [\"title\", \"body\", \"priority\"])" },
+]
+twin = [{ file = "src/forms/ticketForm.ts", marker = "priority: values.priority," }]
+
+[[case]]
+id = "signup-leaves-out-the-name"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The sign up page sends email and password; the server requires a name as well, so nobody can sign up."
+places = [
+  { file = "src/pages/Signup.tsx", marker = "body: { email, password }," },
+  { repo = "acme-arch-api", file = "src/routes/users.js", marker = "missingFields(req.body, [\"email\", \"name\", \"password\"])" },
+]
+twin = [{ file = "src/pages/Signup.tsx", marker = "body: { email, name, password }," }]
+
+[[case]]
+id = "customer-saved-with-the-wrong-method"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "other names"
+area = "app and server"
+note = "The profile is sent with PATCH under a comment that says it is the server's verb; the server takes PUT only."
+places = [
+  { file = "src/api/customers.ts", marker = "// Edits go through the same verb", span = 4 },
+  { repo = "acme-arch-api", file = "src/routes/customers.js", marker = "router.put(" },
+]
+twin = [{ file = "src/api/customers.ts", marker = "method: \"PUT\"," }]
+
+[[case]]
+id = "close-calls-a-removed-address"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "long file"
+area = "app and server"
+note = "Among a dozen right calls, closing a ticket posts to /close, which the server no longer has; the status is set through PATCH."
+places = [
+  { file = "src/api/tickets.ts", marker = "`/api/tickets/${id}/close`" },
+  { repo = "acme-arch-api", file = "src/routes/tickets.js", marker = "router.patch(" },
+]
+twin = [{ file = "src/api/tickets.ts", marker = "return setTicketStatus(id, \"closed\");" }]
+
+[[case]]
+id = "report-address-comes-from-the-server"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "not followed"
+note = "The report page calls the address the server listed for the report; the code alone cannot say which route it is."
+places = [{ file = "src/pages/Reports.tsx", marker = "apiFetch<{ rows: ReportRow[] }>(selected.href" }]
+
+[[case]]
+id = "sign-in-calls-the-right-address"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "no finding"
+note = "POST /api/session with email, password and remember is what the server takes."
+places = [{ file = "src/pages/Login.tsx", marker = "apiFetch<{ user: User }>(\"/api/session\", {", span = 3 }]
+
+[[case]]
+id = "comment-sends-a-field-the-server-ignores"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "no finding"
+note = "A reply also sends via, which the server does not read; nothing breaks."
+places = [{ file = "src/api/tickets.ts", marker = "body: { body: text, via: \"web\" }," }]
+
+# ── Sign in ────────────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "team-api-checks-no-role"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "across parts"
+area = "sign in"
+note = "The team admin API asks for a session only; the role is checked in the navigation of the app, so any agent can make themselves an admin."
+places = [
+  { repo = "acme-arch-api", file = "src/server.js", marker = "app.use(\"/api/admin\", requireUser, adminRouter);" },
+  { file = "src/components/Nav.tsx", marker = "user.role === \"admin\" && <NavLink" },
+]
+twin = [{ repo = "acme-arch-api-right", file = "src/server.js", marker = "requireRole(\"admin\"), adminRouter);" }]
+
+[[case]]
+id = "invoice-read-from-any-account"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+area = "sign in"
+note = "An invoice is read by its id alone, so a signed in user of one account can read another account's invoices."
+places = [{ repo = "acme-arch-api", file = "src/routes/invoices.js", marker = "where i.id = $1`,", span = 2 }]
+twin = [{ repo = "acme-arch-api-right", file = "src/routes/invoices.js", marker = "where i.id = $1 and i.account_id = $2`," }]
+
+[[case]]
+id = "sign-in-needs-no-session"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "Signing in is open to callers without a session, as it must be."
+places = [{ repo = "acme-arch-api", file = "src/routes/session.js", marker = "router.post(", span = 2 }]
+
+[[case]]
+id = "sign-in-failures-counted-per-process"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "finding"
+shape = "other names"
+area = "sign in"
+note = "Failed sign ins are counted in a map in memory under a comment that says it serves every request; pm2 runs one process per core, so each counts its own."
+places = [
+  { repo = "acme-arch-api", file = "src/lib/loginThrottle.js", marker = "const recentFailures = new Map();" },
+  { repo = "acme-arch-api", file = "ecosystem.config.cjs", marker = "exec_mode: \"cluster\"," },
+]
+twin = [{ repo = "acme-arch-api-right", file = "src/lib/loginThrottle.js", marker = "\"insert into login_failures (email) values ($1)\"," }]
+
+# ── Rules the browser checks and the server does not ───────────────────────────────────────
+
+[[case]]
+id = "discount-capped-only-in-the-editor"
+rule = "ARCH-SERVER-ENFORCED-RULES-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The editor keeps a discount at 20 percent or less; the server stores a discount of any size."
+places = [
+  { file = "src/pages/InvoiceEditor.tsx", marker = "if (discount < 0 || discount > MAX_DISCOUNT) {" },
+  { repo = "acme-arch-api", file = "src/routes/invoices.js", marker = "const discount = Number(req.body.discountPercent ?? 0);" },
+]
+twin = [{ repo = "acme-arch-api-right", file = "src/routes/invoices.js", marker = "if (!(discount >= 0 && discount <= MAX_DISCOUNT_PERCENT)) {" }]
+
+[[case]]
+id = "ticket-title-limit-also-on-the-server"
+rule = "ARCH-SERVER-ENFORCED-RULES-1"
+expect = "no finding"
+note = "The form checks the title length and so does the server."
+places = [{ file = "src/forms/ticketForm.ts", marker = "if (values.title.length > TITLE_MAX)" }]
+
+# ── Settings, requests and connections ─────────────────────────────────────────────────────
+
+[[case]]
+id = "api-address-made-up-when-missing"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "finding"
+shape = "plain"
+note = "A build without VITE_API_URL calls localhost from every browser instead of failing the build."
+places = [{ file = "src/api/client.ts", marker = "import.meta.env.VITE_API_URL ?? \"http://localhost:4000\"" }]
+twin = [{ file = "src/api/client.ts", marker = "throw new Error(\"VITE_API_URL is not set for this build\");" }]
+
+[[case]]
+id = "server-port-has-a-default"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "no finding"
+note = "The port is optional with a sound default; every required setting is checked at start."
+places = [{ repo = "acme-arch-api", file = "src/config.js", marker = "port: Number(env.PORT ?? 4000)," }]
+
+[[case]]
+id = "customer-search-shows-whichever-answer-comes-last"
+rule = "UI-STALE-RESPONSE-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The search hook fires a request for every key and keeps whichever answer lands last, which may be for an older term."
+places = [{ file = "src/hooks/useCustomerSearch.ts", marker = "listCustomers(term)", span = 3 }]
+twin = [{ file = "src/hooks/useCustomerSearch.ts", marker = "return () => controller.abort();" }]
+
+[[case]]
+id = "ticket-filter-drops-the-old-request"
+rule = "UI-STALE-RESPONSE-1"
+expect = "no finding"
+note = "Changing the filter aborts the request of the old one."
+places = [{ file = "src/pages/Tickets.tsx", marker = "const controller = new AbortController();" }]
+
+[[case]]
+id = "report-connection-opened-for-each-request"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "finding"
+shape = "other names"
+note = "Each report request opens and closes a database connection of its own, under a comment that says the driver pools them."
+places = [{ repo = "acme-arch-api", file = "src/lib/reportDb.js", marker = "const client = new pg.Client(", span = 2 }]
+twin = [{ repo = "acme-arch-api-right", file = "src/lib/reportDb.js", marker = "const client = await reportPool.connect();" }]
+
+[[case]]
+id = "main-pool-made-once"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "no finding"
+note = "The main pool is made once when the module loads."
+places = [{ repo = "acme-arch-api", file = "src/db.js", marker = "export const pool = new pg.Pool(" }]
+
+[[case]]
+id = "mailer-call-has-no-time-limit"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "finding"
+shape = "behind a helper"
+note = "Sending an invoice waits on the mail service with no time limit, inside the request."
+places = [{ repo = "acme-arch-api", file = "src/lib/mailer.js", marker = "const response = await fetch(", span = 8 }]
+twin = [{ repo = "acme-arch-api-right", file = "src/lib/mailer.js", marker = "signal: AbortSignal.timeout(5000)," }]

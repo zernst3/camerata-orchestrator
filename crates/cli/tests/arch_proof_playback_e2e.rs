@@ -76,18 +76,7 @@ async fn one_run(
         assert!(held.contains("reviewer decision"), "{held}");
     }
 
-    // No text of a key went to any model call: not the finder, not a stand-in, not a batch.
-    let mut sent: Vec<String> = played.seen.bodies.lock().unwrap().clone();
-    sent.extend(played.batch_prompts.iter().cloned());
-    assert!(!sent.is_empty(), "the model calls were recorded");
-    for text in key_only_texts() {
-        for body in &sent {
-            assert!(
-                !body.contains(&text),
-                "a model call was sent key text `{text}`"
-            );
-        }
-    }
+    no_key_text_was_sent(&[&played]);
 
     let package = root.join("inspection.zip");
     match &played.export {
@@ -295,8 +284,138 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
     });
 }
 
+/// No text of a key went to any model call: not the finder, not a stand-in, not a batch.
+fn no_key_text_was_sent(played: &[&arch_proof_kit::Played]) {
+    let mut sent: Vec<String> = Vec::new();
+    for p in played {
+        sent.extend(p.seen.bodies.lock().unwrap().iter().cloned());
+        sent.extend(p.batch_prompts.iter().cloned());
+    }
+    assert!(!sent.is_empty(), "the model calls were recorded");
+    for text in key_only_texts() {
+        for body in &sent {
+            assert!(
+                !body.contains(&text),
+                "a model call was sent key text `{text}`"
+            );
+        }
+    }
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn the_shop_played_back_finds_every_planted_case_and_no_wrong_report() {
     play_and_compare("acme-arch-shop", "acme-arch-shop-right");
+}
+
+/// The jobs app (#1663, part 3): a FastAPI app and its worker, played the same way as the shop.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_jobs_app_played_back_finds_every_planted_case_and_no_wrong_report() {
+    play_and_compare("acme-arch-jobs", "acme-arch-jobs-right");
+}
+
+/// The web app and its server (#1663, part 2), played as a client has them: the app with its
+/// server as one project and the twins as another, each in a new state folder, compared as one
+/// run (`app+twin`). Every planted case is found across the two repositories and nothing is
+/// wrongly reported in either project.
+///
+/// The place the check cannot follow (an address the server hands the app at run time) is
+/// named by the compare as a place where the run said nothing: the inspection does not yet
+/// write a "could not follow" line (that is the contract check of #1640), and the compare must
+/// not let that silence pass. So the contract rule is below the bar for that one reason only.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_web_app_and_its_server_played_back_find_every_planted_case_and_name_the_silent_place() {
+    rehearsal::on_a_big_stack(async move {
+        if !rehearsal::typst_available("acme-arch-web") {
+            return;
+        }
+        let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+        let keys = load_keys(&keys_root(), &apps_root()).unwrap();
+        let key = keys.iter().find(|k| k.app == "acme-arch-web").unwrap();
+        let pair = key.with.as_ref().expect("the key names the server");
+        let answers: Vec<_> = arch_proof_kit::load_answers(&fixtures_root().join("answers"))
+            .into_iter()
+            .filter(|a| key.apps().contains(&a.app.as_str()))
+            .collect();
+        assert!(!answers.is_empty(), "the pair has saved answers");
+
+        let app_state = tempfile::tempdir().unwrap();
+        let app_run = {
+            let _guards = rehearsal::zero_token_env(app_state.path());
+            arch_proof_kit::play_project(&apps_root(), &[&key.app, &pair.app], answers).await
+        };
+        let twin_state = tempfile::tempdir().unwrap();
+        let twin_run = {
+            let _guards = rehearsal::zero_token_env(twin_state.path());
+            arch_proof_kit::play_project(&apps_root(), &[&key.twin, &pair.twin], Vec::new()).await
+        };
+        for played in [&app_run, &twin_run] {
+            if let Some(held) = &played.held {
+                assert!(held.contains("reviewer decision"), "{held}");
+            }
+        }
+
+        // The two inspections are one run, given as the printed compare line gives it (the two
+        // state folders joined with `+`) and proven as the command line proves it: both
+        // finished, with this library, on the commits this checkout builds.
+        let joined = format!(
+            "{}+{}",
+            app_state.path().display(),
+            twin_state.path().display()
+        );
+        let built = built_commits(&apps_root()).await.unwrap();
+        let compared = compare_built(
+            &[joined.into()],
+            &keys_root(),
+            &apps_root(),
+            &corpus().await,
+            1,
+            DEFAULT_SLACK,
+            &built,
+        )
+        .unwrap();
+        for never in ["not proven", "not assessed"] {
+            assert!(!compared.text.contains(never), "{never}: {}", compared.text);
+        }
+        eprintln!("{}", compared.text);
+        let verdicts = &compared.json["rules"];
+        for rule in &key.rules {
+            let verdict = &verdicts[&rule.id];
+            assert_eq!(verdict["runs_judged"], 1, "{}: {verdict}", rule.id);
+            assert!(
+                verdict["wrong"].as_array().unwrap().is_empty(),
+                "{}: {verdict}\n{}",
+                rule.id,
+                compared.text
+            );
+            assert!(
+                verdict["missed"].as_array().unwrap().is_empty(),
+                "{}: {verdict}\n{}",
+                rule.id,
+                compared.text
+            );
+            if rule.id == "ARCH-CLIENT-SERVER-CONTRACT-1" {
+                assert_eq!(verdict["verdict"], "below the bar", "{verdict}");
+                let silent: Vec<&str> = verdict["said_nothing"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["case"].as_str().unwrap())
+                    .collect();
+                assert_eq!(silent, ["report-address-comes-from-the-server"]);
+            } else {
+                assert_eq!(verdict["verdict"], "passes", "{}: {verdict}", rule.id);
+            }
+        }
+        assert!(
+            compared
+                .text
+                .contains("said nothing: report-address-comes-from-the-server in run-1"),
+            "{}",
+            compared.text
+        );
+        no_key_text_was_sent(&[&app_run, &twin_run]);
+    });
 }

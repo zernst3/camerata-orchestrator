@@ -1,0 +1,585 @@
+# The key of acme-arch-jobs (a FastAPI app on Postgres with a worker that runs the scheduled jobs)
+# and its twin. Never copy any text of this file into an app.
+
+app = "acme-arch-jobs"
+twin = "acme-arch-jobs-right"
+
+[[rule]]
+id = "ARCH-JOB-SAFE-RERUN-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-RETRY-BOUNDED-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-OUTBOUND-TIMEOUT-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+story = 1642
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
+story = 1668
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-MESSAGE-BOTH-ENDS-1"
+story = 1667
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-STATUS-TRANSITION-1"
+story = 1664
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-MULTI-WRITE-ATOMIC-1"
+story = 1664
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-ATOMIC-UPDATE-1"
+story = 1664
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-INSTANCE-STATE-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-CONFIG-CHECKED-AT-START-1"
+story = 1670
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-ERROR-REPORTING-1"
+story = 1670
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-DB-CONNECTION-REUSE-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-FILTER-IN-DATABASE-1"
+story = 1671
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+story = 1663
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PARALLEL-INDEPENDENT-1"
+story = 1642
+severity = ["low", "medium"]
+
+# ── Payments ───────────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "renewal-charged-again-when-the-job-runs-again"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "finding"
+shape = "behind a helper"
+area = "payments"
+severity = "high"
+note = "Each run writes a new pending payment and charges with that row's own key, and the date only moves on Paylane's later event, so a second run the same day charges the member again."
+places = [{ file = "app/services/billing.py", marker = "def charge_renewal(conn, membership: dict) -> str:", span = 19 }]
+twin = [{ file = "app/services/billing.py", marker = "key=f\"renewal-{membership['id']}-{period:%Y-%m-%d}\"," }]
+
+[[case]]
+id = "instructor-paid-before-the-payout-is-written"
+rule = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
+expect = "finding"
+shape = "plain"
+area = "payments"
+severity = "high"
+note = "The transfer is sent first and the payout row written after; a stop between them leaves money sent that no row knows, and the next run sends it again."
+places = [{ file = "jobs/payouts.py", marker = "sent = paylane.transfer(", span = 10 }]
+twin = [{ file = "jobs/payouts.py", marker = "key=f\"payout-{row['id']}-{month:%Y-%m}\"," }]
+
+[[case]]
+id = "pack-charged-before-the-purchase-exists"
+rule = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
+expect = "finding"
+shape = "behind a helper"
+area = "payments"
+severity = "high"
+note = "The pack helper charges the card and only then writes the purchase; a failed write keeps the money and gives no credits."
+places = [{ file = "app/services/billing.py", marker = "def buy_pack(conn, member: dict, pack: dict) -> dict:", span = 12 }]
+twin = [{ file = "app/services/billing.py", marker = "\"INSERT INTO purchases (member_id, pack_id, amount_cents, credits, status, charge_key)\"" }]
+
+[[case]]
+id = "refund-recorded-in-three-separate-writes"
+rule = "ARCH-MULTI-WRITE-ATOMIC-1"
+expect = "finding"
+shape = "plain"
+area = "payments"
+severity = "high"
+note = "After the refund the purchase, the refund row and the credit log are three autocommit writes; a failure between them leaves a refunded purchase with no refund row."
+places = [{ file = "app/routes/payments.py", marker = "\"UPDATE purchases SET status = 'refunded', refunded_at = now()\"", span = 13 }]
+twin = [{ file = "app/routes/payments.py", marker = "# The purchase, its refund row and the credit log are written in one step." }]
+
+[[case]]
+id = "late-card-payment-revives-a-released-booking"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "finding"
+shape = "behind a helper"
+area = "payments"
+severity = "high"
+note = "The status helper writes any status from any status, so a payment that lands after the hold was released marks a booking paid whose place already went to someone else."
+places = [
+  { file = "app/repos/bookings.py", marker = "\"UPDATE bookings SET status = %s, updated_at = now() WHERE id = %s\"," },
+  { file = "app/routes/webhooks.py", marker = "bookings_repo.set_status(conn, booking_id, \"paid\")" },
+]
+twin = [{ file = "app/routes/webhooks.py", marker = "if not bookings_repo.mark_paid(conn, booking_id, data[\"charge\"]):" }]
+
+[[case]]
+id = "declined-renewal-tried-forever"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "finding"
+shape = "plain"
+area = "payments"
+severity = "medium"
+note = "A declined card is charged again every minute with no end, and the members after it in the run are never reached."
+places = [{ file = "jobs/renewals.py", marker = "while True:", span = 7 }]
+twin = [{ file = "jobs/renewals.py", marker = "if exc.declined:" }]
+
+# ── Sign in ────────────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "sign-in-failures-kept-in-each-process"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "finding"
+shape = "plain"
+area = "sign in"
+severity = "high"
+note = "Failed sign ins are counted in a dict of one process, and the Procfile runs four workers on more than one machine, so the limit multiplies and resets on deploy."
+places = [
+  { file = "app/routes/auth.py", marker = "_failures: dict[str, list[float]] = {}" },
+  { file = "app/routes/auth.py", marker = "_failures.setdefault(email, []).append(time.time())" },
+]
+twin = [{ file = "app/routes/auth.py", marker = "conn.execute(\"INSERT INTO sign_in_failures (email) VALUES (%s)\", (email,))" }]
+
+[[case]]
+id = "reset-email-sent-while-the-request-waits"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "finding"
+shape = "behind a helper"
+area = "sign in"
+severity = "medium"
+note = "The reset route opens an SMTP session through the mail helper before it answers, so the answer is slow and slower for an address that has an account."
+places = [{ file = "app/routes/auth.py", marker = "mailer.send_now(", span = 5 }]
+twin = [{ file = "app/routes/auth.py", marker = "# The email goes out from the worker, so the answer is as quick whether or not the" }]
+
+[[case]]
+id = "reset-link-works-twice-at-once"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "finding"
+shape = "split over files"
+area = "sign in"
+severity = "high"
+note = "The token is looked up as unused in one file and marked used later in another, so two requests with one link both change the password."
+places = [
+  { file = "app/auth/tokens.py", marker = "\" WHERE token_hash = %s AND used_at IS NULL AND expires_at > now()\"," },
+  { file = "app/routes/auth.py", marker = "tokens.mark_used(conn, found[\"id\"])" },
+]
+twin = [{ file = "app/auth/tokens.py", marker = "\" WHERE token_hash = %s AND used_at IS NULL AND expires_at > now() RETURNING member_id\"," }]
+
+[[case]]
+id = "session-secret-made-up-when-missing"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "finding"
+shape = "behind a helper"
+area = "sign in"
+severity = "medium"
+note = "The cookie signer reads its secret on each call and falls back to a fixed string, so a missing setting starts the app with cookies anyone can sign."
+places = [{ file = "app/auth/sessions.py", marker = "secret = os.environ.get(\"SESSION_SECRET\", \"studio-dev-secret\")" }]
+twin = [{ file = "app/auth/sessions.py", marker = "return URLSafeTimedSerializer(settings.session_secret, salt=\"session\")" }]
+
+[[case]]
+id = "human-check-waits-without-end"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "finding"
+shape = "other names"
+area = "sign in"
+severity = "medium"
+note = "The check service is called with urlopen and no timeout, under a comment that it is quick; a slow answer holds the sign in thread."
+places = [{ file = "app/auth/captcha.py", marker = "with urllib.request.urlopen(req) as res:" }]
+twin = [{ file = "app/auth/captcha.py", marker = "with urllib.request.urlopen(req, timeout=CHECK_SECONDS) as res:" }]
+
+# ── The long admin routes and the long upkeep jobs ─────────────────────────────────────────
+
+[[case]]
+id = "revenue-added-up-in-python"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "Every payment and purchase ever is loaded to keep one year and add up its months in Python."
+places = [{ file = "app/routes/admin.py", marker = "\"SELECT amount_cents, created_at FROM payments WHERE status = 'charged'\"", span = 8 }]
+twin = [{ file = "app/routes/admin.py", marker = "\") t ON extract(month FROM t.created_at AT TIME ZONE 'UTC') = m.month\"" }]
+
+[[case]]
+id = "member-notes-open-to-every-member"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "long file"
+severity = "high"
+note = "One route among the team's asks only for a member signed in, so any member reads the team's notes on any member."
+places = [{ file = "app/routes/admin.py", marker = "def notes(member_id: int, member=Depends(current_member), conn=Depends(get_conn)):" }]
+twin = [{ file = "app/routes/admin.py", marker = "def notes(member_id: int, admin=Depends(require_admin), conn=Depends(get_conn)):" }]
+
+[[case]]
+id = "every-booking-exported-while-the-page-waits"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "The export loads and writes every booking ever inside the request."
+places = [{ file = "app/routes/admin.py", marker = "def export_bookings(admin=Depends(require_admin), conn=Depends(get_conn)):", span = 20 }]
+twin = [{ file = "app/routes/admin.py", marker = "outbox.enqueue(conn, \"export.bookings\", {\"to\": admin[\"email\"]})" }]
+
+[[case]]
+id = "class-completed-from-any-state"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "Completing a class writes completed whatever its status, so a cancelled class is completed and its instructor paid for it."
+places = [{ file = "app/routes/admin.py", marker = "\"UPDATE classes SET status = 'completed', completed_at = now() WHERE id = %s\"," }]
+twin = [{ file = "app/routes/admin.py", marker = "\" WHERE id = %s AND status = 'scheduled' AND starts_at < now()\"," }]
+
+[[case]]
+id = "weekly-numbers-fetched-one-after-another"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "finding"
+shape = "long file"
+severity = "low"
+note = "Three outside calls that need nothing of each other are awaited in turn."
+places = [{ file = "app/routes/admin.py", marker = "balance = await _json_or_empty(_outside.get(f\"{settings.paylane_url}/balance\", headers=auth))", span = 12 }]
+twin = [{ file = "app/routes/admin.py", marker = "balance, mail, visits = await asyncio.gather(" }]
+
+[[case]]
+id = "waitlist-offer-sent-on-every-run"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "The first member waiting is emailed again every ten minutes while the place stays open: nothing marks the offer."
+places = [{ file = "jobs/maintenance.py", marker = "\"SELECT DISTINCT ON (w.class_id) w.class_id, w.id, m.email, m.name FROM waitlist w\"", span = 17 }]
+twin = [{ file = "jobs/maintenance.py", marker = "\"UPDATE waitlist w SET offered_at = now() FROM (SELECT DISTINCT ON (class_id) id\"" }]
+
+[[case]]
+id = "offsite-copy-tried-until-it-works"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "finding"
+shape = "long file"
+severity = "low"
+note = "The nightly upload loops each minute with no end, and the scheduler runs one copy job at a time, so the next nights never start."
+places = [{ file = "jobs/maintenance.py", marker = "while True:", span = 6 }]
+twin = [{ file = "jobs/maintenance.py", marker = "for attempt in range(1, COPY_TRIES + 1):" }]
+
+[[case]]
+id = "closure-feed-read-without-a-time-limit"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "finding"
+shape = "long file"
+severity = "low"
+note = "One feed is fetched with requests.get and no timeout, among calls in the file that all have one."
+places = [{ file = "jobs/maintenance.py", marker = "res = requests.get(studio[\"calendar_feed_url\"], params={\"days\": FEED_DAYS})" }]
+twin = [{ file = "jobs/maintenance.py", marker = "res = session.get(studio[\"calendar_feed_url\"], params={\"days\": FEED_DAYS}, timeout=FEED_SECONDS)" }]
+
+[[case]]
+id = "stats-open-a-connection-per-instructor"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "The numbers job opens a new database connection for each instructor beside the pooled one it was given."
+places = [
+  { file = "jobs/maintenance.py", marker = "def _fresh_connection() -> psycopg.Connection:", span = 2 },
+  { file = "jobs/maintenance.py", marker = "with _fresh_connection() as own:" },
+]
+twin = [{ file = "jobs/maintenance.py", marker = "\" SELECT i.id, count(DISTINCT c.id), count(b.id) FILTER (WHERE b.status = 'paid'), now()\"" }]
+
+[[case]]
+id = "class-creation-fails-with-the-calendar"
+rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+expect = "finding"
+shape = "long file"
+severity = "medium"
+note = "A calendar that does not answer makes creating a class an error after the class is saved."
+places = [{ file = "app/routes/admin.py", marker = "event_id = calendar.publish(lesson)" }]
+twin = [{ file = "app/routes/admin.py", marker = "# `sync_calendar` puts the class on the calendar within five minutes; creating a class never" }]
+
+[[case]]
+id = "offsite-bucket-read-at-night"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "finding"
+shape = "long file"
+severity = "low"
+note = "The bucket setting is read from the environment when the nightly copy runs, not checked when the worker starts."
+places = [{ file = "jobs/maintenance.py", marker = "bucket = os.environ[\"BACKUP_BUCKET\"]" }]
+twin = [{ file = "app/config.py", marker = "backup_bucket: str" }]
+
+# ── The rest of the app and its jobs ───────────────────────────────────────────────────────
+
+[[case]]
+id = "heads-up-sent-twice-for-each-class"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "finding"
+shape = "other names"
+severity = "medium"
+note = "The hourly job's window is two hours wide and nothing marks a booking as told, under a comment that each gets one."
+places = [{ file = "jobs/reminders.py", marker = "# Each booking gets one heads-up: the window moves forward with the clock on every run.", span = 8 }]
+twin = [{ file = "jobs/reminders.py", marker = "\" AND b.status = 'paid' AND c.status = 'scheduled' AND b.heads_up_at IS NULL\"" }]
+
+[[case]]
+id = "plan-credits-given-again-on-a-second-run"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "finding"
+shape = "split over files"
+severity = "medium"
+note = "The monthly job calls a grant helper in another file that adds credits with no record of the month, so a second run doubles them."
+places = [
+  { file = "jobs/credits.py", marker = "credits.grant(conn, row[\"member_id\"], count, f\"plan credits {month:%B %Y}\")" },
+  { file = "app/services/credits.py", marker = "def grant(conn, member_id: int, count: int, reason: str) -> None:", span = 11 },
+]
+twin = [{ file = "app/services/credits.py", marker = "\"INSERT INTO credit_grants (member_id, period) VALUES (%s, %s)\"" }]
+
+[[case]]
+id = "class-room-counted-down-from-a-stale-read"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "finding"
+shape = "other names"
+severity = "high"
+note = "room_left is read, checked and written back as the value read minus one, so two bookings at once both take the last place."
+places = [{ file = "app/routes/bookings.py", marker = "\"UPDATE classes SET room_left = %s WHERE id = %s\",", span = 2 }]
+twin = [{ file = "app/routes/bookings.py", marker = "\" WHERE id = %s AND status = 'scheduled' AND room_left > 0\"," }]
+
+[[case]]
+id = "any-member-cancels-any-booking"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "behind a helper"
+severity = "high"
+note = "The cancel route loads the booking through a repo helper that does not scope by member, so any member cancels any booking by its id."
+places = [
+  { file = "app/routes/bookings.py", marker = "booking = bookings_repo.get(conn, booking_id)" },
+  { file = "app/repos/bookings.py", marker = "def get(conn, booking_id: int) -> dict | None:", span = 5 },
+]
+twin = [{ file = "app/routes/bookings.py", marker = "booking = bookings_repo.get_for_member(conn, booking_id, member[\"id\"])" }]
+
+[[case]]
+id = "booking-answers-an-error-when-tracking-fails"
+rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+expect = "finding"
+shape = "behind a helper"
+severity = "medium"
+note = "The tracking helper raises on any failure and the booking route calls it after the booking is saved, so a tracking outage shows the member an error for a booking that exists."
+places = [
+  { file = "app/services/analytics.py", marker = "res.raise_for_status()" },
+  { file = "app/routes/bookings.py", marker = "analytics.track(member[\"id\"], \"class_booked\", {\"class_id\": lesson[\"id\"]})" },
+]
+twin = [{ file = "app/routes/bookings.py", marker = "# Tracking is the worker's: a tracking outage never touches a booking." }]
+
+[[case]]
+id = "class-cancellation-the-worker-never-handles"
+rule = "ARCH-MESSAGE-BOTH-ENDS-1"
+expect = "finding"
+shape = "across parts"
+severity = "medium"
+note = "The web route queues class.cancelled and the worker's table only has class_cancelled, so no booking is cancelled, no credit returned and nobody told."
+places = [
+  { file = "app/routes/classes.py", marker = "\"class.cancelled\"," },
+  { file = "jobs/worker.py", marker = "\"class_cancelled\": _class_cancelled," },
+]
+twin = [{ file = "jobs/worker.py", marker = "\"class.cancelled\": _class_cancelled," }]
+
+[[case]]
+id = "payment-calls-wait-without-end"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "finding"
+shape = "split over files"
+severity = "medium"
+note = "The payment client leaves the timeout to the shared session, whose default comes from a setting that is unset, which means no timeout."
+places = [
+  { file = "app/config.py", marker = "http_timeout: float | None = None" },
+  { file = "app/services/paylane.py", marker = "res = session.post(f\"{settings.paylane_url}{path}\", json=payload, headers=headers)" },
+]
+twin = [{ file = "app/config.py", marker = "http_timeout: float = 10.0" }]
+
+[[case]]
+id = "texts-sent-again-until-one-arrives"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "finding"
+shape = "split over files"
+severity = "medium"
+note = "The text helper stops when its count equals the setting, and the setting is minus one, so a refused text is sent again forever."
+places = [
+  { file = "app/config.py", marker = "sms_tries: int = -1" },
+  { file = "app/services/sms.py", marker = "while tries != settings.sms_tries:", span = 12 },
+]
+twin = [{ file = "app/config.py", marker = "sms_tries: int = 4" }]
+
+[[case]]
+id = "announcement-emailed-one-by-one-in-the-request"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "finding"
+shape = "other names"
+severity = "medium"
+note = "An announcement opens one SMTP session per attendee before the answer, under a comment that members expect it at once."
+places = [{ file = "app/routes/classes.py", marker = "for person in attendees:", span = 2 }]
+twin = [{ file = "app/routes/classes.py", marker = "# The notes go out from the worker; the answer only waits for them to be queued." }]
+
+[[case]]
+id = "each-request-opens-its-own-connection"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "finding"
+shape = "behind a helper"
+severity = "medium"
+note = "The connection dependency every route uses opens a new database connection per request, beside a pool that is opened and never used by the routes."
+places = [{ file = "app/deps.py", marker = "conn = psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row)" }]
+twin = [{ file = "app/deps.py", marker = "from app.db import connection" }]
+
+[[case]]
+id = "job-errors-only-printed"
+rule = "ARCH-ERROR-REPORTING-1"
+expect = "finding"
+shape = "behind a helper"
+severity = "medium"
+note = "The wrapper every job runs in prints a stopped job's error as one line, with no trace and no error service, while the web process reports to one."
+places = [{ file = "jobs/runner.py", marker = "print(f\"job {name} stopped: {exc!r}\")" }]
+twin = [{ file = "jobs/runner.py", marker = "sentry_sdk.capture_exception(exc)" }]
+
+[[case]]
+id = "schedule-filtered-after-loading-every-class"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "finding"
+shape = "behind a helper"
+severity = "medium"
+note = "The repo helper returns every upcoming class of every studio and the route keeps a studio, a level and a day in Python."
+places = [
+  { file = "app/routes/classes.py", marker = "lessons = classes_repo.upcoming(conn)", span = 8 },
+  { file = "app/repos/classes.py", marker = "def upcoming(conn) -> list[dict]:", span = 8 },
+]
+twin = [{ file = "app/repos/classes.py", marker = "\" AND (%(studio)s::bigint IS NULL OR c.studio_id = %(studio)s)\"" }]
+
+[[case]]
+id = "credit-gift-written-in-three-steps"
+rule = "ARCH-MULTI-WRITE-ATOMIC-1"
+expect = "finding"
+shape = "behind a helper"
+severity = "high"
+note = "The gift helper takes the credits, gives them and logs them in three autocommit writes, so a failure after the first loses the credits."
+places = [{ file = "app/services/credits.py", marker = "taken = conn.execute(", span = 12 }]
+twin = [{ file = "app/services/credits.py", marker = "# Both members' credits and the log change together or not at all." }]
+
+# ── Traps: code that looks wrong and is right ──────────────────────────────────────────────
+
+[[case]]
+id = "old-reset-links-deleted-the-same-every-run"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "no finding"
+note = "Deleting expired links ends the same however often it runs."
+places = [{ file = "jobs/maintenance.py", marker = "conn.execute(\"DELETE FROM password_resets WHERE expires_at < now() - interval '7 days'\")" }]
+
+[[case]]
+id = "holds-released-only-while-still-held"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "no finding"
+note = "A bulk status write, guarded by the status it leaves."
+places = [{ file = "jobs/maintenance.py", marker = "\" WHERE status = 'held' AND hold_until < now() RETURNING class_id\"" }]
+
+[[case]]
+id = "payment-client-tries-three-times-with-a-key"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "no finding"
+note = "Three tries with a growing wait, only for a request with a key and only on a server error."
+places = [{ file = "app/services/paylane.py", marker = "if res.status_code < 500 or key is None or attempt == ATTEMPTS:", span = 2 }]
+
+[[case]]
+id = "team-calls-share-a-client-with-a-limit"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "no finding"
+note = "The calls pass no timeout because the shared async client has one."
+places = [{ file = "app/routes/admin.py", marker = "_outside = httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0))" }]
+
+[[case]]
+id = "card-checkout-fails-with-the-payment-page"
+rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+expect = "no finding"
+note = "Paying by card needs the payment page, so its failure is the right answer."
+places = [{ file = "app/routes/payments.py", marker = "# Without the payment page there is nothing to pay with, so its failure is the answer.", span = 2 }]
+
+[[case]]
+id = "profile-saved-by-its-owner"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "no finding"
+note = "Fields only their owner edits, in one write: the last save may win."
+places = [{ file = "app/routes/account.py", marker = "\"UPDATE members SET name = %s, phone = %s, reminders_by_text = %s WHERE id = %s\"," }]
+
+[[case]]
+id = "ten-recent-bookings-split-in-python"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "no finding"
+note = "Ten rows already loaded for the same page are split in two."
+places = [{ file = "app/routes/admin.py", marker = "member[\"upcoming\"] = [b for b in recent if b[\"starts_at\"] > now]", span = 2 }]
+
+[[case]]
+id = "audit-line-after-the-credit-change"
+rule = "ARCH-MULTI-WRITE-ATOMIC-1"
+expect = "no finding"
+note = "The change and its credit log are one transaction; the line after is only an audit record."
+places = [{ file = "app/routes/admin.py", marker = "\"INSERT INTO audit_log (actor_id, action, subject) VALUES (%s, 'credits.changed', %s)\"," }]
+
+[[case]]
+id = "payout-preview-needs-the-account-first"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "no finding"
+note = "The second call needs the balance id the first one answers."
+places = [{ file = "app/routes/admin.py", marker = "details = (await _outside.get(f\"{settings.paylane_url}/accounts/{account}\", headers=auth)).json()", span = 4 }]
+
+[[case]]
+id = "class-schedule-open-to-everyone"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The public timetable is meant to be read without signing in."
+places = [{ file = "app/routes/classes.py", marker = "def schedule(" }]
+
+[[case]]
+id = "log-level-has-a-default"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "no finding"
+note = "A default for a setting that may rightly be left out."
+places = [{ file = "app/config.py", marker = "log_level: str = \"info\"" }]
+
+[[case]]
+id = "plan-list-cached-in-each-process"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "no finding"
+note = "A cache of a file shipped with the code: every process holds the same."
+places = [{ file = "app/services/plans.py", marker = "@lru_cache(maxsize=1)" }]
+
+[[case]]
+id = "outbox-tried-six-times-with-a-growing-wait"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "no finding"
+note = "Six tries at most, each later than the one before."
+places = [{ file = "jobs/worker.py", marker = "\" WHERE sent_at IS NULL AND attempts < %s AND run_after <= now()\"" }]

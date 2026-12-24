@@ -31,7 +31,7 @@ const UNPROVEN_AT_MOST: usize = 47;
 
 /// The gaps `shapes-to-plant.txt` held when it was written: shapes a rule lacks plus cases an
 /// area lacks. It may only go down.
-const SHAPE_GAPS_AT_MOST: usize = 160;
+const SHAPE_GAPS_AT_MOST: usize = 94;
 
 /// Planted cases each of payments, sign in and the app against its server needs (#1663).
 const AREA_CASES: usize = 12;
@@ -93,9 +93,24 @@ fn every_key_reads_and_no_two_keys_clash() {
     assert!(!keys.is_empty(), "the proof has at least one key");
     assert!(clashes(&keys).is_empty(), "{:?}", clashes(&keys));
     for key in &keys {
-        assert!(apps_root().join(&key.app).is_dir(), "{}", key.app);
-        assert!(apps_root().join(&key.twin).is_dir(), "{}", key.twin);
+        for repo in key.apps().into_iter().chain(key.twins()) {
+            assert!(apps_root().join(repo).is_dir(), "{repo}");
+        }
     }
+}
+
+/// The repository that mirrors `repo` on the other side of `key`: the twin of an app or of a
+/// server, or the app or server of a twin.
+fn counterpart<'a>(key: &'a ResolvedKey, repo: &str) -> &'a str {
+    let (apps, twins) = (key.apps(), key.twins());
+    if let Some(i) = apps.iter().position(|a| *a == repo) {
+        return twins[i];
+    }
+    let i = twins
+        .iter()
+        .position(|t| *t == repo)
+        .unwrap_or_else(|| panic!("{repo} is not a repository of the key of {}", key.app));
+    apps[i]
 }
 
 #[test]
@@ -103,7 +118,7 @@ fn every_app_has_a_key_and_its_twin() {
     let keys = keys();
     let named: BTreeSet<&str> = keys
         .iter()
-        .flat_map(|k| [k.app.as_str(), k.twin.as_str()])
+        .flat_map(|k| k.apps().into_iter().chain(k.twins()))
         .collect();
     for app in arch_proof_kit::app_files(&apps_root()).keys() {
         assert!(named.contains(app.as_str()), "{app} is in no key");
@@ -127,8 +142,11 @@ fn every_planted_case_differs_from_its_twin() {
             let file_changed = case
                 .places
                 .iter()
-                .any(|p| read(&key.twin, &p.file) != read(&key.app, &p.file));
-            let file_added = case.twin.iter().any(|t| read(&key.app, &t.file).is_none());
+                .any(|p| read(counterpart(&key, &p.app), &p.file) != read(&p.app, &p.file));
+            let file_added = case
+                .twin
+                .iter()
+                .any(|t| read(counterpart(&key, &t.app), &t.file).is_none());
             assert!(
                 file_changed || file_added,
                 "{}: the twin is the same as the app",
@@ -143,9 +161,9 @@ fn the_app_does_not_hold_any_fix_of_its_twin() {
     for key in keys() {
         for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
             for place in &case.twin {
-                let fixed = marker_of(&key, &case.id, place, &key.twin);
+                let fixed = marker_of(&key, &case.id, place, &place.app);
                 assert!(
-                    !has_line(&key.app, &place.file, &fixed),
+                    !has_line(counterpart(&key, &place.app), &place.file, &fixed),
                     "{}: the app's {} already has the fix `{}`",
                     case.id,
                     place.file,
@@ -263,14 +281,19 @@ fn every_rule_of_a_key_has_a_planted_case_with_a_twin() {
 #[test]
 fn a_trap_is_further_than_the_slack_from_every_planted_case_of_its_rule() {
     for key in keys() {
-        for trap in key.cases.iter().filter(|c| c.expect == Expect::NoFinding) {
+        // A trap, and a place not followed: a row on either is wrong.
+        for trap in key.cases.iter().filter(|c| c.expect != Expect::Finding) {
             for case in key
                 .cases
                 .iter()
                 .filter(|c| c.expect == Expect::Finding && c.rule == trap.rule)
             {
                 for t in &trap.places {
-                    for p in case.places.iter().filter(|p| p.file == t.file) {
+                    for p in case
+                        .places
+                        .iter()
+                        .filter(|p| p.app == t.app && p.file == t.file)
+                    {
                         let apart = t.first > p.last + 2 * DEFAULT_SLACK
                             || p.first > t.last + 2 * DEFAULT_SLACK;
                         assert!(apart, "the trap {} is too close to {}", trap.id, case.id);
@@ -382,8 +405,11 @@ fn answer_lines() -> Vec<(arch_proof_kit::Answer, usize)> {
         .collect()
 }
 
-fn on(lines: &Lines, path: &str, line: usize) -> bool {
-    lines.file == path && line + DEFAULT_SLACK >= lines.first && line <= lines.last + DEFAULT_SLACK
+fn on(lines: &Lines, app: &str, path: &str, line: usize) -> bool {
+    lines.app == app
+        && lines.file == path
+        && line + DEFAULT_SLACK >= lines.first
+        && line <= lines.last + DEFAULT_SLACK
 }
 
 #[test]
@@ -394,12 +420,14 @@ fn the_saved_answers_find_every_planted_case_and_nothing_else() {
     for (answer, line) in &answered {
         let key = keys
             .iter()
-            .find(|k| k.app == answer.app)
+            .find(|k| k.apps().contains(&answer.app.as_str()))
             .unwrap_or_else(|| panic!("{} has no key", answer.app));
         let hit = key.cases.iter().find(|c| {
             c.expect == Expect::Finding
                 && c.rule == answer.label
-                && c.places.iter().any(|p| on(p, &answer.path, *line))
+                && c.places
+                    .iter()
+                    .any(|p| on(p, &answer.app, &answer.path, *line))
         });
         let case = hit.unwrap_or_else(|| {
             panic!(
@@ -528,4 +556,21 @@ fn the_shape_list_fails_when_a_rule_lacks_a_shape_it_does_not_name() {
     let (gaps, total) = shape_gaps(&keys);
     assert!(gaps.contains(&"ARCH-NEW-ONE-SHAPE-1: behind a helper, split over files, across parts, other names, long file".to_string()));
     assert_eq!(total, shape_gaps(&self::keys()).1 + 5);
+}
+
+#[test]
+fn the_proof_plants_a_place_the_check_cannot_follow() {
+    // #1663, stricter point 6: a miss may not be silent. The compare names a place not followed
+    // where a run said nothing (tests in src/arch_proof/tests_pair.rs); here the apps hold one.
+    let keys = keys();
+    let not_followed: Vec<&str> = keys
+        .iter()
+        .flat_map(|k| &k.cases)
+        .filter(|c| c.expect == Expect::NotFollowed)
+        .map(|c| c.id.as_str())
+        .collect();
+    assert!(
+        !not_followed.is_empty(),
+        "no key plants a place not followed"
+    );
 }

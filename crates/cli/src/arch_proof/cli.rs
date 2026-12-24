@@ -6,13 +6,14 @@
 //! `build` exits `0` when every app was built and `2` otherwise.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use serde_json::Value;
 
 use super::build::build_apps;
-use super::judge::{judge_run, verdicts, Bar, CorpusRanges, MINOR_SHARE, SEALED_SHARE};
+use super::judge::{judge_run, verdicts, Bar, CorpusRanges, RunResult, MINOR_SHARE, SEALED_SHARE};
 use super::key::{clashes, load_keys, rules_of, ResolvedKey, Severity, SeverityRange};
 use super::proof::check_runs;
 use super::rows::run_from_path;
@@ -174,23 +175,43 @@ fn compare_with(
     slack: usize,
     built: Option<&BTreeMap<String, String>>,
 ) -> Result<Compared, ProofError> {
-    let loaded = keys_or_fail(keys, apps)?;
+    let all = keys_or_fail(keys, apps)?;
     let mut inputs = Vec::new();
     for (n, path) in runs.iter().enumerate() {
         let input = run_from_path(path)?;
         inputs.push((format!("run-{} ({})", n + 1, path.display()), input));
     }
     let not_proven = check_runs(&inputs, &camerata_rules::corpus_version(corpus), built)?;
-    let results: Vec<_> = inputs
-        .iter()
-        .map(|(name, input)| judge_run(name, input, &loaded, slack))
-        .collect();
+    let judge_all = |keys: &[ResolvedKey]| -> Vec<RunResult> {
+        inputs
+            .iter()
+            .map(|(name, input)| judge_run(name, input, keys, slack))
+            .collect()
+    };
+    let mut results = judge_all(&all);
+    // The runs are judged on the keys they inspected (a run of the shop says nothing of the web
+    // app): a key no run inspected is named and left out. When no run inspected any key, every
+    // key stays, so every rule reads "not enough runs" and the compare fails.
+    let (inspected, not_inspected): (Vec<ResolvedKey>, Vec<ResolvedKey>) = all
+        .into_iter()
+        .partition(|k| results.iter().any(|r| !r.apps_not_in_run.contains(&k.app)));
+    let (loaded, skipped) = if inspected.is_empty() {
+        (not_inspected, Vec::new())
+    } else {
+        if !not_inspected.is_empty() {
+            results = judge_all(&inspected);
+        }
+        let skipped: Vec<String> = not_inspected.into_iter().map(|k| k.app).collect();
+        (inspected, skipped)
+    };
     let ranges = corpus_ranges(corpus, rules_of(&loaded).keys());
     let judged = verdicts(&results, &loaded, &ranges, bar);
     let mut text = report::text(&results, &judged, bar.runs);
+    for app in &skipped {
+        let _ = writeln!(text, "not judged: no run inspected {app} and its twin");
+    }
     for line in &not_proven {
-        text.push_str(line);
-        text.push('\n');
+        let _ = writeln!(text, "{line}");
     }
     let mut json = report::json(&results, &judged, &bar);
     json["not_proven"] = Value::from(not_proven);
@@ -227,15 +248,53 @@ pub fn write_notes(path: &Path, notes: &Value) -> Result<(), ProofError> {
 /// reviewer decision on the command line, so the release gate usually holds the run and writes
 /// no package; the saved run in `run/state` is what the compare reads either way.
 pub fn inspect_command(key: &ResolvedKey, built: &Path, run: &str) -> String {
+    project_command(&[&key.app, &key.twin], built, run)
+}
+
+/// One client inspection of `repos` as one project, with its data and state folders and its
+/// package under `folder`.
+fn project_command(repos: &[&str], built: &Path, folder: &str) -> String {
+    let repos: Vec<String> = repos
+        .iter()
+        .map(|r| format!("--repo {} --repo-name {OWNER}/{r}", built.join(r).display()))
+        .collect();
     format!(
-        "CAMERATA_DATA_DIR={run}/data CAMERATA_STATE_DIR={run}/state camerata inspect \
-         --repo {app_dir} --repo-name {OWNER}/{app} --repo {twin_dir} --repo-name {OWNER}/{twin} \
-         --client \"Acme Proof\" --export {run}/inspection.zip",
-        app_dir = built.join(&key.app).display(),
-        twin_dir = built.join(&key.twin).display(),
-        app = key.app,
-        twin = key.twin,
+        "CAMERATA_DATA_DIR={folder}/data CAMERATA_STATE_DIR={folder}/state camerata inspect \
+         {} --client \"Acme Proof\" --export {folder}/inspection.zip",
+        repos.join(" ")
     )
+}
+
+/// The inspections of one run of `key`. A key of one app: [`inspect_command`]. A key of an app
+/// and its server: two projects, as a client has them, the app with its server under `run/app`
+/// and the twins under `run/twin`; one project of all four would leave the app two servers to
+/// choose from.
+pub fn inspect_commands(key: &ResolvedKey, built: &Path, run: &str) -> Vec<String> {
+    match &key.with {
+        None => vec![inspect_command(key, built, run)],
+        Some(pair) => vec![
+            project_command(&[&key.app, &pair.app], built, &format!("{run}/app")),
+            project_command(&[&key.twin, &pair.twin], built, &format!("{run}/twin")),
+        ],
+    }
+}
+
+/// The compare line for runs of `key` started with [`inspect_commands`]: the state folder of
+/// each run, or the two of a run of an app and its server joined by `+` into one run.
+pub fn compare_command_of(key: &ResolvedKey, runs: &[&str], notes: &str) -> String {
+    match &key.with {
+        None => compare_command(runs, notes),
+        Some(_) => {
+            let states: Vec<String> = runs
+                .iter()
+                .map(|r| format!("{r}/app/state+{r}/twin/state"))
+                .collect();
+            format!(
+                "camerata arch-proof compare {} --json {notes}",
+                states.join(" ")
+            )
+        }
+    }
 }
 
 /// The `camerata arch-proof compare` command for runs started with [`inspect_command`]: each
@@ -271,16 +330,24 @@ pub async fn run(command: ArchProofCommand) -> i32 {
                             .map(|n| format!("<runs>/{}-{n}", key.app))
                             .collect();
                         println!();
-                        println!(
-                            "{} and {}: {DEFAULT_BAR} runs, each in its own new empty folder (make it first):",
-                            key.app, key.twin
-                        );
+                        match &key.with {
+                            None => println!(
+                                "{} and {}: {DEFAULT_BAR} runs, each in its own new empty folder (make it first):",
+                                key.app, key.twin
+                            ),
+                            Some(pair) => println!(
+                                "{} with {}, and their twins: {DEFAULT_BAR} runs of two inspections, each inspection in its own new empty folder (make them first):",
+                                key.app, pair.app
+                            ),
+                        }
                         for run in &runs {
-                            println!("{}", inspect_command(key, &into, run));
+                            for line in inspect_commands(key, &into, run) {
+                                println!("{line}");
+                            }
                         }
                         let names: Vec<&str> = runs.iter().map(String::as_str).collect();
                         let notes = format!("<private notes>/{}.json", key.app);
-                        println!("{}", compare_command(&names, &notes));
+                        println!("{}", compare_command_of(key, &names, &notes));
                     }
                     EXIT_PASS
                 }
