@@ -184,7 +184,7 @@ impl One<'_> {
                 state.make_table(&name, place, not_whole);
                 state.change(&name, parts, place, self.sure, &mut line_of);
             }
-            Change::ChangeTable { name, parts } => {
+            Change::AlterTable { name, parts } => {
                 state.change(&name, parts, place, self.sure, &mut line_of);
             }
             Change::Drop(names) if is_sure => {
@@ -208,7 +208,7 @@ impl One<'_> {
             Change::Extension(name) => extension(state, &name, place.clone()),
             Change::SearchPath(name) => *schema = name,
             Change::Runs(names) => self.runs(state, &names),
-            Change::OnEachChange(name) => self.runs(state, &[name]),
+            Change::RunsOnEach(name) => self.runs(state, &[name]),
             Change::Block => self.block(state, schema),
             Change::ManyTables => {
                 let why = "it brings tables from another database";

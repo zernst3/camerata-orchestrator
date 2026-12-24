@@ -77,6 +77,7 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         system_map: None,
         architecture_review: None,
         app_server: None,
+        app_database: None,
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],
         stacks: Vec::new(),

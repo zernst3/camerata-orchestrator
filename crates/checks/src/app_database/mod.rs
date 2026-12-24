@@ -16,9 +16,12 @@
 
 pub mod compare;
 mod generated_types;
+mod left_out;
 mod other_sources;
 mod sql_files;
 mod supabase_js;
+
+pub use left_out::{left_out, not_read_at_all};
 
 use camerata_api_types::app_database::RepoDatabase;
 

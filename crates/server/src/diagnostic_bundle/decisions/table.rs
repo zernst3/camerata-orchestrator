@@ -79,6 +79,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("finder_rule_index", Bool),
             // #1776: whether the app was compared with its server.
             ("compare_app_and_server", Bool),
+            ("compare_app_and_database", Bool),
         ],
     );
     // (open) `models.*` is ModelId in the design, but the exclusion list holds the client's

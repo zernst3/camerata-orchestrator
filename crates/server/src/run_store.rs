@@ -326,6 +326,10 @@ pub struct ModelsRecord {
     /// [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_server`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_server: bool,
+    /// Whether the run compares the app with its database (#1776). Written only when it is on.
+    /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compare_app_and_database: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -374,6 +378,7 @@ impl ModelsRecord {
                 == crate::ai_audit::agent_finder::FinderChoice::Agent
                 && controls.review.finder_rule_index,
             compare_app_and_server: controls.compares_app_and_server(),
+            compare_app_and_database: controls.compare_app_and_database,
         }
     }
 
@@ -481,6 +486,22 @@ impl ModelsRecord {
         differs.then(|| {
             format!(
                 "Comparing the app with its server stays {}, as this run started.",
+                if recorded { "on" } else { "off" }
+            )
+        })
+    }
+
+    /// Hold a resumed run to comparing the app with its database, or not, as it started (#1776),
+    /// and return the run note when that differs from what the controls chose.
+    pub fn hold_compare_app_and_database(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.compare_app_and_database;
+        let chosen = std::mem::replace(&mut controls.compare_app_and_database, recorded);
+        (chosen != recorded).then(|| {
+            format!(
+                "Comparing the app with its database stays {}, as this run started.",
                 if recorded { "on" } else { "off" }
             )
         })
@@ -1959,6 +1980,14 @@ impl RunStore {
         controls: &mut crate::cost_cap::RunControls,
     ) -> Option<String> {
         self.record().models.hold_compare_app_and_server(controls)
+    }
+
+    /// [`ModelsRecord::hold_compare_app_and_database`] for this run.
+    pub fn hold_compare_app_and_database(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_compare_app_and_database(controls)
     }
 
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.

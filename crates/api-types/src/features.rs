@@ -34,13 +34,15 @@ pub enum Feature {
     CiGateSetup,
     /// The comparison of the calls an app makes with the addresses its server answers (#1776).
     CompareAppAndServer,
+    /// The comparison of the queries an app makes with its database schema (#1776).
+    CompareAppAndDatabase,
     /// The rules of the languages of [`crate::parked_languages`] in inspections.
     ParkedLanguages,
 }
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 13] = [
+    pub const ALL: [Feature; 14] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -53,6 +55,7 @@ impl Feature {
         Feature::RuleUpdates,
         Feature::CiGateSetup,
         Feature::CompareAppAndServer,
+        Feature::CompareAppAndDatabase,
         Feature::ParkedLanguages,
     ];
 
@@ -71,6 +74,7 @@ impl Feature {
             Feature::RuleUpdates => "rule_updates",
             Feature::CiGateSetup => "ci_gate_setup",
             Feature::CompareAppAndServer => "compare_app_and_server",
+            Feature::CompareAppAndDatabase => "compare_app_and_database",
             Feature::ParkedLanguages => "parked_languages",
         }
     }

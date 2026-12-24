@@ -7563,6 +7563,37 @@ second look (`AgentFinderEstimate::with_comparison`, `AGENT_FINDER_COMPARISON_*`
 The calls of the second look are priced with the joints calls of the plan. Off, no figure and no line
 of the pre-flight changes.
 
+### The app compared with its database (off by default, #1776)
+
+Behind `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE=true`, on either finder and also without the AI
+review. A run keeps the setting it started with (`ModelsRecord::compare_app_and_database`). Design:
+`docs/design/2026-12-23_compare-app-and-database.md`. **State: the comparison is for the operator
+only.** It writes the block `app_database` into the saved report and lines into the notes of the run.
+No finding, export or record of a rule changes, and no model is called.
+
+* **One form, many readers.** `camerata_checks::app_database::Reader` fills the form in
+  `crates/api-types/src/app_database.rs`: supabase-js (`supabase_js/`), the SQL files (`sql_files/`),
+  the types written from the live database (`generated_types.rs`) and schema sources that no reader
+  reads yet (`other_sources.rs`). The comparison (`compare.rs`) knows no client. Another client is one
+  more reader, which `compare/tests/another_client.rs` shows.
+* **What the SQL files make.** Each folder of migrations is one database and is run in its order. Any
+  other SQL file, a seed among them, and a `DO` block may add names and never take one away. What only
+  undoes a migration never ran.
+* **What can't be read is said with the names it may hide** (`Hides`): the words of the statement, the
+  functions of an extension, or everything when a name is put together while the code runs. A name
+  that something may hide is never called missing. The same holds for a file the inspection did not
+  read (`left_out.rs`).
+* **A client counts only when it is traced to a package of Supabase** (`supabase_js/client.rs`). A
+  query that looks like one and is not traced is counted as not read.
+* **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
+  don't describe the database, and nothing is reported. `Comparison::second_measure` counts what
+  would happen if a quarter of the used tables were asked for as well (`ONE_IN`). It decides nothing.
+* **A name that only the live types have** is a note (`in_types_only`). A difference says when the
+  types don't have the name either (`not_in_types`).
+
+`crates/checks/tests/app_database_shop.rs` runs it on the proof app with the renamed column, on its
+twin, and on the twin with every used name renamed in turn.
+
 ### The rule index (experimental, off by default, #787)
 
 Rules load the way skills load: the agent sees a short index and opens a rule's full text only when

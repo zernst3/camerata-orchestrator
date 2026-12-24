@@ -1,6 +1,6 @@
 # The app and its database are compared (#1776)
 
-Proposal, no code yet. It reports under `ARCH-APP-DATABASE-AGREE-1` ("the rule"), whose text doesn't change. `supabase/`, `system_map/` and `client_server/` stand in `crates/checks/src/`, `app_server/` and `ai_audit/` in `crates/server/src/`. **In short:** in version 1 code reads both sides, supabase-js and the migrations. No agent writes a list. The second look stays. Three questions are at the end.
+Slices 1 to 3 are built, 4 and 5 are open. It reports under `ARCH-APP-DATABASE-AGREE-1` ("the rule"), whose text doesn't change. `supabase/`, `system_map/` and `client_server/` stand in `crates/checks/src/`, `app_server/` and `ai_audit/` in `crates/server/src/`. **In short:** in version 1 code reads both sides, supabase-js and the migrations. No agent writes a list. The second look stays. Three questions are at the end; all three were answered as recommended.
 
 ## 1. What is shared with app and server
 

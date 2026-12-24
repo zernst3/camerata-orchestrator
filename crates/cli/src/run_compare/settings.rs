@@ -20,7 +20,8 @@
 //!
 //! `ModelsRecord` in `server/src/run_store.rs`
 //! - compared: `audit`, `calibration`, `fix`, `backend`, `mode`, `group_review`, `finder`,
-//!   `finder_model`, `finder_rule_index`, `compare_app_and_server`
+//!   `finder_model`, `finder_rule_index`, `compare_app_and_server`,
+//!   `compare_app_and_database`
 //! - refused before when it differs (`check`): `scan_exclusions`
 //! - not compared, it says how the names are written and an empty name is unknown: `resolved`
 //!
@@ -81,7 +82,8 @@
 //!   `code_lines_by_language`, `excluded_mechanical_rules`, `findings`, `proposed_rules`,
 //!   `gated`, `blocked`, `message`, `actual_usage`, `deep`, `coverage_notes`, `recommendations`,
 //!   `recommendations_by_repo`, `conventions`, `patterns_across_services`, `system_map`,
-//!   `architecture_review`, `volume_by_repo`, `tree`, `discarded`, `ai_call_map`, `app_server`
+//!   `architecture_review`, `volume_by_repo`, `tree`, `discarded`, `ai_call_map`, `app_server`,
+//!   `app_database`
 //!
 //! `EngagementRecord` in `server/src/client_lock.rs`
 //! - compared: `client_engagement`, `client_tooling_allowed`
@@ -224,6 +226,7 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
         ),
         ("rule index", on(m.finder_rule_index)),
         ("app and server compared", on(m.compare_app_and_server)),
+        ("app and database compared", on(m.compare_app_and_database)),
         ("audit model", word(&m.audit)),
         ("calibration model", word(&m.calibration)),
         ("fix model", word(&m.fix)),

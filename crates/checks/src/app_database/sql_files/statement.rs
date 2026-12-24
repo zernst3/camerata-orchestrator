@@ -13,7 +13,7 @@ pub(super) enum Change {
         /// Why it may have more columns than `parts`.
         not_whole: Option<&'static str>,
     },
-    ChangeTable {
+    AlterTable {
         name: Name,
         parts: Vec<Part>,
     },
@@ -37,7 +37,7 @@ pub(super) enum Change {
     /// It runs code that is told apart from the statement: a `DO` block.
     Block,
     /// The function runs at each change of a table.
-    OnEachChange(Name),
+    RunsOnEach(Name),
     /// Nothing that a query asks for.
     Nothing,
     /// Tables of another database appear here, whichever that one has.
@@ -244,7 +244,7 @@ impl Statement<'_> {
             let mut runs = at;
             while !runs.is_done() {
                 if runs.take(&["execute"]) && runs.take_one_of(&["function", "procedure"]) {
-                    return Some(Change::OnEachChange(runs.qualified(self.schema)?));
+                    return Some(Change::RunsOnEach(runs.qualified(self.schema)?));
                 }
                 step(&mut runs);
             }
@@ -419,7 +419,7 @@ impl Statement<'_> {
                 None => return Change::Unread(Some(name)),
             }
         }
-        Change::ChangeTable { name, parts }
+        Change::AlterTable { name, parts }
     }
 
     fn action(&self, mut at: Cursor<'_>) -> Option<Vec<Part>> {

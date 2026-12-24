@@ -1251,6 +1251,11 @@ pub struct ScanReport {
     /// nothing in them. Never a finding and never counted as one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_server: Option<camerata_api_types::app_server::AppServer>,
+    /// The queries of the app and the schema of its database (#1776), by repository, and their
+    /// comparison. `None` when it was not switched on. For the operator only: nothing in it is a
+    /// finding or part of an export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_database: Option<camerata_api_types::app_database::AppDatabase>,
     /// The files and source lines of each repo read, in scan order. [`Self::code_lines`] and
     /// [`Self::files_scanned`] are the totals over these.
     #[serde(default)]
@@ -1595,6 +1600,7 @@ impl ScanReport {
             system_map: None,
             architecture_review: None,
             app_server: None,
+            app_database: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -1642,6 +1648,7 @@ impl ScanReport {
             system_map: None,
             architecture_review: None,
             app_server: None,
+            app_database: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -2772,6 +2779,9 @@ pub async fn audit_repos_with_llm_controlled(
         .then(camerata_api_types::app_server::AppServer::default);
     // The code of every repository whose calls are compared: the reviewer reads it again there.
     let mut app_server_code: Vec<crate::app_server::in_scan::Inspected> = Vec::new();
+    // The same for the app and its database: code reads both sides, so no review is needed.
+    let mut app_database = (controls.compare_app_and_database)
+        .then(camerata_api_types::app_database::AppDatabase::default);
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -3038,6 +3048,22 @@ pub async fn audit_repos_with_llm_controlled(
                     not_listed.add_left_out(left_out);
                     not_listed.add_unknown(&unrecognized);
                     not_listed.count("a submodule that was not fetched", submodules.len());
+                }
+                if let Some(both) = &mut app_database {
+                    let left_out = crate::app_database::LeftOut {
+                        files: [
+                            ("it is too large to read", &skipped_oversize),
+                            ("over the limit on the number of files", &skipped_beyond_cap),
+                            ("it could not be read as text", &skipped_unreadable),
+                            ("a line in it is too long", &skipped_long_line),
+                            ("excluded by agreement", &excluded_by_agreement),
+                            ("it says that it is generated", &generated),
+                            ("links are not followed", &symlinks),
+                        ],
+                    };
+                    let read =
+                        crate::app_database::of_repo(&files, &reference_files, &left_out).await;
+                    both.repos.insert(spec.to_string(), read);
                 }
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
@@ -4655,6 +4681,8 @@ pub async fn audit_repos_with_llm_controlled(
     let lost_finder_rows = crate::test_defects::lost_finder_rows(lost_finder_rows);
     report.conventions = all_conventions;
     report.app_server = app_server;
+    report.app_database = app_database;
+    crate::app_database::compare_in(&mut report);
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
     // refuses the export or drops a row; an unaccounted pipeline stage is recorded here so

@@ -122,6 +122,7 @@ fn models() -> ModelsRecord {
         scan_exclusions: Vec::new(),
         finder_rule_index: false,
         compare_app_and_server: false,
+        compare_app_and_database: false,
     }
 }
 
@@ -4497,6 +4498,28 @@ fn a_resume_keeps_the_comparison_of_app_and_server_the_run_started_with() {
     assert!(!engine.compare_app_and_server);
     let mut c = controls(FinderChoice::Engine, true);
     assert_eq!(engine.hold_compare_app_and_server(&mut c), None);
+}
+
+/// #1776: the same for the app and its database, on either finder.
+#[test]
+fn a_resume_keeps_the_comparison_of_app_and_database_the_run_started_with() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    let controls = |on| crate::cost_cap::RunControls {
+        finder: FinderChoice::Engine,
+        compare_app_and_database: on,
+        ..Default::default()
+    };
+    let started = |on| ModelsRecord::from_picks(None, None, &controls(on), "api", "parallel");
+    for (recorded, now) in [(true, false), (false, true), (true, true)] {
+        let mut c = controls(now);
+        let note = started(recorded).hold_compare_app_and_database(&mut c);
+        assert_eq!(c.compare_app_and_database, recorded);
+        assert_eq!(note.is_some(), recorded != now);
+    }
+    let off = serde_json::to_value(started(false)).unwrap();
+    assert!(off.get("compare_app_and_database").is_none(), "{off}");
+    let back: ModelsRecord = serde_json::from_value(off).unwrap();
+    assert!(!back.compare_app_and_database);
 }
 
 /// #1776: with the switch off a saved run says nothing about it, and an older one reads as off.

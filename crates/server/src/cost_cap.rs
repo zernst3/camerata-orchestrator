@@ -143,6 +143,10 @@ pub struct RunControls {
     /// compared (#1776, [`crate::app_server`]). Off unless the operator's environment switches it
     /// on ([`Self::from_env`]); a resumed run keeps what it started with.
     pub compare_app_and_server: bool,
+    /// Whether the queries of the app are compared with its database schema (#1776,
+    /// [`crate::app_database`]). Code alone does it, so it doesn't depend on the finder. Off
+    /// unless the operator's environment switches it on; a resumed run keeps what it started with.
+    pub compare_app_and_database: bool,
 }
 
 impl RunControls {
@@ -166,6 +170,8 @@ impl RunControls {
         Self {
             efficiency: EfficiencyConfig::from_env_or_default(),
             compare_app_and_server: camerata_api_types::features::Feature::CompareAppAndServer
+                .on_in_environment(),
+            compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
                 .on_in_environment(),
             ..Self::default()
         }
@@ -712,6 +718,23 @@ mod tests {
         assert!(controls.compares_app_and_server());
         controls.finder = FinderChoice::Engine;
         assert!(!controls.compares_app_and_server());
+    }
+
+    /// #1776: each of the two comparisons has a variable of its own.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn the_app_is_compared_with_its_database_only_when_switched_on() {
+        use camerata_api_types::features::Feature;
+        let server = Feature::CompareAppAndServer.env_var();
+        let database = Feature::CompareAppAndDatabase.env_var();
+        let _clear = camerata_test_env::EnvGuard::remove(&database);
+        let _other = camerata_test_env::EnvGuard::set(&server, "true");
+        assert!(!RunControls::from_env().compare_app_and_database);
+        assert!(!RunControls::default().compare_app_and_database);
+        let _on = camerata_test_env::EnvGuard::set(&database, "true");
+        let _off = camerata_test_env::EnvGuard::remove(&server);
+        let controls = RunControls::from_env();
+        assert!(controls.compare_app_and_database && !controls.compare_app_and_server);
     }
 
     #[test]

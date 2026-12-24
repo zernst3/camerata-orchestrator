@@ -142,6 +142,7 @@ async fn a_saved_client_run_resumed_while_the_test_clock_is_set_is_refused() {
                 scan_exclusions: Vec::new(),
                 finder_rule_index: false,
                 compare_app_and_server: false,
+                compare_app_and_database: false,
             },
             ai_scan_key: Default::default(),
             args: serde_json::to_value(&args).unwrap(),
