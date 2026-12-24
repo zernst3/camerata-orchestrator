@@ -11,16 +11,15 @@
 //!      another cockpit instance), REUSE it — do not spawn a duplicate.
 //!   2. Otherwise resolve the server binary ([`resolve_server_bin`]) and spawn it with the
 //!      bind address in `CAMERATA_SERVER_ADDR` (the env the server's `main.rs` reads).
-//!   3. Poll health until ready (bounded). If the child dies (classically: `AddrInUse`
-//!      because an UNHEALTHY process is squatting on the port), reclaim the port —
-//!      `lsof -ti:<port>` + `kill -9`, same takeover the embedded flow used — and retry.
+//!   3. Poll health until ready (bounded) and try again when the child dies, three times.
 //!
-//! PORT-TAKEOVER SEMANTICS vs the old embedded flow: the old flow ALWAYS killed whatever
-//! held :8787 (newest launch wins), because the squatter was, by construction, a stale
-//! embedded server running old code. Now that the server is a separate binary, a healthy
-//! responder is more likely deliberate (standalone dev server), so a healthy BFF is
-//! REUSED and only unhealthy squatters are killed. The residual risk (reusing a healthy
-//! server built from older code) is closed by `build_guard`: the app compares the build
+//! WHAT ELSE IS ON THE ADDRESS ([`make_room`]): another program there is never stopped; the screen
+//! names it. A Camerata server that does not answer is waited for as long as it works, since it may
+//! be in the middle of an inspection. Only one that was silent and idle for a whole minute is
+//! stopped, SIGTERM first (`port_holder`). One data folder has one server
+//! (`camerata_api_types::server_lock`), so of two copies of the app that start together the second
+//! uses the first one's. The residual risk of reuse (a healthy server built from
+//! older code) is closed by `build_guard`: the app compares the build
 //! the server reports on `/api/health` with its own and shows a mismatch screen instead of the
 //! cockpit.
 //!
@@ -36,10 +35,15 @@
 //! The guard owns the child from the moment it spawns (a start given up on mid health wait
 //! still terminates it) and reaps the watchdog once the server is gone (#82).
 
+use std::io::ErrorKind;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use crate::port_holder::{self, Listener};
+use crate::server_line::Line;
 
 /// The server binary's file name on this platform.
 #[cfg(windows)]
@@ -163,8 +167,12 @@ async fn probe_health(client: &reqwest::Client, base_url: &str) -> bool {
 
 /// A short-timeout client for health probes, so a wedged socket can't hang startup.
 fn probe_client() -> reqwest::Client {
+    client_that_waits(Duration::from_millis(750))
+}
+
+fn client_that_waits(timeout: Duration) -> reqwest::Client {
     reqwest::Client::builder()
-        .timeout(Duration::from_millis(750))
+        .timeout(timeout)
         .build()
         .unwrap_or_default()
 }
@@ -174,7 +182,15 @@ fn probe_client() -> reqwest::Client {
 /// compared with `expected` (build, then data folder, then state folder) before it is reused, and
 /// one that differs is [`LaunchDecision::Refuse`]d with a sentence naming both sides.
 pub async fn decide_reuse_or_spawn(base_url: &str, expected: &ExpectedServer) -> LaunchDecision {
-    match crate::build_guard::probe(&probe_client(), base_url).await {
+    decide(&probe_client(), base_url, expected).await
+}
+
+async fn decide(
+    client: &reqwest::Client,
+    base_url: &str,
+    expected: &ExpectedServer,
+) -> LaunchDecision {
+    match crate::build_guard::probe(client, base_url).await {
         None => LaunchDecision::SpawnNew,
         Some(server) => {
             let ui = expected.ui_build.as_deref();
@@ -287,6 +303,15 @@ impl ServerGuard {
         }
     }
 
+    /// Whether the owned child ended because another server already runs on the data folder.
+    fn found_another(&mut self) -> bool {
+        let status = self
+            .child
+            .as_mut()
+            .and_then(|c| c.try_wait().ok().flatten());
+        status.and_then(|s| s.code()) == Some(camerata_api_types::server_lock::ALREADY_RUNNING_EXIT)
+    }
+
     /// True when this guard owns a spawned child (false = reused an existing server).
     /// Introspection for the test suite; the app itself only holds the guard.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -317,7 +342,7 @@ impl Drop for ServerGuard {
 /// first gives its children's process trees [`camerata_process_tree::STOP_GRACE`] and then kills
 /// what is left (#867), so the app waits longer than that: a server killed sooner would leave a
 /// tree that ignores SIGTERM running. A server that ends sooner is not waited for.
-const SERVER_STOP_WAIT: Duration =
+pub(crate) const SERVER_STOP_WAIT: Duration =
     camerata_process_tree::STOP_GRACE.saturating_add(Duration::from_secs(3));
 
 /// SIGTERM, a bounded grace poll, then SIGKILL; always reaped.
@@ -438,46 +463,6 @@ fn spawn_watchdog(_server_pid: u32) -> Option<Child> {
     None
 }
 
-// ── port takeover (moved verbatim from main.rs) ─────────────────────────────
-
-/// Kill whatever process(es) are currently holding `port`, so a fresh launch can take
-/// the socket over. Used by the takeover retry loop in [`ensure_server_running`]: when
-/// the port is held by something that does NOT answer the camerata health check (a
-/// wedged/stale server), the newest launch must win — otherwise the cockpit silently
-/// talks to dead air.
-///
-/// On Unix (the app targets macOS) we ask `lsof -ti:<port>` for the holder PID(s) and
-/// `kill -9` each one. These are instant probes, not long-running processes, so plain
-/// `std::process::Command` is fine. On non-Unix we can't reliably enumerate the holder,
-/// so this is a no-op and the caller simply retries / gives up loudly.
-#[cfg(unix)]
-pub fn reclaim_port(port: &str) {
-    let out = match Command::new("lsof")
-        .arg("-ti")
-        .arg(format!(":{port}"))
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) => {
-            eprintln!("[camerata-ui] could not run lsof to reclaim :{port}: {e}");
-            return;
-        }
-    };
-
-    let pids = String::from_utf8_lossy(&out.stdout);
-    for pid in pids.split_whitespace() {
-        match Command::new("kill").arg("-9").arg(pid).status() {
-            Ok(_) => eprintln!("[camerata-ui] killed stale :{port} holder pid {pid}"),
-            Err(e) => eprintln!("[camerata-ui] failed to kill pid {pid} on :{port}: {e}"),
-        }
-    }
-}
-
-/// Non-Unix fallback: we have no portable way to enumerate the port holder, so we can't
-/// reclaim it. The caller just retries and ultimately gives up loudly.
-#[cfg(not(unix))]
-pub fn reclaim_port(_port: &str) {}
-
 // ── orchestration ───────────────────────────────────────────────────────────
 
 /// Everything [`ensure_server_running`] needs, gathered into one struct so tests can
@@ -493,14 +478,18 @@ pub struct ServerLaunchConfig {
     /// Extra env vars set on the child (tests: redirect `HOME` so the spawned server's
     /// persistence lands in a temp dir instead of the real per-user data dir).
     pub extra_env: Vec<(String, String)>,
-    /// How long each spawn attempt waits for the health endpoint before giving up.
+    /// How long each spawn attempt waits for the health endpoint before giving up. A server that
+    /// ends sooner is not waited for.
     pub health_timeout: Duration,
+    /// How long a server already on the address may be silent and idle before it is stopped.
+    pub patience: Duration,
     /// The build and folders a server already on the port must match before it is reused (#566).
     pub expected: ExpectedServer,
 }
 
 impl ServerLaunchConfig {
-    /// The production config for `addr`: resolved binary, inherited env, 10s readiness, and
+    /// The production config for `addr`: resolved binary, inherited env, a minute for the server to
+    /// start (it sweeps the data folder before it answers) and for a silent one to answer, and
     /// this app's own build and folders as what a server on the port must match.
     pub fn for_addr(addr: &str) -> Self {
         Self {
@@ -508,7 +497,8 @@ impl ServerLaunchConfig {
             bin: resolve_server_bin(),
             args: Vec::new(),
             extra_env: Vec::new(),
-            health_timeout: Duration::from_secs(10),
+            health_timeout: Duration::from_secs(60),
+            patience: Duration::from_secs(60),
             expected: ExpectedServer::for_this_app(),
         }
     }
@@ -523,101 +513,178 @@ impl ServerLaunchConfig {
 /// [`ServerGuard`] the caller must keep alive for the app's lifetime (dropping it kills
 /// a spawned server; the reuse case is a no-op guard).
 ///
-/// Decision flow per the module docs: healthy → reuse; else spawn → wait for health;
-/// child died or never got healthy → maybe someone else won a startup race (re-probe,
-/// reuse if healthy) → otherwise reclaim the port from the unhealthy squatter and retry,
-/// up to 3 attempts, then fail loudly.
-pub async fn ensure_server_running(cfg: &ServerLaunchConfig) -> anyhow::Result<ServerGuard> {
-    let base = cfg.base_url();
-
-    match decide_reuse_or_spawn(&base, &cfg.expected).await {
-        LaunchDecision::ReuseExisting => {
-            eprintln!(
-                "[camerata-ui] healthy camerata BFF already on {} — reusing it (no spawn)",
-                cfg.addr
-            );
-            return Ok(ServerGuard::reused());
-        }
-        // A healthy server of another build or folder: never attach to it, never kill it.
-        LaunchDecision::Refuse(why) => anyhow::bail!(why),
-        LaunchDecision::SpawnNew => {}
-    }
-
+/// The module docs have the order. `line` says on the screen what the app waits for, and in the end
+/// why there is no server. It stays empty for a server that is refused: `BuildGuard` shows that one.
+pub async fn ensure_server_running(
+    cfg: &ServerLaunchConfig,
+    line: &Line,
+) -> anyhow::Result<ServerGuard> {
+    let give_up = |why: String| {
+        line.send_replace(Some(why.clone()));
+        anyhow::anyhow!("[camerata-ui] {why}")
+    };
     const MAX_ATTEMPTS: u32 = 3;
     for attempt in 1..=MAX_ATTEMPTS {
-        // stdout/stderr inherit by default — server logs land in the app console,
-        // exactly where the embedded BFF's logs used to go.
-        let child = server_command(cfg).spawn().map_err(|e| {
-            anyhow::anyhow!(
-                "could not spawn camerata-server at {}: {e}\n\
-                 (set CAMERATA_SERVER_BIN to the server binary, or `cargo build -p camerata-server`)",
-                cfg.bin.display()
-            )
-        })?;
-        eprintln!(
-            "[camerata-ui] spawned camerata-server (pid {}) from {} on {}",
-            child.id(),
-            cfg.bin.display(),
-            cfg.addr
-        );
-        let watchdog = spawn_watchdog(child.id());
-        // Owned from the first instant: if this future is dropped during the health wait (the
-        // app gives up on the start), the guard's Drop terminates the child and its watchdog.
-        let mut guard = ServerGuard::spawned(child, watchdog);
-
-        match wait_for_health(&base, &mut guard, cfg.health_timeout).await {
-            WaitOutcome::Ready => return Ok(guard),
-            outcome @ (WaitOutcome::ChildExited | WaitOutcome::TimedOut) => {
-                // Reap/terminate our failed child before touching the port.
-                drop(guard);
-
-                // Startup race: another cockpit instance may have spawned a server that
-                // just became healthy (our child then died with AddrInUse). Reuse it
-                // rather than killing it, when it is this app's build on this app's folders.
-                match decide_reuse_or_spawn(&base, &cfg.expected).await {
-                    LaunchDecision::ReuseExisting => {
-                        eprintln!(
-                            "[camerata-ui] another camerata BFF became healthy on {} — reusing it",
-                            cfg.addr
-                        );
-                        return Ok(ServerGuard::reused());
-                    }
-                    LaunchDecision::Refuse(why) => anyhow::bail!(why),
-                    LaunchDecision::SpawnNew => {}
-                }
-
-                if attempt < MAX_ATTEMPTS {
-                    // PORT TAKEOVER — the newest launch must win. Something unhealthy is
-                    // squatting on the port (a wedged/stale server that no longer answers
-                    // health). Kill it and retry, exactly like the embedded flow did.
-                    let port = cfg.addr.rsplit(':').next().unwrap_or("8787");
-                    eprintln!(
-                        "[camerata-ui] server not healthy on :{port} ({outcome:?}, attempt \
-                         {attempt}/{MAX_ATTEMPTS}); reclaiming the port and retrying"
-                    );
-                    reclaim_port(port);
-                    // Give the OS a moment to release the socket after the kill.
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
+        let mut found = make_room(cfg, line).await.map_err(give_up)?;
+        if found == LaunchDecision::SpawnNew {
+            let (mut guard, outcome) = start_once(cfg)
+                .await
+                .map_err(|e| give_up(format!("{SERVER_DOES_NOT_START} ({e})")))?;
+            if outcome == WaitOutcome::Ready {
+                line.send_replace(None);
+                return Ok(guard);
+            }
+            eprintln!(
+                "[camerata-ui] no healthy server on {} ({outcome:?}, attempt \
+                 {attempt}/{MAX_ATTEMPTS})",
+                cfg.addr
+            );
+            if !guard.found_another() {
+                continue;
+            }
+            // Two copies of the app were started together, and the other one's server is on its way.
+            line.send_replace(Some(server_is_silent(None)));
+            found = wait_for_answer(cfg, false).await;
+        }
+        match found {
+            LaunchDecision::ReuseExisting => {
+                eprintln!(
+                    "[camerata-ui] healthy camerata BFF already on {}: reusing it (no spawn)",
+                    cfg.addr
+                );
+                line.send_replace(None);
+                return Ok(ServerGuard::reused());
+            }
+            // A healthy server of another build or folder: never attach to it, never kill it.
+            LaunchDecision::Refuse(why) => {
+                line.send_replace(None);
+                anyhow::bail!(why);
+            }
+            LaunchDecision::SpawnNew => {
+                return Err(give_up(format!(
+                    "Another Camerata server uses this data folder and does not answer on {}. \
+                     Quit it, then open Camerata again.",
+                    cfg.addr
+                )))
             }
         }
     }
+    Err(give_up(
+        port_holder::listeners(&cfg.addr).first().map_or_else(
+            || SERVER_DOES_NOT_START.to_string(),
+            |by| address_is_taken(&cfg.addr, Some(by)),
+        ),
+    ))
+}
 
-    // Out of attempts: the port is still held by something unhealthy and we could not
-    // take it over. Fail loudly so it's obvious the cockpit has NO working BFF.
-    anyhow::bail!(
-        "\n\
-         ╔══════════════════════════════════════════════════════════════╗\n\
-         ║  [camerata-ui] FATAL: no healthy BFF on {}        ║\n\
-         ║                                                              ║\n\
-         ║  The port is held by a process that does not answer the     ║\n\
-         ║  camerata health check and could not be reclaimed after     ║\n\
-         ║  retries. The cockpit has NO working backend.                ║\n\
-         ║                                                              ║\n\
-         ║  Fix: quit ALL Camerata instances, free the port, relaunch.  ║\n\
-         ╚══════════════════════════════════════════════════════════════╝\n",
-        cfg.addr
+/// What the screen says while the app waits for a server that does not answer.
+fn server_is_silent(server: Option<&Listener>) -> String {
+    let after = server.map_or(String::new(), |s| {
+        format!(" If it never answers, quit {} yourself.", s.name())
+    });
+    format!(
+        "The Camerata server does not answer yet. It may be busy with an inspection, so the app \
+         waits for it and does not stop it.{after}"
     )
+}
+
+const SERVER_DOES_NOT_START: &str =
+    "The Camerata server does not start. Free some memory and disk \
+                                     space, then open Camerata again.";
+
+/// What the screen says when another program has the server's address.
+fn address_is_taken(addr: &str, by: Option<&Listener>) -> String {
+    let who = by.map_or("Another program".to_string(), Listener::name);
+    format!(
+        "{who} uses the address {addr}, which the Camerata server needs. The app has not stopped \
+         it. Quit that program, then open Camerata again."
+    )
+}
+
+/// What is on the address before the app starts its own server: one to use or refuse, or nothing
+/// ([`LaunchDecision::SpawnNew`]).
+///
+/// A Camerata server that is silent gets all the time it works in: one that has a child process or
+/// uses the processor may be in the middle of an inspection. Only one that was silent and idle for
+/// the whole of `cfg.patience` is stopped. Another program never is: the error says which it is.
+async fn make_room(cfg: &ServerLaunchConfig, line: &Line) -> Result<LaunchDecision, String> {
+    let mut found = decide_reuse_or_spawn(&cfg.base_url(), &cfg.expected).await;
+    while found == LaunchDecision::SpawnNew && is_held(&cfg.addr) {
+        let listeners = port_holder::listeners(&cfg.addr);
+        let holder = listeners.iter().find(|l| l.on_our_address);
+        if holder.is_none() && !listeners.is_empty() {
+            // It listens on every address of this machine. The server may start beside it.
+            break;
+        }
+        if holder.is_some_and(|l| !l.is_server()) {
+            return Err(address_is_taken(&cfg.addr, holder));
+        }
+        line.send_replace(Some(server_is_silent(holder)));
+        let before = holder.and_then(Listener::work);
+        found = wait_for_answer(cfg, true).await;
+        if found != LaunchDecision::SpawnNew || !is_held(&cfg.addr) {
+            break;
+        }
+        let Some(server) = holder else {
+            return Err(address_is_taken(&cfg.addr, None));
+        };
+        if let (Some(before), Some(now)) = (before, server.work()) {
+            if now.is_idle_since(&before, cfg.patience) {
+                server.stop(&cfg.addr);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The first answer to a health question within `cfg.patience`, however long that one takes. With
+/// `only_while_held` the wait is over once nothing holds the address any more, such as after a server
+/// that was on its way out. Without it, a server that does not listen yet is waited for too.
+async fn wait_for_answer(cfg: &ServerLaunchConfig, only_while_held: bool) -> LaunchDecision {
+    let deadline = Instant::now() + cfg.patience;
+    let client = client_that_waits(cfg.patience);
+    loop {
+        let found = decide(&client, &cfg.base_url(), &cfg.expected).await;
+        let over = Instant::now() >= deadline || only_while_held && !is_held(&cfg.addr);
+        if found != LaunchDecision::SpawnNew || over {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+/// Whether something holds `addr`: anything but a refused connection.
+fn is_held(addr: &str) -> bool {
+    let addrs = addr.to_socket_addrs().ok().into_iter().flatten();
+    addrs
+        .map(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)))
+        .any(|answer| !matches!(answer, Err(e) if e.kind() == ErrorKind::ConnectionRefused))
+}
+
+/// Start the server and wait until it answers, ends or takes too long. Touches nothing that is on
+/// the address.
+async fn start_once(cfg: &ServerLaunchConfig) -> anyhow::Result<(ServerGuard, WaitOutcome)> {
+    // stdout/stderr inherit by default — server logs land in the app console,
+    // exactly where the embedded BFF's logs used to go.
+    let child = server_command(cfg).spawn().map_err(|e| {
+        anyhow::anyhow!(
+            "could not spawn camerata-server at {}: {e}\n\
+             (set CAMERATA_SERVER_BIN to the server binary, or `cargo build -p camerata-server`)",
+            cfg.bin.display()
+        )
+    })?;
+    eprintln!(
+        "[camerata-ui] spawned camerata-server (pid {}) from {} on {}",
+        child.id(),
+        cfg.bin.display(),
+        cfg.addr
+    );
+    let watchdog = spawn_watchdog(child.id());
+    // Owned from the first instant: if this future is dropped during the health wait (the
+    // app gives up on the start), the guard's Drop terminates the child and its watchdog.
+    let mut guard = ServerGuard::spawned(child, watchdog);
+    let outcome = wait_for_health(&cfg.base_url(), &mut guard, cfg.health_timeout).await;
+    Ok((guard, outcome))
 }
 
 /// The command that starts the server: the binary, the bind address in `CAMERATA_SERVER_ADDR` and
@@ -648,6 +715,10 @@ pub fn hold_for_app_lifetime(guard: ServerGuard) {
 #[cfg(all(test, unix))]
 #[path = "server_process_stop_tests.rs"]
 mod stop_tests;
+
+#[cfg(all(test, unix))]
+#[path = "server_process_address_tests.rs"]
+mod address_tests;
 
 #[cfg(test)]
 mod tests {
@@ -823,9 +894,10 @@ mod tests {
             args: Vec::new(),
             extra_env: Vec::new(),
             health_timeout: Duration::from_secs(1),
+            patience: Duration::from_secs(1),
             expected: expected(),
         };
-        let err = ensure_server_running(&cfg)
+        let err = ensure_server_running(&cfg, &no_line())
             .await
             .expect_err("a server on another data folder must be refused")
             .to_string();
@@ -863,6 +935,7 @@ mod tests {
             args: Vec::new(),
             extra_env: vec![("CAMERATA_ENV_DUMP".to_string(), dump.display().to_string())],
             health_timeout: Duration::from_secs(1),
+            patience: Duration::from_secs(1),
             expected: expected(),
         };
         let status = server_command(&cfg).status().expect("the script runs");
@@ -944,13 +1017,20 @@ mod tests {
             args: Vec::new(),
             extra_env: Vec::new(),
             health_timeout: Duration::from_secs(1),
+            patience: Duration::from_secs(1),
             expected: expected(),
         };
-        let guard = ensure_server_running(&cfg).await.expect("reuse path");
+        let guard = ensure_server_running(&cfg, &no_line())
+            .await
+            .expect("reuse path");
         assert!(!guard.owns_child());
     }
 
     // ── no child is left behind (#82) ───────────────────────────────────────
+
+    fn no_line() -> Line {
+        tokio::sync::watch::channel(None).0
+    }
 
     /// An ephemeral free address (bind :0, read it back, release it).
     fn free_addr() -> String {
@@ -1051,11 +1131,13 @@ mod tests {
             args: vec![script.display().to_string()],
             extra_env: Vec::new(),
             health_timeout: Duration::from_secs(30),
+            patience: Duration::from_secs(1),
             expected: expected(),
         };
 
         // Boxed, so `drop(start)` below drops the future itself.
-        let mut start = Box::pin(ensure_server_running(&cfg));
+        let line = no_line();
+        let mut start = Box::pin(ensure_server_running(&cfg, &line));
         let began = Instant::now();
         let server_pid = loop {
             tokio::select! {
@@ -1135,6 +1217,7 @@ mod tests {
                 ),
             ],
             health_timeout: Duration::from_secs(15),
+            patience: Duration::from_secs(1),
             expected: ExpectedServer {
                 ui_build: crate::build_guard::UI_COMMIT.map(str::to_string),
                 folders: crate::build_guard::Folders {
@@ -1144,7 +1227,7 @@ mod tests {
             },
         };
 
-        let guard = ensure_server_running(&cfg)
+        let guard = ensure_server_running(&cfg, &no_line())
             .await
             .expect("server should come up");
         assert!(
