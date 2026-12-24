@@ -17,7 +17,7 @@ use std::time::Duration;
 use arch_proof_kit::{Answer, Playback, Seen};
 use async_trait::async_trait;
 use camerata::prove_rule::judge::Verdict;
-use camerata::prove_rule::record::{self, Standing};
+use camerata::prove_rule::record::{self, SeverityProof, Standing};
 use camerata::prove_rule::{case, choose, prove_with, status, Outcome, ProveArgs, Seams};
 use camerata::prove_rule::{EXIT_CANNOT_JUDGE, EXIT_FAILED, EXIT_PASSED};
 use camerata_server::ai_audit::agent_finder::run::{
@@ -80,21 +80,24 @@ fn answer(side: &str, code: &str, label: &str) -> Answer {
     }
 }
 
-/// A copy of the rule's case that a test may change.
-struct Cases(tempfile::TempDir);
+/// A copy of a rule's folder of cases that a test may change.
+struct Cases(tempfile::TempDir, &'static str);
 
 impl Cases {
     fn new() -> Self {
+        Self::of(RULE)
+    }
+    fn of(rule: &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for (name, bytes) in case::files_under(&case::cases_root().join(RULE)).unwrap() {
-            let to = dir.path().join(RULE).join(name);
+        for (name, bytes) in case::files_under(&case::cases_root().join(rule)).unwrap() {
+            let to = dir.path().join(rule).join(name);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::write(to, bytes).unwrap();
         }
-        Self(dir)
+        Self(dir, rule)
     }
     fn file(&self, name: &str) -> PathBuf {
-        self.0.path().join(RULE).join(name)
+        self.0.path().join(self.1).join(name)
     }
     fn edit(&self, name: &str, change: impl Fn(&str) -> String) {
         let path = self.file(name);
@@ -163,10 +166,25 @@ async fn command_while(
 ) -> Done {
     let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
     let _dead_api = camerata_server::api_base::DeadApiGuard::set();
-    let root = args.cases.clone().unwrap().join(RULE);
+    let cases = args.cases.clone().unwrap();
+    let mut folders = args.rules.iter().map(|rule| cases.join(rule));
+    let root = folders
+        .find(|folder| folder.is_dir())
+        .unwrap_or_else(|| cases.join(RULE));
     let mut files = std::collections::BTreeMap::new();
-    for side in [case::FAULT, case::RIGHT] {
-        for (repo, held) in arch_proof_kit::app_files(&root.join(side)) {
+    let mut folders = vec![String::new()];
+    if !root.join(case::KEY_FILE).exists() {
+        let inside = std::fs::read_dir(&root).unwrap().flatten();
+        folders = inside
+            .map(|e| format!("{}/", e.file_name().to_string_lossy()))
+            .collect();
+    }
+    for side in folders
+        .iter()
+        .flat_map(|f| [case::FAULT, case::RIGHT].map(|side| format!("{f}{side}")))
+        .filter(|side| root.join(side).is_dir())
+    {
+        for (repo, held) in arch_proof_kit::app_files(&root.join(&side)) {
             files.insert(format!("{side}/{repo}"), held);
         }
     }
@@ -224,6 +242,37 @@ async fn command_while(
         result,
         sent: all,
         estimate: estimate.into_inner().unwrap(),
+    }
+}
+
+/// No text of the keys, neither word for a side and no path of the cases is in any call.
+fn no_key_was_sent(done: &Done, cases: &Cases, keys: &[&str]) {
+    let mut forbidden: Vec<String> = [
+        "fault/",
+        "right/",
+        "/fault",
+        "/right",
+        "key.toml",
+        "lowest_severity",
+        "highest_severity",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    forbidden.push(cases.0.path().display().to_string());
+    for file in keys {
+        // The name of a case's own folder tells what the case is about.
+        forbidden.extend(file.strip_suffix("/key.toml").map(str::to_string));
+        let text = std::fs::read_to_string(cases.file(file)).unwrap();
+        let key: toml::Value = toml::from_str(&text).unwrap();
+        for c in key["case"].as_array().unwrap() {
+            forbidden.push(c["id"].as_str().unwrap().to_string());
+            forbidden.push(c["note"].as_str().unwrap().to_string());
+        }
+    }
+    for body in &done.sent {
+        for text in &forbidden {
+            assert!(!body.contains(text.as_str()), "a call was sent `{text}`");
+        }
     }
 }
 
@@ -295,21 +344,7 @@ fn a_good_case_passes_and_three_of_three_prove_the_rule() {
         // The model was sent the rule's own text and the code, and nothing that gives the case away.
         assert!(done.sent.iter().any(|b| b.contains(RULE)));
         assert!(done.sent.iter().any(|b| b.contains("def carrier_price")));
-        let key: toml::Value =
-            toml::from_str(&std::fs::read_to_string(cases.file("key.toml")).unwrap()).unwrap();
-        let mut forbidden: Vec<String> = ["fault/", "right/", "/fault", "/right", "key.toml"]
-            .map(str::to_string)
-            .to_vec();
-        forbidden.push(cases.0.path().display().to_string());
-        for c in key["case"].as_array().unwrap() {
-            forbidden.push(c["id"].as_str().unwrap().to_string());
-            forbidden.push(c["note"].as_str().unwrap().to_string());
-        }
-        for body in &done.sent {
-            for text in &forbidden {
-                assert!(!body.contains(text.as_str()), "a call was sent `{text}`");
-            }
-        }
+        no_key_was_sent(&done, &cases, &["key.toml"]);
 
         // Two more in one command: three of three.
         let done = command(
@@ -654,5 +689,187 @@ fn a_repetition_the_limit_has_no_room_for_is_not_started() {
         let why = o.stopped.as_deref().expect("it says why it stopped");
         assert!(why.contains("before repetition 2"), "{why}");
         assert_eq!(o.exit_code, EXIT_CANNOT_JUDGE);
+    });
+}
+
+/// The rule with a pair of cases: the server only passes the card on, or it keeps the number too.
+const CARD_RULE: &str = "ARCH-NO-PAN-STORAGE-1";
+const CARD_KEYS: [&str; 2] = ["card-kept/key.toml", "card-passed-on/key.toml"];
+const KEPT: (&str, &str) = (
+    "card-kept",
+    "[booking.id, intent.id, booking.due_cents, method.card?.brand, form.data.number],",
+);
+const PASSED_ON: (&str, &str) = (
+    "card-passed-on",
+    "const method = await stripe.paymentMethods.create({ type: \"card\", card: form.data });",
+);
+
+/// The fault of one case of the pair, rated `severity` by the finder.
+fn card((case, code): (&str, &str), severity: &str) -> Answer {
+    Answer {
+        app: format!("{case}/fault/acme-ferry-bookings"),
+        path: "src/bookings.ts".to_string(),
+        code: code.to_string(),
+        label: CARD_RULE.to_string(),
+        severity: severity.to_string(),
+        title: "The server handles full card numbers".to_string(),
+        what: "The payment route takes the full number and the security code.".to_string(),
+        why: "Whoever reads them can pay with the card.".to_string(),
+        business: "The business has to answer for lost cards.".to_string(),
+        fix: "Let the browser hand the card to Stripe and take a payment method id.".to_string(),
+    }
+}
+
+fn card_args(cases: &Cases) -> ProveArgs {
+    ProveArgs {
+        rules: vec![CARD_RULE.to_string()],
+        ..args(cases.0.path())
+    }
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_pair_of_cases_proves_that_the_severity_follows_the_code() {
+    in_a_state_folder(|| async {
+        let cases = Cases::of(CARD_RULE);
+        let good = || vec![card(KEPT, "critical"), card(PASSED_ON, "high")];
+        let done = command(card_args(&cases), good()).await;
+        let o = done.outcome();
+        assert_eq!(
+            done.verdicts(),
+            [Verdict::Passed, Verdict::Passed],
+            "{o:#?}"
+        );
+        assert_eq!(o.exit_code, EXIT_PASSED);
+        assert_eq!(o.usage.inspections, 4, "two cases, two sides each");
+        assert_eq!(o.rules.len(), 1, "one rule");
+        assert_eq!(o.rules[0].severity, SeverityProof::NotProven);
+        assert!(
+            done.estimate
+                .contains("1 rule, 2 cases, 1 repetition each, 4 inspections in all"),
+            "{}",
+            done.estimate
+        );
+        no_key_was_sent(&done, &cases, &CARD_KEYS);
+
+        let twice = ProveArgs {
+            runs: 2,
+            ..card_args(&cases)
+        };
+        let done = command(twice, good()).await;
+        let rule = &done.outcome().rules[0];
+        assert_eq!(rule.standing, Standing::Proven);
+        assert_eq!(rule.severity, SeverityProof::Proven);
+        let listed = status(&[], Some(cases.0.path().to_path_buf()))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].severity, SeverityProof::Proven);
+        let text = camerata::prove_rule::report::status_text(&listed);
+        for part in [
+            "ARCH-NO-PAN-STORAGE-1: PROVEN",
+            "  severity: proven",
+            "case card-kept, at least critical expected: PROVEN",
+            "case card-passed-on, high expected: PROVEN",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_serious_case_rated_too_low_and_a_mild_one_rated_too_severe_fail() {
+    in_a_state_folder(|| async {
+        let cases = Cases::of(CARD_RULE);
+        let same = vec![card(KEPT, "medium"), card(PASSED_ON, "critical")];
+        let done = command(card_args(&cases), same).await;
+        let o = done.outcome();
+        assert_eq!(
+            done.verdicts(),
+            [Verdict::RatedTooLow, Verdict::RatedTooSevere],
+            "{o:#?}"
+        );
+        assert_eq!(o.exit_code, EXIT_FAILED);
+        assert_eq!(o.usage.inspections, 2, "`right` can change nothing");
+        let text = camerata::prove_rule::report::text(o);
+        for part in [
+            "case card-kept, repetition 1: FAILED on the severity: found, but rated medium, at \
+             least critical expected",
+            "case card-passed-on, repetition 1: FAILED on the severity: found, but rated \
+             critical, too severe: at most high expected",
+            "severity: not proven",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("missed"), "{text}");
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_severity_that_reaches_triage_counts_and_the_ais_own_stands_beside_it() {
+    in_a_state_folder(|| async {
+        let cases = Cases::of(CARD_RULE);
+        // The one raise the engine still makes for the finder: open to anybody, and card numbers.
+        let raised = Answer {
+            why: "Anybody can read every card number without logging in.".to_string(),
+            ..card(KEPT, "medium")
+        };
+        let done = command(card_args(&cases), vec![raised, card(PASSED_ON, "high")]).await;
+        let o = done.outcome();
+        assert_eq!(
+            done.verdicts(),
+            [Verdict::Passed, Verdict::Passed],
+            "{o:#?}"
+        );
+        let judged = &o.rules[0].runs[0].judgement;
+        assert_eq!(judged.found_severity.as_deref(), Some("critical"));
+        assert_eq!(judged.ai_severity.as_deref(), Some("medium"));
+        let text = camerata::prove_rule::report::text(o);
+        assert!(
+            text.contains("found, critical (the AI itself rated it medium)"),
+            "{text}"
+        );
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_model_is_asked_the_same_whatever_severity_the_key_expects() {
+    in_a_state_folder(|| async {
+        let cases = Cases::of(CARD_RULE);
+        let good = || vec![card(KEPT, "critical"), card(PASSED_ON, "high")];
+        let stated = command(card_args(&cases), good()).await;
+        for key in CARD_KEYS {
+            cases.edit(key, |text| {
+                let kept = text.lines().filter(|l| !l.contains("est_severity = "));
+                kept.collect::<Vec<_>>().join("\n")
+            });
+        }
+        let silent = command(card_args(&cases), good()).await;
+        assert_eq!(silent.outcome().rules[0].severity, SeverityProof::NoCase);
+        assert_eq!(stated.sent.len(), silent.sent.len());
+        assert!(!stated.sent.is_empty());
+        // Each request has a random delimiter token of its own; everything else is compared.
+        let plain = |body: &String| match body.split_once("delimiter token is ") {
+            Some((_, rest)) => body.replace(rest.split('.').next().unwrap(), "TOKEN"),
+            None => body.clone(),
+        };
+        for (a, b) in stated.sent.iter().zip(&silent.sent) {
+            let (a, b) = (plain(a), plain(b));
+            assert!(a == b, "the key changed what a call was sent");
+        }
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_folder_that_is_a_case_and_holds_another_is_refused() {
+    in_a_state_folder(|| async {
+        let cases = Cases::of(CARD_RULE);
+        std::fs::copy(cases.file("card-kept/key.toml"), cases.file("key.toml")).unwrap();
+        let done = command(card_args(&cases), Vec::new()).await;
+        assert!(done.refusal().contains("give each case a folder"));
     });
 }

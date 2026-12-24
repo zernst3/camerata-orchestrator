@@ -8,15 +8,19 @@ use std::path::PathBuf;
 use camerata_server::efficiency::EfficiencyConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::arch_proof::key::Accepted;
 use crate::arch_proof::DEFAULT_BAR;
 
-use super::judge::{Judgement, Verdict};
+use super::judge::{Judgement, Rated, Verdict};
 
 /// One repetition as it is kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub at: String,
     pub rule: String,
+    /// The name of the case; empty when it is the rule's one case.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub case: String,
     /// The hash of the rule as the library had it. Any change to the rule changes it.
     pub rule_hash: String,
     pub case_hash: String,
@@ -171,7 +175,7 @@ pub fn rules() -> Vec<String> {
     out
 }
 
-/// What the kept results of a rule add up to.
+/// What the kept results of a case, or of all cases of a rule, add up to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum Standing {
@@ -186,15 +190,64 @@ pub enum Standing {
     Proven,
 }
 
-/// What `entries` (oldest first) say about the rule as the library has it now (`rule_hash`) and
-/// its case (`case_hash`). Control runs and repetitions that were not judged are left out. The
-/// models, the backend and the efficiency measures are those of the newest one: another model
-/// starts a new count.
-pub fn standing(entries: &[Entry], rule_hash: &str, case_hash: &str) -> Standing {
-    let judged: Vec<&Entry> = entries
+/// Whether three repetitions in a row rated the fault rightly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeverityProof {
+    Proven,
+    NotProven,
+    /// No case can show it: for a case, its key accepts any severity; for a rule, no case names the
+    /// lowest one, so nothing shows that a serious case is rated so.
+    NoCase,
+}
+
+/// What the kept results say about one case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CaseResult {
+    /// The case's name; empty when it is the rule's one case.
+    pub case: String,
+    /// The severities its key accepts.
+    pub accepted: Accepted,
+    pub standing: Standing,
+    pub severity: SeverityProof,
+}
+
+/// The judged repetitions that no control run is, oldest first.
+fn judged(entries: &[Entry]) -> Vec<&Entry> {
+    entries
         .iter()
         .filter(|e| !e.control && e.judgement.verdict != Verdict::NotJudged)
-        .collect();
+        .collect()
+}
+
+/// How many of the newest repetitions in a row are `good`, among those with the rule text, case,
+/// models, backend and efficiency measures of the newest one: another model starts a new count.
+fn in_a_row(judged: &[&Entry], good: impl Fn(&Judgement) -> bool) -> usize {
+    let like = |e: &Entry| {
+        (
+            e.rule_hash.clone(),
+            e.case_hash.clone(),
+            e.models.clone(),
+            e.backend.clone(),
+            e.efficiency,
+        )
+    };
+    let Some(newest) = judged.last() else {
+        return 0;
+    };
+    judged
+        .iter()
+        .rev()
+        .filter(|e| like(e) == like(newest))
+        .take_while(|e| good(&e.judgement))
+        .count()
+}
+
+/// What `entries` (oldest first) of one case say about the rule as the library has it now
+/// (`rule_hash`) and the case (`case_hash`). Control runs and repetitions that were not judged are
+/// left out.
+pub fn standing(entries: &[Entry], rule_hash: &str, case_hash: &str) -> Standing {
+    let judged = judged(entries);
     let Some(newest) = judged.last() else {
         return Standing::NoResult;
     };
@@ -210,23 +263,7 @@ pub fn standing(entries: &[Entry], rule_hash: &str, case_hash: &str) -> Standing
             changed: changed.join(" and "),
         };
     }
-    let passed = judged
-        .iter()
-        .rev()
-        .filter(|e| {
-            let like = |e: &Entry| {
-                (
-                    e.rule_hash.clone(),
-                    e.case_hash.clone(),
-                    e.models.clone(),
-                    e.backend.clone(),
-                    e.efficiency,
-                )
-            };
-            like(e) == like(newest)
-        })
-        .take_while(|e| e.judgement.verdict == Verdict::Passed)
-        .count();
+    let passed = in_a_row(&judged, |j| j.verdict == Verdict::Passed);
     if passed >= DEFAULT_BAR {
         Standing::Proven
     } else {
@@ -235,4 +272,66 @@ pub fn standing(entries: &[Entry], rule_hash: &str, case_hash: &str) -> Standing
             needed: DEFAULT_BAR,
         }
     }
+}
+
+/// What the kept results of a rule say about its case `name`. The severity has a count of its own:
+/// a wrong report elsewhere fails the repetition and says nothing about the rating.
+pub fn of_case(
+    entries: &[Entry],
+    rule_hash: &str,
+    case_hash: &str,
+    name: &str,
+    accepted: Accepted,
+) -> CaseResult {
+    let of_it: Vec<Entry> = entries.iter().filter(|e| e.case == name).cloned().collect();
+    let standing = standing(&of_it, rule_hash, case_hash);
+    let right =
+        |j: &Judgement| j.held.is_none() && j.rating.is_some_and(|r| r.result == Rated::AsExpected);
+    let current = !matches!(standing, Standing::OutOfDate { .. });
+    let severity = if !accepted.is_stated() {
+        SeverityProof::NoCase
+    } else if current && in_a_row(&judged(&of_it), right) >= DEFAULT_BAR {
+        SeverityProof::Proven
+    } else {
+        SeverityProof::NotProven
+    };
+    CaseResult {
+        case: name.to_string(),
+        accepted,
+        standing,
+        severity,
+    }
+}
+
+/// What the results of all cases of a rule add up to: the rule is proven when each case is, and its
+/// severity when each case that states one shows it and one of them names the lowest.
+pub fn of_rule(cases: &[CaseResult]) -> (Standing, SeverityProof) {
+    let changed = cases
+        .iter()
+        .find(|c| matches!(c.standing, Standing::OutOfDate { .. }));
+    let passed = |c: &CaseResult| match &c.standing {
+        Standing::Proven => DEFAULT_BAR,
+        Standing::NotProven { passed, .. } => *passed,
+        Standing::NoResult | Standing::OutOfDate { .. } => 0,
+    };
+    let standing = if let Some(case) = changed {
+        case.standing.clone()
+    } else if cases.iter().all(|c| c.standing == Standing::NoResult) {
+        Standing::NoResult
+    } else if cases.iter().all(|c| c.standing == Standing::Proven) {
+        Standing::Proven
+    } else {
+        Standing::NotProven {
+            passed: cases.iter().map(passed).min().unwrap_or(0),
+            needed: DEFAULT_BAR,
+        }
+    };
+    let severity = if cases.iter().all(|c| c.accepted.lowest.is_none()) {
+        SeverityProof::NoCase
+    } else if cases.iter().any(|c| c.severity == SeverityProof::NotProven) {
+        SeverityProof::NotProven
+    } else {
+        SeverityProof::Proven
+    };
+    (standing, severity)
 }

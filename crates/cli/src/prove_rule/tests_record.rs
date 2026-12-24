@@ -1,14 +1,18 @@
 //! What the kept results add up to.
 
-use super::judge::{Discarded, FiledBy, Judgement, Place, Verdict};
-use super::record::{standing, Entry, Side, Standing, Usage};
+use super::judge::{Discarded, FiledBy, Judgement, Place, Rated, Rating, Verdict};
+use super::record::{
+    of_case, of_rule, standing, CaseResult, Entry, SeverityProof, Side, Standing, Usage,
+};
 use super::report::{status_text, text};
-use super::{Outcome, RuleOutcome, StatusLine};
+use super::{CaseStatus, Outcome, RuleOutcome, StatusLine};
+use crate::arch_proof::key::{Accepted, Severity};
 
 fn entry(verdict: Verdict) -> Entry {
     Entry {
         at: "2026-12-01T10:00:00Z".to_string(),
         rule: "ACME-ONE-1".to_string(),
+        case: String::new(),
         rule_hash: "text-1".to_string(),
         case_hash: "case-1".to_string(),
         control: false,
@@ -21,6 +25,8 @@ fn entry(verdict: Verdict) -> Entry {
         judgement: Judgement {
             verdict,
             found_severity: None,
+            ai_severity: None,
+            rating: None,
             filed_by: None,
             held: None,
             wrong: Vec::new(),
@@ -133,11 +139,21 @@ fn a_held_fault_and_a_thrown_out_row_are_said_with_their_reasons() {
         },
         reason: "its headline is a placeholder".to_string(),
     }];
+    let one = CaseResult {
+        case: String::new(),
+        accepted: Accepted::default(),
+        standing: not_proven(0),
+        severity: SeverityProof::NoCase,
+    };
     let listed = status_text(&[StatusLine {
         rule: "ACME-ONE-1".to_string(),
         standing: not_proven(0),
-        newest: Some(kept.clone()),
-        control: None,
+        severity: SeverityProof::NoCase,
+        cases: vec![CaseStatus {
+            result: one.clone(),
+            newest: Some(kept.clone()),
+            control: None,
+        }],
         usage: Usage::none(),
     }]);
     let held = "found, but held for review: the quoted code was not found";
@@ -151,6 +167,8 @@ fn a_held_fault_and_a_thrown_out_row_are_said_with_their_reasons() {
             runs: vec![kept],
             usage: Usage::none(),
             standing: not_proven(0),
+            severity: SeverityProof::NoCase,
+            cases: vec![one],
         }],
         usage: Usage::none(),
         stopped: None,
@@ -183,4 +201,212 @@ fn a_rule_read_in_two_parts_or_beside_others_was_not_read_alone() {
     assert!(!side.alone_in_one_part());
     side.parts.clear();
     assert!(!side.alone_in_one_part(), "nothing was recorded");
+}
+
+const AT_LEAST_HIGH: Accepted = Accepted {
+    lowest: Some(Severity::High),
+    highest: None,
+};
+const AT_MOST_HIGH: Accepted = Accepted {
+    lowest: None,
+    highest: Some(Severity::High),
+};
+
+/// A repetition of `case` in which the fault was found at `severity`.
+fn rated(case: &str, verdict: Verdict, severity: &str, result: Rated) -> Entry {
+    let mut e = entry(verdict);
+    e.case = case.to_string();
+    e.judgement.found_severity = Some(severity.to_string());
+    e.judgement.ai_severity = Some(severity.to_string());
+    e.judgement.rating = Some(Rating {
+        accepted: AT_LEAST_HIGH,
+        result,
+    });
+    e
+}
+
+#[test]
+fn a_wrong_severity_is_no_pass_and_starts_the_count_again() {
+    let pass = || entry(Verdict::Passed);
+    for wrong in ["\"rated_too_low\"", "\"rated_too_severe\""] {
+        let wrong: Verdict = serde_json::from_str(wrong).expect("a verdict");
+        assert_eq!(now(&[pass(), pass(), entry(wrong)]), not_proven(0));
+    }
+}
+
+#[test]
+fn a_result_kept_before_severities_were_judged_still_reads() {
+    let mut old = serde_json::to_value(entry(Verdict::Passed)).expect("an entry");
+    let fields = old.as_object_mut().expect("an object");
+    for new in ["case", "ai_severity", "rating"] {
+        fields.remove(new);
+    }
+    let old: Entry = serde_json::from_value(old).expect("it reads");
+    assert_eq!(old, entry(Verdict::Passed));
+}
+
+#[test]
+fn a_severity_is_proven_by_three_right_ratings_in_a_row() {
+    let of = |entries: &[Entry]| of_case(entries, "text-1", "case-1", "", AT_LEAST_HIGH).severity;
+    let right = || rated("", Verdict::Passed, "high", Rated::AsExpected);
+    let low = rated("", Verdict::RatedTooLow, "medium", Rated::TooLow);
+    assert_eq!(of(&[]), SeverityProof::NotProven);
+    assert_eq!(of(&[right(), right()]), SeverityProof::NotProven);
+    assert_eq!(
+        of(&[low.clone(), right(), right(), right()]),
+        SeverityProof::Proven
+    );
+    assert_eq!(
+        of(&[right(), right(), right(), low]),
+        SeverityProof::NotProven
+    );
+    // A wrong report beside the fault fails the rule and not its severity.
+    let beside = rated("", Verdict::Failed, "high", Rated::AsExpected);
+    let mixed = [right(), right(), beside];
+    assert_eq!(of(&mixed), SeverityProof::Proven);
+    assert_eq!(now(&mixed), not_proven(0));
+    // A fault that was missed or held shows no severity.
+    let mut held = right();
+    held.judgement.verdict = Verdict::FoundButHeld;
+    held.judgement.held = Some("the quoted code was not found".to_string());
+    assert_eq!(of(&[right(), right(), held]), SeverityProof::NotProven);
+    assert_eq!(
+        of(&[right(), right(), entry(Verdict::Failed)]),
+        SeverityProof::NotProven
+    );
+    // Neither do results of another rule text.
+    let old = of_case(
+        &[right(), right(), right()],
+        "text-2",
+        "case-1",
+        "",
+        AT_LEAST_HIGH,
+    );
+    assert_eq!(old.severity, SeverityProof::NotProven);
+    let none = of_case(&[right()], "text-1", "case-1", "", Accepted::default());
+    assert_eq!(none.severity, SeverityProof::NoCase);
+}
+
+#[test]
+fn a_rule_is_proven_when_each_of_its_cases_is() {
+    let right = |case: &str| rated(case, Verdict::Passed, "high", Rated::AsExpected);
+    let results = |entries: &[Entry]| -> Vec<CaseResult> {
+        vec![
+            of_case(entries, "text-1", "case-1", "mild", AT_MOST_HIGH),
+            of_case(entries, "text-1", "case-1", "grave", AT_LEAST_HIGH),
+        ]
+    };
+    // The passes of one case do not count for the other.
+    let mut entries = vec![right("mild"), right("mild"), right("mild"), right("grave")];
+    let two = results(&entries);
+    assert_eq!(two[0].standing, Standing::Proven);
+    assert_eq!(two[1].standing, not_proven(1));
+    assert_eq!(of_rule(&two), (not_proven(1), SeverityProof::NotProven));
+    entries.extend([right("grave"), right("grave")]);
+    assert_eq!(
+        of_rule(&results(&entries)),
+        (Standing::Proven, SeverityProof::Proven)
+    );
+    // A case that was never tried leaves the rule not proven.
+    let only_mild = vec![right("mild"); 3];
+    assert_eq!(of_rule(&results(&only_mild)).0, not_proven(0));
+    assert_eq!(of_rule(&results(&[])).0, Standing::NoResult);
+    // Without a case that names a lowest severity nothing shows that a serious case is rated so.
+    let mild = of_case(&only_mild, "text-1", "case-1", "mild", AT_MOST_HIGH);
+    assert_eq!(mild.severity, SeverityProof::Proven);
+    assert_eq!(of_rule(&[mild]), (Standing::Proven, SeverityProof::NoCase));
+}
+
+#[test]
+fn a_wrong_severity_is_said_in_its_own_words() {
+    let said_of = |e: Entry| {
+        let result = of_case(
+            std::slice::from_ref(&e),
+            "text-1",
+            "case-1",
+            &e.case,
+            AT_LEAST_HIGH,
+        );
+        let (standing, severity) = of_rule(std::slice::from_ref(&result));
+        let run = text(&Outcome {
+            control: false,
+            estimate_usd: 1.0,
+            limit_usd: 2.0,
+            rules: vec![RuleOutcome {
+                rule: e.rule.clone(),
+                runs: vec![e.clone()],
+                usage: Usage::none(),
+                standing: standing.clone(),
+                severity,
+                cases: vec![result.clone()],
+            }],
+            usage: Usage::none(),
+            stopped: None,
+            not_kept: Vec::new(),
+            exit_code: 1,
+        });
+        let status = status_text(&[StatusLine {
+            rule: e.rule.clone(),
+            standing,
+            severity,
+            cases: vec![CaseStatus {
+                result,
+                newest: Some(e),
+                control: None,
+            }],
+            usage: Usage::none(),
+        }]);
+        (run, status)
+    };
+    let mut low = rated("", Verdict::RatedTooLow, "medium", Rated::TooLow);
+    low.judgement.ai_severity = Some("high".to_string());
+    let (run, status) = said_of(low);
+    for said in [&run, &status] {
+        assert!(
+            said.contains(
+                "FAILED on the severity: found, but rated medium, at least high expected"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("missed"), "{said}");
+        assert!(said.contains("severity: not proven"), "{said}");
+    }
+    assert!(
+        run.contains("found, medium (the AI itself rated it high)"),
+        "{run}"
+    );
+
+    let mut severe = rated("", Verdict::RatedTooSevere, "critical", Rated::TooSevere);
+    severe.judgement.rating = Some(Rating {
+        accepted: AT_MOST_HIGH,
+        result: Rated::TooSevere,
+    });
+    let (run, status) = said_of(severe);
+    for said in [&run, &status] {
+        assert!(
+            said.contains(
+                "FAILED on the severity: found, but rated critical, too severe: at most high expected"
+            ),
+            "{said}"
+        );
+    }
+    assert!(
+        !run.contains("the AI itself rated"),
+        "the same rating is not repeated: {run}"
+    );
+
+    // Beside another failure it is still said.
+    let mut both = rated("", Verdict::Failed, "medium", Rated::TooLow);
+    both.judgement.wrong = vec![Place {
+        side: "fault".to_string(),
+        at: "acme-one/a.py:7".to_string(),
+        severity: "high".to_string(),
+        rule: "ACME-ONE-1".to_string(),
+        on: "elsewhere".to_string(),
+    }];
+    let (run, _) = said_of(both);
+    assert!(
+        run.contains("rated medium, at least high expected"),
+        "{run}"
+    );
 }
