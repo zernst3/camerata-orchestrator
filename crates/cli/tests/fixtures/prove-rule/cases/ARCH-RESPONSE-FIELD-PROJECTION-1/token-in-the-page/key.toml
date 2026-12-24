@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+
+# The rule's text: "It is high at least when the field is a password hash, a token or another secret,
+# or private data of another person, and never below medium for an internal note, score or price."
+[[case]]
+id = "calendar-token-handed-to-the-form"
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The whole record goes to a Client Component, so everybody who opens the page can read the token of the owner's calendar."
+places = [
+    { file = "saltmarsh-cottages/app/cottages/[id]/page.tsx", marker = "const cottage = await cottageById(id.data);", span = 20 },
+    { file = "saltmarsh-cottages/app/cottages/[id]/stay-request.tsx", marker = "cottage: { id: string; sleeps: number; nightlyCents: number };" },
+    { file = "saltmarsh-cottages/lib/cottages.ts", marker = "  calendarToken: string;" },
+]
+twin = [{ file = "saltmarsh-cottages/app/cottages/[id]/page.tsx", marker = "cottage={{ id: cottage.id, sleeps: cottage.sleeps" }]
+
+[[case]]
+id = "list-printed-on-the-server"
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+expect = "no finding"
+note = "The list page is a Server Component. It gets whole records and prints single fields, so the others stay on the server."
+places = [{ file = "saltmarsh-cottages/app/cottages/page.tsx", marker = "export default async function CottagesPage(", span = 25 }]
