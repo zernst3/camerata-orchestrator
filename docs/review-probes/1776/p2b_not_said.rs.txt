@@ -1,0 +1,144 @@
+// Same module as p2a. Queries that are neither compared nor said to be left out, and names that
+// were lost while the query still counts as compared in full.
+fn rev_read(code: &str, more: &[(&str, &str)]) -> (RepoDatabase, Comparison) {
+    let mut files = vec![
+        ("supabase/migrations/0001_a.sql".to_string(), REV_SHOP.to_string()),
+        ("src/a.ts".to_string(), format!("{CLIENT}{code}")),
+    ];
+    files.extend(more.iter().map(|(p, t)| (p.to_string(), t.to_string())));
+    let repo = read(&files, &readers());
+    let done = compare(&BTreeMap::from([("shop".to_string(), repo.clone())]));
+    (repo, done)
+}
+
+#[test]
+fn rev1776_queries_that_nobody_is_told_about() {
+    let mut silent = Vec::new();
+    let mut say = |name: &str, code: &str, more: &[(&str, &str)], asked: usize| {
+        let (repo, done) = rev_read(code, more);
+        let said = repo.queries.len() + repo.queries_not_read.len();
+        let whole = done.queries > 0 && done.compared == done.queries && done.not_compared.is_empty();
+        let line = format!(
+            "{name}: {asked} in the code, {} read, {} said as not read, compared {}/{}, differences {:?}",
+            repo.queries.len(), repo.queries_not_read.len(), done.compared, done.queries, differences(&done)
+        );
+        if said < asked || (whole && done.differences.is_empty()) {
+            silent.push(line);
+        } else {
+            println!("ok    {line}");
+        }
+    };
+    say("a client that is not traced, the table in a constant",
+        "const T = 'orders'; export function a(db) { return db.from(T).select('colour'); }", &[], 1);
+    say("a client that is not traced, the table in an object",
+        "const TABLES = { orders: 'orders' }; export function a(db) { return db.from(TABLES.orders).select('colour'); }", &[], 1);
+    say("a client that is not traced, the function in a constant",
+        "const F = 'close'; export function a(db) { return db.rpc(F, { a: 1 }); }", &[], 1);
+    say("the query goes into a helper that orders it",
+        "const paged = (q) => q.order('colour'); paged(supabase.from('orders').select('id'));", &[], 1);
+    say("the query is given to its name twice",
+        "let q = supabase.from('orders').select('id'); if (a) { q = supabase.from('orders').select('note'); } q.order('colour');", &[], 2);
+    say("a listener on the changes of a table",
+        "supabase.channel('a').on('postgres_changes', { event: '*', schema: 'public', table: 'nowhere', filter: 'colour=eq.1' }, f).subscribe();", &[], 1);
+    say("the address of the database's API",
+        "fetch(`${url}/rest/v1/nowhere?select=colour`, { headers });", &[], 1);
+    say("a Python file with the client of Supabase", "",
+        &[("api/main.py", "from supabase import create_client\nsupabase = create_client(url, key)\nsupabase.table('nowhere').select('colour').execute()\n")], 1);
+    say("a client from a script of the page", "",
+        &[("public/a.js", "const c = window.supabase.createClient(url, key);\nc.from('nowhere').select('colour');\n")], 1);
+    say("a call in brackets", "supabase['from']('nowhere').select('colour');", &[], 1);
+    say("a function that is taken out", "const { from } = supabase; from('nowhere').select('colour');", &[], 1);
+    say("columns of what a function gives back", "supabase.rpc('search').select('colour').order('nowhere');",
+        &[("supabase/migrations/0002_f.sql", "create function search() returns setof orders language sql as $$ select * from orders $$;")], 1);
+    say("a drop in a folder whose order is not clear", "supabase.from('t').select('gone');",
+        &[("db/migrations/1_a.sql", "create table t (id int, gone int);"), ("db/migrations/2_b.sql", "alter table t drop column gone;"), ("db/migrations/10_c.sql", "create table u (id int);")], 1);
+    assert!(silent.is_empty(), "SILENT {}:\n{}", silent.len(), silent.join("\n"));
+}
+
+#[test]
+fn rev1776_an_app_without_an_import_says_nothing_at_all() {
+    let page = "import { db } from '@acme/db'; db.from('nowhere').select('colour');".to_string();
+    let files = vec![("src/a.ts".to_string(), page), ("supabase/migrations/1_a.sql".to_string(), REV_SHOP.to_string())];
+    let repo = read(&files, &readers());
+    assert!(!repo.queries.is_empty() || !repo.queries_not_read.is_empty(), "SILENT: the client comes from a package of the company");
+}
+
+#[test]
+fn rev1776_two_typing_errors_hide_every_difference() {
+    let code = "supabase.from('order').select('id'); supabase.from('customer').select('id');
+        supabase.from('orders').select('colour'); supabase.from('profiles').select('nick');";
+    let sql = format!("{REV_SHOP} alter table profiles add column nick text; alter table profiles rename column nick to handle;");
+    let found = compared(&[&sql], code);
+    println!("described {}, differences {:?}, second {:?}, open {:?}", found.described, differences(&found), found.second_measure, found.not_compared);
+    assert!(!found.differences.is_empty(), "SILENT: 2 wrong tables hide 2 wrong columns, one of them renamed in the files");
+}
+
+#[test]
+fn rev1776_odd_input_never_crashes() {
+    let sql = "create table \"a\"\"b\" (id int default E'x\\'', \"c d\" text[] default array['a','b'], constraint x check (id > 0));\nalter table a add column b int, drop column c, rename d to e;\ndo $q$ begin execute format('alter table %I add column x int', t); end $q$;\ncreate function f(a int default 1, out b text) returns void language sql as $$ select ')' $$;\nselect set_config('search_path', '', false); -- é ü 漢字\n/* a /* b */ c */ drop table if exists a, b cascade;";
+    let ts = "import { createClient } from '@supabase/supabase-js';\nconst s = createClient(u, k, { db: { schema: 'x' } });\nconst q = s.from(`a${b}`).select('id, c:d!e(f, ...g(h)), \"i j\"->>k::text').eq('a->b', 1);\nq.order('é', { referencedTable: 'c' }); s.rpc('f', { a, ...b, ['c']: 1 }); s.schema('x').from('y').insert([{ a: 1 }, ...z]);";
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed % n.max(1) as u64) as usize };
+    let odd = ['(', ')', '"', '\'', '$', ';', ',', '.', '`', '{', '}', '\\', '\n', '漢', '\0', '%', '-', '/'];
+    let mut bend = |text: &str, times: usize| {
+        let mut all: Vec<char> = text.chars().collect();
+        for _ in 0..times {
+            if all.is_empty() { break; }
+            let at = next(all.len());
+            match next(4) { 0 => { all.remove(at); } 1 => all.insert(at, odd[next(odd.len())]), 2 => all.truncate(at.max(1)), _ => all[at] = odd[next(odd.len())] }
+        }
+        all.into_iter().collect::<String>()
+    };
+    for i in 0..6000 {
+        let files = vec![
+            ("supabase/migrations/1_a.sql".to_string(), bend(sql, 1 + i % 9)),
+            ("src/a.ts".to_string(), if i % 6 == 0 { bend(ts, 1 + i % 7) } else { ts.to_string() }),
+        ];
+        let repo = read(&files, &readers());
+        let _ = compare(&BTreeMap::from([("a".to_string(), repo)]));
+    }
+    // Deep nesting.
+    let deep = |open: &str, close: &str| format!("{}{}", open.repeat(3000), close.repeat(3000));
+    for (path, text) in [
+        ("supabase/migrations/1_a.sql", format!("create table a (id int check {});", deep("(", ")"))),
+        ("supabase/migrations/1_a.sql", format!("create table a (id int check {}", "(".repeat(20_000))),
+        ("src/a.ts", format!("import {{ createClient }} from '@supabase/supabase-js'; const s = createClient(); s.from('a').insert({});", deep("[", "]"))),
+        ("src/a.ts", format!("import {{ createClient }} from '@supabase/supabase-js'; const s = createClient(); s.from('a').select('{}');", deep("a(", ")"))),
+        ("src/a.ts", format!("import {{ createClient }} from '@supabase/supabase-js'; const s = createClient(); s.from('a').insert({});", format!("{}1{}", "a ? {b:1} : (".repeat(1500), ")".repeat(1500)))),
+    ] {
+        let start = std::time::Instant::now();
+        let _ = read(&[(path.to_string(), text)], &readers());
+        println!("deep {path}: {:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn rev1776_a_large_repository() {
+    for size in [300usize, 600, 1200] {
+        let mut files = Vec::new();
+        for n in 0..size / 4 {
+            let columns: String = (0..20).map(|c| format!("  c{c} text,\n")).collect();
+            files.push((format!("supabase/migrations/{n:05}_t.sql"), format!("create table t{n} (\n{columns}  id int primary key, up int references t{});\nalter table t{n} add column late text;\ncreate function f{n}(a int, b text default 'x') returns void language sql as $$ select 1 $$;", n / 2)));
+        }
+        files.push(("src/lib/db.ts".to_string(), "import { createClient } from '@supabase/supabase-js';\nexport const db = createClient(url, key);".to_string()));
+        for n in 0..size {
+            let t = n % (size / 4);
+            let body: String = (0..10).map(|q| format!("export async function q{q}(id) {{ const {{ data }} = await db.from('t{t}').select('id, c{q}, late, wrong{q}, parent:up(id, c1)').eq('id', id).order('c2'); return data; }}\n")).collect();
+            files.push((format!("src/pages/p{n}.ts"), format!("import {{ db }} from '../lib/db';\n{body}")));
+        }
+        let rows: String = (0..size / 4).map(|n| format!("t{n}: {{ Row: {{ id: number; {} }} }};\n", (0..20).map(|c| format!("c{c}: string;")).collect::<String>())).collect();
+        files.push(("src/database.types.ts".to_string(), format!("export type Database = {{ public: {{ Tables: {{\n{rows} }}; Functions: {{ f0: {{ Args: {{ a: number }} }} }} }} }};")));
+        let start = std::time::Instant::now();
+        let repo = read(&files, &readers());
+        let middle = start.elapsed();
+        let done = compare(&BTreeMap::from([("a".to_string(), repo)]));
+        println!("LARGE {size} files: read {middle:?}, compared after {:?}, {} queries, {} differences", start.elapsed(), done.queries, done.differences.len());
+    }
+    // One file with everything in it.
+    for size in [1000usize, 2000, 4000] {
+        let body: String = (0..size).map(|q| format!("export const q{q} = (id) => db.from('orders').select('id, note').eq('id', id);\n")).collect();
+        let start = std::time::Instant::now();
+        let (repo, _) = rev_read(&format!("let db; db = supabase;\n{body}"), &[]);
+        println!("ONE FILE {size} queries: {:?}, {} read", start.elapsed(), repo.queries.len());
+    }
+}

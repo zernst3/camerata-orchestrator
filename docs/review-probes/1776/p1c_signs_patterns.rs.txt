@@ -1,0 +1,32 @@
+// Include inside `mod tests` of crates/server/src/app_server/review/spelling/signs.rs.
+#[test]
+fn rev1776_converters_of_common_libraries_without_a_sign() {
+    let mut missed = Vec::new();
+    for (what, path, line) in [
+        ("kotlinx.serialization", "a/Order.kt", "  @SerialName(\"due_date\") val dueDate: String,"),
+        ("Newtonsoft", "Order.cs", "  [JsonProperty(\"due_date\")] public string DueDate { get; set; }"),
+        ("System.Text.Json", "Program.cs", "options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;"),
+        ("msgspec", "order.py", "class Order(msgspec.Struct, rename=\"camel\"):"),
+        ("Litestar", "order.py", "    config = DTOConfig(rename_strategy=\"camel\")"),
+        ("dataclasses-json", "order.py", "@dataclass_json(letter_case=LetterCase.CAMEL)"),
+        ("flask-restx", "order.py", "    'dueDate': fields.String(attribute='due_date'),"),
+        ("marshmallow attribute", "order.py", "    dueDate = fields.Date(attribute=\"due_date\")"),
+        ("inflection", "order.py", "    return {inflection.underscore(k): v for k, v in data.items()}"),
+        ("Laravel Str", "Order.php", "    return [Str::camel($key) => $value];"),
+        ("Laravel resource", "OrderResource.php", "            'dueDate' => $this->due_date,"),
+        ("olive_branch", "config/application.rb", "  config.middleware.use OliveBranch::Middleware, inflection: \"camel\""),
+        ("Rails deep_transform", "a.rb", "  params.deep_transform_keys!(&:underscore)"),
+        ("Swift CodingKeys", "Order.swift", "  case dueDate = \"due_date\""),
+        ("Dart json_serializable", "order.dart", "@JsonSerializable(fieldRename: FieldRename.snake)"),
+        ("Jackson strategy", "a.java", "@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)"),
+        ("Go tag", "a.go", "  DueDate string `json:\"due_date\"`"),
+        ("OpenAPI generator, typescript-fetch", "src/gen/Order.ts", "        'dueDate': json['due_date'],"),
+        ("a mapper by hand", "src/order.ts", "export const toOrder = (r) => ({ dueDate: r.due_date });"),
+        ("TypeScript Mapped type helper", "src/a.ts", "import { objectToCamel } from 'ts-case-convert';"),
+    ] {
+        if certain(path, line).is_empty() && on_the_way(line).is_empty() {
+            missed.push(format!("{what}: {}", line.trim()));
+        }
+    }
+    assert!(missed.is_empty(), "MISSED {}:\n{}", missed.len(), missed.join("\n"));
+}

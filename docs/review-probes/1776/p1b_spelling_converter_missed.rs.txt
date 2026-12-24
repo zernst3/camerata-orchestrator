@@ -1,0 +1,147 @@
+// Include at the end of crates/server/src/app_server/review/tests.rs.
+// Fault B: code that converts the names, read by nobody, and a certain problem comes out of it.
+
+/// How it ends when the reviewer reads only the two places it names and says "nothing converts".
+async fn rev1776_ends(side: &Spelled, server_line: usize) -> (Ended, Vec<String>) {
+    let mut stays = side.stays();
+    // The line that makes `http`: the last one of its file.
+    stays["app"]["line"] = json!(side.web[0].1.lines().count());
+    stays["server"]["line"] = json!(server_line);
+    let server = format!("1-api/{}", side.api[0].0);
+    let files = ["2-web/src/http.ts", server.as_str()];
+    side.ends(&side.answers("differ", stays), &files).await
+}
+
+fn rev1776_say(name: &str, ended: &(Ended, Vec<String>), wrong: &mut Vec<String>) {
+    if matches!(ended.0, Ended::Confirmed(_)) {
+        wrong.push(format!("{name}: a certain problem, asked again for {:?}", ended.1));
+    } else {
+        println!("{name}: open, asked {:?}", ended.1);
+    }
+}
+
+#[tokio::test]
+async fn rev1776_a_converter_nobody_read() {
+    let mut wrong = Vec::new();
+
+    // 1. The most common one: the app maps the names by hand in a file of its own.
+    let mut side = in_javascript();
+    side.web = vec![
+        ("src/http.ts", "import axios from 'axios';
+import { toOrder } from './order';
+export const http = { get: (url) => axios.get(url).then((r) => toOrder(r.data)) };
+".to_string()),
+        ("src/order.ts", "export const toOrder = (r) => ({ id: r.id, due_date: r.dueDate });\n".to_string()),
+    ];
+    rev1776_say("mapper by hand", &rev1776_ends(&side, 2).await, &mut wrong);
+
+    // 2. Express: the router is a file of its own, the server puts a wrapper around every answer.
+    let mut side = in_javascript();
+    side.api = vec![
+        ("orders.js", "const router = express.Router();
+router.get('/orders/:id', (req, res) => {
+  res.json({ id: 1, dueDate: 2 });
+});
+module.exports = router;
+".to_string()),
+        ("app.js", "const shape = require('./shape');\nconst orders = require('./orders');\napp.use(shape);\napp.use(orders);\n".to_string()),
+        ("shape.js", "module.exports = (req, res, next) => {
+  const send = res.send.bind(res);
+  res.send = (body) => send(Object.fromEntries(Object.entries(body).map(rename)));
+  next();
+};
+".to_string()),
+    ];
+    side.lines = (2, 4);
+    rev1776_say("Express app.use in another file", &rev1776_ends(&side, 3).await, &mut wrong);
+
+    // 3. FastAPI: APIRouter in one file, the class of every answer in the main file.
+    let mut side = in_python();
+    side.api = vec![
+        ("orders.py", "router = APIRouter()
+
+class Order(BaseModel):
+    id: int
+    due_date: str
+
+@router.get('/orders/{id}', response_model=Order)
+def order(id: int):
+    return load(id)
+".to_string()),
+        ("main.py", "from fastapi import FastAPI\nimport orders\nfrom answers import ApiAnswer\n\napp = FastAPI(default_response_class=ApiAnswer)\napp.include_router(orders.router)\n".to_string()),
+        ("answers.py", "class ApiAnswer(JSONResponse):\n    def render(self, content):\n        return dumps({outside(k): v for k, v in content.items()})\n".to_string()),
+    ];
+    side.lines = (7, 9);
+    rev1776_say("FastAPI default_response_class", &rev1776_ends(&side, 8).await, &mut wrong);
+
+    // 4. NestJS: a global interceptor in main.ts.
+    let mut side = in_javascript();
+    side.api = vec![
+        ("orders.js", in_javascript().api[0].1.clone()),
+        ("main.ts", "import { AnswerInterceptor } from './answer';\nconst nest = await NestFactory.create(AppModule);\nnest.useGlobalInterceptors(new AnswerInterceptor());\n".to_string()),
+        ("answer.ts", "import { shape } from './shape';\nexport class AnswerInterceptor {\n  intercept(context, next) {\n    return next.handle().pipe(map((data) => shape(data)));\n  }\n}\n".to_string()),
+        ("shape.ts", "export const shape = (o) => Object.fromEntries(Object.entries(o).map(outside));\n".to_string()),
+    ];
+    rev1776_say("NestJS useGlobalInterceptors", &rev1776_ends(&side, 2).await, &mut wrong);
+
+    // 5. Many definitions named `data` in front of `http`: the way ends after 120 places.
+    let mut side = in_javascript();
+    let barrel: String = (0..130).map(|n| format!("export * from './part{n}';\n")).collect();
+    side.web = vec![
+        ("src/http.ts", "import { all } from './ui';
+import { shape } from './shape';
+export const http = { get: (url) => { const data = all(url); return shape(data); } };
+".to_string()),
+        ("src/shape.ts", "export const shape = (o) => Object.fromEntries(pairs(o));\n".to_string()),
+    ];
+    let few = rev1776_ends(&side, 2).await;
+    assert!(few.1.iter().any(|a| a.contains("shape.ts at line 1")), "without the barrel the converter is found: {few:?}");
+    side.web.push(("src/ui/index.ts", barrel));
+    for n in 0..130 {
+        let path: &'static str = Box::leak(format!("src/ui/part{n}.ts").into_boxed_str());
+        side.web.push((path, format!("const data = {n};\nexport const part{n} = data;\n")));
+    }
+    rev1776_say("more than 120 places on the way", &rev1776_ends(&side, 2).await, &mut wrong);
+
+    // 6. ASP.NET Core: camelCase is the default, no line says so.
+    let mut side = in_javascript();
+    side.reads = "dueDate";
+    side.gives = "DueDate";
+    side.api = vec![("OrdersController.cs", "[HttpGet(\"/orders/{id}\")]
+public IActionResult Get(int id) {
+  return Ok(new { id = 1, DueDate = 2 });
+}
+".to_string())];
+    side.lines = (1, 4);
+    rev1776_say("ASP.NET Core default", &rev1776_ends(&side, 3).await, &mut wrong);
+
+    assert!(wrong.is_empty(), "WRONG {}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn rev1776_what_the_limit_of_40_says() {
+    // A Java server with 41 fields that have a name of their own, none of them on the way.
+    let mut side = in_javascript();
+    let fields: String = (0..41).map(|n| format!("  @JsonProperty(\"f{n}\") String f{n};\n")).collect();
+    side.api.push(("Unrelated.java", format!("class Unrelated {{\n{fields}}}\n")));
+    let (ended, asked) = rev1776_ends(&side, 2).await;
+    println!("too many signs: {ended:?} asked {asked:?}");
+    let sheet = side.case().sheet().text;
+    println!("the sheet lists {} lines and says more: {}", sheet.matches("Unrelated.java, line").count(), sheet.contains("more"));
+    // 41 lines on the way that only touch texts.
+    let mut other = in_javascript();
+    let texts: String = (0..41).map(|n| format!("export const t{n} = (s) => s.toLowerCase();\n")).collect();
+    other.web = vec![
+        ("src/http.ts", format!("import {{ t1 }} from './texts';\n{}", PLAIN_HTTP)),
+        ("src/texts.ts", texts),
+    ];
+    let mut stays = other.stays();
+    stays["app"]["line"] = json!(3);
+    let files = ["2-web/src/http.ts", "2-web/src/texts.ts", "1-api/orders.js"];
+    let (far, asked) = other.ends(&other.answers("differ", stays), &files).await;
+    println!("too many lines on the way: {far:?} asked {asked:?}");
+    for one in [&ended, &far] {
+        let why = open(one);
+        assert!(why.contains("40") || why.contains("too many") || why.contains("more lines"), "NOT SAID: {why}");
+    }
+}

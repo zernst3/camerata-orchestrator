@@ -1,0 +1,79 @@
+// Include at the end of crates/server/src/app_server/rows/tests.rs.
+// Fault A: rows about something else whose sentence is taken for the fault of the difference.
+#[tokio::test]
+async fn rev1776_a_row_about_something_else_takes_the_difference() {
+    let web = |line: usize, text: &str| known(WEB, "src/api.ts", line, "high", text);
+    let api = |line: usize, text: &str| known(API, "server.js", line, "high", text);
+    let view = |text: &str| known(WEB, "src/view.ts", 2, "high", text);
+    let cases = vec![
+        // A missing address.
+        (1, web(4, "The page has no handler for a failed answer of POST /invoices/{id}/remind, so the reader sees an endless spinner.")),
+        (1, web(4, "There is no route for the error page, so a failed POST /invoices/{id}/remind leaves a blank screen.")),
+        (1, web(4, "The page offers POST /invoices/{id}/remind although the customer has no address.")),
+        (1, web(4, "POST /invoices/{id}/remind sends the letter even though the postal address is missing.")),
+        (1, web(4, "The answer of POST /invoices/{id}/remind has no url in it, so the page cannot open the letter.")),
+        // A wrong method.
+        (2, web(5, "The page shows nothing when PUT /invoices/{id} fails with 405. The calls with GET and PATCH show a message.")),
+        (2, web(5, "The page offers PUT /invoices/{id} to everybody, but the server accepts only PATCH for admins.")),
+        // A name that is not sent.
+        (3, api(5, "The server answers 500 and not 400 when a client leaves out `customer`.")),
+        (3, api(5, "If the app omits `customer`, the server writes the whole request to its log.")),
+        (3, api(5, "An invoice is saved for any tenant.\nRefuse every request without `customer`.")),
+        (3, api(5, "The server trusts `customer` from the body, and the app never sends a token that proves who asks.")),
+        (3, api(5, "The error page shows the invoice without `customer`.")),
+        // A name that is not given.
+        (4, view("The page sorts by `due_on` of GET /invoices/{id}, and the server does not return an error when the database is down.")),
+        (4, view("GET /invoices/{id} does not send `due_on` to customers who have not signed in, but the page asks them for it.")),
+        (4, view("The page shows `due_on` of GET /invoices/{id} as a number, because the server leaves out the time zone.")),
+    ];
+    let mut taken = Vec::new();
+    for (n, row) in cases {
+        let said = row.detail.clone();
+        let after = covered(n, row).await;
+        if after.findings.len() != 5 {
+            taken.push(format!("{n}: {said}"));
+        }
+    }
+    assert!(taken.is_empty(), "TAKEN {}:\n{}", taken.len(), taken.join("\n"));
+}
+
+// The very fault in the words a reviewer would use, and not recognised: the client reads it twice.
+#[tokio::test]
+async fn rev1776_a_row_that_says_the_fault_is_not_recognised() {
+    let web = |line: usize, text: &str| known(WEB, "src/api.ts", line, "high", text);
+    let api = |line: usize, text: &str| known(API, "server.js", line, "high", text);
+    let view = |text: &str| known(WEB, "src/view.ts", 2, "high", text);
+    let cases = vec![
+        (1, web(4, "The app calls POST /invoices/{id}/remind, which the server never defines.")),
+        (1, web(4, "POST /invoices/{id}/remind isn't defined on the server.")),
+        (1, web(4, "No route matches POST /invoices/{id}/remind.")),
+        (1, web(4, "POST /invoices/{id}/remind returns 404 because no such route is registered.")),
+        (1, web(4, "The page calls an endpoint that does not exist: POST /invoices/{id}/remind.")),
+        (2, web(5, "The app uses PUT where the server only defines GET and PATCH.")),
+        (2, web(5, "The server registers PATCH, not PUT, for /invoices/{id}.")),
+        (2, web(5, "PUT /invoices/{id} is not supported; the server expects PATCH.")),
+        (3, api(5, "The server requires `customer`, but the form only sends `total`.")),
+        (3, web(6, "`customer` is missing from the request body.")),
+        (3, web(6, "The app doesn't include `customer` in the request.")),
+        (3, web(6, "The request body lacks `customer`.")),
+        (4, view("The page reads `due_on`, but the server returns `due_date`.")),
+        (4, view("`due_on` is always undefined, because the API returns `due_date`.")),
+        (4, view("`due_on` is missing from the response of GET /invoices/{id}.")),
+        (4, view("The response of GET /invoices/{id} has no `due_on`.")),
+        (4, view("The page reads `due_on`, which does not exist in the response of GET /invoices/{id}.")),
+        // The words of our own rows (`rows.rs`, `problem`).
+        (1, web(4, "The app calls `POST /invoices/{}/remind`. The server in acme/api has no such address.")),
+        (2, web(5, "The app calls `PUT /invoices/{}`. At this address the server in acme/api answers only `GET`, `PATCH`.")),
+        (3, web(6, "The app calls `POST /invoices` without `customer`. For this request the server in acme/api asks for it.")),
+        (4, view("The app calls `GET /invoices/{}` and reads `due_on` from the answer. The answer of the server in acme/api does not hold it.")),
+    ];
+    let mut twice = Vec::new();
+    for (n, row) in cases {
+        let said = row.detail.clone();
+        let after = covered(n, row).await;
+        if after.findings.len() != 4 {
+            twice.push(format!("{n}: {said}"));
+        }
+    }
+    assert!(twice.is_empty(), "TWICE {}:\n{}", twice.len(), twice.join("\n"));
+}
