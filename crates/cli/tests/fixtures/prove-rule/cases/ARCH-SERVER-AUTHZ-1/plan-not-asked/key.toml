@@ -5,16 +5,17 @@ twin = "right"
 [[rule]]
 id = "ARCH-SERVER-AUTHZ-1"
 
-# The rule's text: "It is critical when protected data can be read or changed without a login, high
-# when any logged in user can do it and medium when only a feature of a paid plan is open."
-# The studio's own team is checked here. Only the plan, which the export belongs to, is not.
+# The rule's text: "A server that doesn't check the paid plan belongs to ARCH-SERVER-ENFORCED-RULES-1
+# alone where that rule is in your list, and is reported here as high otherwise." This rule is proven
+# alone, so it is reported here. The studio's own team is checked. Only the plan, which the export
+# belongs to, is not.
 [[case]]
 id = "dancer-list-without-the-plan"
 rule = "ARCH-SERVER-AUTHZ-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
-highest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The export is a feature of the larger plan, and the web app shows its button by the plan. The route checks the team and not the plan."
 places = [{ file = "barre-studio-api/src/app.ts", marker = "\"/studios/:studioId/dancers.csv\",", span = 16 }]
 twin = [{ file = "barre-studio-api/src/app.ts", marker = "preHandler: [studioTeam, planWith(\"exports\")]" }]

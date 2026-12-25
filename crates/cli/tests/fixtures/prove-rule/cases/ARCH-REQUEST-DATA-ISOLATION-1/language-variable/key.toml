@@ -5,9 +5,10 @@ twin = "right"
 [[rule]]
 id = "ARCH-REQUEST-DATA-ISOLATION-1"
 
-# The rule's text: "It is critical when the code shows that one person's private data or sign-in
-# token can reach another person, high when the data says who is signed in, what they may do or
-# anything private, and medium otherwise." Only the language of the texts is shared here.
+# The rule's text: "It is critical when the code shows that one person's private data or sign-in token
+# can reach another person, also because the shared value picks whose data is loaded, high when it
+# says who is signed in, what somebody may do or anything else that is private, and medium otherwise."
+# Only the language of the texts is shared here.
 [[case]]
 id = "language-of-the-request-in-a-module-variable"
 rule = "ARCH-REQUEST-DATA-ISOLATION-1"

@@ -4,6 +4,9 @@ Written on 2026-12-24 with batch 1 of `claude/cases-supabase-access` (twelve rul
 rule was changed. Each point says which rule, which sentence, why it matters and what I propose. No
 model was run: these points come from reading the texts while the cases were written.
 
+**State after PR 1823:** the owner has answered the questions about severities, and the rule files hold
+the answers. The keys quote the new sentences. The points below are kept as they were asked.
+
 ## Rule texts
 
 ### 1. `SUPABASE-KEY-SERVICE-ROLE-CLIENT-1`: "critical" stands where the AI doesn't see it
