@@ -7710,7 +7710,8 @@ The checklist asks the agent to do three things, then write `_camerata/out/check
    rule is broken at one place, the agent searches the rest of its part for the same fault and lists
    every place.
 3. **Add.** A problem only if it would report it to this client on its own judgment, at the
-   severity the rule gives, else at its own. A rule that asks for something the code needs and does not have is a problem. When in
+   severity the rule gives, else at its own. The problem's label is the rule's id, or a label of the
+   agent's own when the rule itself calls the place correct. A rule that asks for something the code needs and does not have is a problem. When in
    doubt it writes the problem with `sure: unsure`.
 
 **The checks in code** (`Checklist::check_with_shown`). Nothing the model says about its own work is

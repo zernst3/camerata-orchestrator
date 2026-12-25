@@ -668,6 +668,12 @@ fn render_lets_the_rule_decide_the_severity_and_shows_its_bounds() {
     );
     assert!(!text.contains("a guide, not a rule"), "{text}");
     assert!(
+        text.contains(
+            "When the rule itself calls the place correct, use a label of your own instead."
+        ),
+        "{text}"
+    );
+    assert!(
         text.contains("search the rest of your part for the same fault and list every place"),
         "{text}"
     );
@@ -815,7 +821,7 @@ fn render_words_the_dismissal_rule_between_not_applicable_and_the_problems_answe
          not name this place, add the place to its `places` or write it as its own problem.";
     assert!(text.contains(dismissal), "{text}");
     let after = "that is a problem, not `not_applicable`. ";
-    let before = "When your answer is `problems`,";
+    let before = "When a rule is broken at one place,";
     let a = text.find(after).expect("not_applicable sentence") + after.len();
     assert_eq!(text.find(dismissal), Some(a), "{text}");
     assert_eq!(text[a + dismissal.len()..].find(before), Some(1), "{text}");
