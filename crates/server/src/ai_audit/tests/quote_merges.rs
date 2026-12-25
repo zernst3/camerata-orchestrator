@@ -69,6 +69,75 @@ fn the_same_quote_told_at_two_lines_is_one_finding() {
 }
 
 #[test]
+fn two_findings_with_one_quote_and_two_titles_stay_two() {
+    // Both quote the whole function, so both now stand at its first line. The lines the model
+    // named are far apart, or close to each other.
+    let gap =
+        "export async function archiveBooking(id: string) {\n...\n  await bookings.remove(id);";
+    for quote in [WHOLE, gap] {
+        for told in [[24, 2], [24, 26], [2, 24]] {
+            let rows = [
+                cited(told[0], quote, "Anybody may archive a booking"),
+                cited(
+                    told[1],
+                    quote,
+                    "The booking is removed before the mail is out",
+                ),
+            ];
+            let after = merged(&rows);
+            assert_eq!(after.len(), 2, "{told:?}: {after:#?}");
+            for (row, old) in after.iter().zip(&rows) {
+                assert_eq!((row.line, &row.detail), (11, &old.detail));
+            }
+        }
+        // The same line named twice is one finding, as it is for every other quote.
+        let same = [cited(24, quote, "One title"), cited(24, quote, "Another")];
+        assert_eq!(merged(&same).len(), 1);
+    }
+}
+
+#[test]
+fn a_moved_finding_still_joins_the_row_of_a_check_that_it_stood_near() {
+    const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+    let head = "export async function archiveBooking(id: string) {";
+    let mut check = site_finding(RULE, PATH, 11, "high", head);
+    check.detail = "The query is built from text.".to_string();
+    let mut model = cited(8, WHOLE, "Anybody may archive a booking");
+    model.rule_id = RULE.to_string();
+    model.captures.insert(
+        crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE.to_string(),
+        "yes".to_string(),
+    );
+    assert_eq!(merged(&[check, model]).len(), 1);
+}
+
+#[test]
+fn a_finding_inside_the_lines_it_quotes_keeps_its_line_and_what_hangs_on_it() {
+    let mut f = cited(15, WHOLE, "The booking is removed before the mail is out");
+    f.captures
+        .insert(FINDER_END_LINE_CAPTURE.to_string(), "15".to_string());
+    let mut rows = vec![f.clone()];
+    resolve_finding_lines(&mut rows, &files());
+    assert_eq!(rows, [f], "nothing about the row changes");
+    // The writer of the fix is shown the code around the line the model named.
+    let shown = fix_context_window(&files(), PATH, rows[0].line, 1);
+    assert!(
+        shown.contains("15:   await bookings.remove(id);"),
+        "{shown}"
+    );
+    // The row of a check on that line is the same finding.
+    let check = site_finding(
+        "AI-NO-OWNER-CHECK",
+        PATH,
+        15,
+        "high",
+        "await bookings.remove(id);",
+    );
+    let after = merged(&[check, rows.remove(0)]);
+    assert_eq!((after.len(), after[0].line), (1, 15), "{after:#?}");
+}
+
+#[test]
 fn the_end_line_moves_with_the_line() {
     let end_after = |line: usize, end: usize| {
         let mut f = cited(line, WHOLE, "Anybody may archive a booking");
@@ -82,10 +151,34 @@ fn the_end_line_moves_with_the_line() {
     // The named lines and the quoted ones (11 to 16) overlap: the end stays.
     assert_eq!(end_after(5, 40), "40");
     assert_eq!(end_after(5, 12), "12");
-    assert_eq!(end_after(15, 15), "15");
+    assert_eq!(end_after(10, 11), "11");
     // They stand apart: as many lines, from the new line.
     assert_eq!(end_after(2, 4), "13");
     assert_eq!(end_after(30, 39), "20");
+}
+
+#[test]
+fn the_lines_a_finding_names_around_its_quote_stay_its_lines() {
+    let lines_after = |line: usize, end: usize, quote: &str| {
+        let mut f = cited(line, quote, "Anybody may archive a booking");
+        f.captures
+            .insert(FINDER_END_LINE_CAPTURE.to_string(), end.to_string());
+        let mut rows = vec![f];
+        resolve_finding_lines(&mut rows, &files());
+        (rows[0].line, crate::conventions::row_range(&rows[0]))
+    };
+    // The quote starts inside the named lines: the finding stands at the quote, and still covers
+    // everything the model named.
+    assert_eq!(lines_after(5, 40, WHOLE), (11, (5, 40)));
+    assert_eq!(lines_after(10, 11, WHOLE), (11, (10, 11)));
+    // Of a quote of one line too.
+    let line = "  await bookings.remove(id);";
+    assert_eq!(lines_after(5, 40, line), (15, (5, 40)));
+    // The named lines are somewhere else, so they say nothing about the finding.
+    assert_eq!(lines_after(2, 4, WHOLE), (11, (11, 13)));
+    // Nor does an altered quote move anything.
+    let altered = WHOLE.replace("find(id)", "all()");
+    assert_eq!(lines_after(5, 40, &altered), (5, (5, 40)));
 }
 
 #[test]

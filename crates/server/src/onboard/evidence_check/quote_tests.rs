@@ -113,7 +113,7 @@ fn a_quote_with_parts_left_out_is_found() {
     assert_eq!(checked(&text, 137, PAPERS_QUOTE), (137, false));
     // The other sign for the same thing, and a wrong line.
     let one_sign = PAPERS_QUOTE.replace("...", "\u{2026}");
-    assert_eq!(checked(&text, 158, &one_sign), (137, false));
+    assert_eq!(checked(&text, 90, &one_sign), (137, false));
     // Dots before the first and after the last line leave nothing out that matters.
     let around = format!("...\n{PAPERS_QUOTE}\n  ...");
     assert_eq!(checked(&text, 40, &around), (137, false));
@@ -177,6 +177,189 @@ fn parts_too_far_apart_are_not_one_quote() {
     let quote = "export function readOwnFile(user) {\n...\n  return everyFile(database);";
     assert_eq!(checked(&two_functions(60), 1, quote), (1, false));
     assert_eq!(checked(&two_functions(61), 1, quote), (1, true));
+}
+
+// ── A gap stays inside one statement ────────────────────────────────────────────────────────
+
+/// Two statements in one file, and a quote that starts in the first and ends in the second.
+const JOINED: [(&str, &str, &str); 21] = [
+    (
+        "two policies, each on one line",
+        "create policy \"read own orders\" on public.orders for select to authenticated using (auth.uid() = user_id);\n\n\
+         create policy \"read products\" on public.products for select to anon, authenticated using (true);\n",
+        "create policy \"read own orders\" on public.orders\n...\nusing (true);",
+    ),
+    (
+        "two policies on the same line",
+        "create policy \"own\" on public.orders using (auth.uid() = user_id); create policy \"all\" on public.products using (true);\n",
+        "create policy \"own\" on public.orders\n...\npublic.products using (true);",
+    ),
+    (
+        "a policy and the end of one that starts on its last line",
+        "create policy \"own\" on public.orders\n  using (auth.uid() = user_id); create policy \"all\"\n  on public.products using (true);\n",
+        "create policy \"own\" on public.orders\n...\n  on public.products using (true);",
+    ),
+    (
+        "two policies over several lines",
+        "create policy \"read own orders\" on public.orders\n  for select to authenticated\n  using (auth.uid() = user_id);\n\n\
+         create policy \"read products\" on public.products\n  for select to anon, authenticated\n  using (true);\n",
+        "create policy \"read own orders\" on public.orders\n...\n  for select to anon, authenticated\n  using (true);",
+    ),
+    (
+        "a policy without its semicolon and the next one",
+        "create policy \"read own orders\" on public.orders\n  using (auth.uid() = user_id)\n\
+         create policy \"read products\" on public.products\n  for select to anon, authenticated\n",
+        "create policy \"read own orders\" on public.orders\n...\n  for select to anon, authenticated",
+    ),
+    (
+        "a policy and a statement of another kind",
+        "create policy \"read own orders\" on public.orders\n  using (auth.uid() = user_id);\n\
+         alter table public.products disable row level security;\n",
+        "create policy \"read own orders\" on public.orders\n...\ndisable row level security;",
+    ),
+    (
+        "two functions of a database",
+        "create function public.my_orders()\nreturns setof public.orders\nlanguage sql\nas $$\n  select * from public.orders where user_id = auth.uid();\n$$;\n\n\
+         create function public.report()\nreturns setof public.orders\nlanguage sql\nsecurity definer\nas $$\n  select * from public.orders;\n$$;\n",
+        "create function public.my_orders()\n...\nsecurity definer\nas $$\n  select * from public.orders;",
+    ),
+    (
+        "two functions with other words in front",
+        "export function readOwn(user) {\n  return orders.of(user);\n}\n\n\
+         export async function readAll() {\n  return database.everyOrder();\n}\n",
+        "export function readOwn(user) {\n...\n  return database.everyOrder();",
+    ),
+    (
+        "two functions next to each other",
+        "const readOwn = (user) => {\n  return orders.of(user);\n};\n\
+         const readAll = () => {\n  return database.everyOrder();\n};\n",
+        "const readOwn = (user) => {\n...\n  return database.everyOrder();",
+    ),
+    (
+        "two functions of one expression each",
+        "export const readOwn = (user) => orders.of(user)\n\
+         export const readAll = () => database.everyOrder()\n",
+        "export const readOwn = (user) =>\n...\ndatabase.everyOrder()",
+    ),
+    (
+        "two methods of a class",
+        "class Orders {\n  async readOwn(user) {\n    return this.of(user);\n  }\n\n\
+         \u{20} async readAll() {\n    return this.everyOrder();\n  }\n}\n",
+        "  async readOwn(user) {\n...\n    return this.everyOrder();",
+    ),
+    (
+        "a line of one method and a line of the next",
+        "class Orders {\n  async readOwn(user) {\n    const own = this.of(user);\n  }\n\n\
+         \u{20} async readAll() {\n    return this.everyOrder();\n  }\n}\n",
+        "    const own = this.of(user);\n...\n    return this.everyOrder();",
+    ),
+    (
+        "a method and a private one",
+        "class Orders {\n  readOwn(user) {\n    return this.of(user);\n  }\n  #readAll() {\n    return this.everyOrder();\n  }\n}\n",
+        "  readOwn(user) {\n...\n    return this.everyOrder();",
+    ),
+    (
+        "a method and a generator",
+        "class Orders {\n  readOwn(user) {\n    return this.of(user);\n  }\n  *readAll() {\n    yield this.everyOrder();\n  }\n}\n",
+        "  readOwn(user) {\n...\n    yield this.everyOrder();",
+    ),
+    (
+        "two items of a list",
+        "const roles = [\n  {\n    name: \"visitor\",\n    mayDelete: false,\n  },\n  {\n    name: \"admin\",\n    mayDelete: true,\n  },\n];\n",
+        "  {\n    name: \"visitor\",\n...\n    mayDelete: true,",
+    ),
+    (
+        "two items of a list, each on one line",
+        "const roles = [\n  { name: \"visitor\", mayDelete: false },\n  { name: \"admin\", mayDelete: true },\n];\n",
+        "  { name: \"visitor\"\n...\nmayDelete: true },",
+    ),
+    (
+        "two rules of a style sheet",
+        ".notice {\n  color: black;\n}\n.warning-text {\n  color: lightyellow;\n}\n",
+        ".notice {\n  color: black;\n...\n  color: lightyellow;",
+    ),
+    (
+        "a call that reads like a database statement and the next method",
+        "class Orders\n  def change\n    update order_params\n  end\n\n  def destroy_all\n    Order.every.destroy\n  end\nend\n",
+        "    update order_params\n...\n    Order.every.destroy",
+    ),
+    (
+        "two functions in Python",
+        "def read_own(user):\n    return orders.of(user)\n\n\n\
+         async def read_all():\n    return database.every_order()\n",
+        "def read_own(user):\n...\n    return database.every_order()",
+    ),
+    (
+        "two routes",
+        "router.get(\"/own\", signedIn, (req) => orders.of(req.user));\n\
+         router.get(\"/all\", (req) => database.everyOrder());\n",
+        "router.get(\"/own\", signedIn\n...\ndatabase.everyOrder()",
+    ),
+    (
+        "the second quoted part goes on after the end of its statement",
+        "export function readOwn(user) {\n  log(user);\n  return orders.of(user);\n}\n\n\
+         export function readAll() {\n  return database.everyOrder();\n}\n",
+        "export function readOwn(user) {\n...\n  return orders.of(user);\n}\n...\n  return database.everyOrder();",
+    ),
+];
+
+#[test]
+fn a_gap_never_joins_two_statements() {
+    let mut passed = Vec::new();
+    for (name, text, quote) in JOINED {
+        if !checked(text, 1, quote).1 {
+            passed.push(name);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
+}
+
+#[test]
+fn a_gap_inside_one_statement_is_found() {
+    for (name, text, quote) in [
+        (
+            "a policy over several lines",
+            "create policy \"read orders\" on public.orders\n  for select\n  to anon, authenticated\n  using (true);\n",
+            "create policy \"read orders\" on public.orders\n...\n  to anon, authenticated\n  using (true);",
+        ),
+        (
+            "a policy on one line",
+            "create policy \"read orders\" on public.orders for select to anon, authenticated using (true);\n",
+            "create policy \"read orders\" on public.orders\n...\nto anon, authenticated using (true);",
+        ),
+        (
+            "a database function with statements in its body",
+            "create or replace function public.promote(p_user uuid)\nreturns void\nas $body$\nbegin\nperform 1;\n\
+             update public.users set role = 'admin' where id = p_user;\nend;\n$body$ language plpgsql security definer;\n",
+            "create or replace function public.promote(p_user uuid)\n...\n\
+             update public.users set role = 'admin' where id = p_user;\n...\nlanguage plpgsql security definer;",
+        ),
+        (
+            "a function whose head covers several lines",
+            "export async function readAll(\n  req: Request,\n): Promise<Order[]> {\n  // every order\n  const db = open();\n\n  \
+             if (db) {\n    return db.everyOrder();\n  }\n  return [];\n}\n",
+            "export async function readAll(\n...\n    return db.everyOrder();",
+        ),
+        (
+            "a method",
+            "class Orders {\n  @Get(\"all\")\n  async readAll() {\n    const db = open();\n    return db.everyOrder();\n  }\n}\n",
+            "  @Get(\"all\")\n  async readAll() {\n...\n    return db.everyOrder();",
+        ),
+        (
+            "a route in Python",
+            "@app.get(\"/all\")\nasync def read_all(\n    db: Db,\n) -> list[Order]:\n    \"\"\"Every order.\"\"\"\n    \
+             rows = await db.every_order()\n# nothing is checked\n    return rows.as_list()\n",
+            "@app.get(\"/all\")\nasync def read_all(\n...\n    return rows.as_list()",
+        ),
+        (
+            "two statements of one function body",
+            "export async function cancel(id) {\n  const order = await find(id);\n  if (!order) {\n    return null;\n  }\n  \
+             await payments.refund(order);\n}\n",
+            "  const order = await find(id);\n...\n  await payments.refund(order);",
+        ),
+    ] {
+        assert!(!checked(text, 1, quote).1, "{name}");
+    }
 }
 
 // ── Dots in code are code ───────────────────────────────────────────────────────────────────
@@ -244,15 +427,92 @@ fn of_several_copies_the_nearest_to_the_cited_line_wins() {
 
 #[test]
 fn a_line_inside_the_quoted_lines_is_not_moved_to_a_copy_that_starts_nearer() {
-    let body: String = (0..20).map(|n| format!("  step({n});\n")).collect();
-    let block = format!("begin_of_the_job();\n{body}end_of_the_job();\n");
+    let body: String = (0..19).map(|n| format!("  step({n});\n")).collect();
+    let block = format!("function the_whole_job() {{\n{body}  return end_of_the_job;\n}}\n");
     let text = format!("{block}{block}");
     // Line 18 is in the first block (1 to 22). The copy starts at 23, which is nearer than 1.
-    assert_eq!(checked(&text, 18, &block), (1, false));
+    assert_eq!(checked(&text, 18, &block), (18, false));
     // Of a quote with parts left out too.
-    let short = "begin_of_the_job();\n...\nend_of_the_job();";
-    assert_eq!(checked(&text, 18, short), (1, false));
+    let short = "function the_whole_job() {\n...\n  return end_of_the_job;";
+    assert_eq!(checked(&text, 18, short), (18, false));
     assert_eq!(checked(&text, 23, short), (23, false));
+}
+
+/// The model often names the line at fault and quotes the function around it.
+#[test]
+fn a_line_inside_the_quoted_lines_stays_the_line_of_the_finding() {
+    let body: String = (0..38).map(|n| format!("  step({n});\n")).collect();
+    let function = format!("export function wholeJob() {{\n{body}}}\n");
+    let text = at_line(11, &format!("{function}\nsomething_else();\n"));
+    let short = "export function wholeJob() {\n...\n  step(36);\n  step(37);";
+    for quote in [function.as_str(), short] {
+        for cited in [11, 12, 30, 45, 49] {
+            assert_eq!(checked(&text, cited, quote), (cited, false));
+        }
+        // Outside of it the finding goes to the first line of the quote.
+        for cited in [2, 53] {
+            assert_eq!(checked(&text, cited, quote), (11, false));
+        }
+    }
+    // An altered quote is not excused by a line in the middle of what is left.
+    assert_eq!(
+        checked(&text, 45, &function.replace("step(20)", "leak(20)")),
+        (45, true)
+    );
+    assert_eq!(
+        checked(&text, 45, &short.replace("step(36)", "leak(36)")),
+        (45, true)
+    );
+}
+
+/// Most quotes a real run held stood a few lines below the named line, inside the lines from it to
+/// the end line the finder gave.
+#[test]
+fn a_quote_below_the_named_line_is_found_with_and_without_an_end_line() {
+    let body: String = (0..30).map(|n| format!("  step({n});\n")).collect();
+    let text = at_line(11, &format!("export function wholeJob() {{\n{body}}}\n"));
+    let files = [("a.txt".to_string(), text)];
+    let check = |quote: &str, end: Option<usize>| {
+        let mut f = row("a.txt", 11, quote);
+        if let Some(end) = end {
+            let key = crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE;
+            f.captures.insert(key.to_string(), end.to_string());
+        }
+        let mut rows = vec![f];
+        verify_evidence(&mut rows, &files, None);
+        let held = rows[0].captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE);
+        assert_eq!(snippet_near_line(&files[0].1, quote, rows[0].line), !held);
+        (rows[0].line, held)
+    };
+    for end in [None, Some(11), Some(42), Some(400)] {
+        // Five and eighteen lines below.
+        assert_eq!(check("  step(4);\n  step(5);", end), (16, false));
+        assert_eq!(check("  step(17);\n  step(18);", end), (29, false));
+        // One of the lines is altered, or left out without a sign for it.
+        assert_eq!(check("  step(17);\n  leak(18);", end), (11, true));
+        assert_eq!(check("  step(17);\n  step(19);", end), (11, true));
+        // In the file, and in every other one: the named lines do not vouch for it.
+        assert_eq!(check("}\n\n", end), (11, true));
+        assert_eq!(check(");\n}", end), (11, true));
+    }
+}
+
+#[test]
+fn a_copy_inside_the_named_lines_comes_before_a_nearer_one_above_them() {
+    let block = "await bookings.remove(id);\nawait mails.sendCancelled(id);\n";
+    let text = at_line(20, block) + &at_line(27, block);
+    let file = IndexedFile::new(std::borrow::Cow::Borrowed(&text));
+    let first_line = "await bookings.remove(id);";
+    for quote in [block, first_line] {
+        let start = |named| quote_place::locate(&file, quote, named).map(|p| p.start);
+        // The copies start at line 20 and at line 48.
+        assert_eq!(start((26, 60)), Some(48));
+        assert_eq!(start((26, 26)), Some(20));
+        // Two lines off is the usual error in a named line.
+        assert_eq!(start((23, 60)), Some(20));
+        assert_eq!(start((10, 60)), Some(20));
+        assert_eq!(start((60, 70)), Some(48));
+    }
 }
 
 #[test]
@@ -271,17 +531,17 @@ fn a_row_near_its_quote_keeps_its_line() {
 fn a_masked_quote_is_found_in_the_file_that_holds_the_key() {
     let key = format!("sk_live_{}", "a1B2c3D4e5F6g7H8i9J0k1L2");
     let code =
-        format!("const stripe = new Stripe('{key}');\nawait stripe.charges.create(order);\n");
+        format!("  const stripe = new Stripe('{key}');\n  await stripe.charges.create(order);\n");
     let text = at_line(
         30,
-        &format!("{code}log(order);\nawait notifyTheShop(order);\n"),
+        &format!("{code}  log(order);\n  await notifyTheShop(order);\n"),
     );
     let mut quote = code.clone();
     crate::onboard::redact::redact_string(&mut quote);
     assert!(!quote.contains(&key), "{quote}");
     assert_eq!(checked(&text, 3, &quote), (30, false));
     let gap = format!(
-        "{}\n...\nawait notifyTheShop(order);",
+        "{}\n...\n  await notifyTheShop(order);",
         quote.lines().next().unwrap()
     );
     assert_eq!(checked(&text, 3, &gap), (30, false));

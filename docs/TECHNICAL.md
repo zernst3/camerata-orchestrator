@@ -3452,9 +3452,9 @@ and `merge_semantic_groups` clusters same-rule findings that describe one proble
 The primary is chosen by `primary_rank` (the adopted corpus rule id beats an
 invented `AI-` id, a deterministic tier beats an AI tier); the absorbed rule ids
 become `also_matches`. Line 0 (file-level/uncited) findings are never merged.
-Verbatim snippet-based line resolution (`resolve_finding_lines`) moves each
-finding to the line its snippet starts on, over as many lines as the snippet
-has ("Where a quote stands" under "The evidence check").
+Verbatim snippet-based line resolution (`resolve_finding_lines`) moves a
+finding that stands outside its snippet to the line the snippet starts on, over
+as many lines as the snippet has ("Where a quote stands" under "The evidence check").
 
 The merge is the hardest part of this pipeline, because its two failure modes are
 observationally identical from outside: an over-merge (three real sites collapsed
@@ -6778,9 +6778,9 @@ survivor's rule, still gives every merged rule a fix, with no model call.
 quoted snippet it opens the file from the scanned tree and asks whether the snippet, with whitespace
 normalised (every run of whitespace becomes one space, ends trimmed), occurs within
 `EVIDENCE_WINDOW_LINES` (3) lines of the row's cited line, on either side. The model counts lines badly,
-so one or two lines off is the usual honest error. A row further off is moved to where its quote stands
-(below) and asked again. A row whose quote stands nowhere keeps its line and is marked with the
-`evidence_unverified` capture (a sentence saying why).
+so one or two lines off is the usual honest error. A line inside a longer quote is near it too. A row
+further off is moved to where its quote stands (below) and asked again. A row whose quote stands nowhere
+keeps its line and is marked with the `evidence_unverified` capture (a sentence saying why).
 It is held for review, never dropped, and its text is never changed. The release gate refuses to export
 it without a reviewer decision (section 6c, check 7).
 
@@ -6810,16 +6810,35 @@ check of a row and the check of an absorbed site all ask it. It tries, in this o
 | First to last line of a quote with gaps (`MAX_LINES_WITH_GAPS`) | 60 lines | A function of the usual length with its grants. Parts further apart are not evidence of one piece of code. |
 
 Every part has to be in the file word for word, in the quoted order, and no part may cut a word. One part
-that is altered, missing or too short holds the row. Of several places the nearest to the cited line
-wins, counted from the lines the quote covers, so a line inside a quoted function is not moved to a copy
-of the function further down. The row's line becomes the line the quote starts on. An end line the finder
-named (`finder-end-line`) stays when the named lines and the quoted ones overlap, and moves along with
-the line when they do not, so it is never before the line.
+that is altered, missing or too short holds the row.
+
+The parts also have to belong to one statement (`onboard/evidence_check/one_statement.rs`), because the
+head of one policy above the condition of the next is word for word in the file and still false. The
+lines that were left out are read for this. A database statement goes on until its semicolon, or until a
+line that begins another one; a body in dollar quotes is part of it. Any other statement goes on over
+the lines indented further than its first line, and over a line at its own indentation that begins with
+a bracket or an operator, and ends with the brace that closes it. A part may also start with the next
+statement of the same indented block, when it shows that line from its beginning and the two do not
+begin with the same two words. Everything else is held, also where it would be true: a table and a grant
+below it with a gap between, or a function whose body is not indented.
+
+Of several places the nearest to the cited lines wins, counted from the lines the quote covers, so a
+place inside the range the finder named comes before a copy just above it. A row whose line is one of
+these lines keeps it: the model names the line at fault and quotes the function around it, and the fix
+writer is shown the code around that line. Only a row outside its quote moves, to the line the quote
+starts on. When the quote starts inside the lines the finder named, the row still covers all of them:
+the first line is kept in `finder-start-line`, which `row_range` reads, and the end line in
+`finder-end-line`. The end line stays when the named lines and the quoted ones overlap, and moves along
+with the line when they do not, so it is never before the line. The named lines do not vouch for a
+quote: they only say where the nearest place is looked for.
 
 A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
 bookkeeping capture that no client file shows. The merges read it: two findings of one function often
-quote it from its first line on, so standing at one line since the move does not make them one finding
-(section 6l). The line is not part of a finding's key (`site_key`), so decisions still find their row.
+quote all of it, so standing at one line since the move does not make them one finding (section 6l).
+The line is not part of a finding's key (`site_key`), so decisions still find their row.
+
+The check says that the quoted words stand in the file, in one place. It does not read what the finding
+says about them, and it cannot know whether a line that was left out changes their meaning.
 
 A saved inspection keeps the lines and marks its own scan gave it. Opening or exporting it again looks for
 nothing new in the whole file, so a row held then for a quote that would be found now still needs its
@@ -10654,9 +10673,10 @@ model at one line. Two rows collapse only when all of these hold:
 3. They are at the same place (`same_place`): the same resolved line; or lines within
    `SEMANTIC_MERGE_WINDOW` (5) of each other where the snippets share a captured object or one snippet
    contains the other. Two rows that quote no code are never the same place. A row that was moved to the
-   start of a quote of several lines (`quote-moved-from`, "The evidence check") counts as at the same
-   place only when both quote the same, or when the lines the model named are the same place too.
-   `dedup_findings_keep_max_severity` keeps to the same.
+   start of a quote of several lines (`quote-moved-from`, "The evidence check") is one with another row
+   of the model only when the model named the same line for both or gave both the same title, so no
+   finding is lost with its text. With the row of a check, the line the model named has to be the same
+   place too. `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
    same credential (`same_credential`), because a collapse lets one decision dispose of both.

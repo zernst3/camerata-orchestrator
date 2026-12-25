@@ -1,0 +1,211 @@
+//! Whether the parts of a quote belong to one statement of the file.
+//!
+//! A quote with parts left out can put the head of one policy above the condition of the next, and
+//! every word of it is in the file. So the lines that were left out are read too: a part counts
+//! when it stands inside the statement the quote is in, or right beside it in the same block. This
+//! goes by the shape of the lines, not by a parser, and what the shape does not settle is not one
+//! statement.
+//!
+//! - A database statement goes on until its semicolon, or until a line that begins another one. A
+//!   body in dollar quotes is part of it.
+//! - Any other statement goes on over the lines that are indented further than its first line, and
+//!   over a line at its own indentation that begins with a bracket or an operator, until the brace
+//!   that closes it.
+
+/// What the quote says about a line of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// The line, or some of it, is quoted.
+    Quoted,
+    /// The quote leaves the line out.
+    LeftOut,
+    /// The first line of a part after lines that were left out. `whole_line` when the part starts
+    /// where the line does, so the quote does not hide what the line begins with.
+    PartStarts { whole_line: bool },
+}
+
+/// One line of the file that is not blank.
+pub(super) struct Line<'t> {
+    /// The words of the line with one space between them.
+    pub(super) text: &'t str,
+    pub(super) indent: usize,
+    pub(super) role: Role,
+}
+
+/// Whether no part of a quote starts in another statement than the one before the gap. `lines` are
+/// the lines from the first of the quote to the first of its last part.
+pub(super) fn is_one_statement<'t>(lines: impl Iterator<Item = Line<'t>>) -> bool {
+    let mut open: Option<Statement<'t>> = None;
+    // The gap went past the end of `open` and is still in the block that holds it.
+    let mut beside = false;
+    for line in lines {
+        let part_starts = matches!(line.role, Role::PartStarts { .. });
+        if !part_starts && is_comment(line.text) {
+            continue;
+        }
+        if !beside && open.as_mut().is_some_and(|s| s.goes_on(&line)) {
+            continue;
+        }
+        let next_in_block = open.as_ref().is_some_and(|s| s.is_followed_by(&line));
+        match line.role {
+            Role::Quoted => {}
+            Role::LeftOut => {
+                let deeper = open.as_ref().is_some_and(|s| line.indent > s.indent);
+                if next_in_block || (beside && deeper) {
+                    beside = true;
+                    continue;
+                }
+                return false;
+            }
+            Role::PartStarts { whole_line } => {
+                if !(whole_line && next_in_block) {
+                    return false;
+                }
+            }
+        }
+        open = Some(Statement::begun_by(&line));
+        beside = false;
+    }
+    true
+}
+
+/// A statement whose lines are read one after another.
+struct Statement<'t> {
+    first_line: &'t str,
+    indent: usize,
+    is_sql: bool,
+    /// Inside the dollar quotes of a database function.
+    in_body: bool,
+    /// The semicolon of a database statement, or the closing brace of any other, was read.
+    ended: bool,
+}
+
+impl<'t> Statement<'t> {
+    fn begun_by(line: &Line<'t>) -> Self {
+        let mut statement = Self {
+            first_line: line.text,
+            indent: line.indent,
+            is_sql: begins_sql(line.text),
+            in_body: false,
+            ended: false,
+        };
+        statement.read_end(line.text);
+        statement
+    }
+
+    /// Whether `line`, the next one, is still part of the statement.
+    fn goes_on(&mut self, line: &Line<'_>) -> bool {
+        if self.is_sql {
+            let another = line.indent < self.indent
+                || (line.indent == self.indent && begins_sql_definition(line.text));
+            if !self.in_body && (self.ended || another) {
+                return false;
+            }
+            self.read_end(line.text);
+            return true;
+        }
+        if self.ended || line.indent < self.indent {
+            return false;
+        }
+        if line.indent > self.indent {
+            return true;
+        }
+        self.ended = line.text.starts_with('}') && !line.text.ends_with(['{', '(', '[']);
+        line.text == "{" || line.text.starts_with(GOES_ON_WITH)
+    }
+
+    /// Whether `line` may be the next statement of the same block. At the left edge there is no
+    /// block, only the file. Two statements that begin alike are what a false quote is made of.
+    fn is_followed_by(&self, line: &Line<'_>) -> bool {
+        !self.is_sql
+            && self.indent > 0
+            && line.indent == self.indent
+            && first_words(self.first_line) != first_words(line.text)
+    }
+
+    /// Look for the semicolon that ends a database statement, outside its dollar quotes.
+    fn read_end(&mut self, text: &str) {
+        if !self.is_sql {
+            return;
+        }
+        let mut rest = text;
+        loop {
+            let quote = dollar_quote(rest);
+            let before = &rest[..quote.map_or(rest.len(), |(at, _)| at)];
+            self.ended |= !self.in_body && before.contains(';');
+            let Some((_, after)) = quote else {
+                return;
+            };
+            self.in_body = !self.in_body;
+            rest = &rest[after..];
+        }
+    }
+}
+
+/// How a line begins that goes on with the statement above it at the same indentation: the end of
+/// a list of parameters, the end of a body, an operator. The brace of a body stands alone; with more
+/// behind it, it is the next item of a list.
+const GOES_ON_WITH: [char; 11] = [')', ']', '}', '>', ',', ':', '?', '=', '+', '&', '|'];
+
+/// Whether the whole line is a comment. `#readAll()` is a private method and `*readAll()` a
+/// generator, so a sign that has another use counts only when no word is joined to it.
+fn is_comment(text: &str) -> bool {
+    let stands_apart = |sign: char| {
+        text.strip_prefix(sign)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    };
+    let closed = text.split_once("*/").map(|(_, after)| after.trim());
+    match closed {
+        Some(code) if !code.is_empty() => false,
+        _ => {
+            ["//", "--", "/*"].iter().any(|sign| text.starts_with(sign))
+                || stands_apart('#')
+                || stands_apart('*')
+        }
+    }
+}
+
+/// The first two words of `text` in lower case.
+fn first_words(text: &str) -> (String, String) {
+    let mut words = text.split(' ').map(str::to_lowercase);
+    (
+        words.next().unwrap_or_default(),
+        words.next().unwrap_or_default(),
+    )
+}
+
+/// Whether `text` begins a database statement that changes what is defined or who may use it. No
+/// clause of another statement begins with these words.
+fn begins_sql_definition(text: &str) -> bool {
+    let (first, second) = first_words(text);
+    let named = second.starts_with(|c: char| c.is_alphabetic() || c == '"');
+    named
+        && matches!(
+            first.as_str(),
+            "create" | "alter" | "drop" | "grant" | "revoke"
+        )
+}
+
+/// Whether `text` begins a database statement.
+fn begins_sql(text: &str) -> bool {
+    let (first, second) = first_words(text);
+    begins_sql_definition(text)
+        || matches!(
+            (first.as_str(), second.as_str()),
+            ("insert", "into") | ("delete", "from") | ("comment", "on")
+        )
+        || (first == "do" && second.starts_with('$'))
+        || (matches!(first.as_str(), "select" | "update")
+            && second.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '"' | '*' | '_')))
+}
+
+/// Where the first dollar quote of `text`, such as `$$` or `$body$`, starts and ends.
+fn dollar_quote(text: &str) -> Option<(usize, usize)> {
+    text.match_indices('$').find_map(|(at, _)| {
+        let tag = text[at + 1..].split('$').next()?;
+        let after = at + 1 + tag.len() + 1;
+        let is_tag = !tag.starts_with(|c: char| c.is_ascii_digit())
+            && tag.chars().all(|c| c.is_alphanumeric() || c == '_');
+        (is_tag && after <= text.len()).then_some((at, after))
+    })
+}

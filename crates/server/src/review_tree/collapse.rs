@@ -9,7 +9,7 @@
 //! 3. the same place ([`same_place`]): the same resolved line, or lines within
 //!    [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] where the snippets share a captured object or
 //!    one contains the other. A row that was moved to where its quote starts is held to the line
-//!    the model named as well, unless both quote the same.
+//!    the model named as well, unless both have the same title.
 //!
 //! The rules of one [`crate::one_speaker`] group count as one family here and nowhere else: they
 //! judge the same code from another side. A place gets at most one row of a group, the earliest of
@@ -34,12 +34,12 @@ use crate::ai_audit::{
     asserted_rank, cap_placeholder_severity, class_rank, confidence_rank, dedup_snippet_key,
     finding_class, finding_origin, inherit_fix, is_placeholder_secret_row, is_secret_rule,
     kind_actionability_rank, kinds_merge_compatible, record_severity_adjustment, same_credential,
-    same_snippet, severity_rank, shared_captured_object, told_line, Origin, MIN_MERGE_SNIPPET,
-    OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
+    same_snippet, severity_rank, shared_captured_object, told_alike, told_line, Origin,
+    MIN_MERGE_SNIPPET, OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
 use crate::conventions::row_range;
 use crate::onboard::evidence_check::{
-    EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
+    is_marked_model_written, EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
 use crate::onboard::Finding;
 use crate::one_speaker::speaker;
@@ -174,12 +174,14 @@ fn identical(a: &Finding, b: &Finding) -> bool {
     if !kinds_merge_compatible(a, b) || !same_place(a, b) {
         return false;
     }
-    // Two rows of one place because one was moved to where its quote starts: only the same quote,
-    // or the lines the model named, say that they are one finding.
-    if dedup_snippet_key(&a.snippet) != dedup_snippet_key(&b.snippet)
-        && !same_place_at(a, told_line(a), b, told_line(b))
-    {
-        return false;
+    // Two rows of one place because one was moved to where its quote starts: of two rows the model
+    // wrote, only the line it named or the title says that they are one finding. The row of a check
+    // has a title of its own, so there the place the model named decides.
+    if (told_line(a) != a.line || told_line(b) != b.line) && !told_alike(a, b) {
+        let both_told = is_marked_model_written(a) && is_marked_model_written(b);
+        if both_told || !same_place_at(a, told_line(a), b, told_line(b)) {
+            return false;
+        }
     }
     // Two secrets are one finding only when they are the same credential: "both are a leaked
     // secret" and "a few lines apart" prove nothing, and a collapse lets one decision dispose of

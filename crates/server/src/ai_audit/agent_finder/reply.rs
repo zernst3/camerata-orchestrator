@@ -64,6 +64,9 @@ pub const FINDER_BUSINESS_CAPTURE: &str = "finder-business";
 pub const FINDER_WHY_CAPTURE: &str = "finder-why";
 pub const FINDER_PROBLEM_CAPTURE: &str = "finder-problem";
 pub const FINDER_END_LINE_CAPTURE: &str = "finder-end-line";
+/// The first line the finder named, on a row that was moved down to where its quote starts inside
+/// the lines the finder named.
+pub const FINDER_START_LINE_CAPTURE: &str = "finder-start-line";
 /// Every checklist rule id the problem was cited to, comma separated, strictest first.
 pub const FINDER_RULES_CAPTURE: &str = "finder-rules";
 

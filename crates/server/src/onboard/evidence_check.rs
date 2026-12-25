@@ -1,15 +1,15 @@
 //! M5: quoted evidence must exist.
 //!
 //! The model quotes code with every finding it writes, and nothing used to open the file and look.
-//! `resolve_finding_lines` moves a finding to the line its snippet starts on ([`quote_place`]), but
-//! a snippet found nowhere shipped anyway: a client's developers could be handed a quoted line
-//! that does not exist.
+//! `resolve_finding_lines` moves a finding that stands outside its snippet to the line the snippet
+//! starts on ([`quote_place`]), but a snippet found nowhere shipped anyway: a client's developers
+//! could be handed a quoted line that does not exist.
 //!
 //! [`verify_evidence`] runs over a repo's finished rows, before they join the report. For every
 //! row with a snippet it opens the file from the scanned tree and asks whether the snippet,
-//! whitespace-normalised, occurs within [`EVIDENCE_WINDOW_LINES`] lines of the row's line. A row
-//! where it does not is moved to the nearest place of its snippet, and when there is none it is
-//! marked with the [`EVIDENCE_UNVERIFIED_CAPTURE`] capture. The row is never
+//! whitespace-normalised, occurs within [`EVIDENCE_WINDOW_LINES`] lines of the row's line, or around
+//! it. A row where it does not is moved to the nearest place of its snippet, and when there is none
+//! it is marked with the [`EVIDENCE_UNVERIFIED_CAPTURE`] capture. The row is never
 //! dropped and its text is never changed: the mark holds it for review
 //! (`report_export::is_held_for_review`), and the release gate refuses to export it without a
 //! reviewer decision (`release_gate::evidence`).
@@ -32,6 +32,7 @@ use self::quote_place::FlatText;
 use crate::onboard::Finding;
 use crate::scan_ledger::EvidenceCheck;
 
+mod one_statement;
 pub(crate) mod quote_place;
 
 /// How many lines either side of a row's cited line its snippet may sit. The model counts lines
@@ -304,8 +305,9 @@ impl<'a> IndexedFile<'a> {
 /// Whether `snippet` occurs, whitespace-normalised, within [`EVIDENCE_WINDOW_LINES`] lines of the
 /// 1-based `line` in `content`. A snippet that spans several lines may start anywhere in the
 /// window. The window text is also compared after the same secret redaction the snippet went
-/// through, because a row's snippet is redacted before it is stored and the file is not. A snippet
-/// that leaves parts out ([`quote_place`]) has to start in the window.
+/// through, because a row's snippet is redacted before it is stored and the file is not. A line
+/// inside a longer snippet is near it too ([`quote_place::covers_line`]): the model names the line
+/// at fault and quotes the function around it.
 pub fn snippet_near_line(content: &str, snippet: &str, line: usize) -> bool {
     let file = IndexedFile::new(Cow::Borrowed(content));
     snippet_near_line_indexed(&file, snippet, line)
@@ -343,7 +345,7 @@ pub(crate) fn snippet_near_line_indexed(
     file.redacted_lines(from, to)
         .iter()
         .any(|whole| normalise(whole).contains(&needle))
-        || quote_place::parts_near_line(file, snippet, line)
+        || quote_place::covers_line(file, snippet, line)
 }
 
 /// The rule ids the scan's deterministic passes emit: the content floor, the architectural
@@ -737,7 +739,9 @@ fn verify_sites(
                 if near {
                     true
                 } else {
-                    if let Some(place) = quote_place::locate(file, &site.snippet, site.line) {
+                    if let Some(place) =
+                        quote_place::locate(file, &site.snippet, (site.line, site.line))
+                    {
                         site.line = place.start;
                     }
                     snippet_near_line_indexed(file, &site.snippet, site.line)
