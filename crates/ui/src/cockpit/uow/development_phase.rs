@@ -45,6 +45,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
     #[props(default = OversightMode::Interactive)]
     oversight: OversightMode,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // story_id clone for the dev-run button (must be captured by value in the closure).
@@ -395,7 +396,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                 dev_starting.set(true);
                                 spawn(async move {
                                     let _guard = crate::loading::LoadingGuard::new();
-                                    match start_dev_run(&sid, &tm, skip_l2).await {
+                                    match start_dev_run(&app_folder(), &sid, &tm, skip_l2).await {
                                         StartRunOutcome::Started(rid) => {
                                             // BUG C: the server transitions DecisionsApproved →
                                             // Development immediately, so bump the LEFT-NAV list
@@ -516,7 +517,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     .map(|r| approved_decision_lines(&r))
                                                     .unwrap_or_default();
                                                 let system = development_chat_system_prompt(&sid, &decisions);
-                                                match phase_chat_turn(&msg, &model, &system, history).await {
+                                                match phase_chat_turn(&app_folder(), &msg, &model, &system, history).await {
                                                     Ok(reply) => {
                                                         // Persist the REAL AI turn so the chat round-trips.
                                                         let _ = append_development_chat(&sid, "agent", &reply).await;
@@ -616,7 +617,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             return;
                                         }
                                         bug_report.set(String::new());
-                                        match start_dev_run(&sid, &tm, false).await {
+                                        match start_dev_run(&app_folder(), &sid, &tm, false).await {
                                             StartRunOutcome::Started(rid) => {
                                                 poll_run_to_done(rid, active_run, uow_refresh, Some(toasts)).await;
                                             }
@@ -746,7 +747,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     spawn(async move {
                                                         // Push is implicit in open_uow_pr (server pushes before opening).
                                                         // TODO(#105): expose a separate push-only endpoint per repo.
-                                                        match open_uow_pr(&sid, &base).await {
+                                                        match open_uow_pr(&app_folder(), &sid, &base).await {
                                                             OpenPrOutcome::Opened(n, url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
@@ -795,7 +796,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     ship_running.set(true);
                                                     open_notice.set(None);
                                                     spawn(async move {
-                                                        match open_uow_pr(&sid, &base).await {
+                                                        match open_uow_pr(&app_folder(), &sid, &base).await {
                                                             OpenPrOutcome::Opened(n, url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
@@ -848,7 +849,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                         let body = "Development complete — see the pull request for the changes.".to_string();
                                                         // We post the comment on the PR itself (the work item comment
                                                         // path is analogous; both go through the tracker adapter).
-                                                        match comment_on_uow_pr(&sid, &body).await {
+                                                        match comment_on_uow_pr(&app_folder(), &sid, &body).await {
                                                             Delivery::Done(_url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
@@ -914,7 +915,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                     spawn(async move {
                                         // TODO(#105): true multi-repo fan_out(); today we run the
                                         // single-repo path sequentially as a placeholder.
-                                        let push_result = open_uow_pr(&sid, &base).await;
+                                        let push_result = open_uow_pr(&app_folder(), &sid, &base).await;
                                         match push_result {
                                             OpenPrOutcome::Opened(n, url) => {
                                                 ship_pushed.set(true);
@@ -922,7 +923,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                 uow_refresh += 1;
                                                 // Post the link comment.
                                                 let body = format!("Development complete — PR #{n}: {url}");
-                                                match comment_on_uow_pr(&sid, &body).await {
+                                                match comment_on_uow_pr(&app_folder(), &sid, &body).await {
                                                     Delivery::Done(_) => {
                                                         ship_commented.set(true);
                                                         crate::toast::push_toast(

@@ -46,6 +46,8 @@ mod source_ui;
 mod style;
 mod terminal;
 mod test_harness;
+#[cfg(all(test, target_os = "macos"))]
+mod test_program;
 mod toast;
 mod vcs_settings;
 mod walkthrough;

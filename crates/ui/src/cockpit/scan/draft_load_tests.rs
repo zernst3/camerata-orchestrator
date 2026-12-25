@@ -32,12 +32,12 @@ async fn a_malformed_audit_is_an_error_naming_the_saved_review_not_no_draft() {
     )
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let result = load_onboarding_draft().await;
+    let result = load_onboarding_draft(&AppFolder::default()).await;
     let Err(error) = result else {
         panic!("a draft whose audit cannot be read must not load as Ok");
     };
     assert!(
-        error.unparseable_draft,
+        error.kind == DraftLoadKind::Unparseable,
         "a draft exists that cannot be read"
     );
     let message = error.message;
@@ -58,10 +58,13 @@ async fn the_servers_own_refusal_is_shown_when_the_draft_file_was_unreadable() {
     )
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let error = load_onboarding_draft().await.err().expect("refused");
+    let error = load_onboarding_draft(&AppFolder::default())
+        .await
+        .err()
+        .expect("refused");
     assert!(
-        !error.unparseable_draft,
-        "a refused read is told once; saving goes on"
+        error.kind == DraftLoadKind::SetAside,
+        "a file put aside is told once; saving goes on"
     );
     let message = error.message;
     assert!(
@@ -80,12 +83,18 @@ async fn a_draft_with_a_readable_audit_loads_it_and_a_null_audit_stays_none() {
     )
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", with.uri());
-    let draft = load_onboarding_draft().await.unwrap().expect("a draft");
+    let draft = load_onboarding_draft(&AppFolder::default())
+        .await
+        .unwrap()
+        .expect("a draft");
     assert!(draft.audit.is_some());
     drop(_env);
 
     let without = serve(200, serde_json::json!({ "scan": scan(), "audit": null })).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", without.uri());
-    let draft = load_onboarding_draft().await.unwrap().expect("a draft");
+    let draft = load_onboarding_draft(&AppFolder::default())
+        .await
+        .unwrap()
+        .expect("a draft");
     assert!(draft.audit.is_none());
 }

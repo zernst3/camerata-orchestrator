@@ -104,30 +104,37 @@ impl Drop for Program {
 struct Scene {
     addr: String,
     line: Line,
+    #[cfg(not(target_os = "macos"))]
     dir: tempfile::TempDir,
 }
 
 impl Scene {
     fn new() -> Self {
         let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let exe = std::env::current_exe().unwrap();
         Self {
             addr: free.local_addr().unwrap().to_string(),
             line: Line::new(),
-            dir: tempfile::tempdir_in(exe.parent().unwrap()).unwrap(),
+            #[cfg(not(target_os = "macos"))]
+            dir: tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap()).unwrap(),
         }
     }
 
-    /// Start `name` in `role` and wait until it holds the address, or its connection to it.
+    /// Start `name` in `role`.
     fn run(&self, name: &str, role: &str) -> Program {
-        let program = self.dir.path().join(name);
-        let exe = std::env::current_exe().unwrap();
-        // A second link shows its first name on macOS; a copy there shares the blocks.
         #[cfg(target_os = "macos")]
-        std::fs::copy(exe, &program).unwrap();
+        let program = crate::test_program::named(name);
         #[cfg(not(target_os = "macos"))]
-        std::fs::hard_link(exe, &program).unwrap();
-        let mut child = Command::new(&program)
+        let program = {
+            let program = self.dir.path().join(name);
+            std::fs::hard_link(std::env::current_exe().unwrap(), &program).unwrap();
+            program
+        };
+        self.run_file(&program, role)
+    }
+
+    /// Start `program` in `role` and wait until it holds the address, or its connection to it.
+    fn run_file(&self, program: &Path, role: &str) -> Program {
+        let mut child = Command::new(program)
             .args(self.launch().args)
             .env(ROLE, role)
             .env(SERVER_ADDR_ENV, &self.addr)
@@ -187,7 +194,7 @@ async fn a_dead_server_is_replaced_and_what_is_connected_to_it_survives() {
     use std::os::unix::process::ExitStatusExt;
     let scene = Scene::new();
     let mut dead = scene.run(SERVER_BIN_NAME, "dead");
-    let mut client = scene.run("browser", "client");
+    let mut client = scene.run_file(&std::env::current_exe().unwrap(), "client");
     let _of_this_process = TcpStream::connect(&scene.addr).unwrap();
 
     let guard = scene.start().await.expect("a new server");
@@ -229,6 +236,34 @@ async fn another_program_on_the_address_is_named_and_left_alone() {
         says.starts_with(&format!("camerata-server-notes (process {})", other.0.id())),
         "{says}"
     );
+}
+
+/// The program was found and left before the app says so, as a server on its way out does: the
+/// address is free and nothing is said. This process holds the address here, so no copy is needed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_left_after_it_was_found_is_not_in_the_way() {
+    for leaves in [true, false] {
+        let scene = Scene::new();
+        let held = TcpListener::bind(&scene.addr).unwrap();
+        let held = std::sync::Mutex::new(Some(held));
+        let look = |addr: &str| {
+            let found = port_holder::listeners(addr);
+            if leaves {
+                held.lock().unwrap().take();
+            }
+            found
+        };
+        let mut cfg = scene.launch();
+        cfg.patience = Duration::from_millis(300);
+        let room = make_room(&cfg, &scene.line, When::AtLaunch, look).await;
+        if leaves {
+            assert_eq!(room, Ok(LaunchDecision::SpawnNew));
+            continue;
+        }
+        let found = port_holder::listeners(&scene.addr);
+        let holder = found.iter().find(|l| l.on_our_address);
+        assert_eq!(room, Err(address_is_taken(&scene.addr, holder)));
+    }
 }
 
 /// Each answer takes longer than the first look waits.

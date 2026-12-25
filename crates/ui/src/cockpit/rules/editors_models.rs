@@ -11,6 +11,7 @@ pub(in crate::cockpit) fn ModelProfileEditor(
     project: ProjectView,
     refresh: Signal<u32>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
 
@@ -130,7 +131,7 @@ pub(in crate::cockpit) fn ModelProfileEditor(
                                             let mut refresh = refresh;
                                             confirm_open.set(false);
                                             spawn(async move {
-                                                let result = apply_model_profile(&pid3, &sel2).await;
+                                                let result = apply_model_profile(&app_folder(), &pid3, &sel2).await;
                                                 if result.as_ref().and_then(|v| v.get("ok")).and_then(|b| b.as_bool()).unwrap_or(false) {
                                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Profile applied.");
                                                     refresh += 1;
@@ -283,6 +284,7 @@ pub(super) fn tier_chain_str(v: Option<&serde_json::Value>) -> String {
 /// uses per-task-tier.
 #[component]
 pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
     let pid_vision = project.id.clone();
@@ -566,7 +568,7 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                     };
                     saving.set(true);
                     spawn(async move {
-                        if set_project_tier_map(&pid, &map).await {
+                        if set_project_tier_map(&app_folder(), &pid, &map).await {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Fleet model bands saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save fleet model bands.");
@@ -604,7 +606,7 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                             let pid = pid_vision.clone();
                             saving_vision_toggle.set(true);
                             spawn(async move {
-                                if set_project_vision_enabled(&pid, en).await {
+                                if set_project_vision_enabled(&app_folder(), &pid, en).await {
                                     crate::toast::push_toast(
                                         toasts,
                                         crate::toast::ToastKind::Info,
@@ -782,6 +784,7 @@ pub(in crate::cockpit) fn StepModelRow(
     unset_label: Option<&'static str>,
     models: Option<AuditModelsResp>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut selected = use_signal(|| current.clone());
     let mut saving = use_signal(|| false);
@@ -807,7 +810,7 @@ pub(in crate::cockpit) fn StepModelRow(
                         let pid = project_id.clone();
                         saving.set(true);
                         spawn(async move {
-                            if set_project_step_model(&pid, step_key, &model).await {
+                            if set_project_step_model(&app_folder(), &pid, step_key, &model).await {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("{label} model saved."));
                             } else {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("Could not save {label} model."));
@@ -840,6 +843,7 @@ pub(in crate::cockpit) fn StepModelRow(
 /// via an explicit "Save thresholds" button (batch-save pattern like `TierMapEditor`).
 #[component]
 pub(in crate::cockpit) fn StallThresholdsEditor(project: ProjectView) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
     let mut watched = use_signal(|| project.stall_thresholds.watched_secs);
@@ -894,7 +898,7 @@ pub(in crate::cockpit) fn StallThresholdsEditor(project: ProjectView) -> Element
                     let (pid, w, r) = (pid.clone(), watched(), routine());
                     saving.set(true);
                     spawn(async move {
-                        if set_project_stall_thresholds(&pid, w, r).await {
+                        if set_project_stall_thresholds(&app_folder(), &pid, w, r).await {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Stall thresholds saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save stall thresholds.");

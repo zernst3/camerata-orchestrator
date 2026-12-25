@@ -21,11 +21,11 @@ use super::*;
 pub(in crate::cockpit) struct DecisionDesks(Rc<RefCell<HashMap<String, DecisionDesk>>>);
 
 impl DecisionDesks {
-    fn of(&self, project_id: &str) -> DecisionDesk {
+    fn of(&self, folder: &AppFolder, project_id: &str) -> DecisionDesk {
         self.0
             .borrow_mut()
             .entry(project_id.to_string())
-            .or_insert_with(|| DecisionDesk::new(project_id))
+            .or_insert_with(|| DecisionDesk::new(folder, project_id))
             .clone()
     }
 }
@@ -59,6 +59,7 @@ pub(super) struct DeskScreen {
 
 #[derive(Clone)]
 pub(super) struct DecisionDesk {
+    pub(super) folder: AppFolder,
     /// Blank until the server has said which project is open.
     project_id: Rc<RefCell<String>>,
     pub(super) queue: Rc<DecisionQueue>,
@@ -79,8 +80,9 @@ impl PartialEq for DecisionDesk {
 }
 
 impl DecisionDesk {
-    fn new(project_id: &str) -> Self {
+    fn new(folder: &AppFolder, project_id: &str) -> Self {
         Self {
+            folder: folder.clone(),
             project_id: Rc::new(RefCell::new(project_id.to_string())),
             queue: Rc::default(),
             screen: Rc::default(),
@@ -91,16 +93,18 @@ impl DecisionDesk {
         }
     }
 
-    /// The desk of the open project, with `screen` on it. A screen keeps the desk it opened with:
-    /// another window may open another project on the same server meanwhile.
-    pub(super) async fn open(desks: Option<DecisionDesks>, mut screen: DeskScreen) -> Self {
-        let project_id = fetch_active_project()
-            .await
-            .map(|p| p.id)
-            .unwrap_or_default();
+    /// The desk of the project `project_id` (blank when it is not known), with `screen` on it. A
+    /// screen keeps the desk it opened with: another window may open another project on the same
+    /// server meanwhile.
+    pub(super) async fn open(
+        desks: Option<DecisionDesks>,
+        folder: &AppFolder,
+        project_id: &str,
+        mut screen: DeskScreen,
+    ) -> Self {
         let desk = match desks {
-            Some(desks) if !project_id.is_empty() => desks.of(&project_id),
-            _ => Self::new(&project_id),
+            Some(desks) if !project_id.is_empty() => desks.of(folder, project_id),
+            _ => Self::new(folder, project_id),
         };
         desk.shows.set(false);
         desk.screen.set(Some(screen));
@@ -144,7 +148,7 @@ impl DecisionDesk {
     /// The project the decisions and the draft belong to. Blank when none is open.
     pub(super) async fn project_id(&self) -> String {
         if self.project_id.borrow().is_empty() {
-            let open = fetch_active_project().await.map(|p| p.id);
+            let open = open_project_id(&self.folder).await;
             self.project_id.replace(open.unwrap_or_default());
         }
         self.project_id.borrow().clone()
@@ -152,6 +156,7 @@ impl DecisionDesk {
 
     fn store(&self) -> HttpDecisions {
         HttpDecisions {
+            folder: self.folder.clone(),
             project_id: self.project_id.borrow().clone(),
         }
     }

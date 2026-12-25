@@ -6,6 +6,7 @@
 //! shipping binary installs.  Do not grow this into a general-purpose library:
 //! app modules stay private to the binary.
 
+pub mod app_folder;
 pub mod clipboard_probe;
 pub mod desktop_chrome;
 pub mod platform;

@@ -76,3 +76,29 @@ fn only_an_app_that_is_the_servers_parent_counts_as_its_starter() {
     assert_eq!(starter(std::process::id()), Some(std::process::id()));
     assert_eq!(starter(std::os::unix::process::parent_id()), None);
 }
+
+/// Asked for something it does not know, such as the `--list` of a test program, it does not start:
+/// without a folder of its own it would run on the one of the app on this machine.
+#[test]
+fn an_argument_ends_it_before_it_touches_the_folder() {
+    for argument in ["--list", "--help", "a_test_name"] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut cmd = command(folder.path());
+        cmd.arg(argument).stderr(Stdio::piped());
+        let mut server = Server(cmd.spawn().unwrap());
+        let since = std::time::Instant::now();
+        let ended = loop {
+            if let Some(status) = server.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(since.elapsed().as_secs() < 20, "{argument}: it runs");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(ended.code(), Some(2), "{argument}");
+        let why = std::io::read_to_string(server.0.stderr.take().unwrap()).unwrap();
+        assert!(why.contains(&format!("\"{argument}\"")), "{why}");
+        assert_eq!(why.lines().count(), 1, "{why}");
+        let left = std::fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!(left, 0, "{argument}: it touched the folder");
+    }
+}

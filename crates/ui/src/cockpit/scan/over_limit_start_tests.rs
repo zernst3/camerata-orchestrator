@@ -13,7 +13,7 @@ fn results() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(serde_json::json!({
         "repos": ["me/api"], "files_scanned": 1, "findings": [],
@@ -373,7 +373,7 @@ fn results_with_a_selected_rule() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(serde_json::json!({
         "repos": ["me/api"], "files_scanned": 1, "findings": [], "gated": false,

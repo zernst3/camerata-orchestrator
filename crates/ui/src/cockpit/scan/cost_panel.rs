@@ -53,15 +53,15 @@ impl ApproveStep {
 /// The resume the approval makes: `start` is called with the run and the advised limit only when
 /// `step` is a confirmed approval of this paused run; otherwise nothing is sent and the answer
 /// is `None`. `start` is the request, passed in so the flow is testable without a server.
-pub(in crate::cockpit) async fn resume_on_approval<S, SF>(
+pub(in crate::cockpit) async fn resume_on_approval<J, S, SF>(
     step: ApproveStep,
     cp: &CostCheckpoint,
     run_id: &str,
     start: S,
-) -> Option<Result<String, String>>
+) -> Option<Result<J, String>>
 where
     S: FnOnce(String, f64) -> SF,
-    SF: std::future::Future<Output = Result<String, String>>,
+    SF: std::future::Future<Output = Result<J, String>>,
 {
     let limit = step.limit_to_resume(cp)?;
     Some(start(run_id.to_string(), limit).await)

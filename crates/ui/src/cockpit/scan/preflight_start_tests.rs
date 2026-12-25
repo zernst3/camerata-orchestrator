@@ -268,3 +268,33 @@ async fn a_plan_with_no_suggestion_shows_the_servers_reason() {
         "a figure the server never suggested:\n{text}"
     );
 }
+
+/// The start names the folder of the window. A server on another one refuses it, and the screen says
+/// so in place of a run.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_start_refused_by_a_server_on_another_folder_is_said_on_the_screen() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    let refusal = json!({
+        "ok": false, "code": camerata_api_types::OTHER_DATA_FOLDER, "message": "Another folder.",
+    });
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/audit/start"))
+        .and(wiremock::matchers::header_exists(
+            camerata_api_types::DATA_FOLDER_HEADER,
+        ))
+        .respond_with(ResponseTemplate::new(409).set_body_json(refusal))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = inspect_with_limit("50").await;
+    screen.click("preflight-start");
+    screen.pump(500).await;
+    let text = visible_text(&screen.html());
+    assert!(
+        text.contains("The inspection was not started: Another folder."),
+        "{text}"
+    );
+    assert!(!text.contains("Stop inspection"), "{text}");
+}

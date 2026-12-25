@@ -160,6 +160,8 @@ When you run `cargo run -p camerata-ui`:
    `<data folder>/server.lock` before it reads or sweeps anything and holds it until the process
    ends (`camerata_api_types::server_lock`). A second server on the folder exits with code 75 and
    has touched nothing. The operating system releases the lock, also after a SIGKILL.
+   The server takes no arguments: with one it exits with code 2 and a line that names it, before it
+   reads or locks anything.
    **An address that is not free.** `make_room` looks before it starts a server. Who listens is
    asked with `lsof` (`port_holder`): only a listener on the very address counts, never a process
    that is connected to it. Another program is named on the screen (`server_line`) and never
@@ -183,15 +185,67 @@ When you run `cargo run -p camerata-ui`:
    launch it stays, and `BuildGuard` shows the mismatch screen. `Line::holds` is set
    from the look that finds the server gone, or the first request that does not reach it, until a
    look finds a server of the app's build and folders. While it is set the decision queue and the
-   draft save send nothing. The look is every two seconds, so `POST /api/onboard/draft?project_id=`
-   also names the draft's project, and the server answers 409 `draft_of_another_project` and writes
-   nothing when that is not the open one. The app's own server that is silent is left alone, and the
+   draft save send nothing, and **Start over** clears nothing and says so.
+   **Each write names its data folder.** The look is every two seconds, and project ids count from
+   `proj-1` in every folder, so neither the hold nor the project's id keeps a draft out of another
+   folder. `data_folder_id` keeps a random id in the folder (`folder-id`; a folder without one gets
+   it when the server starts) and puts it on every answer as `x-camerata-data-folder`, never the
+   path. The window learns it once, from the server it opens on (`AppFolder`), and sends it
+   (`server_line::sent`) with every read, save and clearing of the draft, every read and write of the
+   review, every write of a decision or a ruling, **Complete onboarding**, **Reset onboarding**,
+   creating (an app and its GitHub repository too), opening, importing and removing a project, an entry
+   of a project's memory, whatever deletes or replaces something (rules, settings,
+   keys, a unit, a branch, a copy of the source), whatever stops a run, and whatever starts paid work
+   now or on a schedule (an inspection, a rescan of the changes, a resume, a run, a chat, a routine,
+   the scheduler entry). The server answers 409
+   `other_data_folder` to any request that names another folder, before its handler runs. What is left
+   in `crates/ui/tests/requests_without_a_folder.txt` only reads or adds and names no folder; a new
+   request that is not in the list fails `requests_name_the_folder`. A request that names none is served, so
+   scripts and the command line are as before. A copy of a data folder has the same id as the
+   original. A folder that cannot keep the file (a full or read-only disk) goes by a hash of its path,
+   and answers to that hash later too, so a window opened meanwhile can still save. A server with no
+   data folder, and a window whose own server gave no id, say `none`; a server with a folder refuses
+   that, so such a window's changes wait and are never sent to another folder. `POST /api/onboard/draft` and
+   `/api/onboard/draft/clear` also name the project (`?project_id=`), and the server answers 409
+   `draft_of_another_project` and changes nothing when that is not the open one. The app's own server that is silent is left alone, and the
    line says so. Another silent and idle one is stopped only when `server.lock` names its process, an
    app as its starter and this app's build and folders; otherwise the line asks the person to quit
    it. At launch any silent and idle Camerata server is stopped, as above.
-   A draft no server took, or that was refused with that code, is sent again every three seconds, unless a newer one waits
+   A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`).
+   **An inspection is known by its data folder, its project and its id.** Job ids count from `job-1`
+   on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
+   `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
+   folder and waits while the hold is set, and a job of another project under the same id counts as
+   unknown, like one the server lost. `AuditJob::stop` names the project (`cancel?project_id=`), and the
+   server answers 409 and stops nothing when the id is another project's by now. `AuditJobs` is the window's list of the inspections it started.
+   It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
+   `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
+   (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
+   save only an inspection of that project, and the draft is saved under it. Every other inspection is
+   shown over them with **Stop inspection** (`RunningInspection`) and stays in the list until its
+   project is open again and takes its report. Nothing of the last visit is shown before the server has
+   said which project is open (`open_project_id`). `POST /api/onboard/audit/start?project_id=` names
+   the project, and the server answers 409 and starts nothing when it does not have it.
+   **A project has one inspection at a time.** A start works its plan out before it answers, which
+   takes a while on a large repository, so its job is there from the first moment:
+   `JobStore::claim_start` (`jobs/start_claim.rs`) looks for a job of the project that is not over and
+   adds the new one under one lock. Start, **Run what remains**, **Start again on this build** and
+   **Rescan changes** (a Fix verification is one) all take the project this way, and `start_audit_job`
+   takes it for a caller that did not. The refusal is a 409 with a sentence and `running_job`, the id of
+   the inspection that is there. The `StartClaim` goes along into the task that does the work, and when
+   it is dropped while the job is not over (a refusal, an error, a request the app gave up on, a panic)
+   the job ends as failed and the project is free. Other projects are not affected. An inspection the
+   command line runs is a process of its own and does not count.
+   In the window `AuditJobs::busy` is true from the press on, also while the answer is awaited and
+   another screen is open, and switches off the scan screen's button, the Start in the pre-flight and
+   **Run what remains**. After a refusal the window keeps and shows the inspection that is there.
+   Tests: `one_inspection_tests.rs`, `job_of_project_tests.rs` and `clickthrough_one_inspection.rs`.
+   The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
+   server has said what is saved, the results are not shown, nothing is saved, and **Propose rules**,
+   which clears the draft, waits. A running inspection, its cost and **Stop inspection** stay on the
+   screen, and a report that arrives meanwhile is kept over the older one in the draft.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
    (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher
@@ -7539,8 +7593,18 @@ never loaded. How that holds depends on the transport.
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
-    path outside the room fails the piece too. An internal run keeps each call's stream records in
-    `finder-traces/` beside the rooms folder, outside every room.
+    path outside the room fails the piece too, with one exception (below). An internal run keeps each
+    call's stream records in `finder-traces/` beside the rooms folder, outside every room.
+  * the exception: Claude Code moves a tool result that is too large (a Grep over about 20 KB) to a
+    file in its own state folder and tells the agent to look there. It has no documented setting that
+    turns this off for Grep. `is_own_saved_result` lets a Read of that file and a Grep in it pass,
+    and nothing else. The path must be, letter for letter, one that Claude Code announced in this
+    attempt's stream, and be `projects/<the room's project folder>/<session>/tool-results/<id>.txt`
+    below the state folder, where `<id>` is the id of the call whose result announced it. A symbolic
+    link on the way, a file of another session, room or attempt, the folder itself, a Glob, an LS, a
+    Write or an Edit still fails the piece. Such a Read or Grep leaves no event in the trace, so it
+    covers no file and supports no `clean` place: the lines came from a search, and the search
+    itself is in the trace.
 
 ### Secret redaction before the model sees code
 
@@ -16775,7 +16839,7 @@ hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardVie
 `ScanResults` sets from an effect, cleared when the results go) says whether the results hold a
 report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
 stays away, so one screen never has two. The panel is also kept away while a job runs
-(`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
+(`AuditJobs`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
 `propose::show_resumed_report` (the same fetch as `propose_rules`, with a partial report's note), not
 `scan_repos(..).ok()`: a failure is kept with its repositories in
 `resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,

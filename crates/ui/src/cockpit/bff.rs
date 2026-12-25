@@ -94,32 +94,39 @@ pub(super) fn fmt_tokens(n: u64) -> String {
 }
 
 pub(super) async fn fetch_active_project() -> Option<ProjectView> {
-    read_active_project().await.flatten()
+    bff_get_json("/api/projects/active").await?
 }
 
-/// The open project, `Some(None)` when none is open and `None` when the server did not say.
-pub(super) async fn read_active_project() -> Option<Option<ProjectView>> {
-    bff_get_json("/api/projects/active").await
+/// The id of the project that is open in `folder`, blank when none is and `None` when its server did
+/// not say. What a screen starts, shows and saves belongs to this project, so only the server of the
+/// window's own folder is asked.
+pub(super) async fn open_project_id(folder: &AppFolder) -> Option<String> {
+    let request = reqwest::Client::new().get(format!("{}/api/projects/active", crate::bff_base()));
+    let resp = sent(folder, request).await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let open: Option<ProjectView> = resp.json().await.ok()?;
+    Some(open.map(|p| p.id).unwrap_or_default())
 }
 
-pub(super) async fn create_project(name: &str, repos: Vec<String>) -> Option<ProjectView> {
-    let v: serde_json::Value = reqwest::Client::new()
+pub(super) async fn create_project(
+    folder: &AppFolder,
+    name: &str,
+    repos: Vec<String>,
+) -> Option<ProjectView> {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects", crate::bff_base()))
-        .json(&serde_json::json!({ "name": name, "repos": repos }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+        .json(&serde_json::json!({ "name": name, "repos": repos }));
+    let v: serde_json::Value = sent(folder, request).await.ok()?.json().await.ok()?;
     serde_json::from_value(v.get("project")?.clone()).ok()
 }
 
-pub(super) async fn set_active_project(id: &str) -> bool {
-    reqwest::Client::new()
+pub(super) async fn set_active_project(folder: &AppFolder, id: &str) -> bool {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects/active", crate::bff_base()))
-        .json(&serde_json::json!({ "id": id }))
-        .send()
+        .json(&serde_json::json!({ "id": id }));
+    sent(folder, request)
         .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)
@@ -128,39 +135,47 @@ pub(super) async fn set_active_project(id: &str) -> bool {
 /// Update the project's model-tier map (fast / balanced / strongest / vision model ids).
 /// Uses the `POST /api/projects/:id/tier-map` endpoint added in #63. Patch semantics:
 /// all bands are always sent so a single round-trip sets the whole map.
-pub(super) async fn set_project_tier_map(id: &str, map: &TierMapView) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/tier-map",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({
-            "fast":     map.fast,
-            "balanced": map.balanced,
-            "strongest": map.strongest,
-            "vision":   map.vision,
-        }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn set_project_tier_map(folder: &AppFolder, id: &str, map: &TierMapView) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/tier-map",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({
+                "fast":     map.fast,
+                "balanced": map.balanced,
+                "strongest": map.strongest,
+                "vision":   map.vision,
+            })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Toggle the Designer (vision) band for a project.
 /// Uses `POST /api/projects/:id/vision-enabled {enabled: bool}`.
-pub(crate) async fn set_project_vision_enabled(id: &str, enabled: bool) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/vision-enabled",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "enabled": enabled }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(crate) async fn set_project_vision_enabled(
+    folder: &AppFolder,
+    id: &str,
+    enabled: bool,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/vision-enabled",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "enabled": enabled })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Set a project's AI backend (`docs/design/2026-09-22_per-project-backend.md`). This is the
@@ -178,15 +193,18 @@ pub(crate) async fn set_project_vision_enabled(id: &str, enabled: bool) -> bool 
 /// an optimistic guess that silently drifted from it. Returns `None` on any failure (network,
 /// non-2xx, unparseable body, unknown project, or an explicit `ok: false`).
 pub(crate) async fn set_project_backend(
+    folder: &AppFolder,
     id: &str,
     backend: ProjectBackend,
 ) -> Option<ProjectBackend> {
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/projects/{}/backend", crate::bff_base(), id))
-        .json(&serde_json::json!({ "backend": backend.as_wire() }))
-        .send()
-        .await
-        .ok()?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/projects/{}/backend", crate::bff_base(), id))
+            .json(&serde_json::json!({ "backend": backend.as_wire() })),
+    )
+    .await
+    .ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -203,23 +221,26 @@ pub(crate) async fn set_project_backend(
 /// it returns the server's ECHOED `(client_engagement, client_tooling_opt_in)`, never the values
 /// asked for. `None` on any failure.
 pub(crate) async fn set_project_client_engagement(
+    folder: &AppFolder,
     id: &str,
     client_engagement: bool,
     client_tooling_opt_in: bool,
 ) -> Option<(bool, bool)> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/client-engagement",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({
-            "client_engagement": client_engagement,
-            "client_tooling_opt_in": client_tooling_opt_in,
-        }))
-        .send()
-        .await
-        .ok()?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/client-engagement",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({
+                "client_engagement": client_engagement,
+                "client_tooling_opt_in": client_tooling_opt_in,
+            })),
+    )
+    .await
+    .ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -240,48 +261,63 @@ pub(crate) async fn set_project_client_engagement(
 /// targets exactly that project (per-project isolation is preserved end to end).
 /// `pub(super)` so both `rules.rs` (Settings) and `scan.rs` (onboarding) can call the same
 /// endpoint and keep Audit + Calibration bidirectionally synced.
-pub(crate) async fn set_project_step_model(id: &str, step: &str, model: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/step-models",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "step": step, "model": model }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(crate) async fn set_project_step_model(
+    folder: &AppFolder,
+    id: &str,
+    step: &str,
+    model: &str,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/step-models",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "step": step, "model": model })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Save the project's free-text product brief (#112).
-pub(super) async fn set_product_brief(id: &str, brief: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/product-brief",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "product_brief": brief }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn set_product_brief(folder: &AppFolder, id: &str, brief: &str) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/product-brief",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "product_brief": brief })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Save the inspection setup's client name. `Err` carries the server's reason (too long, a line
 /// break, an unknown project) or the transport error, for the caller to toast.
-pub(super) async fn set_client_name(id: &str, client_name: &str) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/client-name",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "client_name": client_name }))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+pub(super) async fn set_client_name(
+    folder: &AppFolder,
+    id: &str,
+    client_name: &str,
+) -> Result<(), String> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/client-name",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "client_name": client_name })),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     if body.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         Ok(())
@@ -295,61 +331,77 @@ pub(super) async fn set_client_name(id: &str, client_name: &str) -> Result<(), S
 }
 
 /// Add a project-memory entry (#112, Layer 3) — human-added, persisted as Approved.
-pub(super) async fn add_memory_entry(id: &str, kind: &str, text: &str) -> bool {
-    reqwest::Client::new()
+pub(super) async fn add_memory_entry(folder: &AppFolder, id: &str, kind: &str, text: &str) -> bool {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects/{}/memory", crate::bff_base(), id))
-        .json(&serde_json::json!({ "kind": kind, "text": text }))
-        .send()
+        .json(&serde_json::json!({ "kind": kind, "text": text }));
+    sent(folder, request)
         .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)
 }
 
 /// Patch a memory entry's status (`"approved"` | `"archived"` | `"proposed"`).
-pub(super) async fn patch_memory_status(id: &str, eid: &str, status: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/memory/{}",
-            crate::bff_base(),
-            id,
-            eid
-        ))
-        .json(&serde_json::json!({ "status": status }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn patch_memory_status(
+    folder: &AppFolder,
+    id: &str,
+    eid: &str,
+    status: &str,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/memory/{}",
+                crate::bff_base(),
+                id,
+                eid
+            ))
+            .json(&serde_json::json!({ "status": status })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Save an edit to a memory entry's text + kind (the view/edit modal).
-pub(super) async fn save_memory_edit(id: &str, eid: &str, kind: &str, text: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/memory/{}",
-            crate::bff_base(),
-            id,
-            eid
-        ))
-        .json(&serde_json::json!({ "kind": kind, "text": text }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn save_memory_edit(
+    folder: &AppFolder,
+    id: &str,
+    eid: &str,
+    kind: &str,
+    text: &str,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/memory/{}",
+                crate::bff_base(),
+                id,
+                eid
+            ))
+            .json(&serde_json::json!({ "kind": kind, "text": text })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Delete a memory entry (discard a proposal, or prune).
-pub(super) async fn delete_memory_entry(id: &str, eid: &str) -> bool {
-    reqwest::Client::new()
-        .delete(format!(
+pub(super) async fn delete_memory_entry(folder: &AppFolder, id: &str, eid: &str) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new().delete(format!(
             "{}/api/projects/{}/memory/{}",
             crate::bff_base(),
             id,
             eid
-        ))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+        )),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// One curation action on a memory entry (keeps the per-button onclicks tiny).
@@ -362,6 +414,7 @@ pub(super) enum MemAction {
 
 /// Run a memory curation action, then bump `refresh` so the settings view re-fetches.
 pub(super) fn run_mem_action(
+    folder: AppFolder,
     id: String,
     eid: String,
     action: MemAction,
@@ -372,9 +425,9 @@ pub(super) fn run_mem_action(
     busy.set(true);
     spawn(async move {
         let ok = match action {
-            MemAction::Approve => patch_memory_status(&id, &eid, "approved").await,
-            MemAction::Archive => patch_memory_status(&id, &eid, "archived").await,
-            MemAction::Delete => delete_memory_entry(&id, &eid).await,
+            MemAction::Approve => patch_memory_status(&folder, &id, &eid, "approved").await,
+            MemAction::Archive => patch_memory_status(&folder, &id, &eid, "archived").await,
+            MemAction::Delete => delete_memory_entry(&folder, &id, &eid).await,
         };
         busy.set(false);
         if ok {
@@ -391,37 +444,46 @@ pub(super) fn run_mem_action(
 
 /// Save the project's operating principles (#112) — the full toggled/edited list.
 pub(super) async fn set_operating_principles(
+    folder: &AppFolder,
     id: &str,
     principles: &[OperatingPrincipleView],
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/operating-principles",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "operating_principles": principles }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/operating-principles",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "operating_principles": principles })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Set the L3 agentic code-review gate configuration for a project.
 /// Uses the `POST /api/projects/:id/l3-review` endpoint (R7). Posts the whole config:
 /// `enabled`, `model` and the reviewer policy (`on_error`, `fix_rounds`, `tier`).
-pub(super) async fn set_project_l3_review(id: &str, config: &L3ReviewView) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/l3-review",
-            crate::bff_base(),
-            id
-        ))
-        .json(config)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn set_project_l3_review(
+    folder: &AppFolder,
+    id: &str,
+    config: &L3ReviewView,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/l3-review",
+                crate::bff_base(),
+                id
+            ))
+            .json(config),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Fetch the proposed model assignments for a profile WITHOUT applying them.
@@ -444,42 +506,50 @@ pub(crate) async fn preview_model_profile(
 
 /// Apply a profile to a project (set profile + cascade + auto-save).
 pub(crate) async fn apply_model_profile(
+    folder: &AppFolder,
     project_id: &str,
     profile: &str,
 ) -> Option<serde_json::Value> {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/model-profile",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "profile": profile }))
-        .send()
-        .await
-        .ok()?
-        .json::<serde_json::Value>()
-        .await
-        .ok()
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/model-profile",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "profile": profile })),
+    )
+    .await
+    .ok()?
+    .json::<serde_json::Value>()
+    .await
+    .ok()
 }
 
 /// Set the stall-detection thresholds for a project.
 /// Uses the `POST /api/projects/:id/stall-thresholds` endpoint.
 pub(super) async fn set_project_stall_thresholds(
+    folder: &AppFolder,
     id: &str,
     watched_secs: u64,
     routine_secs: u64,
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/stall-thresholds",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "watched_secs": watched_secs, "routine_secs": routine_secs }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/stall-thresholds",
+                crate::bff_base(),
+                id
+            ))
+            .json(
+                &serde_json::json!({ "watched_secs": watched_secs, "routine_secs": routine_secs }),
+            ),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -511,19 +581,23 @@ pub(super) struct AppliedRuleView {
 
 /// Reconcile the project's repos with the rule-bank: what's actually applied,
 /// rehydrated with the full source rule (alternatives + context).
-pub(super) async fn fetch_reconcile(project_id: &str) -> Option<Vec<AppliedRuleView>> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!(
+pub(super) async fn fetch_reconcile(
+    folder: &AppFolder,
+    project_id: &str,
+) -> Option<Vec<AppliedRuleView>> {
+    let v: serde_json::Value = sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/projects/{}/reconcile",
             crate::bff_base(),
             project_id
-        ))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+        )),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()?;
     if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         return None;
     }

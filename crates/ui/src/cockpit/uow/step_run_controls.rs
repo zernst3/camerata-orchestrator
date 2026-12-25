@@ -45,6 +45,7 @@ pub(in crate::cockpit) fn UowStepRunControls(
     models: Option<AuditModelsResp>,
     invest_model: Signal<String>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     let sid_begin = story_id;
@@ -90,7 +91,7 @@ pub(in crate::cockpit) fn UowStepRunControls(
                                 spawn(async move {
                                     // Loading guard: Bombe machine runs while the investigation is in flight.
                                     let _guard = crate::loading::LoadingGuard::new();
-                                    match begin_investigation_run(&sid, &md).await {
+                                    match begin_investigation_run(&app_folder(), &sid, &md).await {
                                         crate::cockpit::BeginInvestigationOutcome::Started(rid) => {
                                             // The server advances Intake → Investigating BEFORE it
                                             // returns, so refresh the lifecycle IMMEDIATELY — the

@@ -8,10 +8,13 @@
 //! Issue #37 adds a full git panel per repo: branch list (switch/create), commit log,
 //! commit-all, push, pull, and cherry-pick (both via drag-and-drop and per-commit button).
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::source::{
     badge_text, card_state, offers_delete, offers_rescan_changes, CardState, SourceView,
 };
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 use crate::source_ui::{
     DangerZone, DeletionRecordLink, FinishDeleting, FullReinspectionButton, RefetchDone,
@@ -95,16 +98,18 @@ async fn fetch_settings() -> Option<SettingsView> {
         .ok()
 }
 
-async fn set_workspace(path: &str) -> Option<SettingsView> {
-    reqwest::Client::new()
-        .post(format!("{}/api/settings/workspace", crate::bff_base()))
-        .json(&serde_json::json!({ "path": path }))
-        .send()
-        .await
-        .ok()?
-        .json::<SettingsView>()
-        .await
-        .ok()
+async fn set_workspace(folder: &AppFolder, path: &str) -> Option<SettingsView> {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/settings/workspace", crate::bff_base()))
+            .json(&serde_json::json!({ "path": path })),
+    )
+    .await
+    .ok()?
+    .json::<SettingsView>()
+    .await
+    .ok()
 }
 
 async fn fetch_active_project() -> Option<ProjectLite> {
@@ -134,24 +139,25 @@ async fn fetch_checkout(project_id: &str) -> Option<Vec<RepoCheckout>> {
 /// Public wrapper over the internal `clone_project` for the readiness gate's Clone path, which
 /// reuses this exact checkout flow (do NOT reimplement cloning). Returns `true` when the checkout
 /// call succeeded (a repo list came back).
-pub async fn clone_project_public(project_id: &str) -> bool {
-    clone_project(project_id).await.is_ok()
+pub async fn clone_project_public(folder: &AppFolder, project_id: &str) -> bool {
+    clone_project(folder, project_id).await.is_ok()
 }
 
 /// Clone/update every repo in a project. On success, returns the list of checkout statuses. On
 /// failure, returns the server's real error message (e.g. "no workspace folder is set...", "no
 /// GitHub token set...") instead of a generic string, so the caller can tell the user WHY it
 /// failed rather than toasting a blanket "could not clone" message.
-async fn clone_project(project_id: &str) -> Result<Vec<RepoCheckout>, String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
+async fn clone_project(folder: &AppFolder, project_id: &str) -> Result<Vec<RepoCheckout>, String> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/projects/{}/checkout",
             crate::bff_base(),
             project_id
-        ))
-        .send()
-        .await
-        .map_err(|e| format!("network error: {e}"))?;
+        )),
+    )
+    .await
+    .map_err(|e| format!("network error: {e}"))?;
     if resp.status().is_success() {
         resp.json::<Vec<RepoCheckout>>()
             .await
@@ -166,20 +172,27 @@ async fn clone_project(project_id: &str) -> Result<Vec<RepoCheckout>, String> {
     }
 }
 
-async fn start_branch(project_id: &str, repo: &str, branch: &str) -> Option<RepoCheckout> {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/branch",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "branch": branch }))
-        .send()
-        .await
-        .ok()?
-        .json::<RepoCheckout>()
-        .await
-        .ok()
+async fn start_branch(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    branch: &str,
+) -> Option<RepoCheckout> {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/branch",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "branch": branch })),
+    )
+    .await
+    .ok()?
+    .json::<RepoCheckout>()
+    .await
+    .ok()
 }
 
 /// What a Ship came to.
@@ -195,16 +208,26 @@ enum ShipOutcome {
 
 /// Push the branch and open a pull request. On a client engagement the server refuses and
 /// sends nothing (#785): the answer is [`ShipOutcome::Refused`] with the notice.
-async fn ship(project_id: &str, repo: &str, branch: &str, title: &str) -> ShipOutcome {
-    let Ok(resp) = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/ship",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "branch": branch, "title": title, "body": "" }))
-        .send()
-        .await
+async fn ship(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    branch: &str,
+    title: &str,
+) -> ShipOutcome {
+    let Ok(resp) = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/ship",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(
+                &serde_json::json!({ "repo": repo, "branch": branch, "title": title, "body": "" }),
+            ),
+    )
+    .await
     else {
         return ShipOutcome::Failed;
     };
@@ -298,21 +321,24 @@ async fn api_git_log(project_id: &str, repo: &str, limit: usize) -> Vec<CommitRo
 }
 
 async fn api_git_checkout(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     branch: &str,
     create: bool,
 ) -> (bool, String) {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/git/checkout",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "branch": branch, "create": create }))
-        .send()
-        .await
-        .ok()
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/git/checkout",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "branch": branch, "create": create })),
+    )
+    .await
+    .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
         None => return (false, "network error".to_string()),
@@ -326,17 +352,24 @@ async fn api_git_checkout(
     (ok, msg)
 }
 
-async fn api_git_commit(project_id: &str, repo: &str, message: &str) -> (bool, String) {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/git/commit",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "message": message }))
-        .send()
-        .await
-        .ok()
+async fn api_git_commit(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    message: &str,
+) -> (bool, String) {
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/git/commit",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "message": message })),
+    )
+    .await
+    .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
         None => return (false, "network error".to_string()),
@@ -361,17 +394,24 @@ enum PushOutcome {
     Failed(String),
 }
 
-async fn api_git_push(project_id: &str, repo: &str, branch: &str) -> PushOutcome {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/git/push",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "branch": branch }))
-        .send()
-        .await
-        .ok()
+async fn api_git_push(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    branch: &str,
+) -> PushOutcome {
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/git/push",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "branch": branch })),
+    )
+    .await
+    .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
         None => return PushOutcome::Failed("network error".to_string()),
@@ -392,17 +432,24 @@ async fn api_git_push(project_id: &str, repo: &str, branch: &str) -> PushOutcome
     }
 }
 
-async fn api_git_pull(project_id: &str, repo: &str, branch: &str) -> (bool, String) {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/git/pull",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "branch": branch }))
-        .send()
-        .await
-        .ok()
+async fn api_git_pull(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    branch: &str,
+) -> (bool, String) {
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/git/pull",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "branch": branch })),
+    )
+    .await
+    .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
         None => return (false, "network error".to_string()),
@@ -444,17 +491,24 @@ async fn api_git_fetch(project_id: &str, repo: &str) -> (bool, String) {
     (ok, out)
 }
 
-async fn api_git_cherry_pick(project_id: &str, repo: &str, sha: &str) -> (bool, String) {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/git/cherry-pick",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "sha": sha }))
-        .send()
-        .await
-        .ok()
+async fn api_git_cherry_pick(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    sha: &str,
+) -> (bool, String) {
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/git/cherry-pick",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "sha": sha })),
+    )
+    .await
+    .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
         None => return (false, "network error".to_string()),
@@ -547,6 +601,7 @@ fn RepoHealthPanel(checkouts: Vec<RepoCheckout>) -> Element {
 
 #[component]
 pub fn WorkspaceView() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut refresh = use_signal(|| 0u32);
     let settings_res = use_resource(move || {
@@ -626,7 +681,7 @@ pub fn WorkspaceView() -> Element {
                                             .await
                                         {
                                             let p = folder.to_string_lossy().to_string();
-                                            if set_workspace(&p).await.is_some() {
+                                            if set_workspace(&app_folder(), &p).await.is_some() {
                                                 refresh += 1;
                                             }
                                         }
@@ -663,7 +718,7 @@ pub fn WorkspaceView() -> Element {
                                             move |_| {
                                                 let parent = parent.clone();
                                                 spawn(async move {
-                                                    if set_workspace(&parent).await.is_some() {
+                                                    if set_workspace(&app_folder(), &parent).await.is_some() {
                                                         refresh += 1;
                                                     }
                                                 });
@@ -680,7 +735,7 @@ pub fn WorkspaceView() -> Element {
                                                     .await
                                                 {
                                                     let p = folder.to_string_lossy().to_string();
-                                                    if set_workspace(&p).await.is_some() {
+                                                    if set_workspace(&app_folder(), &p).await.is_some() {
                                                         refresh += 1;
                                                     }
                                                 }
@@ -703,7 +758,7 @@ pub fn WorkspaceView() -> Element {
                                                     .await
                                                 {
                                                     let p = folder.to_string_lossy().to_string();
-                                                    if set_workspace(&p).await.is_some() {
+                                                    if set_workspace(&app_folder(), &p).await.is_some() {
                                                         refresh += 1;
                                                     }
                                                 }
@@ -749,7 +804,7 @@ pub fn WorkspaceView() -> Element {
                                             let mut busy = busy;
                                             busy.set(true);
                                             spawn(async move {
-                                                let result = clone_project(&id).await;
+                                                let result = clone_project(&app_folder(), &id).await;
                                                 busy.set(false);
                                                 match result {
                                                     Ok(_) => refresh += 1,
@@ -880,6 +935,7 @@ fn RepoCard(
     #[props(default)] refresh: Option<Signal<u32>>,
     on_linked: EventHandler<()>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     // Shared page refresh so a Start-branch / Ship here re-fetches the checkout status AND the
     // embedded GitPanel (branch list, ahead/behind). Falls back to a private signal when rendered
     // standalone (tests) so the hook count stays stable and no context is required.
@@ -1032,7 +1088,7 @@ fn RepoCard(
                                 let (pid, rp, br) = (pid.clone(), rp.clone(), branch());
                                 working.set(true);
                                 spawn(async move {
-                                    match start_branch(&pid, &rp, &br).await {
+                                    match start_branch(&app_folder(), &pid, &rp, &br).await {
                                         Some(_) => {
                                             msg.set(format!("on branch {br}"));
                                             refresh += 1;
@@ -1067,7 +1123,7 @@ fn RepoCard(
                                     msg.set(String::new());
                                     ship_notice.set(None);
                                     spawn(async move {
-                                        match ship(&pid, &rp, &br, &ti).await {
+                                        match ship(&app_folder(), &pid, &rp, &br, &ti).await {
                                             ShipOutcome::Opened(url) => {
                                                 pr_url.set(url);
                                                 refresh += 1;
@@ -1138,7 +1194,7 @@ fn RepoCard(
                                     };
                                     let path = folder.to_string_lossy().to_string();
                                     linking.set(true);
-                                    match crate::readiness_gate::link_repo(&pid, &rp, &path, false).await {
+                                    match crate::readiness_gate::link_repo(&app_folder(), &pid, &rp, &path, false).await {
                                         crate::readiness_gate::LinkOutcome::Linked(_) => {
                                             // Re-fetch checkout status so the row flips to
                                             // cloned/linked with its real resolved path.
@@ -1182,7 +1238,7 @@ fn RepoCard(
                                     let (pid, rp, path) = (pid.clone(), rp.clone(), path.clone());
                                     spawn(async move {
                                         link_confirm.set(None);
-                                        match crate::readiness_gate::link_repo(&pid, &rp, &path, true).await {
+                                        match crate::readiness_gate::link_repo(&app_folder(), &pid, &rp, &path, true).await {
                                             crate::readiness_gate::LinkOutcome::Linked(_) => on_linked.call(()),
                                             crate::readiness_gate::LinkOutcome::Rejected(e)
                                             | crate::readiness_gate::LinkOutcome::Confirm(e) => link_err.set(e),
@@ -1215,6 +1271,7 @@ fn GitPanel(
     project_id: String,
     #[props(default)] refresh: Option<Signal<u32>>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // ── refresh counter (bumped after any mutating git op) ────────────────
@@ -1377,7 +1434,7 @@ fn GitPanel(
                                             let rp = rp.clone();
                                             cherry_working.set(true);
                                             spawn(async move {
-                                                let (ok, out) = api_git_cherry_pick(&pid, &rp, &sha).await;
+                                                let (ok, out) = api_git_cherry_pick(&app_folder(), &pid, &rp, &sha).await;
                                                 cherry_working.set(false);
                                                 if ok {
                                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Cherry-picked {sha} onto current branch."));
@@ -1401,7 +1458,7 @@ fn GitPanel(
                                             let br2 = br2.clone();
                                             branch_working.set(true);
                                             spawn(async move {
-                                                let (ok, err_msg) = api_git_checkout(&pid, &rp, &br2, false).await;
+                                                let (ok, err_msg) = api_git_checkout(&app_folder(), &pid, &rp, &br2, false).await;
                                                 branch_working.set(false);
                                                 if ok {
                                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Switched to {br2}"));
@@ -1449,7 +1506,7 @@ fn GitPanel(
                                 let rp = rp.clone();
                                 branch_working.set(true);
                                 spawn(async move {
-                                    let (ok, err_msg) = api_git_checkout(&pid, &rp, &br, true).await;
+                                    let (ok, err_msg) = api_git_checkout(&app_folder(), &pid, &rp, &br, true).await;
                                     branch_working.set(false);
                                     if ok {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Created and switched to {br}"));
@@ -1491,7 +1548,7 @@ fn GitPanel(
                                 let rp = rp.clone();
                                 commit_working.set(true);
                                 spawn(async move {
-                                    let (ok, out) = api_git_commit(&pid, &rp, &msg_txt).await;
+                                    let (ok, out) = api_git_commit(&app_folder(), &pid, &rp, &msg_txt).await;
                                     commit_working.set(false);
                                     if ok {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Committed: {out}"));
@@ -1526,7 +1583,7 @@ fn GitPanel(
                                 let br = br.clone();
                                 net_working.set(true);
                                 spawn(async move {
-                                    let (ok, out) = api_git_pull(&pid, &rp, &br).await;
+                                    let (ok, out) = api_git_pull(&app_folder(), &pid, &rp, &br).await;
                                     net_working.set(false);
                                     if ok {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Pulled {br}: {out}"));
@@ -1556,7 +1613,7 @@ fn GitPanel(
                                     net_working.set(true);
                                     push_notice.set(None);
                                     spawn(async move {
-                                        let outcome = api_git_push(&pid, &rp, &br).await;
+                                        let outcome = api_git_push(&app_folder(), &pid, &rp, &br).await;
                                         net_working.set(false);
                                         match outcome {
                                             PushOutcome::Pushed => {
@@ -1666,7 +1723,7 @@ fn GitPanel(
                                                 let sha = sha.clone();
                                                 cherry_working.set(true);
                                                 spawn(async move {
-                                                    let (ok, out) = api_git_cherry_pick(&pid, &rp, &sha).await;
+                                                    let (ok, out) = api_git_cherry_pick(&app_folder(), &pid, &rp, &sha).await;
                                                     cherry_working.set(false);
                                                     if ok {
                                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Cherry-picked {sha}."));
@@ -1757,7 +1814,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::set_workspace("/tmp/ws").await;
+        let out = super::set_workspace(&AppFolder::default(), "/tmp/ws").await;
 
         assert_eq!(
             out.expect("settings echo").workspace_root.as_deref(),
@@ -1868,7 +1925,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::clone_project("proj-7").await;
+        let out = super::clone_project(&AppFolder::default(), "proj-7").await;
 
         let rows = out.expect("clone result");
         assert_eq!(rows.len(), 1);
@@ -1895,7 +1952,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::clone_project("proj-7").await;
+        let out = super::clone_project(&AppFolder::default(), "proj-7").await;
 
         match out {
             Err(msg) => assert_eq!(msg, "no GitHub token set"),
@@ -1929,7 +1986,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::start_branch("proj-7", "zernst3/agora", "camerata/work").await;
+        let out = super::start_branch(
+            &AppFolder::default(),
+            "proj-7",
+            "zernst3/agora",
+            "camerata/work",
+        )
+        .await;
 
         assert_eq!(
             out.expect("checkout").branch.as_deref(),
@@ -1961,6 +2024,7 @@ mod tests {
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let out = super::ship(
+            &AppFolder::default(),
             "proj-7",
             "zernst3/agora",
             "camerata/work",
@@ -2111,7 +2175,14 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, msg) = super::api_git_checkout("proj-7", "zernst3/agora", "feature/x", true).await;
+        let (ok, msg) = super::api_git_checkout(
+            &AppFolder::default(),
+            "proj-7",
+            "zernst3/agora",
+            "feature/x",
+            true,
+        )
+        .await;
 
         assert!(ok);
         assert_eq!(msg, "created feature/x");
@@ -2139,7 +2210,8 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, out) = super::api_git_commit("proj-7", "zernst3/agora", "wip").await;
+        let (ok, out) =
+            super::api_git_commit(&AppFolder::default(), "proj-7", "zernst3/agora", "wip").await;
 
         assert!(ok);
         assert_eq!(out, "1 file changed");
@@ -2166,7 +2238,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::api_git_push("proj-7", "zernst3/agora", "camerata/work").await;
+        let out = super::api_git_push(
+            &AppFolder::default(),
+            "proj-7",
+            "zernst3/agora",
+            "camerata/work",
+        )
+        .await;
 
         assert_eq!(out, super::PushOutcome::Pushed);
     }
@@ -2189,7 +2267,8 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, out) = super::api_git_pull("proj-7", "zernst3/agora", "main").await;
+        let (ok, out) =
+            super::api_git_pull(&AppFolder::default(), "proj-7", "zernst3/agora", "main").await;
 
         assert!(!ok);
         assert_eq!(out, "merge conflict");
@@ -2269,7 +2348,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, out) = super::api_git_cherry_pick("proj-7", "zernst3/agora", "abcdef0123").await;
+        let (ok, out) = super::api_git_cherry_pick(
+            &AppFolder::default(),
+            "proj-7",
+            "zernst3/agora",
+            "abcdef0123",
+        )
+        .await;
 
         assert!(ok);
         assert_eq!(out, "applied");

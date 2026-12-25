@@ -361,6 +361,7 @@ pub async fn symbol_refs_with(
                     "A symbol is 1 to {MAX_SYMBOL_BYTES} letters, digits or _ $ - . : characters."
                 ),
                 rule_file: None,
+                running_job: None,
             }
             .into_response(),
         );

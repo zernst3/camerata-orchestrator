@@ -198,7 +198,26 @@ going on:
 
 **When the server stops while the app is open.** Keep the window open: what you decided and the
 server has not stored is only kept there, and it is sent when a server answers again. While no
-server of this app is there, the screen sends nothing, so nothing lands in another data folder.
+server of this app is there, the screen sends nothing, and **Start over** clears nothing and says so.
+Drafts, decisions and the review name the data folder of the window. So do **Reset onboarding**,
+**Remove from list**, **Complete onboarding**, opening and importing a project, and everything that
+deletes or replaces something, stops a run or starts paid work, **Rescan changes** included. A server
+on another folder refuses them, so they never land in another data folder and nothing paid starts
+there.
+When the refusal stays although only your own server runs, the file `folder-id` in the data folder
+was replaced: close the window and open it again. What the screen shows as not saved is lost then,
+so write it down first.
+
+**When the saved draft cannot be read.** The server may be away for a moment just when a project or
+its results open. The screen then says that the saved draft could not be loaded, shows no results and
+saves nothing, so the draft stays as it was. It reads again every few seconds and goes on by itself.
+An inspection that runs meanwhile stays on the screen, with **Stop inspection**.
+
+**The command line names no data folder.** A command that works with a running server (`stories`,
+`uows`, `assign`, `start-run`, `rescan-changes` and the like) is served by whichever server answers
+on its address, on the folder that server uses. With two data folders, name the address of the right
+one with `--bff-url` or `CAMERATA_BFF_URL`.
+
 **Complete onboarding** and **Accept alternatives** wait for the saved draft and say so after ten
 seconds. The line at the bottom of the window says what happens:
 
@@ -1616,7 +1635,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
    visible while the inspection is running; the operator does not have to wait for a stall to stop
-   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. Separately, if the scan makes no progress for approximately 2 minutes, an
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. When
+   it could not be stopped, the reason is beside the button and the inspection goes on: press it again.
+
+   **An inspection stays with its project.** You can open another project while an inspection runs. The
+   Inspection screen then says which project is being inspected, how far it is, and has its own **Stop
+   inspection**. The result is never shown or saved in the project you opened: open the first project
+   again, and the running inspection or its result is there.
+
+   **A project has one inspection at a time.** On a large repository it can take a while from the press of
+   Start until the inspection shows. The screen then says "Camerata is starting the inspection…", and Start
+   is off on every screen until the inspection ends. When another window started one, or a rescan runs, a
+   start here is refused with "An inspection of this project is already running", and the screen shows that
+   inspection with its **Stop inspection**. Another project can be inspected at the same time.
+
+   **When an inspection makes no progress.** If the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
    Progress is any model call that starts or comes back, a model writing its answer (each part of

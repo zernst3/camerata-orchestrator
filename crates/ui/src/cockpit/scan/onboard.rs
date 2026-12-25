@@ -200,19 +200,28 @@ pub(in crate::cockpit) struct PickedList {
     names: String,
 }
 
+/// Why the screen waits, until the server has said which project is open.
+const PROJECT_NOT_SAID: &str = "The server has not said yet which project is open.";
+
+/// The `data-control` mark of the **Propose rules** button.
+pub(super) const CTRL_PROPOSE: &str = "propose-rules";
+
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
 #[component]
 pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut path = use_signal(|| OnboardPath::Brownfield);
     // The Schedule health view (#505, #794): shown under the heading while its button is on.
     let mut show_schedule_health = use_signal(|| false);
     let mut repo = use_signal(String::new);
     let picked = try_use_context::<PickedRepos>();
-    // What the shell keeps from the last visit is shown once the open project is known.
-    let mut project_known = use_signal(|| picked.is_none());
+    // The open project, blank for none. What the shell keeps from the last visit is shown once the
+    // server has said it: until then nobody knows whose scan that is.
+    let mut project = use_signal(|| Option::<String>::None);
+    let project_known = move || project.read().is_some() || picked.is_none();
     // The kept list is the open project's, so what is picked here is kept in it. Until the server
     // has said which project is open, the empty field must not be written over the list.
     let mut list_is_ours = use_signal(|| false);
@@ -241,16 +250,34 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // Propose rules, from the button and from Retry: one path. A press that follows a failure is a
     // Retry, so the saved draft (which holds the rules chosen before the failure) is kept; a failure
     // leaves the scan on screen and the draft as they were.
+    let folder = use_app_folder();
+    let folder_restore = folder.clone();
+    // Whether it is known what is saved, and why not. A proposal clears the saved draft, so it waits
+    // until the draft was read, and gives way to it.
+    let mut draft_read = use_signal(|| false);
+    let draft_waits = use_signal(|| Option::<String>::None);
     let start_propose = EventHandler::new(move |repos: Vec<String>| {
+        let folder = folder.clone();
         let retry = propose_failure.peek().is_some();
         let mut state = propose_state;
         state.failure.set(None);
         state.partial.set(None);
         scanning.set(true);
         spawn(async move {
-            let result = super::propose::propose_rules(&repos).await;
+            let had_a_scan = scan.peek().is_some();
+            while !*draft_read.peek() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            if !had_a_scan && scan.peek().is_some() {
+                scanning.set(false);
+                return;
+            }
+            let project = project.peek().clone().unwrap_or_default();
+            let result = super::propose::propose_rules(&folder, &repos).await;
             if result.is_ok() && !retry {
-                clear_onboarding_draft().await;
+                if let Err(why) = clear_onboarding_draft(&folder, &project).await {
+                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                }
             }
             state.show(result, &repos);
             scanning.set(false);
@@ -299,7 +326,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut resume_retrying = use_signal(|| false);
     // The job a failed proposal left with nobody to follow it: `resume_job` is its id while no
     // results are mounted to poll it, and `resume_job_over` is true once it has ended.
-    let mut resume_job = use_signal(|| Option::<String>::None);
+    let mut resume_job = use_signal(|| Option::<AuditJob>::None);
     let mut resume_job_over = use_signal(|| false);
     // Where the resume path's own proposal attempts report a failure through 1198's `ProposeState`
     // (#1187), so the Propose rules notice under the button is not the one drawn for them: this
@@ -311,10 +338,14 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         failure: resume_attempt,
         partial: propose_partial,
     };
-    let mut active_audit_job = use_context::<Signal<Option<String>>>();
+    let jobs = use_context::<AuditJobs>();
+    // The newest inspection of the open project that is not over.
+    let job_here = move || jobs.of(project.read().as_deref());
     // Captured here, in the render body, as `poll_job` requires (see BOMBE-SILENT-MISS there).
     let loading_count = use_context::<crate::loading::LoadingCount>();
     let saved_for_resume = saved.clone();
+    // The project the runs of the list are of, which the job then belongs to.
+    let project_of_saved = saved_project.clone();
     let on_saved_plan = EventHandler::new(move |run_id: String| {
         saved_error.set(None);
         spawn(async move {
@@ -333,6 +364,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // limit to start it under, for an inspection another build started) run the same way: one
     // job, the Bombe held throughout.
     let start_saved_job = move |run_id: String, restart: Option<Option<f64>>| {
+        let of_project = project_of_saved.clone().or_else(|| project.peek().clone());
         let repos = saved_for_resume
             .iter()
             .find(|r| r.id == run_id)
@@ -346,21 +378,25 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         saved_busy.set(true);
         spawn(async move {
             // The Bombe runs from the start request to the end of the job; the scan results
-            // mount while it runs and pick the job up from `active_audit_job` (as they do for a
+            // mount while it runs and pick the job up from `AuditJobs` (as they do for a
             // scan started before the view was left), so the report appears there.
             let result = run_what_remains(
                 loading_count,
-                || async {
-                    match restart {
-                        Some(limit) => {
-                            super::saved_inspections::start_again_on_this_build(&run_id, limit)
+                || {
+                    let of_project = of_project.unwrap_or_default();
+                    jobs.begin(app_folder(), of_project, move |folder, _| async move {
+                        match restart {
+                            Some(limit) => {
+                                super::saved_inspections::start_again_on_this_build(
+                                    &folder, &run_id, limit,
+                                )
                                 .await
+                            }
+                            None => resume_start(&folder, &run_id).await,
                         }
-                        None => resume_start(&run_id).await,
-                    }
+                    })
                 },
-                |jid| async move {
-                    active_audit_job.set(Some(jid.clone()));
+                |job| async move {
                     repo.set(repos.join("\n"));
                     // The results pick a running job up when they mount, so they are taken down
                     // first: with a restored draft open they are already mounted and would never
@@ -373,13 +409,13 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     // inspection.
                     let mut attempt = resume_attempt;
                     attempt.set(None);
-                    super::propose::show_resumed_report(&repos, resume_state).await;
+                    super::propose::show_resumed_report(&app_folder(), &repos, resume_state).await;
                     let failed = attempt.peek().clone();
                     if let Some(failure) = failed {
                         resume_failure.set(Some((repos.clone(), failure)));
                         attempt.set(None);
                     }
-                    super::saved_inspections::wait_for_audit_job(&jid).await;
+                    super::saved_inspections::wait_for_audit_job(&job).await;
                     resume_job_over.set(true);
                 },
             )
@@ -407,13 +443,13 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         spawn(async move {
             let mut state = resume_state;
             state.failure.set(None);
-            let result = super::propose::propose_rules(&repos).await;
-            // The results mount and pick the job up from `active_audit_job`: give it back (before
+            let result = super::propose::propose_rules(&app_folder(), &repos).await;
+            // The results mount and pick the job up from `AuditJobs`: give it back (before
             // the report goes up) if it was let go while the failure was up.
             if result.is_ok() {
                 let let_go = resume_job.peek().clone();
-                if let Some(jid) = let_go {
-                    active_audit_job.set(Some(jid));
+                if let Some(job) = let_go {
+                    jobs.keep(job);
                     resume_job.set(None);
                 }
             }
@@ -434,10 +470,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     use_effect(move || {
         let failing = resume_failure().is_some();
         let over = resume_job_over();
-        let running = active_audit_job.peek().clone();
-        if job_to_let_go(failing, over, running.as_deref()) {
+        let running = job_here();
+        if job_to_let_go(failing, over, running.is_some()) {
+            if let Some(job) = &running {
+                jobs.let_go(job);
+            }
             resume_job.set(running);
-            active_audit_job.set(None);
         }
     });
     let on_saved_resume = {
@@ -470,68 +508,66 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // but a draft exists on disk, bring its scan back so the architect resumes exactly where
     // they left off — no re-scan. ScanResults then rehydrates its own selection/dispositions/
     // audit from the same draft.
-    use_future(move || async move {
-        // `from_draft` is what the saved draft put into the field, blank for nothing.
-        let mut take_the_list = move |project: Option<ProjectView>, from_draft: &str| {
-            let (Some(mut picked), Some(project)) = (picked, project.map(|p| p.id)) else {
-                return;
-            };
-            let kept = picked.0.peek().clone();
-            if kept.project == project {
-                // What was picked while the server did not answer is the newer list.
-                let untouched = repo.peek().trim() == from_draft.trim();
-                if untouched && !kept.names.trim().is_empty() {
-                    repo.set(kept.names);
+    use_future(move || {
+        let folder = folder_restore.clone();
+        async move {
+            let mut waits = draft_waits;
+            let open = loop {
+                let said = open_project_id(&folder).await;
+                // Mounted alone, there is nothing from another visit to tell apart.
+                if said.is_some() || picked.is_none() {
+                    break said;
                 }
-            } else {
-                if !kept.project.is_empty() {
-                    scan.set(None);
-                }
-                picked.0.set(PickedList {
-                    project,
-                    names: String::new(),
-                });
-            }
-            list_is_ours.set(true);
-        };
-        let open = read_active_project().await;
-        let answered = open.is_some();
-        take_the_list(open.flatten(), "");
-        let mut from_draft = String::new();
-        project_known.set(true);
-        if scan.peek().is_none() {
-            let loaded = match load_onboarding_draft().await {
-                Ok(draft) => draft,
-                Err(message) => {
-                    // An unreadable draft is said out loud, never taken for "nothing saved".
-                    crate::toast::push_toast(
-                        toasts,
-                        crate::toast::ToastKind::Error,
-                        message.message,
-                    );
-                    None
-                }
-            };
-            if let Some(draft) = loaded {
-                // Rehydrate the repos textarea too — otherwise it reloads empty (showing the
-                // placeholder) even though the scan + rules restored, which reads as "the repos
-                // were lost." The repo set is exactly the scanned repos.
-                if repo.peek().trim().is_empty() {
-                    from_draft = draft.scan.repos.join("\n");
-                    repo.set(from_draft.clone());
-                }
-                scan.set(Some(draft.scan));
-            }
-        }
-        if !answered && picked.is_some() {
-            // The kept list is shown once the server says that it is this project's.
-            loop {
+                waits.set(Some(PROJECT_NOT_SAID.to_string()));
                 tokio::time::sleep(DECISION_RETRY).await;
-                if let Some(open) = read_active_project().await {
-                    take_the_list(open, &from_draft);
-                    break;
+            };
+            if waits.peek().is_some() {
+                waits.set(None);
+            }
+            if let (Some(mut picked), Some(open)) = (picked, open.clone()) {
+                let is_one = !open.is_empty();
+                let kept = picked.0.peek().clone();
+                if kept.project == open {
+                    // What was picked while the server did not answer is the newer list.
+                    if repo.peek().trim().is_empty() && !kept.names.trim().is_empty() {
+                        repo.set(kept.names);
+                    }
+                } else {
+                    if !kept.project.is_empty() {
+                        scan.set(None);
+                    }
+                    picked.0.set(PickedList {
+                        project: open,
+                        names: String::new(),
+                    });
+                }
+                list_is_ours.set(is_one);
+            }
+            project.set(open);
+            if scan.peek().is_none() {
+                let loaded = match read_onboarding_draft(&folder, draft_waits).await {
+                    Ok(draft) => draft,
+                    Err(message) => {
+                        // An unreadable draft is said out loud, never taken for "nothing saved".
+                        crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Error,
+                            message.message,
+                        );
+                        None
+                    }
+                };
+                if let Some(draft) = loaded {
+                    // Rehydrate the repos textarea too — otherwise it reloads empty (showing the
+                    // placeholder) even though the scan + rules restored, which reads as "the repos
+                    // were lost." The repo set is exactly the scanned repos.
+                    if repo.peek().trim().is_empty() {
+                        repo.set(draft.scan.repos.join("\n"));
+                    }
+                    scan.set(Some(draft.scan));
                 }
             }
+            draft_read.set(true);
         }
     });
 
@@ -542,14 +578,14 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut live_project = use_signal(|| None::<ProjectView>);
     use_context_provider(|| LiveProject(live_project));
     use_context_provider(|| InspectionPanelOnScreen);
-    let run_in_flight = active_audit_job.read().is_some();
+    let run_in_flight = jobs.busy(project.read().as_deref());
     // Read the saved inspections again when a run ends (#1188). A run the operator stopped, or one
     // that failed, is listed as unfinished from then on; the list read when the screen opened
     // does not know it, so without this the offer would wait for a restart. A Stop's worker may
     // still hold the run's lock then, so the run lists as live: see `LIVE_REREADS` below.
     let mut had_run = use_signal(|| false);
     use_effect(move || {
-        let running = active_audit_job.read().is_some();
+        let running = job_here().is_some();
         let was_running = *had_run.peek();
         if was_running != running {
             had_run.set(running);
@@ -568,7 +604,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         .iter()
         .any(|r| r.status == camerata_ui_core::saved_inspections::SavedStatus::Live);
     use_effect(move || {
-        if active_audit_job.read().is_some() {
+        if job_here().is_some() {
             live_rereads.set(0);
         }
     });
@@ -582,7 +618,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         }
         spawn(async move {
             tokio::time::sleep(LIVE_REREAD_EVERY).await;
-            if active_audit_job.peek().is_none() {
+            if job_here().is_none() {
                 live_rereads += 1;
                 saved_epoch += 1;
             }
@@ -636,11 +672,49 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         .copied()
         .collect();
 
+    // An inspection of this project whose end was seen here is let go once no results will come for
+    // it: its report is among the saved inspections. One of another project waits for its own.
+    let mut ended = use_signal(Vec::<AuditJob>::new);
+    use_effect(move || {
+        let newest = job_here();
+        let results_come = scan.read().as_ref().is_some_and(|s| !s.gated)
+            || !draft_read()
+            || scanning()
+            || saved_busy()
+            || resume_failure.read().is_some();
+        for job in ended.read().iter() {
+            let ours = project.read().as_ref() == Some(&job.project);
+            if ours && (newest.as_ref() != Some(job) || !results_come) {
+                jobs.let_go(job);
+            }
+        }
+    });
+    let results_shown = path() == OnboardPath::Brownfield
+        && project_known()
+        && scan.read().as_ref().is_some_and(|s| !s.gated);
     rsx! {
         div { class: "onboard",
             div { class: "onboard-head",
                 p { class: "onboard-title", "Inspection" }
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
+                if let Some(why) = draft_waits() {
+                    DraftWaits { why }
+                }
+                // The results follow the newest inspection of their project. Every other one is
+                // followed here.
+                for job in jobs.all() {
+                    if !results_shown || Some(&job) != job_here().as_ref() {
+                        RunningInspection {
+                            key: "{job.project} {job.id}",
+                            elsewhere: project.read().as_ref().is_some_and(|open| *open != job.project),
+                            job,
+                            on_over: move |job| ended.write().push(job),
+                        }
+                    }
+                }
+                if !results_shown && jobs.is_starting(project.read().as_deref()) {
+                    StartingInspection {}
+                }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
                 if crate::features::on(crate::features::Feature::ScheduledInspections) {
@@ -716,7 +790,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     super::saved_inspections::SavedInspectionsPanel {
                         saved: saved.clone(),
                         plan: saved_plan(),
-                        busy: saved_busy(),
+                        busy: saved_busy() || run_in_flight,
                         error: saved_error(),
                         on_plan: Some(on_saved_plan),
                         on_resume: Some(on_saved_resume),
@@ -856,7 +930,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                         report.repos.join(","),
                                         report.shown_proposal_count()
                                     );
-                                    rsx! { ScanResults { key: "{scan_key}", report } }
+                                    rsx! { ScanResults { key: "{scan_key}", report, project: project() } }
                                 }
                             }
                         }
@@ -912,6 +986,7 @@ pub(super) fn ScanReposButton(
         }
         button {
             class: "onboard-cta",
+            "data-control": CTRL_PROPOSE,
             disabled: repos.is_empty() || scanning || blocked.is_some(),
             onclick: {
                 let repos = repos.clone();
@@ -941,8 +1016,8 @@ pub(super) fn ProposePartialNotice(said: String) -> Element {
 /// Whether the running job is let go of by the screen (#1188): a failed proposal is up, so no
 /// results are mounted to follow the job, and the job is over, so nothing will end it either.
 /// Letting it go stops the screen reading as running for good when Retry is never pressed.
-fn job_to_let_go(failing: bool, job_over: bool, running: Option<&str>) -> bool {
-    failing && job_over && running.is_some()
+fn job_to_let_go(failing: bool, job_over: bool, running: bool) -> bool {
+    failing && job_over && running
 }
 
 /// Why Propose rules failed, in plain words, with a Retry (#1187). Never shown for a success, and

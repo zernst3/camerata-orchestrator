@@ -2,6 +2,7 @@
 //! and to a closed port, and each answer must name its cause. No model is called.
 
 use super::propose::propose_rules_with;
+use camerata_ui::app_folder::AppFolder;
 use camerata_ui_core::propose_failure::ProposeFailure;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -26,7 +27,7 @@ async fn answering(template: ResponseTemplate) -> MockServer {
 
 async fn failure_for(template: ResponseTemplate) -> ProposeFailure {
     let server = answering(template).await;
-    propose_rules_with(&client(), &server.uri(), &repos())
+    propose_rules_with(&client(), &server.uri(), &AppFolder::default(), &repos())
         .await
         .err()
         .expect("the attempt failed")
@@ -48,7 +49,7 @@ async fn a_report_is_returned_and_the_request_names_the_repositories() {
         .expect(1)
         .mount(&server)
         .await;
-    let report = propose_rules_with(&client(), &server.uri(), &repos())
+    let report = propose_rules_with(&client(), &server.uri(), &AppFolder::default(), &repos())
         .await
         .expect("a report");
     assert_eq!(report.repos, repos());
@@ -97,10 +98,15 @@ async fn a_closed_port_is_a_network_failure() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         listener.local_addr().expect("an address").port()
     };
-    let failure = propose_rules_with(&client(), &format!("http://127.0.0.1:{port}"), &repos())
-        .await
-        .err()
-        .expect("the attempt failed");
+    let failure = propose_rules_with(
+        &client(),
+        &format!("http://127.0.0.1:{port}"),
+        &AppFolder::default(),
+        &repos(),
+    )
+    .await
+    .err()
+    .expect("the attempt failed");
     assert_eq!(failure, ProposeFailure::Network);
 }
 
@@ -114,7 +120,7 @@ async fn a_client_timeout_is_a_timeout() {
         .timeout(std::time::Duration::from_millis(150))
         .build()
         .expect("a client");
-    let failure = propose_rules_with(&impatient, &server.uri(), &repos())
+    let failure = propose_rules_with(&impatient, &server.uri(), &AppFolder::default(), &repos())
         .await
         .err()
         .expect("the attempt failed");
@@ -229,6 +235,7 @@ mod notice {
 mod resume {
     use super::super::onboard::{ProposeFailureNotice, ProposePartialNotice};
     use super::super::propose::{show_resumed_report_with, ProposeState};
+    use camerata_ui::app_folder::AppFolder;
     use camerata_ui_core::propose_failure::ProposeFailure;
     use dioxus::prelude::*;
     use wiremock::matchers::{method, path};
@@ -249,8 +256,14 @@ mod resume {
         };
         use_hook(|| {
             spawn(async move {
-                show_resumed_report_with(&reqwest::Client::new(), &case.base, &case.repos, state)
-                    .await;
+                show_resumed_report_with(
+                    &reqwest::Client::new(),
+                    &case.base,
+                    &AppFolder::default(),
+                    &case.repos,
+                    state,
+                )
+                .await;
             })
         });
         rsx! {
