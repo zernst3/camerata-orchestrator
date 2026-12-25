@@ -464,6 +464,25 @@ fn it_fails_when_nothing_or_the_look_alike_is_reported() {
         assert_eq!(done.verdicts(), [Verdict::Failed]);
         let judged = &done.outcome().rules[0].runs[0].judgement;
         assert_eq!(judged.wrong[0].on, "look-alike", "{judged:?}");
+        // What the finder wrote is in the kept record, and printed for the wrong one.
+        let kept = record::read(RULE).unwrap();
+        let kept = &kept.last().unwrap().judgement;
+        assert_eq!(kept.found.len(), 1, "{kept:?}");
+        for (place, code) in [(&kept.found[0], FAULTY), (&kept.wrong[0], ALIKE)] {
+            let words = place.words.as_ref().expect("the words are kept");
+            assert_eq!(words.title, "Every other request waits for the carrier");
+            assert!(
+                words.explanation.contains("the process answers nobody"),
+                "{words:?}"
+            );
+            assert_eq!(words.ai_severity.as_deref(), Some("high"));
+            assert_eq!(words.code.as_deref(), Some(code));
+        }
+        let text = camerata::prove_rule::report::text(done.outcome());
+        assert!(
+            text.contains("      title: Every other request waits for the carrier"),
+            "{text}"
+        );
     });
 }
 

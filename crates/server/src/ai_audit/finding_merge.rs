@@ -398,6 +398,15 @@ pub(crate) fn finding_headline(f: &Finding) -> String {
     }
 }
 
+/// The title and the explanation of a finding as they stand in `detail`, both whole. A finding
+/// without a title has an empty one.
+pub fn title_and_explanation(f: &Finding) -> (&str, &str) {
+    match f.detail.split_once(HEADLINE_SEP) {
+        Some((title, explanation)) => (title.trim(), explanation.trim()),
+        None => ("", f.detail.trim()),
+    }
+}
+
 /// The snippet as a dedup key: whitespace collapsed and lowercased, so two chunks quoting the
 /// same line with different spacing still agree.
 pub(crate) fn dedup_snippet_key(snippet: &str) -> String {

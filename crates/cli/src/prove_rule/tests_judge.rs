@@ -487,3 +487,124 @@ fn an_inspection_that_did_not_finish_is_not_judged() {
         }
     }
 }
+
+/// A row the AI wrote at `line`: its title, its explanation, the code it quoted and its rating.
+fn written(line: usize, title: &str) -> Value {
+    let verdict = json!({"real": "yes", "reason": "Made up.", "severity": "medium"}).to_string();
+    let detail = format!("{title} \u{2014} The route waits for {title}. Nobody else is served.");
+    with(
+        with(
+            with(row(line), "detail", json!(detail)),
+            "snippet",
+            json!("price = carrier_price(parcel)"),
+        ),
+        "captures",
+        json!({"stage1_verdict": verdict}),
+    )
+}
+
+/// The words [`written`] leaves in a record, for a row that is not held.
+fn words_of(title: &str) -> Value {
+    json!({
+        "title": title,
+        "explanation": format!("The route waits for {title}. Nobody else is served."),
+        "ai_severity": "medium",
+        "code": "price = carrier_price(parcel)",
+    })
+}
+
+#[test]
+fn what_the_ai_wrote_about_the_tested_rule_is_kept() {
+    let fault = report(vec![
+        written(line(true), "the fault"),
+        written(line(false), "the look-alike"),
+    ]);
+    let right = report(vec![written(line(true), "the correct code")]);
+    let j = judged(fault, Some(right), false);
+    let found = j["found"].as_array().expect("the rows on the fault");
+    assert_eq!(found.len(), 1, "{j}");
+    assert_eq!(found[0]["on"], "planted", "{j}");
+    assert_eq!(found[0]["words"], words_of("the fault"), "{j}");
+    // A row without a title has only its explanation.
+    let plain = proof(vec![row(line(true))], vec![])["found"][0]["words"].clone();
+    assert_eq!(plain["title"], "", "{plain}");
+    assert_eq!(plain["explanation"], "Made up for the test.", "{plain}");
+    // Each wrong row has its own words, on either side.
+    assert_eq!(j["wrong"].as_array().map(Vec::len), Some(2), "{j}");
+    assert_eq!(j["wrong"][0]["side"], "fault");
+    assert_eq!(j["wrong"][0]["words"], words_of("the look-alike"), "{j}");
+    assert_eq!(j["wrong"][1]["side"], "right");
+    assert_eq!(j["wrong"][1]["words"], words_of("the correct code"), "{j}");
+}
+
+#[test]
+fn two_wrong_rows_on_one_line_keep_their_own_words() {
+    let two = vec![
+        written(line(true), "the first"),
+        written(line(true), "the second"),
+    ];
+    let j = proof(vec![row(line(true))], two);
+    assert_eq!(j["wrong"][0]["words"]["title"], "the first", "{j}");
+    assert_eq!(j["wrong"][1]["words"]["title"], "the second", "{j}");
+}
+
+#[test]
+fn a_held_row_keeps_the_whole_reason() {
+    let captures = json!({
+        "evidence_unverified": "an absorbed site's quoted snippet was not found near its own line",
+        "evidence_unverified_sites": "parcels/main.py:9\nparcels/main.py:12",
+        "finder-unsure-why": "The carrier may answer from memory.",
+    });
+    let held = with(
+        with(written(line(true), "the fault"), "captures", captures),
+        "needs_review",
+        json!(true),
+    );
+    let j = proof(vec![held], vec![]);
+    let why = "an absorbed site's quoted snippet was not found near its own line \
+               (parcels/main.py:9, parcels/main.py:12); the review marked it needs-review: \
+               The carrier may answer from memory.";
+    assert_eq!(j["held"], why, "{j}");
+    assert_eq!(j["found"][0]["words"]["held"], why, "{j}");
+    assert_eq!(j["found"][0]["words"]["title"], "the fault", "{j}");
+}
+
+#[test]
+fn a_row_thrown_out_or_not_assessed_keeps_its_words_and_another_rule_only_two() {
+    let out = with(
+        written(line(true), "the thrown out one"),
+        "captures",
+        json!({"engine_discarded": "its headline is a placeholder"}),
+    );
+    let open = with(
+        with(
+            written(line(true), "the open one"),
+            "kind",
+            json!("not_assessed"),
+        ),
+        "reason",
+        json!("pass_failed"),
+    );
+    let open = with(open, "reason_detail", json!("The helper is not here."));
+    let other = with(
+        written(line(false), "another matter"),
+        "rule_id",
+        json!("SEC-NO-OPEN-REDIRECT-1"),
+    );
+    let mut fault = report(vec![row(line(true)), open, other]);
+    fault["discarded"] = json!([out]);
+    let j = judged(fault, Some(report(vec![])), false);
+    let title = |list: &str| j[list][0]["words"]["title"].clone();
+    assert_eq!(title("discarded"), "the thrown out one", "{j}");
+    assert_eq!(j["verdict"], "not_judged", "{j}");
+    assert_eq!(title("not_assessed"), "the open one", "{j}");
+    // The row under another rule says what it is about and no more.
+    assert_eq!(
+        j["others"][0]["words"],
+        json!({
+            "title": "another matter",
+            "explanation": "The route waits for another matter. Nobody else is served.",
+        }),
+        "{j}"
+    );
+}

@@ -1,10 +1,13 @@
 //! What one repetition shows. The compare with the key is [`crate::arch_proof::judge::judge_run`]:
 //! this module only gives it the rows of the two inspections as one run over `fault` and `right`.
 
-use camerata_server::ai_audit::stage1_of;
+use camerata_server::ai_audit::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE;
+use camerata_server::ai_audit::{stage1_of, title_and_explanation};
 use camerata_server::engine_discard::reason_of;
 use camerata_server::junk_finding::JUNK_CONTENT_CAPTURE;
-use camerata_server::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
+use camerata_server::onboard::evidence_check::{
+    EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
+};
 use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::report_export::row_has_a_hold_of_its_own;
 use camerata_server::rule_fit::{
@@ -13,7 +16,7 @@ use camerata_server::rule_fit::{
 use camerata_server::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE;
 use serde::{Deserialize, Serialize};
 
-use crate::arch_proof::judge::{judge_run, row_on, WrongAt};
+use crate::arch_proof::judge::{judge_run, row_on, Wrong, WrongAt};
 use crate::arch_proof::key::{Accepted, Expect, Lines, Severity};
 use crate::arch_proof::rows::{saved_row, AlsoAt, Row, RunInput};
 use crate::arch_proof::DEFAULT_SLACK;
@@ -85,6 +88,24 @@ fn rate(accepted: Accepted, severity: &str) -> Rated {
     }
 }
 
+/// What the AI wrote in a finding, whole, so that a person can see later why it reported the place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Words {
+    pub title: String,
+    pub explanation: String,
+    /// The AI's own rating, before any limit. This and the fields below are only kept for a
+    /// finding of the tested rule. `None` when the row is filed under another rule or no rating
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_severity: Option<String>,
+    /// The code it quoted, as it wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Why an inspection would hold the finding for a reviewer, when it would.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
+}
+
 /// One reported row, as the result lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
@@ -97,6 +118,9 @@ pub struct Place {
     pub rule: String,
     /// What the place is: `planted`, `look-alike` or `elsewhere`.
     pub on: String,
+    /// What the AI wrote. `None` in a result kept before the words were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Words>,
 }
 
 /// How the row that reports the fault came to stand under the rule.
@@ -148,6 +172,9 @@ pub struct Judgement {
     /// Why the fault would be held for review, when every row that reports it would be.
     #[serde(default)]
     pub held: Option<String>,
+    /// The rows of the rule on the planted fault, held ones included.
+    #[serde(default)]
+    pub found: Vec<Place>,
     /// Rows of the rule where it must report nothing.
     pub wrong: Vec<Place>,
     /// Rows under other rules or under none. They decide nothing for the rule.
@@ -155,6 +182,9 @@ pub struct Judgement {
     /// Rows of the rule that the engine threw out. They decide nothing, and can explain a miss.
     #[serde(default)]
     pub discarded: Vec<Discarded>,
+    /// Rows that say the rule could not be assessed at a place.
+    #[serde(default)]
+    pub not_assessed: Vec<Place>,
     /// Why `right` was not inspected, when it was not needed any more.
     #[serde(default)]
     pub skipped: Option<String>,
@@ -208,8 +238,19 @@ fn hold_of(f: &Finding) -> Option<String> {
         .filter_map(|name| f.captures.get(*name))
         .cloned()
         .collect();
+    if let (Some(first), Some(sites)) = (
+        why.first_mut(),
+        f.captures.get(EVIDENCE_UNVERIFIED_SITES_CAPTURE),
+    ) {
+        let sites: Vec<&str> = sites.lines().collect();
+        first.push_str(&format!(" ({})", sites.join(", ")));
+    }
     if f.needs_review || f.confidence.as_deref() == Some("needs-review") {
-        why.push("the review marked it needs-review".to_string());
+        let unsure = f.captures.get(FINDER_UNSURE_WHY_CAPTURE);
+        why.push(format!(
+            "the review marked it needs-review{}",
+            unsure.map_or(String::new(), |own| format!(": {own}"))
+        ));
     }
     if why.is_empty() {
         why.push("the row carries a hold of its own".to_string());
@@ -228,6 +269,33 @@ fn filed_by(f: &Finding, rule: &str, report: &ScanReport) -> FiledBy {
         FiledBy::TheFinder
     } else {
         FiledBy::AMergedRow
+    }
+}
+
+/// The AI's own rating of a row of the rule. A row filed under another rule has that rule's.
+fn own_rating(f: &Finding, filed_by: FiledBy) -> Option<String> {
+    stage1_of(f)
+        .filter(|_| filed_by != FiledBy::AMergedRow)
+        .and_then(|s| s.severity)
+}
+
+/// What the AI wrote in `f`, a row of the tested rule.
+fn all_words(f: &Finding, filed_by: FiledBy) -> Words {
+    Words {
+        ai_severity: own_rating(f, filed_by),
+        code: Some(f.snippet.clone()).filter(|code| !code.trim().is_empty()),
+        held: hold_of(f),
+        ..told(f)
+    }
+}
+
+/// The title and the explanation alone.
+fn told(f: &Finding) -> Words {
+    let (title, explanation) = title_and_explanation(f);
+    Words {
+        title: title.to_string(),
+        explanation: explanation.to_string(),
+        ..Words::default()
     }
 }
 
@@ -260,6 +328,9 @@ fn shared_with(f: &Finding, rule: &str, filed_by: FiledBy) -> Option<String> {
     others.dedup();
     (raised && !others.is_empty()).then(|| others.join(", "))
 }
+
+/// The kind of a row that says its rule could not be assessed.
+const NOT_ASSESSED: &str = "not_assessed";
 
 /// The places of one finding as rows of `side`: the side stands where a repository's name stands
 /// and the repository's name goes in front of the path, as the key writes its places. A finding
@@ -339,45 +410,61 @@ pub fn judge(
             "elsewhere"
         }
     };
-    let place = |r: &Row, rule: &str| Place {
+    let place = |r: &Row, rule: &str, words: Words| Place {
         side: r.repo.clone(),
         at: format!("{}:{}", r.path, r.line),
         severity: r.severity.clone(),
         rule: rule.to_string(),
         on: on(r).to_string(),
+        words: Some(words),
     };
     let of_the_rule = |r: &Row| r.rules.iter().any(|id| id == rule);
     let mut rows = Vec::new();
+    // The words of each row, in the order of `rows`.
+    let mut words = Vec::new();
     let mut hits = Vec::new();
+    let mut found_at = Vec::new();
+    let mut not_assessed_at = Vec::new();
     let mut discarded = Vec::new();
     for (side, report) in &sides {
         for finding in &report.findings {
             let of_finding = rows_of(side, finding);
-            if of_finding
+            let filed_by = filed_by(finding, rule, report);
+            let said = if of_finding.iter().any(of_the_rule) {
+                all_words(finding, filed_by)
+            } else {
+                told(finding)
+            };
+            if let Some(r) = of_finding.first().filter(|r| of_the_rule(r)) {
+                if r.kind == NOT_ASSESSED {
+                    not_assessed_at.push(place(r, rule, said.clone()));
+                }
+            }
+            if let Some(r) = of_finding
                 .iter()
-                .any(|r| r.is_report() && of_the_rule(r) && on(r) == "planted")
+                .find(|r| r.is_report() && of_the_rule(r) && on(r) == "planted")
             {
-                let filed_by = filed_by(finding, rule, report);
+                found_at.push(place(r, rule, said.clone()));
                 hits.push(Hit {
                     severity: finding.severity.to_ascii_lowercase(),
                     shared_with: shared_with(finding, rule, filed_by),
-                    ai_severity: stage1_of(finding)
-                        .filter(|_| filed_by != FiledBy::AMergedRow)
-                        .and_then(|s| s.severity),
+                    ai_severity: said.ai_severity.clone(),
                     filed_by,
-                    held: hold_of(finding),
+                    held: said.held.clone(),
                 });
             }
+            words.extend(std::iter::repeat_n(said, of_finding.len()));
             rows.extend(of_finding);
         }
         for finding in &report.discarded {
             let reason = reason_of(finding).unwrap_or("no reason was recorded");
+            let filed_by = filed_by(finding, rule, report);
             discarded.extend(
                 rows_of(side, finding)
                     .iter()
                     .filter(|r| of_the_rule(r))
                     .map(|r| Discarded {
-                        place: place(r, rule),
+                        place: place(r, rule, all_words(finding, filed_by)),
                         reason: reason.to_string(),
                     }),
             );
@@ -392,8 +479,12 @@ pub fn judge(
     let hit = hits.into_iter().next();
     let others: Vec<Place> = rows
         .iter()
-        .filter(|r| r.is_report() && !of_the_rule(r))
-        .map(|r| place(r, r.rules.first().map_or("", String::as_str)))
+        .zip(&words)
+        .filter(|(r, _)| r.is_report() && !of_the_rule(r))
+        .map(|(r, said)| {
+            let rule = r.rules.first().map_or("", String::as_str);
+            place(r, rule, said.clone())
+        })
         .collect();
     let on_the_fault = rows.iter().any(|r| r.is_report() && on(r) == "planted");
 
@@ -418,6 +509,20 @@ pub fn judge(
             .iter()
             .map(|n| format!("{}: the rule was not assessed ({})", n.app, n.at)),
     );
+    // The compare names a wrong row by its place. Of several rows at one place each is taken once,
+    // in their order, so every one keeps its own words.
+    let mut taken = vec![false; input.rows.len()];
+    let mut words_at = |w: &Wrong| -> Option<Words> {
+        let n = input.rows.iter().enumerate().position(|(n, r)| {
+            !taken[n]
+                && r.is_report()
+                && of_the_rule(r)
+                && (r.app(), &r.path, r.line) == (w.app.as_str(), &w.path, w.line)
+                && r.severity == w.severity
+        })?;
+        taken[n] = true;
+        Some(words[n].clone())
+    };
     let held = hit.as_ref().and_then(|h| h.held.clone());
     let one_side = right.is_none() && !control;
     let passed = !found.is_empty() && missed.is_empty() && wrong.is_empty();
@@ -473,9 +578,11 @@ pub fn judge(
         rating,
         filed_by: hit.as_ref().map(|h| h.filed_by),
         held,
+        found: found_at,
         wrong: wrong
             .into_iter()
             .map(|w| Place {
+                words: words_at(&w),
                 side: w.app,
                 at: format!("{}:{}", w.path, w.line),
                 severity: w.severity,
@@ -489,6 +596,7 @@ pub fn judge(
             .collect(),
         others,
         discarded,
+        not_assessed: not_assessed_at,
         skipped,
         not_judged,
     }
