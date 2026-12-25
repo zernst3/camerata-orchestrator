@@ -30,7 +30,7 @@ const FINDING_DATASETS: [&str; 2] = [DS_ALL_FINDINGS, DS_FALSE_POSITIVES];
 /// The columns of `all-findings` and `false-positives` (one row shape), in the order the rows
 /// write them. A row of a deviation, a convention, a missing convention or a rule that could not be
 /// assessed adds its own payload columns at the end.
-const FINDING_COLUMNS: [&str; 57] = [
+const FINDING_COLUMNS: [&str; 60] = [
     "severity",
     "headline",
     "repo",
@@ -84,6 +84,9 @@ const FINDING_COLUMNS: [&str; 57] = [
     "convention_label",
     "standard_source",
     "differs_from_default",
+    "following_sites",
+    "other_places",
+    "checked_places",
     "observed_options",
     "left_to_client",
     "reason",
