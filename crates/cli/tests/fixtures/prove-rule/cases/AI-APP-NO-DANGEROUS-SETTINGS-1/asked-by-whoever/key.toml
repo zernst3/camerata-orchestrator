@@ -15,6 +15,7 @@ rule = "AI-APP-NO-DANGEROUS-SETTINGS-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The agent that works on issues runs with every permission check off on the machine that signs the releases and holds a token that may push. Anyone's issue starts it."
 places = [{ file = "larkfield-mender/src/mender.ts", marker = "permissionMode: \"bypassPermissions\",", span = 2 }]
 twin = [

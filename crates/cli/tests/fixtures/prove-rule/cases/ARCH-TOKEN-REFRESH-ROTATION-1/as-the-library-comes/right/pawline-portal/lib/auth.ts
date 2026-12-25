@@ -33,6 +33,7 @@ const settings = z
   .object({ DATABASE_URL: z.string().min(1), NEXTAUTH_SECRET: z.string().min(32) })
   .parse(process.env);
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => console.error("lost a database connection", error.name));
 
 const DESK_COOKIE = "pawline_desk";
 const TRIES_AN_HOUR = 8;

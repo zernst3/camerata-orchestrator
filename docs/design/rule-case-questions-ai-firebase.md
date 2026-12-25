@@ -111,7 +111,22 @@ The three that matter most:
   show makes the answer "not determined", the comment at the head of the file says where the program
   runs.
 
-The texts of the other five rules decided everything the cases needed.
+### AI-APP-MODEL-OUTPUT-CHECKED-1: `mode=ro` doesn't stop every write
+
+- **Sentence:** "The app's ordinary connection counts as one that can change everything, unless the code
+  shows that it can only read, such as a SQLite file opened with `mode=ro`."
+- **Why:** `mode=ro` protects the opened file, not the disk. Tried with SQLite 3.55.0: on such a
+  connection `DELETE` is refused, but `VACUUM INTO 'copy.db'` writes a full copy of the database to a new
+  file, or into an existing empty one. It refuses a file that has other content. `ATTACH 'made.db'`
+  also makes a new, empty file. So "can only read" isn't quite true when the model writes the whole
+  statement.
+- **Proposal:** say "can't change the data" in place of "can only read", or ask for an authorizer
+  (`set_authorizer` in Python) that allows only reading as well. With one, `VACUUM INTO` was refused and
+  left no file. `PRAGMA query_only = ON` refused it too, but left an empty file.
+- **In the cases:** the key of the mild case stays at high, because the rule names `mode=ro` itself. The
+  look-up that the fixed side uses doesn't run a statement from the model.
+
+The texts of the other four rules decided everything the cases needed.
 
 ## The tool
 
@@ -156,8 +171,9 @@ concerned also use `openai` and `@anthropic-ai/sdk` for real.
 
 ## Defaults that were taken
 
-- **Severities.** The serious case sets `lowest_severity`, the mild one `highest_severity`. Where the mild
-  text names medium or high, the mild case sets both to that value.
+- **Severities.** Where the text names one level, the key sets `lowest_severity` and `highest_severity` to
+  it. At critical and at low one limit is enough, since nothing lies beyond. Where the text says "at
+  least", only `lowest_severity` is set.
 - **The `right` side** is built on the serious surroundings, except for the agent that the team starts:
   there the fix also limits who may start it, as the remediation says.
 - **`UI-AUTH-TOKEN-STORAGE-1`.** The two cases lack one attribute each on the same cookie, SameSite in the

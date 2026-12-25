@@ -15,6 +15,7 @@ rule = "UI-AUTH-TOKEN-STORAGE-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The server sets the session cookie without HttpOnly, so every script on the page can read a login of three weeks."
 places = [{ file = "larksong-members/lib/members.ts", marker = "(await cookies()).set(SESSION_COOKIE, token, {", span = 6 }]
 twin = [{ file = "larksong-members/lib/members.ts", marker = "(await cookies()).set(SESSION_COOKIE, token, {", span = 7 }]

@@ -14,6 +14,7 @@ rule = "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The list of the live project holds a pattern that covers every subdomain."
 places = [{ file = "tern-kayaks-infra/infra/auth_settings.py", marker = "\"https://*.ternkayaks.example/**\"," }]
 twin = [{ file = "tern-kayaks-infra/infra/auth_settings.py", marker = "\"https://book.ternkayaks.example/auth/callback\",", span = 2 }]

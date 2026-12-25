@@ -13,6 +13,7 @@ rule = "AI-APP-TOOLS-ASK-FIRST-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The tool deletes all recipes of a cookbook for good as soon as the model calls it. The list of tools that wait for the cook names only the email."
 places = [
     { file = "saltbox-recipes/src/kitchen-chat.ts", marker = "clearOut: tool({", span = 11 },

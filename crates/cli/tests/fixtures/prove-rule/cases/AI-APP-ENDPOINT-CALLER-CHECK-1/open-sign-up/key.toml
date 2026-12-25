@@ -13,6 +13,7 @@ rule = "AI-APP-ENDPOINT-CALLER-CHECK-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The advice route starts a paid model call for each request of a signed in member and counts nothing. Anyone can make an account."
 places = [{ file = "fernwell-plant-care/src/server.ts", marker = "\"/plants/:id/advice\",", span = 31 }]
 twin = [{ file = "fernwell-plant-care/src/server.ts", marker = "takeOne(member.id, \"advice\", ADVICE_A_DAY)", span = 4 }]

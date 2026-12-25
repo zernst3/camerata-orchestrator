@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     office_token: SecretStr = Field(min_length=32)
     qdrant_api_key: SecretStr
     qdrant_url: str
+    documents_a_day: int = 40
     questions_a_day: int = 50
 
 
@@ -127,9 +128,22 @@ class NewDocument(BaseModel):
     text: str = Field(min_length=20, max_length=60_000)
 
 
+def count_document(person: Person) -> None:
+    with pool.connection() as db:
+        counted = db.execute(
+            """INSERT INTO document_days (person_id, day, documents) VALUES (%s, current_date, 1)
+               ON CONFLICT (person_id, day) DO UPDATE SET documents = document_days.documents + 1
+                WHERE document_days.documents < %s RETURNING documents""",
+            [person.id, settings.documents_a_day],
+        ).fetchone()
+    if counted is None:
+        raise HTTPException(status_code=429, detail="That was a lot today. Go on tomorrow.")
+
+
 @app.post("/documents", status_code=201)
 def store_document(document: NewDocument, person: SignedIn) -> dict[str, str]:
     """A signed lease, a letter to a tenant or the minutes of a meeting."""
+    count_document(person)
     document_id = str(uuid.uuid4())
     size = LETTERS_IN_A_PASSAGE
     passages = [document.text[at : at + size] for at in range(0, len(document.text), size)]

@@ -19,6 +19,7 @@ const settings = z
 
 const appOrigin = new URL(settings.APP_ORIGIN).origin;
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => console.error("lost a database connection", error.name));
 const claude = new Anthropic({
   apiKey: settings.ANTHROPIC_API_KEY,
   timeout: 40_000,

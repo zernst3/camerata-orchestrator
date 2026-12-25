@@ -13,6 +13,7 @@ import { z } from "zod";
 
 const settings = z.object({ DATABASE_URL: z.string().min(1) }).parse(process.env);
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => console.error("lost a database connection", error.name));
 
 const PARTS = ["soprano", "alto", "tenor", "bass"] as const;
 type Part = (typeof PARTS)[number];
