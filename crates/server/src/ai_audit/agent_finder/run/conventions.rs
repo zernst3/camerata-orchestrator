@@ -321,6 +321,7 @@ pub(super) fn conventions_from_answers(
             recommendation_reasoning: reasoning.clone(),
             evidence: evidence.clone(),
             assessed_sites: Some(uc.total),
+            other_sites: uc.total.saturating_sub(count),
             // Only an affirmative count licenses "the codebase follows it".
             currently_followed: Some(count > 0),
             ..RuleRecommendation::default()

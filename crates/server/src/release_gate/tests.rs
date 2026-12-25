@@ -1785,6 +1785,7 @@ fn mixed_scan_report() -> ScanReport {
                 convention_label: "Cursor pagination".to_string(),
                 standard_source: None,
                 differs_from_default: None,
+                other_places: 0,
             })),
         ),
         (

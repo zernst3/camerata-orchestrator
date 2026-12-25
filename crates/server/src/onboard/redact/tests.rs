@@ -46,6 +46,7 @@ fn kinds_carrying(text: &str) -> Vec<FindingKind> {
             convention_label: text.to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         }),
         FindingKind::NoConvention(NoConventionKind {
             observed_options: vec![ObservedOptionUsage {

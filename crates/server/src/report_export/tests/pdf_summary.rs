@@ -514,6 +514,7 @@ fn the_scorecards_and_the_cover_count_the_places_all_problems_lists() {
             convention_label: "a habit".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         }));
         rows.push(convention);
     }
@@ -577,9 +578,20 @@ fn your_conventions_is_counts_and_short_lines() {
             convention_label: "a habit".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         }));
         rows.push(f);
     }
+    let mut mostly = finding("ARCH-MOSTLY-1", "src/m.rs", 1, "low");
+    mostly.category = Some("performance".to_string());
+    mostly.kind = Some(FindingKind::ConventionObserved(ConventionObservedKind {
+        convention_option_id: String::new(),
+        convention_label: "a habit".to_string(),
+        standard_source: None,
+        differs_from_default: None,
+        other_places: 2,
+    }));
+    rows.push(mostly);
     let mut none = finding("ARCH-NONE-1", "src/n.rs", 1, "low");
     none.kind = Some(FindingKind::NoConvention(NoConventionKind {
         observed_options: Vec::new(),
@@ -606,7 +618,8 @@ fn your_conventions_is_counts_and_short_lines() {
     assert!(c.any);
     assert_eq!(
         c.followed_line,
-        "2 conventions followed consistently, in 2 areas."
+        "2 conventions followed consistently, in 2 areas. \
+         1 convention followed with some places done another way, in 1 area."
     );
     assert_eq!(
         c.none_adopted_line,

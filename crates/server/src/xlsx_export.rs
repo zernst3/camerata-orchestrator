@@ -2067,6 +2067,9 @@ fn build_deviation_groups(
 /// kind marker on its rows. The writer and the release gate's count reconciliation both read
 /// them from here, so the gate counts exactly the cells written.
 pub(crate) const CONVENTION_STATUS_FOLLOWED: &str = "Followed consistently, no exceptions found";
+/// A convention with no departure, while some of the places checked follow another option.
+pub(crate) const CONVENTION_STATUS_FOLLOWED_MOSTLY: &str =
+    "Followed, with some places done another way";
 pub(crate) const CONVENTION_STATUS_NONE_ADOPTED: &str = "No single convention adopted";
 /// A convention the reviewer set (convention model design, section 7), followed with no exception.
 pub(crate) const CONVENTION_STATUS_SET_BY_REVIEWER: &str =
@@ -2151,9 +2154,12 @@ pub(crate) fn pdf_conventions_of(
         .collect();
     let convention_rows = build_convention_rows(&conventions, corpus);
     let departures = build_deviation_groups(&others, corpus);
-    let followed: Vec<&ConventionRow> = convention_rows.iter().filter(|c| c.rank == 0).collect();
+    let (mostly, followed): (Vec<&ConventionRow>, Vec<&ConventionRow>) = convention_rows
+        .iter()
+        .filter(|c| c.rank == 0)
+        .partition(|c| c.status == CONVENTION_STATUS_FOLLOWED_MOSTLY);
     let open_questions = convention_rows.iter().filter(|c| c.open_question).count();
-    let none_adopted = convention_rows.len() - followed.len() - open_questions;
+    let none_adopted = convention_rows.len() - followed.len() - mostly.len() - open_questions;
     let areas = |names: Vec<&str>| -> usize {
         names
             .into_iter()
@@ -2161,19 +2167,28 @@ pub(crate) fn pdf_conventions_of(
             .len()
     };
     let word = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let followed_line = if followed.is_empty() {
-        String::new()
-    } else {
+    let conventions_line = |rows: &[&ConventionRow], how: &str| -> String {
+        if rows.is_empty() {
+            return String::new();
+        }
         format!(
-            "{} followed consistently, in {}.",
-            word(followed.len(), "convention", "conventions"),
+            "{} {how}, in {}.",
+            word(rows.len(), "convention", "conventions"),
             word(
-                areas(followed.iter().map(|c| c.category.as_str()).collect()),
+                areas(rows.iter().map(|c| c.category.as_str()).collect()),
                 "area",
                 "areas"
             )
         )
     };
+    let followed_line = [
+        conventions_line(&followed, "followed consistently"),
+        conventions_line(&mostly, "followed with some places done another way"),
+    ]
+    .into_iter()
+    .filter(|l| !l.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
     let split_line = if none_adopted == 0 {
         String::new()
     } else {
@@ -2275,7 +2290,7 @@ struct ConventionRow {
     /// The Row id of the row, for the links from All source rows. Not exported.
     #[serde(skip)]
     place_id: String,
-    /// 0 = a convention IS followed consistently, 1 = none adopted. Sorts the "doing well"
+    /// 0 = a convention IS followed (everywhere, or with other places), 1 = none adopted. Sorts the "doing well"
     /// block first, because that is this sheet's headline job.
     #[serde(skip)]
     rank: u8,
@@ -2321,7 +2336,9 @@ fn build_convention_rows(
             let (rank, status, convention_label, patterns_in_use) = match &row.kind.0 {
                 Some(FindingKind::ConventionObserved(c)) => (
                     0u8,
-                    if c.standard_source
+                    if c.other_places > 0 {
+                        CONVENTION_STATUS_FOLLOWED_MOSTLY.to_string()
+                    } else if c.standard_source
                         == Some(camerata_api_types::audit::StandardSource::Reviewer)
                     {
                         CONVENTION_STATUS_SET_BY_REVIEWER.to_string()
@@ -4938,6 +4955,7 @@ mod tests {
                 convention_label: String::new(),
                 standard_source: None,
                 differs_from_default: None,
+                other_places: 0,
             })),
             Some(FindingKind::NoConvention(NoConventionKind {
                 observed_options: Vec::new(),
@@ -5003,6 +5021,7 @@ mod tests {
                     convention_label: "Cursor pagination".to_string(),
                     standard_source: None,
                     differs_from_default: None,
+                    other_places: 0,
                 }),
             ),
             kinded(
@@ -7183,6 +7202,7 @@ mod tests {
                     convention_label: "Cursor pagination".to_string(),
                     standard_source: None,
                     differs_from_default: None,
+                    other_places: 0,
                 }),
             ),
             kinded(
@@ -8224,6 +8244,7 @@ mod tests {
                 convention_label: "Cursor pagination".to_string(),
                 standard_source: None,
                 differs_from_default: None,
+                other_places: 0,
             }),
         );
         conv.also_locations = vec![crate::onboard::MergedLocation::site(

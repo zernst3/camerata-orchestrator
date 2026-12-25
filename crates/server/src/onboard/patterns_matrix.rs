@@ -708,6 +708,7 @@ mod tests {
                 convention_label: "cursor pagination".to_string(),
                 standard_source: None,
                 differs_from_default: None,
+                other_places: 0,
             })),
         ));
         ran(&mut r, "acme/c", RULE, 1);
@@ -762,6 +763,7 @@ mod tests {
                 convention_label: "cursor pagination".to_string(),
                 standard_source: None,
                 differs_from_default: None,
+                other_places: 0,
             })),
         );
         followed.also_locations = vec![crate::onboard::MergedLocation::site(

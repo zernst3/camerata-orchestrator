@@ -251,6 +251,7 @@ pub async fn audit_repo(
                 no_convention: false,
                 observed_options: Vec::new(),
                 assessed_sites: None,
+                other_sites: 0,
                 currently_followed: None,
             });
             if let Some(opt) = a.options.iter().find(|o| o.id == final_id) {

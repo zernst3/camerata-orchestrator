@@ -60,6 +60,7 @@ fn convention(repo: &str) -> Finding {
             convention_label: "Authorization on the server".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         })),
         ..problem(repo, "src/routes.ts", 1)
     }

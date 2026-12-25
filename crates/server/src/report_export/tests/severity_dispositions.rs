@@ -1122,6 +1122,7 @@ fn req_w8_the_floor_never_applies_to_an_informational_kind() {
         convention_label: "Default".to_string(),
         standard_source: None,
         differs_from_default: None,
+        other_places: 0,
     }));
     assert_eq!(
         raise_to_rule_min_severity("info".to_string(), &observed, Some(&corpus)),

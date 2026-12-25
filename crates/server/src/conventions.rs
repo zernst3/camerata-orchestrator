@@ -889,6 +889,25 @@ fn has_departing_finder_row(c: &RuleConvention, rows: &[Finding]) -> bool {
     })
 }
 
+/// What an inspection says about a convention that has no departure. `others` places follow another
+/// option, so only with none of them is the convention followed "consistently".
+pub(crate) fn followed_sentence(
+    label: &str,
+    rule_id: &str,
+    followed: usize,
+    others: usize,
+) -> String {
+    if others == 0 {
+        format!(
+            "The codebase consistently follows \"{label}\" for {rule_id}. Zero violations were observed in this inspection."
+        )
+    } else if followed > others {
+        format!("The codebase mostly follows \"{label}\" for {rule_id}.")
+    } else {
+        format!("Part of the codebase follows \"{label}\" for {rule_id}.")
+    }
+}
+
 /// The one information row of a rule whose standard is followed with no departure.
 fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
     let place = standard.places.iter().find(|p| p.checked);
@@ -901,40 +920,51 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
         ),
         None => (String::new(), 0, standard.label.clone(), false),
     };
-    let reason = match c.standard.source {
-        StandardSource::Reviewer => format!(
+    let followed = standard.count.unwrap_or(0);
+    // Counted, not read off the departures: places of the rule's default beside an observed
+    // standard are no departure (A2), and an option can be counted without a listed place.
+    let places_of = |by_default: bool| -> usize {
+        c.options
+            .iter()
+            .filter(|o| o.option_id != standard.option_id)
+            .filter(|o| {
+                let status = option_status(c, &c.standard, &o.option_id);
+                (status == PlaceStatus::FollowsRuleDefault) == by_default
+            })
+            .map(|o| o.count.unwrap_or(0))
+            .sum()
+    };
+    let (by_default, another) = (places_of(true), places_of(false));
+    let mut reason = match (c.standard.source, by_default + another) {
+        (StandardSource::Reviewer, 0) => format!(
             "Convention set by the reviewer: \"{}\". No exceptions found.",
             standard.label
         ),
-        _ => {
-            // Places of the rule's default that sit beside an observed standard are no departure
-            // (A2), but they are not "consistent" either: say what is true.
-            let by_default: usize = c
-                .options
-                .iter()
-                .filter(|o| {
-                    option_status(c, &c.standard, &o.option_id) == PlaceStatus::FollowsRuleDefault
-                })
-                .map(|o| o.count.unwrap_or(0))
-                .sum();
-            if by_default == 0 {
-                format!(
-                    "The codebase consistently follows \"{}\" for {}. Zero violations were observed in this inspection.",
-                    standard.label, c.rule_id
-                )
-            } else {
-                let (places, verb) = if by_default == 1 {
-                    ("place", "follows")
-                } else {
-                    ("places", "follow")
-                };
-                format!(
-                    "The codebase mostly follows \"{}\" for {}. {by_default} {places} {verb} the rule's default instead, which is not counted as a departure.",
-                    standard.label, c.rule_id
-                )
-            }
-        }
+        (StandardSource::Reviewer, others) => format!(
+            "Convention set by the reviewer: \"{}\". {followed} of the {} places checked follow it.",
+            standard.label,
+            followed + others
+        ),
+        (_, others) => followed_sentence(&standard.label, &c.rule_id, followed, others),
     };
+    if by_default > 0 {
+        let places = if by_default == 1 {
+            "place follows"
+        } else {
+            "places follow"
+        };
+        reason.push_str(&format!(
+            " {by_default} {places} the rule's default instead, which is not counted as a departure."
+        ));
+    }
+    if another > 0 {
+        let places = if another == 1 {
+            "place does"
+        } else {
+            "places do"
+        };
+        reason.push_str(&format!(" {another} {places} it another way."));
+    }
     let mut f = Finding {
         repo: c.repo.clone(),
         path,
@@ -950,6 +980,7 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
             convention_label: standard.label.clone(),
             standard_source: Some(c.standard.source),
             differs_from_default: c.standard.differs_from_default.clone(),
+            other_places: by_default + another,
         })),
         ..Finding::default()
     };
@@ -1749,6 +1780,38 @@ mod tests {
         clean.options[0].count = Some(0);
         let text = observed_row(&clean, &clean.options[1].clone()).detail;
         assert!(text.contains("consistently follows"), "{text}");
+    }
+
+    /// An option can be counted without a listed place, so nothing departs in a row of its own.
+    #[test]
+    fn the_observed_row_names_every_place_that_is_done_another_way() {
+        let mut c = hearth(true);
+        c.options
+            .push(opt("queue", "Work goes to a queue", Some(2), &[]));
+        c.assessed_places = Some(7);
+        let seq = c.options[1].clone();
+        let row = observed_row(&c, &seq);
+        assert!(!row.detail.contains("consistently"), "{}", row.detail);
+        assert!(
+            row.detail.contains("2 places do it another way."),
+            "{}",
+            row.detail
+        );
+        let Some(FindingKind::ConventionObserved(kind)) = &row.kind else {
+            panic!("{row:?}");
+        };
+        assert_eq!(kind.other_places, 3);
+        // The same when the reviewer set the convention: every other option departs from it.
+        c.standard.source = StandardSource::Reviewer;
+        let text = observed_row(&c, &seq).detail;
+        assert!(!text.contains("No exceptions found"), "{text}");
+        assert!(
+            text.contains("4 of the 7 places checked follow it."),
+            "{text}"
+        );
+        // With a minority on the standard, not even "mostly" is true.
+        let few = followed_sentence("A", "R-1", 2, 4);
+        assert!(few.starts_with("Part of the codebase follows"), "{few}");
     }
 
     /// #1129: the client reads this row, and the report calls the work an inspection.

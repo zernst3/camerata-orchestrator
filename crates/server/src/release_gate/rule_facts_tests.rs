@@ -204,6 +204,7 @@ fn reviewed_of(
                         convention_label: "One way".to_string(),
                         standard_source: None,
                         differs_from_default: None,
+                        other_places: 0,
                     }));
                 }
                 let ruling = match found {

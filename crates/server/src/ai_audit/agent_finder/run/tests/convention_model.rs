@@ -271,6 +271,22 @@ async fn a_place_of_the_rule_default_is_not_a_departure_from_an_observed_standar
     let par = c.options.iter().find(|o| o.option_id == "par").unwrap();
     assert_eq!(par.places[0].status, PlaceStatus::FollowsRuleDefault);
     assert!(par.places[0].checked && !par.places[0].text.is_empty());
+    // It is no departure, and the row may not say "no exceptions" about it either.
+    let row = rows.iter().find(|f| f.rule_id == PAR).unwrap();
+    assert!(
+        !row.detail.contains("consistently") && !row.detail.contains("Zero violations"),
+        "{}",
+        row.detail
+    );
+    assert!(
+        row.detail.contains("mostly follows") && row.detail.contains("4 of the 5 places checked"),
+        "{}",
+        row.detail
+    );
+    let Some(FindingKind::ConventionObserved(kind)) = &row.kind else {
+        panic!("{row:?}");
+    };
+    assert_eq!(kind.other_places, 1);
 }
 
 fn env_corpus() -> camerata_rules::RuleSet {

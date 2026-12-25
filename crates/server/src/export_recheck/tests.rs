@@ -1990,6 +1990,7 @@ async fn a_dependency_a_runtime_and_a_convention_row_on_a_missing_file_are_held(
         convention_label: "Repository layer".to_string(),
         standard_source: None,
         differs_from_default: None,
+        other_places: 0,
     }));
     for row in [
         with_rule(crate::dep_audit::DEP_AUDIT_RULE_ID),
