@@ -1196,7 +1196,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    |---|---|---|
    | **Defect** | An objective fault at this place. Act on it. | All problems |
    | **Deviation** (the workbook says a departure) | A consistency violation against the convention the codebase itself predominantly follows: "2 of 47 assessed endpoints do not use URI versioning". The numerator, the denominator (when it could be counted honestly) and the convention's own name come as separate fields, not prose to read. | All problems (per place) and Departures (one row per rule) |
-   | **Convention observed** | The codebase consistently follows this convention and there are zero violations. This is not filler: it is the decision set the inspection derived from the code, and it is what governance will later enforce. | Your conventions |
+   | **Convention observed** | The codebase follows this convention and nothing departs from it. When some of the places checked follow another accepted way, such as the rule's own default, the row says how many. This is not filler: it is the decision set the inspection derived from the code, and it is what governance will later enforce. | Your conventions |
    | **No convention** | No convention has been adopted here; the codebase is inconsistent with no clear majority. Exactly one row per rule, never one per place. | Your conventions |
    | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched, the model declined or a file the rule needed could not be read (for example it took longer to read than the **Batch highlight budget per file**, and the row names that budget and its value). An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
 
@@ -2111,10 +2111,10 @@ server refuses a blank reason either way.
    `capped from high: a consistency deviation is at most medium` (a deviation caps at medium unless
    its rule says otherwise) or `set to info: the row has no file and line`. Steps that both applied
    are joined in order with ", then ". When no bound moved the severity but the rule has bounds, the
-   line quietly states them: `rule: at least high, at most critical`. On a row the agent finder
-   reported, the model's own rating stands against a rule's minimum, which is guidance only; the one
-   raise kept is for unauthenticated access (at least High, and Critical when the wording shows sensitive data, a
-   write or a full compromise). The wording caps and a rule's ceiling still apply to agent rows.
+   line quietly states them: `rule: at least high, at most critical`. The bounds also
+   apply to a row the agent finder reported: it is never below its rule's minimum, except in a test file,
+   where it stays at low unless it is about a secret. Unauthenticated access is at least High there, and Critical when the wording
+   shows sensitive data, a write or a full compromise.
 6. **Where** (repo, file and line) and the stored code snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
    reach, rank 12 · why "..." · outlier: different object "..."`) lines.
@@ -2544,7 +2544,7 @@ turns it on for that run (and for a resume of it).
 - **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
 - **On**, the checklist is a short index instead, one entry per rule with its id, title, its stacks,
   the file that holds its text and when it applies (shown only when the rule has its own line saying
-  so). A long entry goes on over indented lines. Each rule's full text (its directive, suggested severity and options) is a
+  so). A long entry goes on over indented lines. Each rule's full text (its directive, severity and options) is a
   file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
   rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
   **not a problem here** answer counts only when the tool trace shows the agent read that rule's
@@ -6251,7 +6251,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   count. It is not the group reviewer, which is the model step that makes rule groups.
 - **Kind**: what a row says. **Defect** (an objective fault), **Deviation** (a place that departs from
   a convention the codebase mostly follows; it caps at medium by default), **Convention observed** (the
-  codebase follows it everywhere; zero violations), **No convention** (the codebase is split with no
+  codebase follows it and nothing departs from it; the row says when some places do it another way), **No convention** (the codebase is split with no
   clear majority; one row per rule), **Not assessed** (the rule was armed but could not be evaluated;
   an honesty row), and **Unspecified** (a row that reached the screen with no kind: a gap in Camerata,
   shown in the Queue with an alarm chip).

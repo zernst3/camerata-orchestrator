@@ -4296,7 +4296,7 @@ discriminator plus the variant's own payload fields as siblings:
 |---|---|---|---|
 | `Defect` | `defect` | An objective fault at a site. Arises from a `kind = "defect"` rule, from a `decision` / `default_with_exceptions` rule whose decided option is flagged `violates`, or from any deterministic producer whose whole vocabulary is faults (the content floor, external-tool previews, the dependency audit, the architectural checkers, the model's advisory pass). Carries no payload: provenance is already a structured axis on the row. | Per site |
 | `Deviation(DeviationKind)` | `deviation` | A consistency violation against the convention the codebase itself predominantly follows. Carries `deviating_sites` (numerator), `assessed_sites` (optional honest denominator), and the observed majority convention as corpus identity (`convention_option_id` + the AUTHORED `convention_label`). | One row per deviating site, with group-level numbers repeated verbatim on each |
-| `ConventionObserved(..)` | `convention_observed` | The codebase consistently follows a convention and there are zero violations. Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
+| `ConventionObserved(..)` | `convention_observed` | The codebase follows a convention and nothing departs from it. `other_places` counts the places checked that follow another option (the rule's own default is no departure, but it is another option): only with 0 may a text say "consistently" or "no exceptions", else the row, the triage screens, the workbook and the report say that some places do it another way. `checked_places` is the number of places checked, which the workbook shows as "Places looked at". Loading a saved inspection fills in both from the rule's record (`conventions::complete_observed_rows`). Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
 | `NoConvention(..)` | `no_convention` | No convention has been adopted; the codebase is inconsistent with no clear majority. Carries the observed per-option split. | Exactly one row per rule, never N |
 | `NotAssessed(..)` | `not_assessed` | The rule was armed but could not be evaluated. Closed reason vocabulary (`pass_failed` / `no_files_matched` / `tool_failed` / `model_declined`) plus verbatim detail. An honesty row, structurally distinguishable from "assessed and clean". | One row per rule |
 
@@ -5781,8 +5781,8 @@ command inspects every case of the rules it is given. A case holds:
   (`arch_proof::key::Accepted`). The key of an app (`arch-proof`) refuses both, since its rule has a
   range there.
 
-**Why the severity is judged.** On the rows of the agent finder a rule's `min_severity` is guidance
-(`rule_minimum_is_guidance`), so nothing raises a rating that is too low. The operator reads high and
+**Why the severity is judged.** A rule's `min_severity` raises a rating that is too low only up to
+that minimum. Above it the rating is the agent's, from the rule's own words. The operator reads high and
 critical closely and only skims the rest, so a serious fault rated medium is as bad as a missed one.
 Two cases of one rule with the same fault, once harmless and once serious, show that the rating
 follows the code. The first pair is `ARCH-NO-PAN-STORAGE-1`, with the severities from the rule's own
@@ -7715,9 +7715,8 @@ later failure comes back as a failed run with the usage of every paid turn, neve
 `agent_finder/checklist.rs`. `Checklist::build` takes the rules the AI tier checks for the repo and
 keeps the ones with at least one of the piece's files in scope (the rule's `applies_to` routing, when
 the `applies_to_routing` efficiency measure is on). Each rule shows its id, title, the directive of
-the project's chosen option (else the default), the corpus severity range as a suggestion and its
-options. A directive's severity orders are turned into guidance, because the engine no longer holds
-an agent's row to a rule's minimum ("Report at high severity when" becomes "Usually high when").
+the project's chosen option (else the default) in the rule's own words, the lowest and highest
+severity the engine holds its rows to and its options.
 
 **A saved choice the library no longer offers (#1642).** A rule can lose an option. A project that
 had chosen it keeps the option id in its ruleset, and that choice is read as no choice:
@@ -7757,7 +7756,11 @@ their twins are `crates/server/tests/fixtures/waiting_rules/`, read by
 The checklist asks the agent to do three things, then write `_camerata/out/checklist.json`:
 
 1. **Cite.** For each problem it already reported that breaks a rule on the list, record the
-   problem's number and the rule id. A problem that breaks no rule stays as it is.
+   problem's number, the rule id and the severity the problem has under that rule. When the rule says
+   how severe such a fault is, that counts; when it leaves it open the agent keeps its own rating,
+   and between two levels it takes the higher one. A problem that breaks no rule stays as it is. A rule is
+   never cited for a place that the rule itself calls correct: a problem reported there for another
+   reason stays without a rule.
 2. **Answer every rule**, one answer each, with one of four answers.
    * `problems` with the numbers of its problems;
    * `clean` with up to three places it checked, each a file and line it read;
@@ -7767,9 +7770,12 @@ The checklist asks the agent to do three things, then write `_camerata/out/check
      reason would name a real cost and call it small (that is a problem at low severity);
    * `not_applicable`, only when this part has no code of the kind the rule governs, with one
      sentence saying what is absent.
-   For a rule with options it also gives the counts, and up to ten places for each option.
-3. **Add.** A problem only if it would report it to this client on its own judgment, rated by
-   itself. A rule that asks for something the code needs and does not have is a problem. When in
+   For a rule with options it also gives the counts, and up to ten places for each option. When a
+   rule is broken at one place, the agent searches the rest of its part for the same fault and lists
+   every place.
+3. **Add.** A problem only if it would report it to this client on its own judgment, at the
+   severity the rule gives, else at its own. The problem's label is the rule's id, or a label of the
+   agent's own when the rule itself calls the place correct. A rule that asks for something the code needs and does not have is a problem. When in
    doubt it writes the problem with `sure: unsure`.
 
 **The checks in code** (`Checklist::check_with_shown`). Nothing the model says about its own work is
@@ -8443,9 +8449,14 @@ problems never reads as one cause. Then:
   share one fix. A place that cannot be checked is a problem needing a decision.
 * Lines are anchored. Rows the parser threw out are set aside. Same-rule same-place rows are
   deduplicated at the highest severity. Rows at one place are collapsed and merged.
-* **Severity.** The agent's own rating stands. The corpus floors are guidance for an agent row
-  (`rule_minimum_is_guidance`): a rule's minimum does not raise it. The one raise kept is the
-  unauthenticated access floor (R-8). The ceilings still apply.
+* **Severity.** The agent rates a problem before it has seen the rules. When it then cites a rule it
+  rates the problem again, and the severity in the citation replaces the first one
+  (`reply::rate_by_citation`; with several rules the highest counts, and a citation without a
+  severity stands for the first rating). The cited rule that allows the highest severity is the
+  row's rule. A note of the run names every problem whose severity changed. After
+  that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
+  a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
+  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
 * **The injection backstop.** After the pieces and the joints, the finder runs the deterministic
@@ -8996,9 +9007,9 @@ located row only), then the null location net (no path and line 0 becomes `info`
   bounds that are still the last things that moved the shown severity are listed: the walk goes back
   from the shown severity and stops at the first move that does not chain to it. A severity the
   reviewer set is the reviewer's own and shows no bound move.
-* For an agent finder row, and for a style linter row that is not a security check, the rule's
-  minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does not raise
-  the row. The model's rating stands. The one raise kept is the unauthenticated access floor (R-8).
+* For an agent finder row in a test file (except about a secret), and for a style linter row that is not a security check, the
+  rule's minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does
+  not raise the row. Every other agent finder row is held to its rule's minimum.
 * A row either reviewer doubted is held at its severity, not raised (section 6g, `follow_reviewers`).
   The note the client may read says only "Severity held at <level> pending a decision." The operator's
   detail names the reviewer and the floor held back (`SEVERITY_HOLD_DETAIL_CAPTURE`).
@@ -9026,7 +9037,7 @@ it has one.
 | `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
 | `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
-| `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: only a recorded raise (R-8) lifted it. Never when the reviewer set the severity. |
+| `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: the unauthenticated access floor (R-8) lifted it. A raise to its rule's own minimum is no doubt. Never when the reviewer set the severity. |
 | `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row. |
 | `finder_unsure` ("Finder unsure") | an agent finder row the model marked `unsure`. The model's own `unsure_why` sentence follows the reason. |
 

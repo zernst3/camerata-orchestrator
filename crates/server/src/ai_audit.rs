@@ -213,6 +213,9 @@ pub struct RuleRecommendation {
     /// honesty only.
     #[serde(default)]
     pub assessed_sites: Option<usize>,
+    /// How many of `assessed_sites` follow another option than the recommended one.
+    #[serde(default)]
+    pub other_sites: usize,
     /// W21/W22 — whether the codebase ACTUALLY FOLLOWS the recommended option today, as
     /// distinct from the rule's concern merely applying to it.
     ///
@@ -268,6 +271,7 @@ impl Default for RuleRecommendation {
             no_convention: false,
             observed_options: Vec::new(),
             assessed_sites: None,
+            other_sites: 0,
             currently_followed: None,
             applicable: true,
         }

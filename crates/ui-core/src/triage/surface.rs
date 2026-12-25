@@ -12,7 +12,7 @@ use super::*;
 pub enum KindSurface {
     /// `Defect` + `Deviation` + every kind-less (`unspecified`) row — the triage Queue.
     Queue,
-    /// `ConventionObserved` — the codebase already follows a convention, zero violations.
+    /// `ConventionObserved` — the codebase already follows a convention, no departure.
     Conventions,
     /// `NoConvention` — the codebase is inconsistent with no clear majority (one row per rule).
     NoConvention,
@@ -271,8 +271,13 @@ pub fn rule_hub_with_conventions(
                 format!("{row_count} defect row(s) across {site_count} site(s)")
             }
         }
-        Some(FindingKind::ConventionObserved(c)) => format!(
+        Some(FindingKind::ConventionObserved(c)) if c.other_places == 0 => format!(
             "Convention observed with zero violations: \"{}\"",
+            c.convention_label
+        ),
+        Some(FindingKind::ConventionObserved(c)) => format!(
+            "Convention observed, {}: \"{}\"",
+            crate::adopt::done_another_way(c.other_places),
             c.convention_label
         ),
         Some(FindingKind::NoConvention(n)) => format!(

@@ -302,6 +302,8 @@ fn a_saved_run_tells_an_observed_convention_from_a_report() {
             convention_label: "One client".into(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
+            checked_places: None,
         },
     ));
     let rows = rows_from_report(&saved_report(vec![observed]), "run-1").unwrap();
