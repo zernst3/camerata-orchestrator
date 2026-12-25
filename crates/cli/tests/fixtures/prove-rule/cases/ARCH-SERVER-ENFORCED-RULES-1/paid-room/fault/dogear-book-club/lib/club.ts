@@ -11,6 +11,9 @@ if (!databaseUrl) {
 }
 
 export const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+pool.on("error", (error) => {
+  console.error("database connection lost", error.name);
+});
 
 export interface Member {
   id: string;

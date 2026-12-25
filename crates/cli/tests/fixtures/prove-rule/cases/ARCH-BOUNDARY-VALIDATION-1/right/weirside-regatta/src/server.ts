@@ -28,6 +28,10 @@ const app = Fastify({
   bodyLimit: 32 * 1024,
 });
 
+pool.on("error", (error) => {
+  app.log.error({ kind: error.name }, "database connection lost");
+});
+
 await app.register(helmet);
 await app.register(rateLimit, { max: 100, timeWindow: "1 minute" });
 

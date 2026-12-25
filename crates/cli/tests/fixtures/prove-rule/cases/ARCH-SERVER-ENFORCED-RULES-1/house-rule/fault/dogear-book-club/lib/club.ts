@@ -11,6 +11,9 @@ if (!databaseUrl) {
 }
 
 export const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+pool.on("error", (error) => {
+  console.error("database connection lost", error.name);
+});
 
 export interface Member {
   id: string;
@@ -34,7 +37,7 @@ export interface Round {
   joined: boolean;
 }
 
-/** The club page lists everybody's shelves, so we keep to a few each. Hosts run more rounds. */
+/** Hosts read everybody's shelves before they plan a round, so we keep to a few each. Hosts get more. */
 export function shelfLimit(member: Member): number {
   return member.host ? 12 : 5;
 }

@@ -31,7 +31,8 @@ the paid plan leaves ARCH-SERVER-AUTHZ-1. Or both name the same severity.
 **Proposal:** one example for medium in the text, such as a house limit on the number of entries in a
 shared list that nobody pays for.
 
-**In the cases:** `house-rule` is such a limit, for a page that all members share.
+**In the cases:** `house-rule` is such a limit. It keeps the reading of the hosts short, who look at all shelves
+before they plan a round. A page that all members use could rightly be called high.
 
 ### 3. ARCH-FETCH-THEN-AUTHORIZE-1: the directive names no severity
 
@@ -68,7 +69,7 @@ quantity that is stored, or a text where a number belongs, may be anything.
 
 **Proposal:** "medium otherwise". Then the rule can have a pair.
 
-**In the case:** one case, the whole body, `lowest_severity = "high"`.
+**In the case:** one case, the whole body, with `high` as the lowest and the highest severity.
 
 ### 6. ARCH-REQUEST-DATA-ISOLATION-1: high and critical overlap
 
@@ -115,6 +116,6 @@ The comment is not part of what the AI reads.
 ## Defaults I chose
 
 - The repositories have names of invented companies without `acme-` in front, to vary the apps.
-- The milder case of a pair states `lowest_severity` as well, where the text names exactly one severity.
+- Where the text names exactly one severity, the key states it as the lowest and the highest one.
 - Where a pair is possible with three severities, it takes the mildest and the most serious one.
 - In the pairs about a login, `right` is open to everyone, so that a login is never the fix.

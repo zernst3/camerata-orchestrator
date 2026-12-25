@@ -8,6 +8,9 @@ const settings = z
   .parse({ DATABASE_URL: process.env.DATABASE_URL, CALENDAR_URL: process.env.CALENDAR_URL });
 
 export const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => {
+  console.error("database connection lost", error.name);
+});
 
 export interface Cottage {
   id: string;

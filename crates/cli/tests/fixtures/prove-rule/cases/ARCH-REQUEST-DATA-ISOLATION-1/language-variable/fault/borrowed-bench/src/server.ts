@@ -16,6 +16,9 @@ const settings = z
 
 const siteOrigin = new URL(settings.SITE_ORIGIN).origin;
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+pool.on("error", (error) => {
+  console.error("database connection lost", error.name);
+});
 
 const LOAN_DAYS = 14;
 const HOURS_REFRESH_MS = 10 * 60 * 1000;
@@ -59,13 +62,12 @@ let language: Language = "en";
 const app = express();
 app.set("trust proxy", 1);
 app.use(helmet());
-app.use(express.json({ limit: "20kb" }));
-app.use(cookieParser());
-
 app.use((req, res, next) => {
   language = req.acceptsLanguages("en", "cy") === "cy" ? "cy" : "en";
   next();
 });
+app.use(express.json({ limit: "20kb" }));
+app.use(cookieParser());
 
 function refuse(res: Response, status: number, problem: Problem) {
   res.status(status).json({ problem, text: texts[language][problem] });

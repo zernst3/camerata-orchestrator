@@ -15,6 +15,7 @@ rule = "ARCH-BOUNDARY-VALIDATION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The body is only typed, not checked, and all of it goes into the new row. A club that adds feePaid to it stands on the start list without paying."
 places = [
     { file = "weirside-regatta/src/server.ts", marker = "\"/regattas/:id/entries\"", span = 16 },

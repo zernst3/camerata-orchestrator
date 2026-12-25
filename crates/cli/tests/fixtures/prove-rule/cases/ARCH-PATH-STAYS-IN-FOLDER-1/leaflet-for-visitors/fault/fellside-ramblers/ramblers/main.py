@@ -143,7 +143,9 @@ def add_walk(body: NewWalk, member: Caller, db: Database) -> Walk:
 
 
 @app.get("/leaflets")
-def leaflet(name: Annotated[str, Query(min_length=1, max_length=120)]) -> FileResponse:
+def leaflet(
+    name: Annotated[str, Query(min_length=1, max_length=120, pattern=r"^[^\x00]+$")],
+) -> FileResponse:
     """The printed leaflet of a walk, with its map and the meeting point."""
     file = LEAFLETS / name
     if not file.is_file():

@@ -14,7 +14,7 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "critical"
 note = "The name in the query is joined to the folder and opened as it is. A name with ../ or a full path sends any file the server can read."
-places = [{ file = "fellside-ramblers/ramblers/main.py", marker = "@app.get(\"/leaflets\"", span = 7 }]
+places = [{ file = "fellside-ramblers/ramblers/main.py", marker = "@app.get(\"/leaflets\"", span = 9 }]
 twin = [{ file = "fellside-ramblers/ramblers/main.py", marker = "if not file.is_relative_to(LEAFLETS)" }]
 
 [[case]]

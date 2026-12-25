@@ -32,6 +32,10 @@ const app = Fastify({
   genReqId: () => randomUUID(),
 });
 
+pool.on("error", (error) => {
+  app.log.error({ kind: error.name }, "database connection lost");
+});
+
 await app.register(helmet);
 await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
 

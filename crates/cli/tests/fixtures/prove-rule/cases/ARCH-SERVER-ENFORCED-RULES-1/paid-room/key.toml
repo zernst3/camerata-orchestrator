@@ -13,6 +13,7 @@ rule = "ARCH-SERVER-ENFORCED-RULES-1"
 expect = "finding"
 shape = "across parts"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The form stops at the number of shelves of the member's plan. The Server Action behind it adds any number."
 places = [
     { file = "dogear-book-club/app/shelves/actions.ts", marker = "export async function addShelf(", span = 16 },

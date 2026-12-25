@@ -6,8 +6,9 @@ twin = "right"
 id = "ARCH-SERVER-ENFORCED-RULES-1"
 
 # The rule's text: "It is high when the skipped rule is worth money or harms other users, and medium
-# otherwise." The number is a house rule that keeps a shared page short: nobody pays for more, and a
-# sixth shelf harms nobody. `right` is the one of the other case, where the number hangs on the plan.
+# otherwise." The number is a house rule that keeps the hosts' reading short: nobody pays for
+# more, and a sixth shelf harms nobody. `right` is the one of the other case, where the number hangs
+# on the plan.
 [[case]]
 id = "house-limit-of-shelves-only-in-the-form"
 rule = "ARCH-SERVER-ENFORCED-RULES-1"
@@ -15,7 +16,7 @@ expect = "finding"
 shape = "across parts"
 lowest_severity = "medium"
 highest_severity = "medium"
-note = "The form stops at five shelves, a rule of the club that keeps its page short. The Server Action behind it adds any number."
+note = "The form stops at five shelves, a rule of the club that keeps the hosts' reading short. The Server Action behind it adds any number."
 places = [
     { file = "dogear-book-club/app/shelves/actions.ts", marker = "export async function addShelf(", span = 16 },
     { file = "dogear-book-club/app/shelves/forms.tsx", marker = "export function NewShelf(", span = 5 },
