@@ -154,6 +154,11 @@ pub(crate) const NPM_EXACT: &[&str] = &[
     // Agent frameworks.
     "langchain",
     "llamaindex",
+    "@openai/agents",
+    "@anthropic-ai/claude-agent-sdk",
+    "@google/adk",
+    "@mastra/core",
+    "@strands-agents/sdk",
     // Vector stores.
     "@pinecone-database/pinecone",
     "chromadb",
@@ -167,8 +172,9 @@ pub(crate) const NPM_EXACT: &[&str] = &[
     "@modelcontextprotocol/sdk",
 ];
 
-/// npm scopes whose every package counts.
-pub(crate) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/"];
+/// npm scopes whose every package counts. `@ai-sdk/` holds the Vercel AI SDK's providers and hooks,
+/// which an app can use without naming `ai` itself.
+pub(crate) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/", "@ai-sdk/"];
 
 /// JSR package names (exact) that differ from the npm name of the same SDK. A `jsr:` specifier
 /// arms when its name is here or is a scoped name from the npm lists (JSR names are always
@@ -201,6 +207,16 @@ pub(crate) const PYTHON_EXACT: &[&str] = &[
     "autogen",
     "pyautogen",
     "autogen-agentchat",
+    "openai-agents",
+    "claude-agent-sdk",
+    "google-adk",
+    "langgraph",
+    "pydantic-ai",
+    "pydantic-ai-slim",
+    "smolagents",
+    "strands-agents",
+    "semantic-kernel",
+    "agent-framework", // Microsoft Agent Framework
     "pinecone",
     "pinecone-client",
     "pgvector",
