@@ -6,14 +6,15 @@ twin = "right"
 id = "ARCH-TOKEN-REFRESH-ROTATION-1"
 
 # The rule's text: "The fault is an access token for a person's login that lives for days or longer
-# and that the server accepts by its signature alone, with nothing looked up on the way". And: "Every
-# case except that library default is medium at least." Here the app sets 180 days itself.
+# and that the server accepts by its signature alone, with nothing looked up on the way". And: "every
+# case except that library default is high when the login lasts for more than 30 days or never ends,
+# and medium otherwise." Here the app sets 180 days itself.
 [[case]]
 id = "owner-session-of-half-a-year"
 rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
+lowest_severity = "high"
 note = "The app sets the life of an owner's token to 180 days, and no request looks anything up. Blocking an owner doesn't end it."
 places = [
     { file = "pawline-portal/lib/auth.ts", marker = "session: { strategy: \"jwt\", maxAge: 180 * 24 * 60 * 60 }," },

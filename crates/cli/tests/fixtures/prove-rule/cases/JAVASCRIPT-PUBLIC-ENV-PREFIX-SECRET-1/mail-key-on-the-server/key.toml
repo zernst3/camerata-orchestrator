@@ -5,9 +5,10 @@ twin = "right"
 [[rule]]
 id = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
 
-# The rule's text: "When the code shows that only server files read the variable [...] that is medium when
-# the value opens all data or moves money [...] and low for any other secret." The key sends mail and
-# opens nothing else.
+# The rule's text: "When the code shows that only server files read the variable [...] that is high
+# for a Supabase secret or service_role key and for the project's JWT secret, medium for another value
+# that opens all data or moves money [...] and low for any other secret." The key sends mail and opens
+# nothing else.
 [[case]]
 id = "mail-key-with-the-public-prefix"
 rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"

@@ -6,7 +6,8 @@ twin = "right"
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
 
 # The rule's text: "It is critical when a forged event can bring a product, access, credit, money or
-# an account and high otherwise." Here a made-up event adds paid lessons.
+# an account, also by changing the address that somebody signs in with, and high otherwise." Here a
+# made-up event adds paid lessons.
 [[case]]
 id = "stripe-events-add-lessons-unchecked"
 rule = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"

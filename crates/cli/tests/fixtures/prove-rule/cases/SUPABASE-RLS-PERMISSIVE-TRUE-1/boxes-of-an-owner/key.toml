@@ -5,9 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
 
-# The rule's text: "An update policy with a real `using` and `with check (true)` is a smaller fault:
-# a user can hand a row to someone else." The comment on its floor: "Medium is for smaller cases,
-# such as an update policy that lets a user hand a row to someone else."
+# The rule's text: "An update policy with a real `using` and `with check (true)` is a smaller fault,
+# at medium: a user can hand a row to someone else."
 [[case]]
 id = "box-handed-to-somebody-else"
 rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"

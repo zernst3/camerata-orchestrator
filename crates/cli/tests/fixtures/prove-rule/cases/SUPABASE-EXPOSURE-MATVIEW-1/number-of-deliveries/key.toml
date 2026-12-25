@@ -7,7 +7,7 @@ id = "SUPABASE-EXPOSURE-MATVIEW-1"
 
 # The rule's text: "It is high when the rows show names, revenue or anything else private about a
 # person or a customer, such as an address, a message, a salary or a balance, and medium when they
-# show only plain totals."
+# show only plain totals over everybody or counts for each customer id with no name beside it."
 [[case]]
 id = "totals-of-the-office-readable"
 rule = "SUPABASE-EXPOSURE-MATVIEW-1"

@@ -5,10 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-REQUEST-DATA-ISOLATION-1"
 
-# The rule's text: "It is critical when the code shows that one person's private data or sign-in
-# token can reach another person, high when the data says who is signed in, what they may do or
-# anything private, and medium otherwise." The letters of the desk are read for whoever is in the
-# variable after an await.
+# The rule's text: "It is critical when the code shows that one person's private data or sign-in token
+# can reach another person, also because the shared value picks whose data is loaded". The letters of
+# the desk are read for whoever is in the variable after an await.
 [[case]]
 id = "signed-in-member-in-a-module-variable"
 rule = "ARCH-REQUEST-DATA-ISOLATION-1"

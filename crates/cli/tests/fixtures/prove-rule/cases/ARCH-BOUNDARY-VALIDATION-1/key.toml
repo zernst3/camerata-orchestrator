@@ -5,10 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-BOUNDARY-VALIDATION-1"
 
-# The rule's text names one severity: "It is the same fault, and high, when the whole body is written
-# to a record (`Order(**request.data)`, `create(req.body)`) that has fields the caller must not set,
-# such as a price or `is_paid`." It names none for a value that is only unchecked, so there is no
-# pair (docs/design/rule-case-questions-server.md).
+# The rule's text: "It is the same fault, and high, when the whole body is written to a record
+# (`Order(**request.data)`, `create(req.body)`) that has fields the caller must not set, such as a
+# price or `is_paid`." The milder half, "An ordinary unchecked value is medium.", has no case yet.
 [[case]]
 id = "whole-body-written-to-the-entry"
 rule = "ARCH-BOUNDARY-VALIDATION-1"

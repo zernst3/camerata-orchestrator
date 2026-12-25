@@ -5,11 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-FUNC-SEARCH-PATH-1"
 
-# The comment on the rule's floor: "The attack needs someone who can create objects in a schema on
-# the caller's path and call the function from an SQL session, which Supabase's API doesn't offer,
-# so high would be too much for most apps. Medium, with no ceiling for databases that untrusted
-# people reach with SQL." This is such an app on Supabase. The other situation has no severity in
-# the text, so there is no second case.
+# The rule's text: "It is high when the code shows that untrusted people have an SQL session of their
+# own in which they can create objects on that path, and medium otherwise." This app is on Supabase,
+# whose API offers no such session. The serious half has no case yet.
 [[case]]
 id = "return-of-a-permit-on-the-path-of-the-caller"
 rule = "SUPABASE-FUNC-SEARCH-PATH-1"

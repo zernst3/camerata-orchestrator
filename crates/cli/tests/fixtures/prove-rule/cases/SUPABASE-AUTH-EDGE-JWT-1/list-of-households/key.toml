@@ -5,8 +5,10 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-EDGE-JWT-1"
 
-# The rule's text: "It is critical when private data can be read or changed or money can be moved with no
-# login, and high otherwise." This function answers with names, addresses, door codes and allergies.
+# The rule's text: "It is critical when private data can be read or changed or money can be moved with
+# no login, such as by a payment or a refund, and high otherwise, also when messages or calls to a
+# paid service only cost the owner money." This function answers with names, addresses, door codes and
+# allergies.
 [[case]]
 id = "anyone-can-read-the-households"
 rule = "SUPABASE-AUTH-EDGE-JWT-1"

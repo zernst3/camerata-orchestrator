@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "ARCH-SERVER-AUTHZ-1"
 
-# The rule's text: "It is critical when protected data can be read or changed without a login, high
-# when any logged in user can do it and medium when only a feature of a paid plan is open."
+# The rule's text: "It is critical when protected data can be read or changed without a login and high
+# when any logged in user can do it."
 [[case]]
 id = "dancer-list-without-a-login"
 rule = "ARCH-SERVER-AUTHZ-1"
