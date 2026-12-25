@@ -1,0 +1,12 @@
+{
+  "name": "acme-coffee-roastery",
+  "version": "4.2.0",
+  "private": true,
+  "scripts": {
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1"
+  }
+}

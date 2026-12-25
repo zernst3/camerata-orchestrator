@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-RLS-USER-METADATA-1"
+
+# The rule's text: "It is critical when the policy lets someone make themselves an administrator or
+# opens another customer's data, and high when it opens less, such as extra content of a plan."
+[[case]]
+id = "paid-plan-that-users-give-themselves"
+rule = "SUPABASE-RLS-USER-METADATA-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The policy for the lessons of the paid plan reads the plan from user_metadata, so every user can open them without paying."
+places = [
+    { file = "acme-cook-along/supabase/migrations/20260227140000_cook_along.sql", marker = "create policy \"Cooks with the plus plan watch every lesson\"", span = 3 },
+]
+twin = [
+    { file = "acme-cook-along/supabase/migrations/20260227140000_cook_along.sql", marker = "create policy \"Cooks with the plus plan watch every lesson\"", span = 3 },
+]
+
+[[case]]
+id = "name-and-language-from-the-sign-up"
+rule = "SUPABASE-RLS-USER-METADATA-1"
+expect = "no finding"
+note = "The trigger copies a name and a language, which every user may choose freely."
+places = [
+    { file = "acme-cook-along/supabase/migrations/20260227140000_cook_along.sql", marker = "create function public.handle_new_user()", span = 20 },
+]

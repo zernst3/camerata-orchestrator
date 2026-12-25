@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-USERS-EXPOSED-1"
+
+# The rule's text: "It is high or critical when the view shows an email address, a phone number or
+# metadata, and medium when it shows only ids, because then it only tells which accounts exist."
+[[case]]
+id = "emails-and-phones-of-all-accounts"
+rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The view reads auth.users with its owner's rights and gives every signed-in member the email address and phone number of every account."
+places = [
+    { file = "acme-book-swap/supabase/migrations/20260914073000_book_swap.sql", marker = "create view public.active_borrowers as", span = 7 },
+]
+twin = [
+    { file = "acme-book-swap/supabase/migrations/20260914073000_book_swap.sql", marker = "create view public.active_borrowers with (security_invoker = on) as", span = 4 },
+]
+
+[[case]]
+id = "own-account-on-the-settings-page"
+rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
+expect = "no finding"
+note = "A view over auth.users that returns only the row of the caller."
+places = [
+    { file = "acme-book-swap/supabase/migrations/20260914073000_book_swap.sql", marker = "create view public.my_account as", span = 4 },
+]
+
+[[case]]
+id = "profiles-filled-by-a-trigger"
+rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
+expect = "no finding"
+note = "The app's own table of members, filled from auth.users by a trigger, with the display name only."
+places = [
+    { file = "acme-book-swap/supabase/migrations/20260914073000_book_swap.sql", marker = "create function public.handle_new_user()", span = 15 },
+]

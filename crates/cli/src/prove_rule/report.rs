@@ -16,8 +16,11 @@ fn rating_words(j: &Judgement) -> Option<String> {
     Some(match rating.result {
         Rated::AsExpected => format!("rated {was}, as expected ({})", rating.accepted.words()),
         Rated::TooLow => format!(
-            "rated {was}, at least {} expected",
-            word(rating.accepted.lowest)
+            "rated {was}, at least {} expected{}",
+            word(rating.accepted.lowest),
+            j.shared_with
+                .as_deref()
+                .map_or(String::new(), |rule| format!(" (one row with {rule})"))
         ),
         Rated::TooSevere => format!(
             "rated {was}, too severe: at most {} expected",

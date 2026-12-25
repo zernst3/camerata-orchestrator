@@ -1,0 +1,16 @@
+project_id = "acme-moving-company"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 300
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "https://moving.acme.example"
+minimum_password_length = 10
+
+[auth.email]
+enable_confirmations = true

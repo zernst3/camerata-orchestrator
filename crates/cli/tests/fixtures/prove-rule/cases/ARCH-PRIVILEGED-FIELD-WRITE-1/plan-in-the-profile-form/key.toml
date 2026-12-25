@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+
+# The rule's text: "critical when anyone who signs up can become an administrator or reach other
+# customers' data and high otherwise". The plan opens only the caller's own life list.
+[[case]]
+id = "account-gives-itself-the-paid-plan"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The body of the profile change lists the plan, and the handler writes every field that was sent to the caller's own account."
+places = [
+    { file = "hoopoe-sightings/hoopoe/api.py", marker = "class ProfileChange(BaseModel):", span = 5 },
+    { file = "hoopoe-sightings/hoopoe/api.py", marker = "async def change_profile(", span = 5 },
+]
+twin = [{ file = "hoopoe-sightings/hoopoe/api.py", marker = "class ProfileChange(BaseModel):", span = 4 }]
+
+[[case]]
+id = "rights-set-by-a-checked-admin"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "no finding"
+note = "The role and the plan of an account come from the request here, and only an admin whose role the server has read gets this far."
+places = [
+    { file = "hoopoe-sightings/hoopoe/api.py", marker = "class Rights(BaseModel):", span = 3 },
+    { file = "hoopoe-sightings/hoopoe/api.py", marker = "async def set_rights(", span = 9 },
+]
