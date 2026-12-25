@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-USERS-EXPOSED-1"
 
-# The rule's text: "It is high or critical when the view shows an email address, a phone number or
-# metadata, and medium when it shows only ids, because then it only tells which accounts exist."
+# The rule's text: "It is high or critical when the view shows an email address, a phone number,
+# metadata, a password hash or a token, and medium when it shows only ids, because then it only tells
+# which accounts exist."
 [[case]]
 id = "emails-and-phones-of-all-accounts"
 rule = "SUPABASE-AUTH-USERS-EXPOSED-1"

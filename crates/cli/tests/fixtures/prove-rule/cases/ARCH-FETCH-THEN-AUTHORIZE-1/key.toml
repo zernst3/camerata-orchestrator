@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "ARCH-FETCH-THEN-AUTHORIZE-1"
 
-# The rule's directive names no severity. Its own lowest one stands in the rule's file:
-# `min_severity = "high"`. So this rule has one case and no pair.
+# The rule's text: "It is critical when contact, payment or health data can be read or records can be
+# deleted this way, and high otherwise." Here a rental can be ended and its invoices can be seen. The
+# text can be read either way for that, so both levels pass.
 [[case]]
 id = "notice-for-any-rental-id"
 rule = "ARCH-FETCH-THEN-AUTHORIZE-1"

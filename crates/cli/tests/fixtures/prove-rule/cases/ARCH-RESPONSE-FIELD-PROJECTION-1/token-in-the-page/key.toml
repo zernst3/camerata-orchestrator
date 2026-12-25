@@ -6,7 +6,7 @@ twin = "right"
 id = "ARCH-RESPONSE-FIELD-PROJECTION-1"
 
 # The rule's text: "It is high at least when the field is a password hash, a token or another secret,
-# or private data of another person, and never below medium for an internal note, score or price."
+# or private data of another person, and medium for an internal note, score or price."
 [[case]]
 id = "calendar-token-handed-to-the-form"
 rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"

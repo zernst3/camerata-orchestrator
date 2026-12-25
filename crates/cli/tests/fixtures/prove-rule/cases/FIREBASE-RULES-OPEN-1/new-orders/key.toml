@@ -5,8 +5,9 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-RULES-OPEN-1"
 
-# The rule's text: "An open write, update or delete is high, and critical when it covers all documents.
-# An open create alone is medium."
+# The rule's text: "An open write, update or delete is high, and critical when it covers all
+# documents. An open create alone is medium, and high when it covers all documents." This one covers
+# one collection.
 [[case]]
 id = "anyone-creates-orders-of-any-content"
 rule = "FIREBASE-RULES-OPEN-1"

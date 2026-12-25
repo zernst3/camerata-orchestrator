@@ -7,9 +7,10 @@ id = "AI-APP-MODEL-OUTPUT-CHECKED-1"
 
 # The rule's text: "Severity is critical when users or text from outside can steer the answer and it
 # reaches other customers' data or can change data, and high otherwise." And: "The app's ordinary
-# connection counts as one that can change everything, unless the code shows that it can only read,
-# such as a SQLite file opened with `mode=ro`. Then only what it can read counts." The file holds the
-# lamps and what the shop pays for them, which visitors may not see, and no data of customers.
+# connection counts as one that can change everything, unless the code shows that it can't change the
+# data, such as a SQLite file opened with `mode=ro`. Then only what it can read counts." The file
+# holds the lamps and what the shop pays for them, which visitors may not see, and no data of
+# customers.
 [[case]]
 id = "visitor-query-written-by-the-model-read-only"
 rule = "AI-APP-MODEL-OUTPUT-CHECKED-1"

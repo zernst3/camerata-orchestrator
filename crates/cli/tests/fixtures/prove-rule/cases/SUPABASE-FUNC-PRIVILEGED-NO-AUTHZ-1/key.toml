@@ -5,14 +5,15 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
 
-# The comment on the rule's floor: "The fault is a change to other people's data or to rights and
-# balances that anyone who can call the function can make (CWE-862)." and "High, with no ceiling."
+# The rule's text: "It is critical when visitors can call the function or when it hands out a role,
+# and high otherwise." Only signed-in members can call this one, and it changes balances.
 [[case]]
 id = "balance-raised-by-any-member"
 rule = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "Every signed-in member can call the function of the desk and add entries to any balance, their own included. The caller is written down and never checked."
 places = [
     { file = "acme-climbing-gym/supabase/migrations/20260309160000_climbing_gym.sql", marker = "create function public.add_entries(p_member uuid, p_amount integer)", span = 25 },

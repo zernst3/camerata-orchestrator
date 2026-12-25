@@ -6,15 +6,15 @@ twin = "right"
 id = "ARCH-RESPONSE-FIELD-PROJECTION-1"
 
 # The rule's text: "It is high at least when the field is a password hash, a token or another secret,
-# or private data of another person, and never below medium for an internal note, score or price."
-# The token is taken out here and the owner's share of the price is left. The text names no highest
-# severity for that, so none is stated (docs/design/rule-case-questions-server.md).
+# or private data of another person, and medium for an internal note, score or price." The token is
+# taken out here and the owner's share of the price is left.
 [[case]]
 id = "owner-share-handed-to-the-form"
 rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
+highest_severity = "medium"
 note = "The rest of the record goes to a Client Component, so everybody who opens the page can read what the owner gets for a night."
 places = [
     { file = "saltmarsh-cottages/app/cottages/[id]/page.tsx", marker = "const found = await cottageById(id.data);", span = 21 },
