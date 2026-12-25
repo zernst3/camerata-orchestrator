@@ -24,7 +24,7 @@ mod rehearsal;
 
 use std::time::{Duration, Instant};
 
-use support::{post_json, Screen, Seed, Stack, INSPECTION};
+use support::{post_json, Screen, Seed, Stack, INSPECTION, RUN_INSPECTION};
 
 const RULES: Screen = Screen {
     tab: "Rules",
@@ -62,7 +62,14 @@ fn a_start_that_waits_for_its_answer_cannot_be_pressed_a_second_time() {
 
     stack.open_screen_meanwhile(&RULES);
     stack.open_screen_meanwhile(&INSPECTION);
-    stack.wait_for_inspect("Inspect to be off while the start waits", false);
+    stack.wait_for(
+        "the button that inspects",
+        &format!("!!document.querySelector({RUN_INSPECTION:?})"),
+    );
+    assert!(
+        !stack.inspect_is_on(),
+        "a second inspection can be started while the first one's start waits"
+    );
     assert!(!stack.js_bool(STOP), "the answer is there already");
     stack.wait_text(".audit-thinking", "Camerata is starting the inspection");
 

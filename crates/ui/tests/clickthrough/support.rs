@@ -1387,7 +1387,7 @@ impl InspectionPlace {
 /// The Schedule health view's first row.
 const SCHEDULE_SHOWS: &str = "[data-control='scheduler-entry-sentence']";
 const SCHEDULE_TOGGLE: &str = "[data-control='inspection-view-schedule-health']";
-const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
+pub const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
 
 /// The **Propose rules** button.
 const PROPOSE_RULES: &str = ".onboard-cta";
