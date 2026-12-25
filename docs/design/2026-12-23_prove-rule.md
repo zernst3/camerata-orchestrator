@@ -113,7 +113,9 @@ all of them: each inspection may spend what is left.
 Each repetition is kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, never in this
 repository: the hash of the rule text, the hash of the case, the models, the backend, the efficiency
 measures, the build, cost, the result, and for `fault` and `right` apart the tokens and whether the
-rule was read alone in one part. A rule is **proven** when its last three judged repetitions with
+rule was read alone in one part. Since 2026-12-25 it also holds what the AI wrote: for each row of the
+tested rule the title, the explanation, its own severity, the quoted code and the reason of a hold,
+and for rows under other rules the title and the explanation. A rule is **proven** when its last three judged repetitions with
 the same rule text, case, models, backend and efficiency measures all pass, for each of its cases and
 with the same models, backend and measures for all of them.
 Its severity is proven by a count of its own, three right ratings in a row for each case that expects

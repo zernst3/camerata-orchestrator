@@ -5817,6 +5817,16 @@ says so and names both; the exit code stays the one of the proof. It refuses an 
 that cannot be written to the file is still printed, with the reason (exit 2, or 1 when it failed),
 and no further repetition is started.
 
+**The words of a finding** (`judge::Words`) are kept too, so a person can see why the AI reported
+correct code without paying for another run. A record holds each row of the tested rule: `found` (on
+the planted fault, held ones included), `wrong`, `discarded` and `not_assessed`. Its `words` are the
+title, the explanation, the AI's own severity (`ai_severity`), the code it quoted (`code`) and, for a
+row that would be held, the whole reason (`held`: for a quote that was not found the place, for a
+finding the AI was unsure about its own sentence). A row under another rule (`others`) keeps the
+title and the explanation. The report prints the words of wrong and held findings below their place,
+indented, with a long text cut at `[...]`; the record and `--json` hold them whole. A record from
+before the words were kept still reads and has none.
+
 **The control run** (`--control`) keeps the rule's id and replaces its text by one about dates in file
 names. It inspects `fault` only and has three results, kept by name in `verdict`. `not_found`:
 nothing on the planted place, as expected. `seen_without_the_rule`: the planted place is reported
