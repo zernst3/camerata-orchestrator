@@ -138,9 +138,10 @@ line, then one line for each source or place behind it, in this order:
 
 ### Area
 
-- **Client word:** Area. **Code word:** category, `cat:<id>`.
-- **What it is:** the part of the system a rule belongs to, such as security or testing. It holds
-  rules.
+- **Client word:** Area. **Code word:** `cat:<id>`, one of the nine of `api-types/src/areas.rs` or
+  `cat:other`.
+- **What it is:** the part of the system a rule belongs to, such as Security or Tests. It holds
+  rules. The rule file decides it (`docs/RULE_AUTHORING.md`).
 
 ### Patterns across services
 

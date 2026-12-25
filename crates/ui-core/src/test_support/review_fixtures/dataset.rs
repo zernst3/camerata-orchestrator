@@ -1643,6 +1643,9 @@ fn assemble(
             if r.decision.is_some() {
                 c.decided += 1;
             }
+            if crate::tree::views::tab_of(r) == crate::tree::views::StateTab::Unresolved {
+                c.open += 1;
+            }
         }
         c
     };

@@ -23,7 +23,7 @@ const STALE_REASON: &str = "the status comes straight from the query string";
 fn open_sql_subgroup(stack: &Stack) {
     open_subgroup(
         stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{SQL_RULE}"),
         &format!("sub:{SQL_RULE}/0"),
         1,
@@ -224,7 +224,7 @@ fn the_kept_offer_arriving_after_a_group_decision_moves_nothing() {
     let subgroup = format!("sub:{SQL_RULE}/0");
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{SQL_RULE}"),
         &subgroup,
         13,

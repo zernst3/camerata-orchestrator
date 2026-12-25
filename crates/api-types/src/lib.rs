@@ -89,6 +89,7 @@ pub const NO_DATA_FOLDER: &str = "none";
 pub const OTHER_DATA_FOLDER: &str = "other_data_folder";
 
 pub mod app_server;
+pub mod areas;
 pub mod audit;
 pub mod claude_cli;
 pub mod cost_checkpoint;

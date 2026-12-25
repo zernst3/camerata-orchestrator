@@ -309,11 +309,13 @@ pub const H_PLACES: &str = "Places";
 /// count of places is [`H_PLACES`], as everywhere else.
 pub const H_PLACE_LIST: &str = "Place list";
 pub const H_AREA: &str = "Area";
+/// The state of an area on Start here, in the word the PDF's scorecard prints.
+pub const H_AREA_STATUS: &str = "Status";
 /// Start here, the headline block: what is counted, and the label of its one row (#626).
 pub const FIXES_BY_SEVERITY: &str = "Fixes by severity";
 pub const FIXES_ROW: &str = "Fixes";
 /// The note under the Fixes row.
-pub const FIXES_BY_SEVERITY_NOTE: &str = "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area.";
+pub const FIXES_BY_SEVERITY_NOTE: &str = "A Fix is one change. It counts once, at the severity of the highest problem or advisory it covers, however many it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area; known vulnerable packages are under Security.";
 /// The Start here row that states the Fixes the headline leaves out, in words.
 pub const FIXES_NOT_COUNTED: &str = "Fixes with nothing left to do";
 pub const H_AREAS: &str = "Areas";
@@ -332,7 +334,7 @@ pub const TASKS_BY_SEVERITY_NOTE: &str = concat!(
     task_word!(),
     " is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Its Fixes can be in several repos. The ",
     tasks_word!(),
-    " sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area."
+    " sheet opens each one to its Fixes. A Fix is one change and counts once, at the severity of the highest problem or advisory it covers; the Covers column of the Fix plan says how many. These are the Fixes on the Fix plan. The scorecard below counts problems by area; known vulnerable packages are under Security."
 );
 pub const H_RULE: &str = "Rule";
 pub const H_RULES: &str = "Rules";
@@ -773,8 +775,8 @@ pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize)
 pub fn scorecard_footnote() -> String {
     format!(
         "Each count is the number of problems in that area. A problem with rules from several \
-         areas is counted in each. The cover counts {TASKS}: one thing to do, however many places \
-         it covers."
+         areas is counted in each. Security also counts every known vulnerability in a package \
+         you use. The cover counts {TASKS}: one thing to do, however many places it covers."
     )
 }
 
@@ -1365,7 +1367,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(3, "Something wrong that we found at one place in your code."),
     e(
         "Area",
-        "The part of your system a rule belongs to, such as security or testing.",
+        "The part of your system a rule belongs to, such as Security or Tests.",
         "Area columns; the scorecard on Start here",
     ),
     e(

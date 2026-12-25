@@ -23,7 +23,7 @@ use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
-use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
+use camerata_ui_core::tree::views::{area_choices, AreaChoice, Chip, StateTab, ViewState};
 use camerata_ui_core::tree::{
     count_terms, decision_cell, dom_token, file_line, is_fully_decided, is_outlier, kind_tag_of,
     marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands, CountTone,
@@ -741,7 +741,7 @@ pub(crate) fn ReviewTable(
                 let _ = handle.set_page_size(want);
             }
             // The flat table has no groups to open: the tree's open set is left as it is, so
-            // Category first shows the same groups open as before.
+            // Area first shows the same groups open as before.
             if !order.grouped() {
                 return;
             }
@@ -867,6 +867,7 @@ pub(crate) fn ReviewTable(
             order,
             on_order,
             on_export,
+            areas: area_choices(&index),
             view: state.view.clone(),
             shown: rows.len(),
             loaded: loaded_total,
@@ -892,12 +893,13 @@ pub(crate) fn ReviewTable(
     }
 }
 
-/// The state tabs, the chips and the search box above the table (#1137).
+/// The state tabs, the areas, the chips and the search box above the table (#1137, #1789).
 #[component]
 fn ReviewToolbar(
     order: ReviewOrder,
     on_order: Callback<ReviewOrder>,
     on_export: Callback<()>,
+    areas: Vec<AreaChoice>,
     view: ViewState,
     shown: usize,
     loaded: usize,
@@ -928,6 +930,30 @@ fn ReviewToolbar(
                             move |_| on_view.call(ViewState { tab, ..view.clone() })
                         },
                         "{tab.label()}"
+                    }
+                }
+            }
+            div { class: "review-areas", role: "group", "aria-label": "Area",
+                button {
+                    class: if view.area.is_none() { "review-area active" } else { "review-area" },
+                    "aria-pressed": "{view.area.is_none()}",
+                    "data-area": "all",
+                    title: "Show the findings of every area",
+                    onclick: {
+                        let view = view.clone();
+                        move |_| on_view.call(ViewState { area: None, ..view.clone() })
+                    },
+                    "All areas"
+                }
+                for choice in areas {
+                    AreaButton {
+                        key: "{choice.node}",
+                        picked: view.area.as_ref() == Some(&choice.node),
+                        choice,
+                        on_pick: {
+                            let view = view.clone();
+                            move |area| on_view.call(ViewState { area: Some(area), ..view.clone() })
+                        },
                     }
                 }
             }
@@ -1014,6 +1040,29 @@ fn ReviewToolbar(
                     "Clear filters"
                 }
             }
+        }
+    }
+}
+
+/// One area above the table, with how many of its findings still need a decision.
+#[component]
+fn AreaButton(choice: AreaChoice, picked: bool, on_pick: Callback<String>) -> Element {
+    let open = thousands(choice.open);
+    let tip = format!(
+        "{}: {open} open of {} findings",
+        choice.label,
+        thousands(choice.sites)
+    );
+    rsx! {
+        button {
+            class: if picked { "review-area active" } else { "review-area" },
+            "aria-pressed": "{picked}",
+            "data-area": "{choice.node}",
+            "aria-label": "{tip}",
+            title: "{tip}",
+            onclick: move |_| on_pick.call(choice.node.clone()),
+            "{choice.label} "
+            span { class: "review-area-open", "{open}" }
         }
     }
 }

@@ -1,0 +1,323 @@
+{
+ "about": "One inspection with two findings in each of the nine areas (#1789). Every name is made up.",
+ "project": {
+  "name": "Acme Portal",
+  "client_name": "Acme Corporation",
+  "repos": [
+   "acme/portal"
+  ]
+ },
+ "run": {
+  "started_at": "2026-11-02T10:00:00Z",
+  "finished_at": "2026-11-02T10:05:00Z",
+  "code_lines": 10000,
+  "rules_checked": [
+   "ARCH-NO-SECRETS-IN-URL-1",
+   "ARCH-SERVER-AUTHZ-1",
+   "SQL-DB-INDEX-1",
+   "ARCH-BOUNDED-LIST-READS-1",
+   "ARCH-DEAD-CODE-1",
+   "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+   "UI-DOWNLOAD-NEEDED-CODE-1",
+   "TESTING-DETERMINISTIC-1",
+   "ARCH-TRUNK-SYNC-1"
+  ]
+ },
+ "sites": [
+  {
+   "id": "security-1",
+   "path": "src/share/links.ts",
+   "line": 12,
+   "rule_id": "ARCH-NO-SECRETS-IN-URL-1",
+   "severity": "medium",
+   "title": "A download link carries the customer's access code",
+   "body": "The code ends up in browser history and in server logs.",
+   "snippet": "`/files/${id}?code=${accessCode}`",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "security-2",
+   "path": "src/share/links_more.ts",
+   "line": 48,
+   "rule_id": "ARCH-NO-SECRETS-IN-URL-1",
+   "severity": "medium",
+   "title": "A download link carries the customer's access code (second place)",
+   "body": "The code ends up in browser history and in server logs.",
+   "snippet": "`/files/${id}?code=${accessCode}`",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "sign-in-1",
+   "path": "src/members/remove.ts",
+   "line": 12,
+   "rule_id": "ARCH-SERVER-AUTHZ-1",
+   "severity": "medium",
+   "title": "Removing a member checks the role only in the page",
+   "body": "The server removes the member for every signed-in person who asks.",
+   "snippet": "await members.remove(request.params.memberId)",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "sign-in-2",
+   "path": "src/members/remove_more.ts",
+   "line": 48,
+   "rule_id": "ARCH-SERVER-AUTHZ-1",
+   "severity": "medium",
+   "title": "Removing a member checks the role only in the page (second place)",
+   "body": "The server removes the member for every signed-in person who asks.",
+   "snippet": "await members.remove(request.params.memberId)",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "database-1",
+   "path": "db/orders.sql",
+   "line": 12,
+   "rule_id": "SQL-DB-INDEX-1",
+   "severity": "medium",
+   "title": "The order list filters by a column that has no index",
+   "body": "The list gets slower with every order that is stored.",
+   "snippet": "WHERE customer_ref = $1",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "database-2",
+   "path": "db/orders_more.sql",
+   "line": 48,
+   "rule_id": "SQL-DB-INDEX-1",
+   "severity": "medium",
+   "title": "The order list filters by a column that has no index (second place)",
+   "body": "The list gets slower with every order that is stored.",
+   "snippet": "WHERE customer_ref = $1",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "api-server-1",
+   "path": "src/invoices/list.ts",
+   "line": 12,
+   "rule_id": "ARCH-BOUNDED-LIST-READS-1",
+   "severity": "medium",
+   "title": "The invoice list returns every invoice at once",
+   "body": "A customer with many invoices waits for all of them.",
+   "snippet": "return invoices.findAll({ customer })",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "api-server-2",
+   "path": "src/invoices/list_more.ts",
+   "line": 48,
+   "rule_id": "ARCH-BOUNDED-LIST-READS-1",
+   "severity": "medium",
+   "title": "The invoice list returns every invoice at once (second place)",
+   "body": "A customer with many invoices waits for all of them.",
+   "snippet": "return invoices.findAll({ customer })",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "architecture-1",
+   "path": "src/billing/old_rates.ts",
+   "line": 12,
+   "rule_id": "ARCH-DEAD-CODE-1",
+   "severity": "low",
+   "title": "The old rate calculation is not used any more",
+   "body": "A reader has to find out which of the two calculations is right.",
+   "snippet": "export function oldRate(plan)",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "architecture-2",
+   "path": "src/billing/old_rates_more.ts",
+   "line": 48,
+   "rule_id": "ARCH-DEAD-CODE-1",
+   "severity": "low",
+   "title": "The old rate calculation is not used any more (second place)",
+   "body": "A reader has to find out which of the two calculations is right.",
+   "snippet": "export function oldRate(plan)",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "ai-1",
+   "path": "src/assistant/documents.ts",
+   "line": 12,
+   "rule_id": "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+   "severity": "medium",
+   "title": "A deleted document can still be found by the assistant",
+   "body": "The delete leaves the stored passages in the search.",
+   "snippet": "await documents.delete(documentId)",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "ai-2",
+   "path": "src/assistant/documents_more.ts",
+   "line": 48,
+   "rule_id": "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+   "severity": "medium",
+   "title": "A deleted document can still be found by the assistant (second place)",
+   "body": "The delete leaves the stored passages in the search.",
+   "snippet": "await documents.delete(documentId)",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "interface-1",
+   "path": "src/pages/dashboard.tsx",
+   "line": 12,
+   "rule_id": "UI-DOWNLOAD-NEEDED-CODE-1",
+   "severity": "medium",
+   "title": "The start page loads the whole chart editor",
+   "body": "Every visitor waits for code that only an editor needs.",
+   "snippet": "import { ChartEditor } from '../charts/editor'",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "interface-2",
+   "path": "src/pages/dashboard_more.tsx",
+   "line": 48,
+   "rule_id": "UI-DOWNLOAD-NEEDED-CODE-1",
+   "severity": "medium",
+   "title": "The start page loads the whole chart editor (second place)",
+   "body": "Every visitor waits for code that only an editor needs.",
+   "snippet": "import { ChartEditor } from '../charts/editor'",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "tests-1",
+   "path": "tests/reminders.test.ts",
+   "line": 12,
+   "rule_id": "TESTING-DETERMINISTIC-1",
+   "severity": "medium",
+   "title": "The reminder test depends on the time of day",
+   "body": "The test fails when it runs shortly before midnight.",
+   "snippet": "expect(reminder.day).toBe(new Date().getDate())",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "tests-2",
+   "path": "tests/reminders.test_more.ts",
+   "line": 48,
+   "rule_id": "TESTING-DETERMINISTIC-1",
+   "severity": "medium",
+   "title": "The reminder test depends on the time of day (second place)",
+   "body": "The test fails when it runs shortly before midnight.",
+   "snippet": "expect(reminder.day).toBe(new Date().getDate())",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "build-1",
+   "path": "deploy/hotfix.sh",
+   "line": 12,
+   "rule_id": "ARCH-TRUNK-SYNC-1",
+   "severity": "medium",
+   "title": "A fix made on the release branch never reaches the main branch",
+   "body": "The script ends after the release, so the fault comes back with the next one.",
+   "snippet": "git push origin release/current && exit 0",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  },
+  {
+   "id": "build-2",
+   "path": "deploy/hotfix_more.sh",
+   "line": 48,
+   "rule_id": "ARCH-TRUNK-SYNC-1",
+   "severity": "medium",
+   "title": "A fix made on the release branch never reaches the main branch (second place)",
+   "body": "The script ends after the release, so the fault comes back with the next one.",
+   "snippet": "git push origin release/current && exit 0",
+   "effort": "low",
+   "confidence": "high",
+   "stage1": {
+    "real": "yes",
+    "reason": "the code does what the finding says"
+   }
+  }
+ ],
+ "thrown_out": [],
+ "stage2": {
+  "group_reviewed": true,
+  "candidates": [],
+  "summaries": [],
+  "outliers": []
+ }
+}

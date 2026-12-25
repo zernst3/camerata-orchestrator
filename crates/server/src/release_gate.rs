@@ -1385,6 +1385,8 @@ mod rule_claim_tests;
 #[cfg(test)]
 mod rule_facts_tests;
 #[cfg(test)]
+mod scorecard_tests;
+#[cfg(test)]
 mod tool_claim_tests;
 
 #[cfg(test)]

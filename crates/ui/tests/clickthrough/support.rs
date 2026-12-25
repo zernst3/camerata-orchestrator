@@ -1171,6 +1171,9 @@ pub struct Seed {
     /// Writes the rule library the seed loads into the folder it is given, in place of the
     /// bundled one (`CAMERATA_CORPUS_PATH`). The inspection's rule snapshot is that library.
     rules: Option<fn(&Path)>,
+    /// The folder of a fixture of the story's own, under `crates/ui/tests/fixtures`, in place of
+    /// the demo project every other seed loads (#1789).
+    fixture: Option<&'static str>,
 }
 
 // The seeds are named like the variants they were before a story could add its own.
@@ -1191,6 +1194,7 @@ impl Seed {
             variant: name,
             setup: None,
             rules: None,
+            fixture: None,
         }
     }
 
@@ -1198,6 +1202,16 @@ impl Seed {
     pub const fn then(self, setup: fn(&SeededProject)) -> Self {
         Self {
             setup: Some(setup),
+            ..self
+        }
+    }
+
+    /// The same, seeded from the fixture in `crates/ui/tests/fixtures/<folder>`: the four files of
+    /// `camerata seed-review`.
+    #[allow(dead_code)]
+    pub const fn with_fixture(self, folder: &'static str) -> Self {
+        Self {
+            fixture: Some(folder),
             ..self
         }
     }
@@ -1668,17 +1682,22 @@ impl Stack {
         let (project, clone) = match left {
             Some(left) => left,
             None => {
-                // A seed with rules of its own is not one of the kept templates (#1105): it runs here.
-                let stdout = if let Some(write) = seed.rules {
+                // A seed with rules or a fixture of its own is not one of the kept templates (#1105):
+                // it runs here.
+                let stdout = if seed.rules.is_some() || seed.fixture.is_some() {
                     // No test downloads (#587): every Camerata binary a test starts runs offline. The
                     // shared helper sets the switch, so the command can be built over several statements.
                     let mut seed_command = camerata_test_env::offline_command(camerata);
-                    let rules = work.path().join("rules");
-                    write(&rules);
-                    seed_command.env("CAMERATA_CORPUS_PATH", &rules);
+                    if let Some(write) = seed.rules {
+                        let rules = work.path().join("rules");
+                        write(&rules);
+                        seed_command.env("CAMERATA_CORPUS_PATH", &rules);
+                    }
+                    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+                    let fixture = seed.fixture.map_or_else(fixture_dir, |name| own.join(name));
                     let seeded = seed_command
                         .args(["seed-review"])
-                        .arg(fixture_dir())
+                        .arg(fixture)
                         .arg("--data-dir")
                         .arg(&data_dir)
                         .args(["--variant", seed.variant])

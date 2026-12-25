@@ -99,7 +99,7 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,

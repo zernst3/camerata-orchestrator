@@ -57,7 +57,7 @@ fn cause_path_of(agent: &Finding, tools: &crate::review_tree::ToolMap) -> Vec<St
     }
     let placed = crate::review_tree::place_row(agent, tools);
     let sub = crate::review_tree::residual_sub_id(&placed.rule);
-    vec![placed.category, placed.rule, sub]
+    vec![placed.area, placed.rule, sub]
 }
 
 /// The tools whose rows share one cause per tool rule: the style and security linters. The

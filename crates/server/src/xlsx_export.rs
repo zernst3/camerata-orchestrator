@@ -82,7 +82,7 @@ use serde::Serialize;
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::ScanReport;
 use crate::report_export::{
-    category_for, category_for_finding, citation_for_finding, classify, client_headline_and_detail,
+    category_for_finding, citation_for_finding, classify, client_headline_and_detail,
     effort_hours_bounds, finding_key, hedge_confidence, is_hedged, normalize_severity,
     provenance_tier_rank, resolve_citation, resolve_effort, sanitize_report_findings,
     title_for_finding, Disposition, ReportOptions, ReviewedReport,
@@ -2519,6 +2519,7 @@ fn build_coverage_rows(
     use crate::report_export::rule_results::RuleResult;
     let report = reviewed.report();
     let dispositions = reviewed.dispositions();
+    let areas = scorecard::RuleAreas::of(rows, corpus);
     let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
     let ruled_out =
         |f: &crate::onboard::Finding| crate::report_export::is_ruled_out(dispositions, f);
@@ -2530,7 +2531,7 @@ fn build_coverage_rows(
         .iter()
         .map(|rid| {
             let title = rule_title(rid, corpus);
-            let category = category_for(rid, corpus);
+            let category = areas.area(rid);
             let citation = resolve_citation(rid, None, corpus);
             // W7 (C6), #1772: the places with an open problem, counted once for every file
             // (`RuleRows::places`): the rule's own rows, the sites a merge folded into another row
@@ -3099,8 +3100,8 @@ pub fn build_workbook_with_counts(
         &sheets::StartFacts {
             report,
             opts,
-            live_rows: &live_rows,
-            corpus,
+            scorecard: scorecard::scorecard_rows(reviewed, &rows, &dep_rows, corpus),
+            advisories: scorecard::advisory_counts(&dep_rows),
             counts,
             totals: report_counts,
             coverage_summary: coverage_summary_line(
@@ -3694,6 +3695,7 @@ pub fn build_csv_exports(
 
 mod framework_items_sheet;
 pub mod review_sheets;
+mod scorecard;
 mod sheets;
 mod subgroups;
 mod tables;
@@ -4210,15 +4212,14 @@ mod tests {
                 "workbook.xml missing {expected}: {workbook_xml}"
             );
         }
-        // A9: the area is a column, not a tab. Without a corpus, `SUPABASE-RLS-ENABLED-1`
-        // resolves through the closed taxonomy to "RLS Policy".
+        // A9: the area is a column, not a tab. The rules on who may do what stand in one area.
         assert!(
-            !workbook_xml.contains("name=\"RLS Policy\""),
+            !workbook_xml.contains("name=\"Sign-in and permissions\""),
             "an area must not get a sheet of its own: {workbook_xml}"
         );
         assert!(column_by_header(&bytes, "All problems", "Area")
             .iter()
-            .any(|a| a == "RLS Policy"));
+            .any(|a| a == "Sign-in and permissions"));
     }
 
     // ── C4-P4 residual defect 3: Index sheet "Audit" wording finishes the P6 rename ─────
@@ -4383,15 +4384,15 @@ mod tests {
             &empty_opts(),
         )
         .unwrap();
-        // A9: the areas come from the closed taxonomy rather than the rule id's own first two
-        // tokens: "RLS Policy" not "Supabase RLS", "Architecture" not "Arch". They are a
-        // column; no area has a sheet of its own.
+        // The areas are the ones of the one list. They are a column; no area has a sheet of its
+        // own.
         let areas = column_by_header(&bytes, "All problems", "Area");
-        assert!(areas.iter().any(|a| a == "RLS Policy"), "{areas:?}");
+        let sign_in = camerata_api_types::areas::Area::SignIn.label();
+        assert!(areas.iter().any(|a| a == sign_in), "{areas:?}");
         assert!(areas.iter().any(|a| a == "Architecture"), "{areas:?}");
         let workbook_xml = read_zip_entry(&bytes, "xl/workbook.xml");
         assert!(
-            !workbook_xml.contains("name=\"RLS Policy\""),
+            !workbook_xml.contains(&format!("name=\"{sign_in}\"")),
             "{workbook_xml}"
         );
     }
@@ -4437,7 +4438,7 @@ mod tests {
         // Positive half: the real areas ARE on the Area column, so this is not green merely
         // because the problems vanished.
         let areas = column_by_header(&bytes, "All problems", "Area");
-        assert!(areas.iter().any(|a| a == "Architecture"), "{areas:?}");
+        assert!(areas.iter().any(|a| a == "API and server"), "{areas:?}");
         assert!(areas.iter().any(|a| a == "Other"), "{areas:?}");
     }
 
@@ -4561,8 +4562,8 @@ mod tests {
         // A9: the audited id is a real one now. The old fixture used `ZZZ-1` and asserted no
         // `name="Zzz"` tab; since `ZZZ-1` resolves to the generic "Other" bucket, that
         // assertion would have passed without the sheet-suppression logic doing anything —
-        // a guard that cannot fail. The id below has a category ("RLS Policy") that WOULD
-        // be a tab if the suppression broke.
+        // a guard that cannot fail. The rule below has an area ("Sign-in and permissions") that
+        // WOULD be a tab if the suppression broke.
         let report = report_with(vec![], vec!["SUPABASE-RLS-ENABLED-1"]);
         let bytes = build_workbook(
             &crate::report_export::ReviewedReport::unreviewed(
@@ -4575,7 +4576,7 @@ mod tests {
         .unwrap();
         let workbook_xml = read_zip_entry(&bytes, "xl/workbook.xml");
         assert!(
-            !workbook_xml.contains("name=\"RLS Policy\""),
+            !workbook_xml.contains("name=\"Sign-in and permissions\""),
             "an audited-but-empty category must not get its own sheet: {workbook_xml}"
         );
     }
@@ -6168,17 +6169,16 @@ mod tests {
             "json/inspection.json citation_label must be byte-identical to the PDF's curated-site citation"
         );
         assert_eq!(
-            row.category, "RLS Policy",
-            "an AI-tier finding's category must come from its semantic `category` field, not a \
-             mangled rule-id-derived key"
+            row.category, "Sign-in and permissions",
+            "an AI-tier finding's area must come from its semantic `category` field"
         );
 
         let cat_row = json
             .scorecard
             .rows
             .iter()
-            .find(|r| r.category == "RLS Policy")
-            .expect("the RLS Policy category must appear in the scorecard");
+            .find(|r| r.category == "Sign-in and permissions")
+            .expect("the area must appear in the scorecard");
         assert_eq!(cat_row.critical, 1);
         assert!(
             cat_row.audited_rules >= 1,
@@ -6189,7 +6189,7 @@ mod tests {
         // The xlsx row must carry the SAME citation label and category, in the columns the
         // design doc assigns them (Category = col G, index 6; Citation = col P, index 15).
         let category_cell = cell_by_header(&xlsx_bytes, "All problems", "Area", 1);
-        assert_eq!(category_cell, "RLS Policy");
+        assert_eq!(category_cell, "Sign-in and permissions");
         let citation_cell = cell_by_header(&xlsx_bytes, "All problems", "Standard cited", 1);
         assert_eq!(citation_cell, group.citation.label);
     }
