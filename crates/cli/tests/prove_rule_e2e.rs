@@ -869,8 +869,10 @@ fn a_serious_case_rated_too_low_and_a_mild_one_rated_too_severe_fail() {
         assert_eq!(o.usage.inspections, 2, "`right` can change nothing");
         let text = camerata::prove_rule::report::text(o);
         for part in [
-            "case card-kept, repetition 1: FAILED on the severity: found, but rated medium, at \
+            // The engine raises the answer to the minimum of the rule, which is still too low here.
+            "case card-kept, repetition 1: FAILED on the severity: found, but rated high, at \
              least critical expected",
+            "found, high (the AI itself rated it medium)",
             "case card-passed-on, repetition 1: FAILED on the severity: found, but rated \
              critical, too severe: at most high expected",
             "severity: not proven",
