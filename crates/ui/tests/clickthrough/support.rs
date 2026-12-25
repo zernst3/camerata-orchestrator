@@ -2016,6 +2016,18 @@ impl Stack {
         self.settle(before, screen.boot_reads);
     }
 
+    /// [`Self::open_screen`] while an answer is held back ([`Self::answer_late`]): the screen shows,
+    /// and nothing waits for the page to go quiet, which it does only once that answer is there.
+    #[allow(dead_code)]
+    pub fn open_screen_meanwhile(&self, screen: &Screen) {
+        self.click_marked(
+            &format!("the {:?} tab", screen.tab),
+            &format!("T.markExact('.cockpit-nav-tab', {})", js_str(screen.tab)),
+            |_| {},
+        );
+        self.wait_for_screen(screen);
+    }
+
     /// Open the review shell on the inspection that has just finished (the **Review** button of
     /// the finished run) and wait for its tree to draw (#1192).
     pub fn open_review(&self) {

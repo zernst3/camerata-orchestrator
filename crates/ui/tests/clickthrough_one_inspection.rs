@@ -22,7 +22,7 @@ mod app_server;
 #[path = "../../cli/tests/rehearsal/mod.rs"]
 mod rehearsal;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use support::{post_json, Screen, Seed, Stack, INSPECTION};
 
@@ -33,6 +33,8 @@ const RULES: Screen = Screen {
 };
 
 const START: &str = "/api/onboard/audit/start";
+/// How long the answer to the start is held back.
+const WAIT: Duration = Duration::from_secs(10);
 const STOP: &str = "!!document.querySelector('[data-control=\"stop-inspection\"]')";
 
 #[test]
@@ -46,15 +48,20 @@ fn a_start_that_waits_for_its_answer_cannot_be_pressed_a_second_time() {
     let held = stack.app_server().finder_gate.hold();
     let before = stack.mark();
     // Long enough to go to another screen and back on a slow machine.
-    stack.answer_late(START, Duration::from_secs(10));
+    stack.answer_late(START, WAIT);
     stack.press_start();
-    stack.wait_for(
-        "the start to be sent",
-        "!document.querySelector('#inspection-preflight')",
-    );
+    let sent = Instant::now();
+    while !stack
+        .requests_since(before)
+        .iter()
+        .any(|r| r.path() == START)
+    {
+        assert!(sent.elapsed() < WAIT, "the start was not sent");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
-    stack.open_screen(&RULES);
-    stack.open_screen(&INSPECTION);
+    stack.open_screen_meanwhile(&RULES);
+    stack.open_screen_meanwhile(&INSPECTION);
     stack.wait_for_inspect("Inspect to be off while the start waits", false);
     assert!(!stack.js_bool(STOP), "the answer is there already");
     stack.wait_text(".audit-thinking", "Camerata is starting the inspection");
