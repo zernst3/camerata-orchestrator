@@ -455,14 +455,14 @@
 "SUPABASE-AUTH-PASSWORD-POLICY-1" = { version = 8, hash = "sha256:6bd72dda307bcf191b642b12429c5a2f2fe2ac03d0fcf3087503256ec2b5c132", security = true }
 "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1" = { version = 8, hash = "sha256:781ca130d552f847162e3eab44204b4f27ac6d3dff6c684bc795599bfa6c285c", security = true }
 "SUPABASE-AUTH-SESSION-LIFETIME-1" = { version = 9, hash = "sha256:0c643863779d78e736bb50f5b85df53583f9ce96c47081de473ddf68960e5e17", security = true }
-"SUPABASE-AUTH-USERS-EXPOSED-1" = { version = 11, hash = "sha256:c37a11a6558e42d598d554c1710d92b529a06724815efbdfa4b52cd87d2ff499", security = true }
-"SUPABASE-EXPOSURE-MATVIEW-1" = { version = 10, hash = "sha256:656ab439b03a5cae015886687f1dba9ec8e5c24bdeb0cf830627c065a7dd8659", security = true }
+"SUPABASE-AUTH-USERS-EXPOSED-1" = { version = 12, hash = "sha256:a6d36576ad1f1dba174aced56af91f009dd622535c0ced43506f23cc5cd50441", security = true }
+"SUPABASE-EXPOSURE-MATVIEW-1" = { version = 11, hash = "sha256:a90409d618d7a16ebea062e9204c9dccb50d88b5dc613d19f83e4869b947eb14", security = true }
 "SUPABASE-EXPOSURE-SCHEMAS-1" = { version = 8, hash = "sha256:8f0401e4b39849b13663cb5f5cae1cf5f727bc051747a918bae3f3d9e54d120f", security = true }
-"SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1" = { version = 11, hash = "sha256:b67aded184878c9f64e18b610a59f5fcf8d935fef1e65f4e4096b04bf4c4b343", security = true }
-"SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1" = { version = 13, hash = "sha256:414b8d523f5f95ea97acd982ba1f4bc61d0b12fe331c8d5318560483eccf80f8", security = true }
+"SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1" = { version = 12, hash = "sha256:2bb3dcebf374accb2fc950603e99c66275a28e14a48b6d4ce34f4c7f26d26717", security = true }
+"SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1" = { version = 14, hash = "sha256:2179d5f44f953b76f0179193dc7287e1318a7b6b36b27806fcacfc4e16192ab0", security = true }
 "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1" = { version = 12, hash = "sha256:c7f93a02ccec9b3958bc3cc95775c24982c18dca415d098013de1b0f37fe21ed", security = true }
 "SUPABASE-FUNC-SEARCH-PATH-1" = { version = 12, hash = "sha256:9d58c069b292ee5ee9e7d87a707463d208408f9e05bdc227cc779ddfdcfdf3ba", security = true }
-"SUPABASE-KEY-SERVICE-ROLE-CLIENT-1" = { version = 10, hash = "sha256:f436526e1ee494aa46ce34b9be1567cbecd201c757198e00d1824c7a4fb182d6", security = true }
+"SUPABASE-KEY-SERVICE-ROLE-CLIENT-1" = { version = 11, hash = "sha256:06099554ee96b4f31a4bc5819d374f8ce4bda73724c8fa87b9c108de05fdd267", security = true }
 "SUPABASE-REALTIME-AUTHORIZATION-1" = { version = 7, hash = "sha256:075927c0855ca99b75cd43a0aa15b8d94e8e1eddc8b2b91abfd2f4d454501754", security = true }
 "SUPABASE-REALTIME-CHANNEL-SCOPE-1" = { version = 7, hash = "sha256:44b1e0630f5ff60ff9cc2d73010e1259bc90f8aee53c55ef4bafbbb4569ff556", security = true }
 "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1" = { version = 7, hash = "sha256:a7588b15d3c5ac406963d5cd1c4fee3764765e6f84c5314378299348e667f0bc", security = true }
@@ -471,8 +471,8 @@
 "SUPABASE-RLS-INITPLAN-1" = { version = 9, hash = "sha256:24d4c2cc3a533176a20b79f14e8121abed979e37faf90e61e35c9840612c2cb4" }
 "SUPABASE-RLS-NO-POLICY-1" = { version = 8, hash = "sha256:1c61aa3bba3c58f2d24fadce7ce1e338c55644d3db6c67d244c185256cb03ad6" }
 "SUPABASE-RLS-PERMISSIVE-TRUE-1" = { version = 9, hash = "sha256:389a4ac50c9bcaf3b46d7e5600b85abd7f0bf68b0b1fa9af4940b1c9d34bcb0b", security = true }
-"SUPABASE-RLS-USER-METADATA-1" = { version = 9, hash = "sha256:5935ec00fdfe23d41a5b7be2cb96982e333530bb8415023b660c70f563d4a8ac", security = true }
-"SUPABASE-RLS-VIEW-INVOKER-1" = { version = 9, hash = "sha256:19da2c9a19efb9eb0bf5c98e428ff2d5c11bad7621853b644d2d11502626f1a8", security = true }
+"SUPABASE-RLS-USER-METADATA-1" = { version = 10, hash = "sha256:2b2a803e0a217a6366d9d76d2a51a8044ddfb85d6f8699fa6e7f8c2cd894b11d", security = true }
+"SUPABASE-RLS-VIEW-INVOKER-1" = { version = 10, hash = "sha256:82ff62173bdc572d444f58c0f664cbe7c071a7b633b09a72ff3506339dffe2b5", security = true }
 "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1" = { version = 10, hash = "sha256:d7d49543c43152689c987123892acf030e7ba1bfc698863c42e859d823139662", security = true }
 "SUPABASE-STORAGE-KEY-SANITIZATION-1" = { version = 8, hash = "sha256:31701f3e721bd684a112083184b26b190190b7ecc5165db5ff886d601fb80112", security = true }
 "SUPABASE-STORAGE-OBJECT-POLICY-1" = { version = 10, hash = "sha256:03a0e1b66a7be71a63fe060bd1ec150d31adc2b0facac0a545f5e0f4563712f3", security = true }
