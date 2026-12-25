@@ -125,6 +125,7 @@ fn a_deviation_group_and_a_convention_with_thousands_of_sites_do_not_abort() {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        checked_places: None,
     }));
     conv.also_locations = (0..4_000).map(site).collect();
 

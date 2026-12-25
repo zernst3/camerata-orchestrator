@@ -1135,6 +1135,7 @@ fn req_w7_kind_informational_row_never_fuses_with_a_defect_row_in_the_semantic_m
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        checked_places: None,
     }));
     // Same rule id, same file, 2 lines apart: signal (d) fires, both deterministic
     // (same_rule_adjacent exempts the det+det guard), no objects to conflict — before
@@ -1208,6 +1209,7 @@ fn req_w7_kind_primary_rank_never_lets_an_informational_row_outrank_a_defect() {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        checked_places: None,
     }));
     assert!(
         primary_rank(&defect, 2, 1) > primary_rank(&conv, 2, 0),

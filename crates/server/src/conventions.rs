@@ -908,6 +908,99 @@ pub(crate) fn followed_sentence(
     }
 }
 
+/// The places of a rule that follow another option than the convention.
+struct OtherPlaces {
+    /// They follow the rule's own default, beside an observed standard (A2: no departure).
+    by_default: usize,
+    another: usize,
+}
+
+impl OtherPlaces {
+    /// Counted, not read off the departures: an option can be counted without a listed place.
+    fn beside(c: &RuleConvention, standard: &OptionCensus) -> Self {
+        let places_of = |by_default: bool| -> usize {
+            c.options
+                .iter()
+                .filter(|o| o.option_id != standard.option_id)
+                .filter(|o| {
+                    let status = option_status(c, &c.standard, &o.option_id);
+                    (status == PlaceStatus::FollowsRuleDefault) == by_default
+                })
+                .map(|o| o.count.unwrap_or(0))
+                .sum()
+        };
+        Self {
+            by_default: places_of(true),
+            another: places_of(false),
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.by_default + self.another
+    }
+
+    fn sentences(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        match self.by_default {
+            0 => {}
+            1 => out.push(
+                "1 place follows the rule's default instead, which is not counted as a departure."
+                    .to_string(),
+            ),
+            n => out.push(format!(
+                "{n} places follow the rule's default instead, which is not counted as a departure."
+            )),
+        }
+        match self.another {
+            0 => {}
+            1 => out.push("1 place does it another way.".to_string()),
+            n => out.push(format!("{n} places do it another way.")),
+        }
+        out
+    }
+}
+
+/// Fill in what a convention's row leaves out and its rule's record knows: how many places were
+/// checked, how many do it another way, and whether the convention differs from the rule's
+/// default. A row that called such a convention consistent gets the true sentence. The scan ends
+/// here, and so does the loading of a saved inspection. A second pass changes nothing.
+pub(crate) fn complete_observed_rows(rows: &mut [Finding], conventions: &[RuleConvention]) {
+    for f in rows.iter_mut() {
+        let Some(FindingKind::ConventionObserved(kind)) = &mut f.kind else {
+            continue;
+        };
+        let Some(c) = conventions
+            .iter()
+            .find(|c| c.repo == f.repo && same_rule(&c.rule_id, &f.rule_id))
+        else {
+            continue;
+        };
+        // Only for the convention the row states: a record can hold another standard.
+        let Some(standard) = usable_standard(c)
+            .filter(|o| o.option_id == kind.convention_option_id && o.count.is_some())
+        else {
+            continue;
+        };
+        let followed = standard.count.unwrap_or(0);
+        let others = OtherPlaces::beside(c, standard);
+        kind.other_places = others.total();
+        kind.checked_places = Some(followed + others.total());
+        kind.differs_from_default
+            .clone_from(&c.standard.differs_from_default);
+        if others.total() == 0 {
+            continue;
+        }
+        let was = followed_sentence(&standard.label, &f.rule_id, followed, 0);
+        let is = followed_sentence(&standard.label, &f.rule_id, followed, others.total());
+        f.detail = f.detail.replace(&was, &is);
+        for sentence in others.sentences() {
+            if !f.detail.contains(&sentence) {
+                f.detail = format!("{} {sentence}", f.detail.trim_end());
+            }
+        }
+    }
+}
+
 /// The one information row of a rule whose standard is followed with no departure.
 fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
     let place = standard.places.iter().find(|p| p.checked);
@@ -921,21 +1014,8 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
         None => (String::new(), 0, standard.label.clone(), false),
     };
     let followed = standard.count.unwrap_or(0);
-    // Counted, not read off the departures: places of the rule's default beside an observed
-    // standard are no departure (A2), and an option can be counted without a listed place.
-    let places_of = |by_default: bool| -> usize {
-        c.options
-            .iter()
-            .filter(|o| o.option_id != standard.option_id)
-            .filter(|o| {
-                let status = option_status(c, &c.standard, &o.option_id);
-                (status == PlaceStatus::FollowsRuleDefault) == by_default
-            })
-            .map(|o| o.count.unwrap_or(0))
-            .sum()
-    };
-    let (by_default, another) = (places_of(true), places_of(false));
-    let mut reason = match (c.standard.source, by_default + another) {
+    let others = OtherPlaces::beside(c, standard);
+    let mut reason = match (c.standard.source, others.total()) {
         (StandardSource::Reviewer, 0) => format!(
             "Convention set by the reviewer: \"{}\". No exceptions found.",
             standard.label
@@ -947,23 +1027,9 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
         ),
         (_, others) => followed_sentence(&standard.label, &c.rule_id, followed, others),
     };
-    if by_default > 0 {
-        let places = if by_default == 1 {
-            "place follows"
-        } else {
-            "places follow"
-        };
-        reason.push_str(&format!(
-            " {by_default} {places} the rule's default instead, which is not counted as a departure."
-        ));
-    }
-    if another > 0 {
-        let places = if another == 1 {
-            "place does"
-        } else {
-            "places do"
-        };
-        reason.push_str(&format!(" {another} {places} it another way."));
+    for sentence in others.sentences() {
+        reason.push(' ');
+        reason.push_str(&sentence);
     }
     let mut f = Finding {
         repo: c.repo.clone(),
@@ -980,7 +1046,8 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
             convention_label: standard.label.clone(),
             standard_source: Some(c.standard.source),
             differs_from_default: c.standard.differs_from_default.clone(),
-            other_places: by_default + another,
+            other_places: others.total(),
+            checked_places: Some(followed + others.total()),
         })),
         ..Finding::default()
     };
@@ -1039,10 +1106,11 @@ pub fn split_rules_without_choice(conventions: &[RuleConvention]) -> Vec<&RuleCo
 }
 
 /// Build the records of a report saved before the convention model from what it has (section 9),
-/// then tag its rows. A report with records already, or with no rule that has options, is left
-/// alone. The rows keep their rule id, site key and any decision; only their kind can change.
+/// then tag its rows. With records already, only the rows of followed conventions are completed
+/// ([`complete_observed_rows`]); a report with no rule that has options is left alone. The rows keep their rule id, site key and any decision; only their kind can change.
 pub fn upgrade(report: &mut crate::onboard::ScanReport) {
     if !report.conventions.is_empty() {
+        complete_observed_rows(&mut report.findings, &report.conventions);
         return;
     }
     let recs: Vec<crate::ai_audit::RuleRecommendation> =
@@ -1125,6 +1193,7 @@ pub fn upgrade(report: &mut crate::onboard::ScanReport) {
         out.push(c);
     }
     tag(&mut report.findings, &mut out);
+    complete_observed_rows(&mut report.findings, &out);
     report.conventions = out;
 }
 
@@ -1780,6 +1849,61 @@ mod tests {
         clean.options[0].count = Some(0);
         let text = observed_row(&clean, &clean.options[1].clone()).detail;
         assert!(text.contains("consistently follows"), "{text}");
+    }
+
+    /// A report saved while every such row was called consistent.
+    #[test]
+    fn loading_a_saved_inspection_corrects_a_convention_that_was_called_consistent() {
+        let c = hearth(true);
+        let mut row = observed_row(&c, &c.options[1].clone());
+        row.detail = format!(
+            "{} Reported so the convention can be adopted. 4 of the 5 places checked follow \"{}\".",
+            followed_sentence(&c.options[1].label, RULE, 4, 0),
+            c.options[1].label
+        );
+        let Some(FindingKind::ConventionObserved(kind)) = &mut row.kind else {
+            panic!("{row:?}");
+        };
+        kind.other_places = 0;
+        kind.checked_places = None;
+        kind.differs_from_default = None;
+        let mut report = old_report();
+        report.findings = vec![row];
+        report.conventions = vec![c];
+        upgrade(&mut report);
+        let row = report.findings[0].clone();
+        assert!(
+            !row.detail.contains("consistently") && !row.detail.contains("Zero violations"),
+            "{}",
+            row.detail
+        );
+        assert!(
+            row.detail
+                .contains("1 place follows the rule's default instead"),
+            "{}",
+            row.detail
+        );
+        let Some(FindingKind::ConventionObserved(kind)) = &row.kind else {
+            panic!("{row:?}");
+        };
+        assert_eq!((kind.other_places, kind.checked_places), (1, Some(5)));
+        assert_eq!(
+            kind.differs_from_default.as_deref(),
+            Some("Run in parallel")
+        );
+        upgrade(&mut report);
+        assert_eq!(report.findings[0], row, "a second load changes nothing");
+    }
+
+    #[test]
+    fn a_convention_that_every_place_follows_keeps_its_words() {
+        let mut c = hearth(true);
+        c.options[0].count = Some(0);
+        let mut rows = vec![observed_row(&c, &c.options[1].clone())];
+        let detail = rows[0].detail.clone();
+        complete_observed_rows(&mut rows, &[c]);
+        assert_eq!(rows[0].detail, detail);
+        assert!(detail.contains("consistently follows"), "{detail}");
     }
 
     /// An option can be counted without a listed place, so nothing departs in a row of its own.

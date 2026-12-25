@@ -915,6 +915,7 @@ pub(crate) fn conventions_observed_findings(
                 standard_source: None,
                 differs_from_default: None,
                 other_places: rec.other_sites,
+                checked_places: rec.assessed_sites,
             })),
             ..Finding::default()
         };

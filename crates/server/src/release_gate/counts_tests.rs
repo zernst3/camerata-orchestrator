@@ -368,6 +368,7 @@ fn mixed_report() -> crate::onboard::ScanReport {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        checked_places: None,
     }));
     let mut unchecked = row("SYN-D-1", "src/u.rs", 0, "info");
     unchecked.kind = Some(FindingKind::NotAssessed(NotAssessedKind {
@@ -1102,6 +1103,7 @@ fn convention() -> camerata_api_types::audit::FindingKind {
             standard_source: None,
             differs_from_default: None,
             other_places: 0,
+            checked_places: None,
         },
     )
 }
@@ -1610,6 +1612,7 @@ fn convention_model_package() -> (ProductPackage, Vec<u8>) {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 2,
+                checked_places: None,
             }),
         ),
         row(
@@ -1621,6 +1624,7 @@ fn convention_model_package() -> (ProductPackage, Vec<u8>) {
                 standard_source: Some(StandardSource::Reviewer),
                 differs_from_default: None,
                 other_places: 0,
+                checked_places: None,
             }),
         ),
         row(

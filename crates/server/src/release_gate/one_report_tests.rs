@@ -147,6 +147,7 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        checked_places: None,
     }));
     let mut no_way = by_the_model(API, NO_WAY, "", 0, "Several ways are in use");
     no_way.severity = "info".to_string();

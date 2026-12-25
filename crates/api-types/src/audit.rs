@@ -252,6 +252,10 @@ pub struct ConventionObservedKind {
     /// count here although they are no departure.
     #[serde(default, skip_serializing_if = "no_places")]
     pub other_places: usize,
+    /// How many places were checked, `other_places` among them. `None` when nobody counted, and
+    /// for a report saved before this field until it is loaded with its rule's record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_places: Option<usize>,
 }
 
 fn no_places(n: &usize) -> bool {
@@ -670,6 +674,7 @@ mod tests {
             standard_source: None,
             differs_from_default: None,
             other_places: 0,
+            checked_places: None,
         })
         .is_informational());
         assert!(FindingKind::NoConvention(NoConventionKind {
@@ -815,6 +820,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                checked_places: None,
             }),
             FindingKind::NoConvention(NoConventionKind {
                 observed_options: vec![ObservedOptionUsage {

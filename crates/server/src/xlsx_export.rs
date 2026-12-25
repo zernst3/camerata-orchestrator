@@ -2326,6 +2326,21 @@ struct ConventionRow {
     also_found_items: Vec<String>,
 }
 
+/// How many places the convention's row speaks about: the places checked when somebody counted
+/// them, and never fewer than the row names.
+fn places_looked_at(row: &FindingRow) -> usize {
+    let counted = match &row.kind.0 {
+        Some(FindingKind::ConventionObserved(c)) => c.checked_places,
+        Some(FindingKind::NoConvention(n)) => n
+            .observed_options
+            .iter()
+            .map(|o| o.sites)
+            .sum::<Option<usize>>(),
+        _ => None,
+    };
+    counted.unwrap_or(0).max(row.site_count)
+}
+
 fn build_convention_rows(
     rows: &[&FindingRow],
     corpus: Option<&camerata_rules::RuleSet>,
@@ -2440,7 +2455,7 @@ fn build_convention_rows(
                 patterns_in_use,
                 headline: row.headline.clone(),
                 detail: row.detail.clone(),
-                sites: row.site_count,
+                sites: places_looked_at(row),
                 also_found_at: also_found_items.join("\n"),
                 also_found_items,
             })
@@ -4956,6 +4971,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                checked_places: None,
             })),
             Some(FindingKind::NoConvention(NoConventionKind {
                 observed_options: Vec::new(),
@@ -5022,6 +5038,7 @@ mod tests {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 0,
+                    checked_places: None,
                 }),
             ),
             kinded(
@@ -7203,6 +7220,7 @@ mod tests {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 0,
+                    checked_places: None,
                 }),
             ),
             kinded(
@@ -8245,6 +8263,7 @@ mod tests {
                 standard_source: None,
                 differs_from_default: None,
                 other_places: 0,
+                checked_places: None,
             }),
         );
         conv.also_locations = vec![crate::onboard::MergedLocation::site(

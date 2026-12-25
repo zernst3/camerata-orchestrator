@@ -287,6 +287,15 @@ async fn a_place_of_the_rule_default_is_not_a_departure_from_an_observed_standar
         panic!("{row:?}");
     };
     assert_eq!(kind.other_places, 1);
+    assert_eq!(kind.checked_places, Some(5));
+    // The Conventions panel leaves such a convention unticked, so the row must say it.
+    assert!(kind.differs_from_default.is_some());
+    assert!(
+        row.detail
+            .contains("1 place follows the rule's default instead"),
+        "{}",
+        row.detail
+    );
 }
 
 fn env_corpus() -> camerata_rules::RuleSet {
