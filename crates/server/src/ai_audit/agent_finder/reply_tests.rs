@@ -690,8 +690,10 @@ fn a_citations_severity_replaces_the_first_rating_up_and_down() {
             // Two rules: the higher severity counts, in either order.
             rated(3, "ARCH-A-1", "low"),
             rated(3, "ARCH-B-1", "critical"),
-            // No severity in the citation: the first rating stays.
+            // No severity in the citation: the first rating stays, also beside a lower one.
             cite(4, "ARCH-A-1"),
+            rated(5, "ARCH-A-1", "low"),
+            cite(5, "ARCH-B-1"),
             rated(9, "ARCH-A-1", "critical"),
         ],
     );
@@ -708,7 +710,7 @@ fn a_citations_severity_replaces_the_first_rating_up_and_down() {
 }
 
 #[test]
-fn a_citation_may_leave_its_severity_out_but_not_make_one_up() {
+fn a_citation_without_a_usable_severity_leaves_the_first_rating() {
     let read = |citation: &str| {
         let text = format!("{{\"citations\": [{citation}], \"answers\": []}}");
         let files = [("_camerata/out/checklist.json".to_string(), text)].into();
@@ -728,13 +730,9 @@ fn a_citation_may_leave_its_severity_out_but_not_make_one_up() {
         severity(r#"{"n": 1, "rule": "A-1", "severity": "high"}"#).as_deref(),
         Some("high")
     );
-    let bad = read(r#"{"n": 1, "rule": "A-1", "severity": "urgent"}"#);
-    assert!(bad.checklist.is_none());
-    assert_eq!(
-        bad.unusable.len(),
-        1,
-        "the agent is asked to write it again"
-    );
+    let made_up = r#"{"n": 1, "rule": "A-1", "severity": "urgent"}"#;
+    assert_eq!(severity(made_up), None);
+    assert!(read(made_up).unusable.is_empty(), "the answers are kept");
 }
 
 #[test]
@@ -761,7 +759,7 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
     assert_eq!(forward[&1][0], "B-FLOOR-1");
     assert_eq!(backward[&1][0], "B-FLOOR-1");
     assert_eq!(forward, backward);
-    // No maximum before a maximum, then the higher minimum, then the id.
+    // The higher maximum (none is the highest), then the higher minimum, then the id.
     let all = citation_map(
         &checklist,
         &[
@@ -776,6 +774,30 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
         all[&2],
         vec!["C-HIGHER-FLOOR-1", "B-FLOOR-1", "D-PLAIN-1", "A-CAPPED-1"]
     );
+}
+
+/// The row gets the bounds of its first rule, so the rule that allows the most comes first: a
+/// problem rated high is not capped by the smaller rule it was also cited to.
+#[test]
+fn of_two_cited_rules_with_a_maximum_the_higher_one_is_first() {
+    let checklist = super::checklist::Checklist {
+        rules: vec![
+            bounded_rule("A-LOW-1", None, Some("low")),
+            bounded_rule("B-NARROW-1", Some("high"), Some("high")),
+            bounded_rule("C-WIDE-1", Some("medium"), Some("critical")),
+            bounded_rule("D-HIGH-1", None, Some("high")),
+        ],
+        rule_index: false,
+    };
+    let first = |a: &str, b: &str| {
+        let one = citation_map(&checklist, &[cite(1, a), cite(1, b)], &[])[&1][0].clone();
+        let other = citation_map(&checklist, &[cite(1, b), cite(1, a)], &[])[&1][0].clone();
+        assert_eq!(one, other);
+        one
+    };
+    assert_eq!(first("A-LOW-1", "D-HIGH-1"), "D-HIGH-1");
+    assert_eq!(first("B-NARROW-1", "C-WIDE-1"), "C-WIDE-1");
+    assert_eq!(first("B-NARROW-1", "D-HIGH-1"), "B-NARROW-1");
 }
 
 /// A rule that is only our own opinion never takes a place from another rule, whatever maximum or

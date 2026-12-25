@@ -668,7 +668,7 @@ fn rules_message(view: &View) -> String {
             "These rules have an answer that could not be accepted: {}. A `clean` answer needs up \
              to three places you read, each a file of this part and a line; a `not_a_problem_here` \
              answer needs its one place the same way; a `problems` answer needs the numbers of \
-             problems you wrote.\n",
+             problems you wrote, each also under `citations` with the rule and its `severity`.\n",
             other
                 .iter()
                 .map(|id| id.as_str())

@@ -78,7 +78,7 @@ impl BoundedFinding for Finding {
         // The agent finder's rows in test code, which the engine holds at low on purpose, and a
         // style linter's rows that are not security checks. Every other agent row is held to its
         // rule's minimum (owner decision 2026-12-25).
-        (crate::ai_audit::is_agent_finder_row(self) && self.in_test)
+        crate::ai_audit::is_agent_row_in_test_code(self)
             || (crate::is_style_linter_row(self) && !crate::lint_id_is_security(self))
     }
 
@@ -506,12 +506,16 @@ mod agent_row_minimum_tests {
     /// The engine holds a row in test code at low on purpose; the minimum does not undo that.
     #[test]
     fn an_agent_row_in_test_code_is_not_raised_to_the_minimum() {
+        // The agent rated it low itself, so no cap ever marked the row `in_test`.
         let mut f = row(true);
         f.severity = "low".to_string();
-        f.in_test = true;
-        let mut fs = vec![f];
+        f.path = "tests/orders.test.ts".to_string();
+        let mut secret = f.clone();
+        secret.category = Some("secret exposure".to_string());
+        let mut fs = vec![f, secret];
         apply_corpus_severity_bounds(&mut fs, &rule_with_min("critical"));
         assert_eq!(fs[0].severity, "low");
+        assert_eq!(fs[1].severity, "critical", "a secret in a test is a secret");
     }
 
     #[test]

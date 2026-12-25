@@ -37,8 +37,8 @@ holds the rule's severity.
 ### Several cases and the right severity
 
 Added on 2026-12-24. The operator reads high and critical closely and only
-skims medium and low, and nothing raises a rating of the agent finder that is too low: a rule's
-`min_severity` is only guidance for it. So a rule is not proven by a fault that is found and rated
+skims medium and low, and a rule's `min_severity` raises a rating of the agent finder that is too
+low only up to that minimum (since 2026-12-25; before, it was only guidance). So a rule is not proven by a fault that is found and rated
 too low.
 
 - The planted case may say `lowest_severity` and `highest_severity`, each optional. They stand on the

@@ -8387,10 +8387,11 @@ problems never reads as one cause. Then:
 * **Severity.** The agent rates a problem before it has seen the rules. When it then cites a rule it
   rates the problem again, and the severity in the citation replaces the first one
   (`reply::rate_by_citation`; with several rules the highest counts, and a citation without a
-  severity changes nothing). A note of the run names every problem whose severity changed. After
-  that a rule's minimum raises the row and its maximum lowers it, as for any other row. Only a row
-  in test code is not raised (`rule_minimum_is_guidance`), because the engine holds it at low on
-  purpose. The unauthenticated access floor (R-8) stays.
+  severity stands for the first rating). The cited rule that allows the highest severity is the
+  row's rule. A note of the run names every problem whose severity changed. After
+  that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
+  a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
+  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
 * **The injection backstop.** After the pieces and the joints, the finder runs the deterministic
@@ -8941,7 +8942,7 @@ located row only), then the null location net (no path and line 0 becomes `info`
   bounds that are still the last things that moved the shown severity are listed: the walk goes back
   from the shown severity and stops at the first move that does not chain to it. A severity the
   reviewer set is the reviewer's own and shows no bound move.
-* For an agent finder row in test code, and for a style linter row that is not a security check, the
+* For an agent finder row in a test file (except about a secret), and for a style linter row that is not a security check, the
   rule's minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does
   not raise the row. Every other agent finder row is held to its rule's minimum.
 * A row either reviewer doubted is held at its severity, not raised (section 6g, `follow_reviewers`).
