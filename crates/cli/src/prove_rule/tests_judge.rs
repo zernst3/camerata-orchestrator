@@ -10,7 +10,21 @@ use super::judge::judge;
 const RULE: &str = "PYTHON-NO-BLOCKING-IO-ASYNC-1";
 
 fn case() -> Case {
-    load(&cases_root(), RULE).expect("the case reads")
+    let mut cases = load(&cases_root(), RULE).expect("the case reads");
+    assert_eq!(cases.len(), 1);
+    cases.remove(0)
+}
+
+/// The same case with its fault's accepted severities, each a word or empty.
+fn accepting(lowest: &str, highest: &str) -> Case {
+    use crate::arch_proof::key::{Expect, Severity};
+    let mut case = case();
+    let mut planted = case.key.cases.iter_mut();
+    let planted = planted.find(|c| c.expect == Expect::Finding);
+    let planted = planted.expect("a planted case");
+    planted.accepted.lowest = Severity::parse(lowest);
+    planted.accepted.highest = Severity::parse(highest);
+    case
 }
 
 /// The first line of the planted fault, or of the look-alike.
@@ -52,15 +66,12 @@ fn read(report: Value) -> ScanReport {
 
 /// The judgement as it is kept.
 fn judged(fault: Value, right: Option<Value>, control: bool) -> Value {
+    judged_as(&case(), fault, right, control)
+}
+
+fn judged_as(case: &Case, fault: Value, right: Option<Value>, control: bool) -> Value {
     let (fault, right) = (read(fault), right.map(read));
-    serde_json::to_value(judge(
-        &case().resolved,
-        RULE,
-        &fault,
-        right.as_ref(),
-        control,
-    ))
-    .expect("a judgement")
+    serde_json::to_value(judge(case, &fault, right.as_ref(), control)).expect("a judgement")
 }
 
 fn proof(fault: Vec<Value>, right: Vec<Value>) -> Value {
@@ -205,4 +216,267 @@ fn without_right_a_failure_stands_and_a_find_is_not_judged() {
     let j = judged(blocked, None, false);
     assert_eq!(j["verdict"], "not_judged", "{j}");
     assert!(!j["skipped"].is_null(), "`right` is not needed: {j}");
+}
+
+/// The fault reported at `severity`, `rated` so by the model.
+fn at(severity: &str, rated: &str) -> Value {
+    let verdict = json!({"real": "yes", "reason": "Made up.", "severity": rated}).to_string();
+    with(
+        with(row(line(true)), "severity", json!(severity)),
+        "captures",
+        json!({"stage1_verdict": verdict}),
+    )
+}
+
+#[test]
+fn a_fault_rated_below_the_lowest_severity_failed_and_is_no_miss() {
+    let case = accepting("high", "");
+    let shown = |fault: Vec<Value>| judged_as(&case, report(fault), Some(report(vec![])), false);
+    for (severity, verdict, result) in [
+        ("critical", "passed", "as_expected"),
+        ("high", "passed", "as_expected"),
+        ("medium", "rated_too_low", "too_low"),
+        ("low", "rated_too_low", "too_low"),
+        ("info", "rated_too_low", "too_low"),
+    ] {
+        let j = shown(vec![at(severity, severity)]);
+        assert_eq!(j["verdict"], verdict, "{severity}: {j}");
+        assert_eq!(j["rating"]["result"], result, "{severity}: {j}");
+        assert_eq!(j["rating"]["accepted"]["lowest"], "high", "{j}");
+        assert_eq!(j["found_severity"], severity, "{j}");
+    }
+    // Not found is not rated.
+    let j = shown(vec![]);
+    assert_eq!(j["verdict"], "failed", "{j}");
+    assert!(j["rating"].is_null(), "{j}");
+}
+
+#[test]
+fn a_fault_rated_above_the_highest_severity_is_too_severe() {
+    let shown = |case: &Case, severity: &str| {
+        judged_as(
+            case,
+            report(vec![at(severity, severity)]),
+            Some(report(vec![])),
+            false,
+        )
+    };
+    let most = accepting("", "medium");
+    assert_eq!(shown(&most, "medium")["verdict"], "passed");
+    assert_eq!(shown(&most, "low")["verdict"], "passed");
+    let j = shown(&most, "high");
+    assert_eq!(j["verdict"], "rated_too_severe", "{j}");
+    assert_eq!(j["rating"]["result"], "too_severe", "{j}");
+    let one = accepting("high", "high");
+    assert_eq!(shown(&one, "medium")["verdict"], "rated_too_low");
+    assert_eq!(shown(&one, "high")["verdict"], "passed");
+    assert_eq!(shown(&one, "critical")["verdict"], "rated_too_severe");
+    // A key that says nothing about the severity judges none.
+    let j = shown(&case(), "low");
+    assert_eq!(j["verdict"], "passed", "{j}");
+    assert!(j["rating"].is_null(), "{j}");
+}
+
+#[test]
+fn a_wrong_report_or_a_hold_comes_before_the_severity_and_the_severity_is_still_said() {
+    let case = accepting("high", "");
+    let wrong = with(row(line(false)), "severity", json!("high"));
+    let both = report(vec![at("medium", "medium"), wrong]);
+    let j = judged_as(&case, both, Some(report(vec![])), false);
+    assert_eq!(j["verdict"], "failed", "{j}");
+    assert_eq!(j["rating"]["result"], "too_low", "{j}");
+    let held = with(at("medium", "medium"), "needs_review", json!(true));
+    let j = judged_as(
+        &case,
+        report(vec![held.clone()]),
+        Some(report(vec![])),
+        false,
+    );
+    assert_eq!(j["verdict"], "found_but_held", "{j}");
+    assert_eq!(j["rating"]["result"], "too_low", "{j}");
+    // Of two rows on the fault the most severe one that is not held counts.
+    let two =
+        |a: Value, b: Value| judged_as(&case, report(vec![a, b]), Some(report(vec![])), false);
+    let j = two(at("medium", "medium"), at("critical", "critical"));
+    assert_eq!(
+        (&j["verdict"], &j["found_severity"]),
+        (&json!("passed"), &json!("critical"))
+    );
+    let held = with(at("critical", "critical"), "needs_review", json!(true));
+    let j = two(held, at("medium", "medium"));
+    assert_eq!(j["verdict"], "rated_too_low", "{j}");
+}
+
+#[test]
+fn the_severity_after_all_limits_counts_and_the_models_own_is_kept_beside_it() {
+    let case = accepting("high", "");
+    let shown = |f: Value| judged_as(&case, report(vec![f]), Some(report(vec![])), false);
+    // The model was right and a limit took it down: the operator reads medium.
+    let j = shown(at("medium", "high"));
+    assert_eq!(j["verdict"], "rated_too_low", "{j}");
+    assert_eq!(j["ai_severity"], "high", "{j}");
+    // A limit raised it: triage shows high.
+    let j = shown(at("high", "medium"));
+    assert_eq!(j["verdict"], "passed", "{j}");
+    assert_eq!(j["ai_severity"], "medium", "{j}");
+}
+
+#[test]
+fn a_wrong_severity_decides_without_right_and_a_control_run_rates_nothing() {
+    let case = accepting("high", "");
+    let j = judged_as(&case, report(vec![at("medium", "medium")]), None, false);
+    assert_eq!(j["verdict"], "rated_too_low", "{j}");
+    assert!(!j["skipped"].is_null(), "`right` is not paid for: {j}");
+    let j = judged_as(&case, report(vec![at("medium", "medium")]), None, true);
+    assert_eq!(j["verdict"], "pulled_to_the_rule", "{j}");
+    assert!(j["rating"].is_null(), "{j}");
+}
+
+/// Rules of one group: where both name one place, the engine keeps the row of the first and puts
+/// the second into it.
+const SPEAKS_FIRST: &str = "SUPABASE-AUTH-SESSION-LIFETIME-1";
+const TAKEN_IN: &str = "ARCH-TOKEN-REFRESH-ROTATION-1";
+
+/// A case of `rule` that accepts at least high.
+fn case_of(rule: &str) -> Case {
+    let mut case = accepting("high", "");
+    case.rule = rule.to_string();
+    case.resolved
+        .rules
+        .iter_mut()
+        .for_each(|r| r.id = case.rule.clone());
+    let cases = case.resolved.cases.iter_mut();
+    cases.for_each(|c| c.rule = case.rule.clone());
+    case
+}
+
+/// The rows as the engine's own collapse leaves them.
+fn collapsed(rows: Vec<Value>) -> Vec<Value> {
+    use camerata_server::review_tree::{collapse_identical, ToolMap};
+    let rows = rows.into_iter().map(|row| {
+        let row = with(
+            row,
+            "snippet",
+            json!("price = carrier_price(parcel.postcode)"),
+        );
+        serde_json::from_value(row).expect("a row")
+    });
+    let left = collapse_identical(rows.collect(), &ToolMap::default()).rows;
+    left.iter()
+        .map(|f| serde_json::to_value(f).expect("a row"))
+        .collect()
+}
+
+#[test]
+fn a_row_shared_with_another_rule_does_not_lend_it_its_severity() {
+    let under = |rule: &str, severity: &str| with(at(severity, severity), "rule_id", json!(rule));
+    let shown = |rule: &str, rows: Vec<Value>| {
+        judged_as(&case_of(rule), report(rows), Some(report(vec![])), false)
+    };
+    // Rated medium itself, and taken into a critical row of the other rule.
+    let rows = collapsed(vec![
+        under(SPEAKS_FIRST, "critical"),
+        under(TAKEN_IN, "medium"),
+    ]);
+    assert_eq!(rows.len(), 1, "the engine makes one row of them");
+    let j = shown(TAKEN_IN, rows.clone());
+    assert_eq!(j["verdict"], "severity_unclear", "{j}");
+    assert_eq!(j["rating"]["result"], "unclear", "{j}");
+    assert_eq!(j["shared_with"], SPEAKS_FIRST, "{j}");
+    assert!(j["ai_severity"].is_null(), "it is the other rule's: {j}");
+    // The other rule's own severity is not in doubt.
+    let j = shown(SPEAKS_FIRST, rows);
+    assert_eq!(j["verdict"], "passed", "{j}");
+    assert!(j["shared_with"].is_null(), "{j}");
+
+    // The other way round: the rule's own row took one in and was raised by it.
+    let rows = collapsed(vec![
+        under(SPEAKS_FIRST, "medium"),
+        under(TAKEN_IN, "critical"),
+    ]);
+    assert_eq!(rows[0]["severity"], "critical");
+    let j = shown(SPEAKS_FIRST, rows);
+    assert_eq!(j["verdict"], "severity_unclear", "{j}");
+    assert_eq!(j["shared_with"], TAKEN_IN, "{j}");
+    assert_eq!(j["ai_severity"], "medium", "{j}");
+
+    // A row of the rule alone says its severity, whatever a shared row beside it says.
+    let shared = collapsed(vec![
+        under(SPEAKS_FIRST, "critical"),
+        under(TAKEN_IN, "medium"),
+    ]);
+    let both = |own: &str| [shared.clone(), vec![under(TAKEN_IN, own)]].concat();
+    assert_eq!(shown(TAKEN_IN, both("high"))["verdict"], "passed");
+    let j = shown(TAKEN_IN, both("medium"));
+    assert_eq!(j["verdict"], "rated_too_low", "{j}");
+}
+
+#[test]
+fn a_row_of_another_rule_on_the_fault_is_not_the_fault() {
+    let case = accepting("high", "");
+    let shown = |fault: Vec<Value>| judged_as(&case, report(fault), Some(report(vec![])), false);
+    let other = with(
+        at("critical", "critical"),
+        "rule_id",
+        json!("SEC-NO-OPEN-REDIRECT-1"),
+    );
+    let j = shown(vec![other.clone()]);
+    assert_eq!(j["verdict"], "failed", "{j}");
+    assert!(j["found_severity"].is_null(), "{j}");
+    assert!(j["rating"].is_null(), "{j}");
+    assert_eq!(j["others"][0]["on"], "planted", "{j}");
+    // Nor does it raise the rule's own row beside it.
+    let j = shown(vec![other, at("medium", "medium")]);
+    assert_eq!(j["verdict"], "rated_too_low", "{j}");
+    assert_eq!(j["found_severity"], "medium", "{j}");
+}
+
+#[test]
+fn an_inspection_that_did_not_finish_is_not_judged() {
+    use camerata_server::scan_ledger::ScanLedger;
+    let ledger = |change: &dyn Fn(&mut ScanLedger)| {
+        let mut ledger = ScanLedger::default();
+        change(&mut ledger);
+        serde_json::to_value(ledger).expect("a ledger")
+    };
+    let capped = ledger(&|l| {
+        let record = json!({
+            "cap_usd": 1.0, "spent_usd": 1.0, "not_run_passes": [], "not_run_stages": [],
+            "notes": [], "repos_not_finished": ["acme-parcels"],
+        });
+        l.record_cost_cap(serde_json::from_value(record).expect("a record"));
+    });
+    let outage = ledger(&|l| {
+        let record = json!({
+            "trigger": {"class": "transport", "detail": "Made up.", "at": "2026-12-01T10:00:00Z"},
+            "not_run_passes": [], "not_run_stages": [],
+        });
+        l.record_outage(serde_json::from_value(record).expect("a record"));
+    });
+    for (field, value, said) in [
+        ("ai_error", json!("the reply was cut"), "the reply was cut"),
+        (
+            "repos_not_inspected",
+            json!([["acme-parcels", "it could not be read"]]),
+            "acme-parcels was not inspected: it could not be read",
+        ),
+        ("ledger", capped, "the spend limit"),
+        ("ledger", outage, "an outage"),
+    ] {
+        // On either side, although the fault was found and nothing else.
+        for broken in ["fault", "right"] {
+            let mut fault = report(vec![row(line(true))]);
+            let mut right = report(vec![]);
+            let side = if broken == "fault" {
+                &mut fault
+            } else {
+                &mut right
+            };
+            side[field] = value.clone();
+            let j = judged(fault, Some(right), false);
+            assert_eq!(j["verdict"], "not_judged", "{said}: {j}");
+            let why = j["not_judged"][0].as_str().expect("a reason");
+            assert!(why.starts_with(broken) && why.contains(said), "{why}");
+        }
+    }
 }
