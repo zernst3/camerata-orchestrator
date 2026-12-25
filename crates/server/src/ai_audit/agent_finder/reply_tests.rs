@@ -551,14 +551,17 @@ fn every_rule_a_problem_cites_is_recorded_not_only_the_first() {
         super::checklist::Citation {
             problem: 1,
             rule: "ARCH-STRICT-LAYERING-1".into(),
+            severity: None,
         },
         super::checklist::Citation {
             problem: 1,
             rule: "SEC-NO-RAW-SQL-CONCAT-1".into(),
+            severity: None,
         },
         super::checklist::Citation {
             problem: 1,
             rule: "arch-strict-layering-1".into(),
+            severity: None,
         },
     ];
     let map = citation_map(&super::checklist::Checklist::default(), &cites, &[]);
@@ -661,7 +664,77 @@ fn cite(problem: u32, rule: &str) -> super::checklist::Citation {
     super::checklist::Citation {
         problem,
         rule: rule.to_string(),
+        severity: None,
     }
+}
+
+/// A citation with the severity the agent gives the problem once it has read the rule.
+fn rated(problem: u32, rule: &str, severity: &str) -> super::checklist::Citation {
+    super::checklist::Citation {
+        severity: Some(severity.to_string()),
+        ..cite(problem, rule)
+    }
+}
+
+#[test]
+fn a_citations_severity_replaces_the_first_rating_up_and_down() {
+    let mut problems: Vec<Problem> = (1..=5).map(|n| problem_for(n, "x y")).collect();
+    for p in &mut problems {
+        p.severity = "medium".to_string();
+    }
+    let changed = super::reply::rate_by_citation(
+        &mut problems,
+        &[
+            rated(1, "ARCH-A-1", "high"),
+            rated(2, "ARCH-A-1", "low"),
+            // Two rules: the higher severity counts, in either order.
+            rated(3, "ARCH-A-1", "low"),
+            rated(3, "ARCH-B-1", "critical"),
+            // No severity in the citation: the first rating stays.
+            cite(4, "ARCH-A-1"),
+            rated(9, "ARCH-A-1", "critical"),
+        ],
+    );
+    let now: Vec<&str> = problems.iter().map(|p| p.severity.as_str()).collect();
+    assert_eq!(now, ["high", "low", "critical", "medium", "medium"]);
+    assert_eq!(
+        changed,
+        [
+            "problem 1 from medium to high (ARCH-A-1)",
+            "problem 2 from medium to low (ARCH-A-1)",
+            "problem 3 from medium to critical (ARCH-B-1)",
+        ]
+    );
+}
+
+#[test]
+fn a_citation_may_leave_its_severity_out_but_not_make_one_up() {
+    let read = |citation: &str| {
+        let text = format!("{{\"citations\": [{citation}], \"answers\": []}}");
+        let files = [("_camerata/out/checklist.json".to_string(), text)].into();
+        super::reply::parse_outputs(&files, &[])
+    };
+    let severity = |citation: &str| {
+        read(citation).checklist.unwrap().citations[0]
+            .severity
+            .clone()
+    };
+    assert_eq!(severity(r#"{"n": 1, "rule": "A-1"}"#), None);
+    assert_eq!(
+        severity(r#"{"n": 1, "rule": "A-1", "severity": null}"#),
+        None
+    );
+    assert_eq!(
+        severity(r#"{"n": 1, "rule": "A-1", "severity": "high"}"#).as_deref(),
+        Some("high")
+    );
+    let bad = read(r#"{"n": 1, "rule": "A-1", "severity": "urgent"}"#);
+    assert!(bad.checklist.is_none());
+    assert_eq!(
+        bad.unusable.len(),
+        1,
+        "the agent is asked to write it again"
+    );
 }
 
 #[test]

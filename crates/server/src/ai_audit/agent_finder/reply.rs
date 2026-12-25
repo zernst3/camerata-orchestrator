@@ -428,9 +428,17 @@ fn parse_checklist(v: &serde_json::Value) -> Result<ChecklistFile, String> {
             let problem = number_field(c, "n").map_err(|e| format!("citation {} {e}", i + 1))?;
             let rule =
                 text_field(c, "rule", false).map_err(|e| format!("citation {} {e}", i + 1))?;
+            let severity = match c.get("severity") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(_) => Some(
+                    one_of(c, "severity", &["critical", "high", "medium", "low"])
+                        .map_err(|e| format!("citation {} {e}", i + 1))?,
+                ),
+            };
             file.citations.push(Citation {
                 problem: u32::try_from(problem).unwrap_or(u32::MAX),
                 rule: rule.trim().to_ascii_uppercase(),
+                severity,
             });
         }
     }
@@ -852,6 +860,33 @@ pub fn citation_map(
         crate::one_speaker::order_cited(list);
     }
     map
+}
+
+/// Give each problem the severity its citations carry: the agent rates a problem before it has
+/// seen the rules, and again when it cites one. A problem cited to several rules gets the highest
+/// of their severities; one whose citations carry none keeps its first rating. Returns one
+/// sentence for each problem whose severity changed, for the operator's notes.
+pub fn rate_by_citation(problems: &mut [Problem], citations: &[Citation]) -> Vec<String> {
+    use camerata_rules::severity_bounds::severity_rank;
+    let mut changes = Vec::new();
+    for p in problems {
+        // `severity_rank` counts down: the lowest rank is the most severe.
+        let strictest = citations
+            .iter()
+            .filter(|c| c.problem == p.n)
+            .filter_map(|c| c.severity.as_deref().map(|s| (s, c.rule.as_str())))
+            .min_by_key(|(s, _)| severity_rank(s));
+        if let Some((severity, rule)) = strictest {
+            if severity != p.severity {
+                changes.push(format!(
+                    "problem {} from {} to {severity} ({rule})",
+                    p.n, p.severity
+                ));
+                p.severity = severity.to_string();
+            }
+        }
+    }
+    changes
 }
 
 /// Turn problems into findings. `adopted` are the checklist's rule ids (uppercase). The fix, the

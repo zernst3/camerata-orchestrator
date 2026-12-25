@@ -412,7 +412,8 @@ fn number_clashes(runs: &[AgentRun]) -> Vec<Clash> {
 }
 
 /// The checklist answers of every run joined: an answer a later run gives for a rule replaces the
-/// earlier one, the others stay, and the citations of all runs are kept. A follow-up that
+/// earlier one, the others stay, and the citations of all runs are kept (a later severity for the
+/// same citation counts). A follow-up that
 /// rewrites `checklist.json` with only the rules it was asked about loses nothing.
 fn merged_checklist(runs: &[AgentRun]) -> Option<ChecklistFile> {
     let mut joined: Option<ChecklistFile> = None;
@@ -434,8 +435,13 @@ fn merged_checklist(runs: &[AgentRun]) -> Option<ChecklistFile> {
                         prev.answers.push(answer);
                     }
                     for c in file.citations {
-                        if !prev.citations.contains(&c) {
-                            prev.citations.push(c);
+                        let same = prev.citations.iter_mut().find(|p| {
+                            p.problem == c.problem && p.rule.eq_ignore_ascii_case(&c.rule)
+                        });
+                        match same {
+                            // A later step that says nothing of the severity takes none back.
+                            Some(p) => p.severity = c.severity.or(p.severity.take()),
+                            None => prev.citations.push(c),
                         }
                     }
                 }
@@ -448,6 +454,8 @@ fn merged_checklist(runs: &[AgentRun]) -> Option<ChecklistFile> {
 /// The reading of a conversation so far.
 pub(super) struct View {
     pub output: PieceOutput,
+    /// The problems whose severity the citation changed ([`reply::rate_by_citation`]).
+    pub rated_again: Vec<String>,
     pub known_unusable: Vec<Unusable>,
     pub stray: Vec<Unusable>,
     pub outcome: CheckOutcome,
@@ -538,18 +546,23 @@ pub(super) fn interpret(
     for answer in &outcome.effective {
         if let Effective::Problems(numbers) = &answer.state {
             for &n in numbers {
-                let c = Citation {
-                    problem: n,
-                    rule: answer.rule.to_ascii_uppercase(),
-                };
-                if !citations.contains(&c) {
-                    citations.push(c);
+                let known = citations
+                    .iter()
+                    .any(|c| c.problem == n && c.rule.eq_ignore_ascii_case(&answer.rule));
+                if !known {
+                    citations.push(Citation {
+                        problem: n,
+                        rule: answer.rule.to_ascii_uppercase(),
+                        severity: None,
+                    });
                 }
             }
         }
     }
+    let rated_again = reply::rate_by_citation(&mut output.problems, &citations);
     View {
         output,
+        rated_again,
         known_unusable,
         stray,
         outcome,
@@ -875,6 +888,13 @@ pub(super) fn report_of(
              accepted without a whole read of its file.",
             piece.key,
             view.outcome.rule_files_not_given.join(", ")
+        ));
+    }
+    if !view.rated_again.is_empty() {
+        report.notes.push(format!(
+            "{}: the severity changed once the agent had read the rule: {}",
+            piece.key,
+            view.rated_again.join(", ")
         ));
     }
     for file in rewritten_problem_files(&runs) {

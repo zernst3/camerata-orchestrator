@@ -75,8 +75,10 @@ impl BoundedFinding for Finding {
     }
 
     fn rule_minimum_is_guidance(&self) -> bool {
-        // The agent finder's rows, and a style linter's rows that are not security checks.
-        crate::ai_audit::is_agent_finder_row(self)
+        // The agent finder's rows in test code, which the engine holds at low on purpose, and a
+        // style linter's rows that are not security checks. Every other agent row is held to its
+        // rule's minimum (owner decision 2026-12-25).
+        (crate::ai_audit::is_agent_finder_row(self) && self.in_test)
             || (crate::is_style_linter_row(self) && !crate::lint_id_is_security(self))
     }
 
@@ -492,12 +494,24 @@ mod agent_row_minimum_tests {
         f
     }
 
-    /// Owner ruling (2026-11-17): a rule's minimum is guidance for an agent row.
+    /// Owner decision (2026-12-25): an agent row is never below its rule's minimum.
     #[test]
-    fn an_agent_row_rated_medium_under_a_critical_minimum_stays_medium() {
+    fn an_agent_row_rated_medium_under_a_critical_minimum_becomes_critical() {
         let mut fs = vec![row(true)];
         apply_corpus_severity_bounds(&mut fs, &rule_with_min("critical"));
-        assert_eq!(fs[0].severity, "medium");
+        assert_eq!(fs[0].severity, "critical");
+        assert_eq!(recorded_adjustments(&fs[0]).len(), 1);
+    }
+
+    /// The engine holds a row in test code at low on purpose; the minimum does not undo that.
+    #[test]
+    fn an_agent_row_in_test_code_is_not_raised_to_the_minimum() {
+        let mut f = row(true);
+        f.severity = "low".to_string();
+        f.in_test = true;
+        let mut fs = vec![f];
+        apply_corpus_severity_bounds(&mut fs, &rule_with_min("critical"));
+        assert_eq!(fs[0].severity, "low");
     }
 
     #[test]

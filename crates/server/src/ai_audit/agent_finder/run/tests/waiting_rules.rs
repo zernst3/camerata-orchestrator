@@ -270,10 +270,7 @@ async fn the_cases_are_asked_about_and_reported(fixture: &str) {
     }
     for rule in [PARALLEL, SLOW] {
         let block = block(&checklist, rule);
-        assert!(
-            block.contains("Suggested severity: at most medium"),
-            "{block}"
-        );
+        assert!(block.contains("Severity: at most medium"), "{block}");
         for option in &library.get_by_id(rule).unwrap().options {
             assert!(
                 block.contains(&format!("- {}: {}", option.id, option.label)),
@@ -692,6 +689,7 @@ async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
             let cite = |rule: &str| checklist::Citation {
                 problem: 1,
                 rule: rule.to_string(),
+                severity: None,
             };
             let both = [cite(&opinion.id), cite(&other.id)];
             assert_eq!(

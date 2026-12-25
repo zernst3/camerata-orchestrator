@@ -103,6 +103,9 @@ pub struct RuleAnswer {
 pub struct Citation {
     pub problem: u32,
     pub rule: String,
+    /// The severity the problem gets under this rule, rated after reading the rule. `None` when
+    /// the agent wrote none: the problem keeps its first rating.
+    pub severity: Option<String>,
 }
 
 /// `checklist.json` as parsed.
@@ -323,55 +326,23 @@ fn rule_file_stem(id: &str) -> String {
 const UNREAD_RULE_REASON: &str =
     "the answer was given without reading the rule's file, so it could not be used";
 
-/// A rule's directive with its severity orders turned into guidance. The engine no longer holds
-/// an agent's row to a rule's minimum, so the text must not say it does: "Report at high
-/// severity when" reads "Usually high when", "Flag as high severity" reads "Usually high",
-/// "emit a high-severity finding" reads "emit a finding (usually high)", "Severity is High."
-/// reads "Usually high.".
-fn as_severity_guidance(directive: &str) -> String {
-    static PATTERNS: std::sync::OnceLock<Vec<(regex::Regex, &'static str)>> =
-        std::sync::OnceLock::new();
-    let patterns = PATTERNS.get_or_init(|| {
-        [
-            (r"(?i)\breport at (\w+) severity when\b", "Usually $1 when"),
-            (r"(?i)\bflag (?:it )?as (\w+) severity\b", "Usually $1"),
-            (
-                r"(?i)\b(emit|report) an? (\w+)[- ]severity finding\b",
-                "$1 a finding (usually $2)",
-            ),
-            (r"\bSeverity is (\w+)\.", "Usually $1."),
-        ]
-        .into_iter()
-        .filter_map(|(p, r)| regex::Regex::new(p).ok().map(|re| (re, r)))
-        .collect()
-    });
-    let mut text = directive.to_string();
-    for (re, with) in patterns {
-        text = re.replace_all(&text, *with).into_owned();
-    }
-    text
-}
-
 /// A path the way the room names it.
 fn plain_path(path: &str) -> String {
     path.trim_start_matches("./").to_string()
 }
 
-/// One rule's block of the whole checklist: its heading, its directive with severity turned into
-/// guidance, its severity bounds and its options. The same text is a rule's file with the rule
+/// One rule's block of the whole checklist: its heading, its directive, its severity bounds (the
+/// engine holds a row to both, so they read as bounds) and its options. The same text is a rule's file with the rule
 /// index on, so the two can never say different things.
 fn rule_block(rule: &ChecklistRule) -> String {
     let mut out = format!("\n## {}: {}\n", rule.id, rule.title);
-    out.push_str(&format!(
-        "Directive: {}\n",
-        as_severity_guidance(&rule.directive)
-    ));
+    out.push_str(&format!("Directive: {}\n", rule.directive));
     match (&rule.min_severity, &rule.max_severity) {
         (Some(lo), Some(hi)) => {
-            out.push_str(&format!("Suggested severity: {lo}, at most {hi}\n"));
+            out.push_str(&format!("Severity: at least {lo}, at most {hi}\n"));
         }
-        (Some(lo), None) => out.push_str(&format!("Suggested severity: {lo}\n")),
-        (None, Some(hi)) => out.push_str(&format!("Suggested severity: at most {hi}\n")),
+        (Some(lo), None) => out.push_str(&format!("Severity: at least {lo}\n")),
+        (None, Some(hi)) => out.push_str(&format!("Severity: at most {hi}\n")),
         (None, None) => {}
     }
     if !rule.options.is_empty() {
@@ -482,8 +453,11 @@ macro_rules! checklist_steps {
              You have written down everything you found. Now go through the rules below. Do these \
              three things, then write `_camerata/out/checklist.json`.\n\n\
              1. Cite. For each problem you already reported that breaks a rule on this list, \
-             record the problem's number and the rule id under `citations`. A problem that breaks \
-             no rule stays as it is. Never cite a rule for a place that the rule itself calls \
+             record the problem's number, the rule id and the problem's `severity` under \
+             `citations`. When the rule says how severe such a fault is, give the problem that \
+             severity, also when you rated it differently before. When the rule leaves it open, \
+             keep your own. When you waver between two levels, take the higher one. A problem that \
+             breaks no rule stays as it is. Never cite a rule for a place that the rule itself calls \
              correct. If you still want to report the place for a reason of your own, the problem \
              stays without a rule.\n\
              2. Answer every rule. Give one answer for each rule, no exceptions, under `answers`: \
@@ -502,12 +476,14 @@ macro_rules! checklist_steps {
              problems reports it, answer `problems` with that problem's number, and if that \
              problem does not name this place, add the place to its `places` or write it as \
              its own problem. \
+             When a rule is broken at one place, search the rest of your part for the same fault \
+             and list every place you find. \
              When your answer is `problems`, put the places that break the rule in the `places` \
              of the problem they are an instance of. For every answer, `problems` included, \
              under options give the counts and up to ten places for each option.\n\
              3. Add. Add a problem only if you would report it to this client on your own \
-             judgment. Rate it yourself: the severity a rule shows is a guide, not a rule. If a \
-             rule asks for something this code needs and does not have, that is a problem: write \
+             judgment. Where the rule says how severe a fault is, use that. Otherwise rate it \
+             yourself. If a rule asks for something this code needs and does not have, that is a problem: write \
              it. If an earlier problem already covers the place for the same reason, cite it \
              (step 1) and write no second problem. If the reason is different, it is a new \
              problem, even at the same place. When you are in doubt whether something is a \
@@ -527,7 +503,7 @@ macro_rules! checklist_example {
     () => {
         "\n\n\
          `checklist.json` looks like this:\n\n\
-             {\"citations\": [{\"n\": 1, \"rule\": \"RULE-ID\"}], \"answers\": [{\"rule\": \"RULE-ID\", \
+             {\"citations\": [{\"n\": 1, \"rule\": \"RULE-ID\", \"severity\": \"high\"}], \"answers\": [{\"rule\": \"RULE-ID\", \
              \"answer\": \"clean\", \"places\": [{\"path\": \"src/a.rs\", \"line\": 10}], \"options\": \
              [{\"id\": \"option-id\", \"count\": 3, \"places\": [\"src/a.rs:10\"]}]}, \
              {\"rule\": \"OTHER-ID\", \"answer\": \"not_a_problem_here\", \"place\": {\"path\": \
@@ -614,7 +590,7 @@ impl Checklist {
         let mut out = String::from(concat!(
             checklist_steps!(),
             "This list is an index: one line for each rule, with its id, its title, its stacks, \
-             the file that holds its full text (its directive, suggested severity and options) \
+             the file that holds its full text (its directive, severity and options) \
              and when it applies. A long line goes on over the indented lines below it. Open a rule's file and read all of it whenever the rule is \
              relevant to code you read, and always before you cite the rule or answer it \
              `problems`, `clean` or `not_a_problem_here`: such an answer for a rule whose whole \

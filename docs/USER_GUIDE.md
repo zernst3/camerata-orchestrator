@@ -2078,10 +2078,10 @@ server refuses a blank reason either way.
    `capped from high: a consistency deviation is at most medium` (a deviation caps at medium unless
    its rule says otherwise) or `set to info: the row has no file and line`. Steps that both applied
    are joined in order with ", then ". When no bound moved the severity but the rule has bounds, the
-   line quietly states them: `rule: at least high, at most critical`. On a row the agent finder
-   reported, the model's own rating stands against a rule's minimum, which is guidance only; the one
-   raise kept is for unauthenticated access (at least High, and Critical when the wording shows sensitive data, a
-   write or a full compromise). The wording caps and a rule's ceiling still apply to agent rows.
+   line quietly states them: `rule: at least high, at most critical`. The bounds also
+   apply to a row the agent finder reported: it is never below its rule's minimum, except in test code,
+   which stays at low. Unauthenticated access is at least High there, and Critical when the wording
+   shows sensitive data, a write or a full compromise.
 6. **Where** (repo, file and line) and the stored code snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
    reach, rank 12 · why "..." · outlier: different object "..."`) lines.

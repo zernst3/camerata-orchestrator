@@ -22,8 +22,8 @@ impl ReviewComposer<'_> {
     pub(super) fn severity_bounds(&self, f: &Finding) -> Option<SeverityBoundsView> {
         let rule = corpus_rule_for(&f.rule_id, self.inputs.corpus);
         let authored = |v: Option<&String>| v.map(|s| normalize_severity(s));
-        // A rule's minimum is only guidance for the agent finder's rows: it never raises them, so
-        // showing it as a floor would say the opposite of what the row got.
+        // Where a rule's minimum is only guidance it never raises the row, so showing it as a floor
+        // would say the opposite of what the row got.
         let floor = if f.rule_minimum_is_guidance() {
             None
         } else {

@@ -79,7 +79,7 @@ fn is_deterministic(f: &Finding) -> bool {
 /// Whether the agent finder wrote `f`: a problem (it carries the finder's captures) or one of its
 /// open questions. These rows carry no confidence, so they would read as deterministic; they are
 /// model rows. They are also all held for review by construction (`needs_review`), which says
-/// nothing about doubt, and the model's own rating stands except for the R-8 raise.
+/// nothing about doubt.
 pub fn is_agent_row(f: &Finding) -> bool {
     use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
     f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
@@ -294,14 +294,17 @@ fn finder_unsure(f: &Finding) -> bool {
         .is_some_and(|v| v == "unsure")
 }
 
-/// (f) for an agent row: the model's own rating stands, so only a recorded raise (the R-8
-/// unauthenticated-access floor) lifted the severity above it. A severity the reviewer set is the
-/// reviewer's own.
+/// (f) for an agent row: a wording floor (R-8, unauthenticated access) lifted the severity above
+/// the model's rating. A raise to the rule's own minimum is no doubt: the rule decides the severity
+/// (owner decision 2026-12-25). A severity the reviewer set is the reviewer's own.
 fn agent_severity_raised(f: &Finding) -> bool {
     !crate::report_export::overlay::reviewer_edited_field(f, EditField::Severity)
         && crate::severity_bounds::recorded_adjustments(f)
             .iter()
-            .any(|n| n.starts_with("severity raised from "))
+            .any(|n| {
+                n.starts_with("severity raised from ")
+                    && !camerata_rules::severity_bounds::is_min_severity_note(n)
+            })
 }
 
 #[cfg(test)]

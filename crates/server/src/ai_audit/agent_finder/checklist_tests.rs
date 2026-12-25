@@ -344,14 +344,17 @@ fn a_citation_to_a_rule_not_on_the_list_is_foreign_and_a_listed_one_is_valid() {
             Citation {
                 problem: 1,
                 rule: "RUST-ZED-1".into(),
+                severity: None,
             },
             Citation {
                 problem: 2,
                 rule: "PY-ONLY-1".into(),
+                severity: None,
             },
             Citation {
                 problem: 3,
                 rule: "RUST-ZED-1".into(),
+                severity: None,
             },
         ],
         answers: vec![
@@ -369,14 +372,16 @@ fn a_citation_to_a_rule_not_on_the_list_is_foreign_and_a_listed_one_is_valid() {
         out.foreign_citations,
         vec![Citation {
             problem: 2,
-            rule: "PY-ONLY-1".into()
+            rule: "PY-ONLY-1".into(),
+            severity: None,
         }]
     );
     assert_eq!(
         out.valid_citations,
         vec![Citation {
             problem: 1,
-            rule: "RUST-ZED-1".into()
+            rule: "RUST-ZED-1".into(),
+            severity: None,
         }],
         "problem 3 does not exist"
     );
@@ -634,7 +639,12 @@ fn render_offers_the_fourth_answer_and_leaves_adding_to_the_models_judgment() {
     );
     assert!(text.contains("Answer every rule"), "{text}");
     assert!(text.contains("on your own judgment"), "{text}");
-    assert!(text.contains("Rate it yourself"), "{text}");
+    assert!(
+        text.contains(
+            "Where the rule says how severe a fault is, use that. Otherwise rate it yourself."
+        ),
+        "{text}"
+    );
     assert!(
         text.contains("this code needs and does not have, that is a problem"),
         "{text}"
@@ -642,13 +652,25 @@ fn render_offers_the_fourth_answer_and_leaves_adding_to_the_models_judgment() {
 }
 
 #[test]
-fn render_shows_severity_as_guidance_never_as_a_minimum() {
+fn render_lets_the_rule_decide_the_severity_and_shows_its_bounds() {
     let text = checklist().render();
     assert!(
-        text.contains("Suggested severity: medium, at most high"),
+        text.contains("Severity: at least medium, at most high"),
         "{text}"
     );
-    assert!(!text.contains("at least"), "{text}");
+    assert!(
+        text.contains(
+            "When the rule says how severe such a fault is, give the problem that severity, also \
+             when you rated it differently before. When the rule leaves it open, keep your own. \
+             When you waver between two levels, take the higher one."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("a guide, not a rule"), "{text}");
+    assert!(
+        text.contains("search the rest of your part for the same fault and list every place"),
+        "{text}"
+    );
     let mut list = checklist();
     list.rules[0].directive =
         "Report at high severity when the key is shared. Flag as high severity: 'Your key'. \
@@ -656,13 +678,12 @@ fn render_shows_severity_as_guidance_never_as_a_minimum() {
             .to_string();
     let text = list.render();
     assert!(
-        text.contains("Usually high when the key is shared."),
-        "{text}"
+        text.contains(
+            "Report at high severity when the key is shared. Flag as high severity: 'Your key'. \
+             Emit a medium-severity finding. Severity is High."
+        ),
+        "the rule's own words are not softened: {text}"
     );
-    assert!(text.contains("Usually high: 'Your key'."), "{text}");
-    assert!(text.contains("a finding (usually medium)"), "{text}");
-    assert!(text.contains("Usually High."), "{text}");
-    assert!(!text.contains("Report at high severity"), "{text}");
 }
 
 #[test]
