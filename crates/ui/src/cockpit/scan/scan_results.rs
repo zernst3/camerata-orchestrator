@@ -438,7 +438,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // reload comes back to the same cut. Lifted here so it outlives the table, which remounts
     // on a triage-view switch.
     let order_preset = use_signal(OrderPreset::default);
-    // The one table reads the same saved order (#1588: Category first or Flat) and cites each
+    // The one table reads the same saved order (#1588: Area first or Flat) and cites each
     // rule's standard in its side pane, as the Queue's pane did.
     let mut review_standards =
         use_signal(|| std::sync::Arc::new(std::collections::HashMap::<String, String>::new()));

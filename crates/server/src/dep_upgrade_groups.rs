@@ -980,7 +980,7 @@ fn regroup(
         let placed = crate::review_tree::place_row(&findings[i], &tools);
         let bare = placed.rule.strip_prefix("rule:").unwrap_or(&placed.rule);
         let path = vec![
-            placed.category,
+            placed.area,
             placed.rule.clone(),
             format!("sub:{bare}/{}", crate::review_tree::UNPLACED_SEGMENT),
         ];
@@ -995,7 +995,7 @@ fn regroup(
             let placed = crate::review_tree::place_row(&findings[i], &tools);
             let bare = placed.rule.strip_prefix("rule:").unwrap_or(&placed.rule);
             let path = vec![
-                placed.category,
+                placed.area,
                 placed.rule.clone(),
                 format!("sub:{bare}/{}", n + 1),
             ];

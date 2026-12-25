@@ -10,6 +10,7 @@
 //!   20,000-file limit) is listed by repo and path, from the scan ledger's input facts
 //!   ([`crate::scan_ledger::ScanInputFacts::skipped_files`]).
 
+use camerata_api_types::areas::{self, Area};
 use camerata_api_types::package_paths::INSPECTION_JSON;
 use serde::Serialize;
 
@@ -673,20 +674,21 @@ pub fn rules_applied(
                          for this export."
                     .to_string(),
                 Some(corpus) => {
-                    let groups: std::collections::BTreeSet<String> = report
+                    let ran: std::collections::BTreeSet<Option<Area>> = report
                         .ledger
                         .rules()
                         .filter(|e| e.ran && (e.repo == *repo || e.repo.is_empty()))
                         .filter_map(|e| corpus.get_by_id(&e.rule_id))
-                        .map(|rule| super::classification::category_display_label(&rule.domain))
+                        .map(|rule| crate::review_tree::area_of_rule(rule.id_str(), Some(corpus)))
                         .collect();
+                    // In the order of the list, with the rules of no area last.
+                    let (none, some): (Vec<_>, Vec<_>) = ran.into_iter().partition(Option::is_none);
+                    let names = some.into_iter().chain(none).map(areas::label_of);
+                    let groups: Vec<&str> = names.collect();
                     if groups.is_empty() {
                         "Rules applied: none ran on this repository.".to_string()
                     } else {
-                        format!(
-                            "Rules applied: {}.",
-                            groups.into_iter().collect::<Vec<_>>().join(", ")
-                        )
+                        format!("Rules applied: {}.", groups.join(", "))
                     }
                 }
             };

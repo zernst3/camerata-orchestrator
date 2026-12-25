@@ -520,6 +520,9 @@ pub struct LockEntry {
     /// [`Rule::security`], written only when it is true. It stands here so that the engine knows
     /// it for every rule of the library without reading a rule file.
     pub security: bool,
+    /// [`Rule::domain`], for the same reason: the area of a rule comes from it
+    /// ([`crate::areas`]). Empty when the lock was written before it stood here.
+    pub domain: String,
 }
 
 /// `crates/rules/CORPUS_LOCK.toml`, parsed. Keyed by rule id; a `BTreeMap` so iteration and
@@ -550,6 +553,8 @@ pub enum LockError {
 struct RawLock {
     #[serde(default)]
     rules: BTreeMap<String, RawEntry>,
+    #[serde(default)]
+    domains: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -579,7 +584,7 @@ const LOCK_HEADER: &str = "\
 # lock gate fails when a rule's content changed but its `version` did not, so a change to a
 # rule cannot ship without a revision bump. The hash covers the whole rule (every field,
 # options included) and excludes `version` and `last_reviewed`. `security = true` repeats what the
-# rule file says.
+# rule file says, and `[domains]` the folder that each rule lies in.
 #
 # To change a rule: edit it, bump its `version`, run `camerata corpus lock`, commit both. The
 # command refuses a rule that changed without a bump. Never edit this file to make a failing
@@ -609,7 +614,7 @@ impl CorpusLock {
     /// Parse a lock from TOML text. Every entry must have `version >= 1` and a well-formed
     /// `sha256:<64 hex>` hash.
     pub fn parse(text: &str) -> Result<Self, LockError> {
-        let raw: RawLock = toml::from_str(text)?;
+        let mut raw: RawLock = toml::from_str(text)?;
         let mut rules = BTreeMap::new();
         for (id, entry) in raw.rules {
             let version = u32::try_from(entry.version)
@@ -628,14 +633,22 @@ impl CorpusLock {
                     ),
                 });
             }
+            let domain = raw.domains.remove(&id).unwrap_or_default();
             rules.insert(
                 id,
                 LockEntry {
                     version,
                     hash: entry.hash,
                     security: entry.security,
+                    domain,
                 },
             );
+        }
+        if let Some((id, _)) = raw.domains.pop_first() {
+            return Err(LockError::MalformedEntry {
+                id,
+                reason: "a domain for a rule that is not in [rules]".to_string(),
+            });
         }
         Ok(CorpusLock { rules })
     }
@@ -651,8 +664,9 @@ impl CorpusLock {
         Self::parse(&text)
     }
 
-    /// The canonical file text: a fixed header, then one sorted line per rule. Deterministic, so
-    /// regenerating an unchanged corpus produces a byte-identical file.
+    /// The canonical file text: a fixed header, then one sorted line per rule, then the domain of
+    /// each rule. Deterministic, so regenerating an unchanged corpus produces a byte-identical
+    /// file.
     pub fn render(&self) -> String {
         let mut out = String::from(LOCK_HEADER);
         out.push_str("\n[rules]\n");
@@ -666,6 +680,10 @@ impl CorpusLock {
                 "\"{id}\" = {{ version = {}, hash = \"{}\"{security} }}\n",
                 entry.version, entry.hash
             ));
+        }
+        out.push_str("\n[domains]\n");
+        for (id, entry) in self.rules.iter().filter(|(_, e)| !e.domain.is_empty()) {
+            out.push_str(&format!("\"{id}\" = \"{}\"\n", entry.domain));
         }
         out
     }
@@ -687,6 +705,7 @@ impl CorpusLock {
                 version,
                 hash: rule.content_hash(),
                 security: rule.security,
+                domain: rule.domain.clone(),
             };
             if rules.insert(rule.id.0.clone(), entry).is_some() {
                 problems.push(LockProblem::DuplicateId {

@@ -2,7 +2,7 @@
 //! list with no group rows.
 //!
 //! The old Queue had four order presets ([`OrderPreset`]). The one table keeps the two that still
-//! mean something here: grouped under the category (`Category first`, the default) and one flat
+//! mean something here: grouped under the category (`Area first`, the default) and one flat
 //! list (`Flat`). Rows keep the tree's order in both, so the arrow keys walk the rows in the order
 //! they are drawn.
 //!
@@ -29,7 +29,7 @@ impl ReviewOrder {
     /// The words the select shows.
     pub fn label(self) -> &'static str {
         match self {
-            ReviewOrder::CategoryFirst => "Category first",
+            ReviewOrder::CategoryFirst => "Area first",
             ReviewOrder::Flat => "Flat",
         }
     }
@@ -60,7 +60,7 @@ impl ReviewOrder {
     }
 
     /// The order a saved preset means here: the old Queue's flat preset (`Critical first`) is
-    /// `Flat`, the grouped ones are `Category first`.
+    /// `Flat`, the grouped ones are `Area first`.
     pub fn from_preset(preset: OrderPreset) -> ReviewOrder {
         match preset {
             OrderPreset::CriticalFirst => ReviewOrder::Flat,
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn the_select_offers_category_first_then_flat() {
         let labels: Vec<_> = ReviewOrder::ALL.iter().map(|o| o.label()).collect();
-        assert_eq!(labels, ["Category first", "Flat"]);
+        assert_eq!(labels, ["Area first", "Flat"]);
         assert_eq!(ReviewOrder::default(), ReviewOrder::CategoryFirst);
         for order in ReviewOrder::ALL {
             assert_eq!(ReviewOrder::from_slug(order.slug()), Some(order));

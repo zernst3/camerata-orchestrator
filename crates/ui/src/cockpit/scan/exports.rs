@@ -479,6 +479,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     }
                 }
             }
+            crate::cockpit::export_gate::PackageHoldsAll {}
             // The release gate refuses a package while a row needs a decision. When it does, the
             // button gives way to one line and a button; the rows are marked in the triage table.
             crate::cockpit::export_gate::ExportGateHost {

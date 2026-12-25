@@ -558,7 +558,7 @@ mod shell_tests {
             let other = ReviewOrder::ALL.into_iter().find(|o| *o != order).unwrap();
             assert_eq!(orders, vec![other], "only the order not in use");
             let flat = filter(&all, "flat");
-            let grouped = filter(&all, "category");
+            let grouped = filter(&all, "area first");
             assert_eq!(
                 (flat.len(), grouped.len()),
                 if other == ReviewOrder::Flat {

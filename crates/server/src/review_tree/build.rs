@@ -7,10 +7,13 @@
 //! previous tree knew about a node that still exists (its label, cause, outliers, summary and
 //! who wrote the summary), and rebuilding it from the same rows gives the same tree.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use camerata_api_types::areas;
+
 use super::grouping::residual_sub_id;
-use super::mapping::{category_label, place_row, RulePlacement, ToolMap};
+use super::mapping::{place_row, RulePlacement, ToolMap};
 use super::types::{
     GroupRole, NodeKind, NodeLevel, Outlier, OutlierReason, ReviewTree, TextSource, TreeNode,
 };
@@ -38,10 +41,10 @@ pub fn kind_of<'a>(mut rows: impl Iterator<Item = &'a Finding>) -> NodeKind {
     }
 }
 
-/// The category each rule node hangs under. One rule has one parent: a rule the id alone
-/// classifies has it from every row; a rule only the rows' calibration categories classify takes
-/// the one most rows voted for (ties go to the first by name).
-pub fn resolve_rule_categories(placements: &[RulePlacement]) -> HashMap<String, String> {
+/// The area each rule node hangs under, by the area's node id. One rule has one parent: a rule of
+/// the library has the same area from every row, and a name no rule stands behind takes the one most
+/// of its rows say (ties go to the first of the list). An area always wins over having none.
+pub fn resolve_rule_areas(placements: &[RulePlacement]) -> HashMap<String, String> {
     let mut votes: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
     for p in placements {
         #[cfg(test)]
@@ -49,23 +52,22 @@ pub fn resolve_rule_categories(placements: &[RulePlacement]) -> HashMap<String, 
         *votes
             .entry(p.rule.as_str())
             .or_default()
-            .entry(p.category.as_str())
+            .entry(p.area.as_str())
             .or_default() += 1;
     }
     votes
         .into_iter()
-        .map(|(rule, cats)| {
+        .map(|(rule, said)| {
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::TreeAssembly);
-            let best = cats
-                .iter()
-                .max_by(|a, b| {
-                    #[cfg(test)]
-                    super::work_count::tick(super::work_count::Site::TreeAssembly);
-                    a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))
-                })
-                .map_or("cat:uncategorised", |(c, _)| *c);
-            (rule.to_string(), best.to_string())
+            let best = said.into_iter().max_by_key(|(area, rows)| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                let known = areas::of_node_id(area).flatten().is_some();
+                (known, *rows, Reverse(areas::rank_of_node_id(area)))
+            });
+            let best = best.map_or_else(|| areas::node_id(None), |(area, _)| area.to_string());
+            (rule.to_string(), best)
         })
         .collect()
 }
@@ -99,7 +101,7 @@ fn sub_belongs_to(sub: &str, rule: &str) -> bool {
     })
 }
 
-/// A row's `group_path` when it is a complete, well-formed place: a category node, a rule node and
+/// A row's `group_path` when it is a complete, well-formed place: an area node, a rule node and
 /// a sub-group node of that rule.
 fn valid_path(f: &Finding) -> Option<&[String; 3]> {
     let path: &[String; 3] = f.group_path.as_slice().try_into().ok()?;
@@ -202,7 +204,7 @@ fn sub_ordinal(sub: &str) -> u32 {
 /// Build the tree of `findings`, and write each row's `group_path` and `group_role` so they
 /// agree with it. `discarded` is [`crate::onboard::ScanReport::discarded`] (A12): the rows the
 /// engine threw out and kept. They are not findings and no export reads them, but they are in the
-/// tree, under one `cat:<category>/thrown-out` node per category with a sub-group per reason, so
+/// tree, under one `cat:<area>/thrown-out` node per area with a sub-group per reason, so
 /// every row of the report is in exactly one node. Every row must have its site key (the caller assigns them first); a row
 /// without one is given one here so no member is ever empty.
 ///
@@ -239,17 +241,16 @@ pub fn build_tree(
                 .get(1)
                 .is_some_and(|rule| rule.starts_with("rule:ai/"));
         match valid_path(f).filter(|_| !moved_by_fit) {
-            Some([category, rule, sub]) => {
+            Some([_, rule, sub]) => {
                 let rule_label = if fresh.rule == *rule {
                     fresh.rule_label
                 } else {
                     rule.strip_prefix("rule:").unwrap_or(rule).to_string()
                 };
-                placements.push(RulePlacement {
-                    category: category.clone(),
-                    rule: rule.clone(),
-                    rule_label,
-                });
+                // The area is worked out again on every load: an inspection saved before a rule
+                // changed its area, or before there was one list of areas, opens in today's areas.
+                // The rule and the rule group, which decisions and texts hang on, stay as saved.
+                placements.push(RulePlacement::under(rule.clone(), rule_label, f, tools));
                 row_sub.push(sub.clone());
             }
             None => {
@@ -258,7 +259,7 @@ pub fn build_tree(
             }
         }
     }
-    let rule_category = resolve_rule_categories(&placements);
+    let rule_area = resolve_rule_areas(&placements);
 
     // Members of every sub-group, in row order.
     let mut subs: BTreeMap<(String, u32, String), Vec<usize>> = BTreeMap::new();
@@ -416,7 +417,7 @@ pub fn build_tree(
         });
     }
 
-    // Rule nodes and category nodes, from the sub-groups up.
+    // Rule nodes and area nodes, from the sub-groups up.
     let mut rule_nodes: BTreeMap<String, TreeNode> = BTreeMap::new();
     let mut rule_label: HashMap<&str, &str> = HashMap::new();
     for p in &placements {
@@ -428,16 +429,16 @@ pub fn build_tree(
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rule = s.parent.clone().unwrap_or_default();
-        let category = rule_category
+        let area = rule_area
             .get(&rule)
             .cloned()
-            .unwrap_or_else(|| "cat:uncategorised".to_string());
+            .unwrap_or_else(|| areas::node_id(None));
         let node = rule_nodes.entry(rule.clone()).or_insert_with(|| {
             let old = prev_nodes.get(&rule);
             TreeNode {
                 id: rule.clone(),
                 level: NodeLevel::Rule,
-                parent: Some(category),
+                parent: Some(area),
                 label: rule_label
                     .get(rule.as_str())
                     .map_or_else(|| rule.clone(), |l| (*l).to_string()),
@@ -459,13 +460,13 @@ pub fn build_tree(
             node.kind = NodeKind::Escalation;
         }
     }
-    let new_category_node = |category: &str| {
-        let old = prev_nodes.get(category);
+    let new_area_node = |area: &str| {
+        let old = prev_nodes.get(area);
         TreeNode {
-            id: category.to_string(),
+            id: area.to_string(),
             level: NodeLevel::Category,
             parent: None,
-            label: category_label(category.strip_prefix("cat:").unwrap_or(category)),
+            label: areas::label_of(areas::of_node_id(area).flatten()).to_string(),
             rule_ids: Vec::new(),
             kind: NodeKind::Bulk,
             cause: None,
@@ -479,33 +480,33 @@ pub fn build_tree(
             flags: Vec::new(),
         }
     };
-    let mut category_nodes: BTreeMap<String, TreeNode> = BTreeMap::new();
+    let mut area_nodes: BTreeMap<String, TreeNode> = BTreeMap::new();
     for r in rule_nodes.values_mut() {
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
         r.rule_ids.sort();
         r.rule_ids.dedup();
-        let category = r.parent.clone().unwrap_or_default();
-        let node = category_nodes
-            .entry(category.clone())
-            .or_insert_with(|| new_category_node(&category));
+        let area = r.parent.clone().unwrap_or_default();
+        let node = area_nodes
+            .entry(area.clone())
+            .or_insert_with(|| new_area_node(&area));
         node.rule_ids.extend(r.rule_ids.iter().cloned());
         if r.kind == NodeKind::Escalation {
             node.kind = NodeKind::Escalation;
         }
     }
 
-    // A12: the rows the engine threw out, one node per category with a sub-group per reason.
+    // A12: the rows the engine threw out, one node per area with a sub-group per reason.
     let thrown = thrown_out_nodes(
         discarded,
         tools,
-        &rule_category,
+        &rule_area,
         &prev_nodes,
-        &mut category_nodes,
-        &new_category_node,
+        &mut area_nodes,
+        &new_area_node,
     );
 
-    for c in category_nodes.values_mut() {
+    for c in area_nodes.values_mut() {
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
         c.rule_ids.sort();
@@ -517,11 +518,11 @@ pub fn build_tree(
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rule = placements[i].rule.clone();
-        let category = rule_category
+        let area = rule_area
             .get(&rule)
             .cloned()
-            .unwrap_or_else(|| placements[i].category.clone());
-        findings[i].group_path = vec![category, rule, row_sub[i].clone()];
+            .unwrap_or_else(|| placements[i].area.clone());
+        findings[i].group_path = vec![area, rule, row_sub[i].clone()];
     }
     // The primary of each sub-group: the highest-ranked row, the earliest on a tie.
     for members in subs.values() {
@@ -546,7 +547,9 @@ pub fn build_tree(
     }
 
     let mut nodes: Vec<TreeNode> = Vec::new();
-    nodes.extend(category_nodes.into_values());
+    let mut in_order: Vec<TreeNode> = area_nodes.into_values().collect();
+    in_order.sort_by_key(|n| areas::rank_of_node_id(&n.id));
+    nodes.extend(in_order);
     nodes.extend(rule_nodes.into_values());
     nodes.extend(thrown.rule_level);
     nodes.extend(sub_nodes);
@@ -568,7 +571,7 @@ pub fn build_tree(
     tree
 }
 
-/// The id suffix of a category's thrown-out node.
+/// The id suffix of an area's thrown-out node.
 pub const THROWN_OUT_SUFFIX: &str = "/thrown-out";
 
 /// Whether `node_id` is a thrown-out node or one of its sub-groups.
@@ -576,14 +579,14 @@ pub fn is_thrown_out_id(node_id: &str) -> bool {
     node_id.contains(THROWN_OUT_SUFFIX)
 }
 
-/// The label of every category's thrown-out node.
+/// The label of every area's thrown-out node.
 const THROWN_OUT_LABEL: &str = "Thrown out by the engine";
 
 /// The thrown-out nodes of a tree, kept apart until the tree is assembled.
 struct ThrownOut {
-    /// One node per category, `cat:<category>/thrown-out`.
+    /// One node per area, `cat:<area>/thrown-out`.
     rule_level: Vec<TreeNode>,
-    /// One sub-group per (category, reason).
+    /// One sub-group per (area, reason).
     subgroups: Vec<TreeNode>,
 }
 
@@ -610,14 +613,14 @@ fn reason_slug(reason: &str) -> String {
 }
 
 /// Place every row of `discarded` (writing its `group_path` and `group_role`) and make the nodes
-/// that hold them. A category that has only thrown-out rows gets its category node here.
+/// that hold them. An area that has only thrown-out rows gets its area node here.
 fn thrown_out_nodes(
     discarded: &mut [Finding],
     tools: &ToolMap,
-    rule_category: &HashMap<String, String>,
+    rule_area: &HashMap<String, String>,
     prev_nodes: &HashMap<String, TreeNode>,
-    category_nodes: &mut BTreeMap<String, TreeNode>,
-    new_category_node: &dyn Fn(&str) -> TreeNode,
+    area_nodes: &mut BTreeMap<String, TreeNode>,
+    new_area_node: &dyn Fn(&str) -> TreeNode,
 ) -> ThrownOut {
     let mut out = ThrownOut {
         rule_level: Vec::new(),
@@ -629,34 +632,31 @@ fn thrown_out_nodes(
     if discarded.iter().any(|f| f.site_key.is_empty()) {
         crate::inspections::backfill_site_keys(discarded);
     }
-    // (category, reason) -> row indexes, in row order.
+    // (area, reason) -> row indexes, in row order.
     let mut groups: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (i, f) in discarded.iter().enumerate() {
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
         let fresh = place_row(f, tools);
-        let category = rule_category
-            .get(&fresh.rule)
-            .cloned()
-            .unwrap_or(fresh.category);
+        let area = rule_area.get(&fresh.rule).cloned().unwrap_or(fresh.area);
         let reason = crate::engine_discard::reason_of(f)
             .unwrap_or("thrown out by the engine, no reason recorded")
             .to_string();
-        groups.entry((category, reason)).or_default().push(i);
+        groups.entry((area, reason)).or_default().push(i);
     }
     let mut slug_owner: HashMap<(String, String), String> = HashMap::new();
     let mut thrown_rule_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for ((category, reason), members) in &groups {
+    for ((area, reason), members) in &groups {
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
-        let cat_name = category.strip_prefix("cat:").unwrap_or(category);
-        let thrown_id = format!("{category}{THROWN_OUT_SUFFIX}");
+        let area_key = area.strip_prefix("cat:").unwrap_or(area);
+        let thrown_id = format!("{area}{THROWN_OUT_SUFFIX}");
         // Two different reasons whose words slug alike keep distinct ids.
         let base = reason_slug(reason);
         let mut slug = base.clone();
         let mut n = 1;
         while slug_owner
-            .get(&(category.clone(), slug.clone()))
+            .get(&(area.clone(), slug.clone()))
             .is_some_and(|owner| owner != reason)
         {
             #[cfg(test)]
@@ -664,8 +664,8 @@ fn thrown_out_nodes(
             n += 1;
             slug = format!("{base}-{n}");
         }
-        slug_owner.insert((category.clone(), slug.clone()), reason.clone());
-        let sub_id = format!("sub:{cat_name}{THROWN_OUT_SUFFIX}/{slug}");
+        slug_owner.insert((area.clone(), slug.clone()), reason.clone());
+        let sub_id = format!("sub:{area_key}{THROWN_OUT_SUFFIX}/{slug}");
         let keys: Vec<String> = members
             .iter()
             .map(|&i| {
@@ -685,19 +685,19 @@ fn thrown_out_nodes(
         rule_ids.sort();
         rule_ids.dedup();
         thrown_rule_ids
-            .entry(category.clone())
+            .entry(area.clone())
             .or_default()
             .extend(rule_ids.iter().cloned());
-        category_nodes
-            .entry(category.clone())
-            .or_insert_with(|| new_category_node(category))
+        area_nodes
+            .entry(area.clone())
+            .or_insert_with(|| new_area_node(area))
             .rule_ids
             .extend(rule_ids.iter().cloned());
         let old = prev_nodes.get(&sub_id);
         for (k, &i) in members.iter().enumerate() {
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::TreeAssembly);
-            discarded[i].group_path = vec![category.clone(), thrown_id.clone(), sub_id.clone()];
+            discarded[i].group_path = vec![area.clone(), thrown_id.clone(), sub_id.clone()];
             discarded[i].group_role = if k == 0 {
                 GroupRole::Primary
             } else {
@@ -722,15 +722,15 @@ fn thrown_out_nodes(
             flags: Vec::new(),
         });
     }
-    for (category, rule_ids) in thrown_rule_ids {
+    for (area, rule_ids) in thrown_rule_ids {
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
-        let id = format!("{category}{THROWN_OUT_SUFFIX}");
+        let id = format!("{area}{THROWN_OUT_SUFFIX}");
         let old = prev_nodes.get(&id);
         out.rule_level.push(TreeNode {
             id,
             level: NodeLevel::Rule,
-            parent: Some(category),
+            parent: Some(area),
             label: THROWN_OUT_LABEL.to_string(),
             rule_ids: rule_ids.into_iter().collect(),
             kind: NodeKind::Bulk,

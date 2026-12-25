@@ -6366,6 +6366,8 @@ mod cockpit_resume_tests;
 #[cfg(test)]
 mod draft_rules_tests;
 #[cfg(test)]
+mod new_rule_path_tests;
+#[cfg(test)]
 mod version_one_path_tests;
 
 #[cfg(test)]
