@@ -1967,7 +1967,7 @@
             ],
             [
               "B",
-              "A habit your code already follows consistently."
+              "A habit your code already follows, everywhere or in most places."
             ],
             [
               "C",
@@ -4318,7 +4318,7 @@
           [
             [
               "A",
-              "This inspection derived no conventions. A convention is listed here only when your code follows one consistently, or when it demonstrably has none."
+              "This inspection derived no conventions. A convention is listed here only when your code follows one, or when it demonstrably has none."
             ]
           ]
         ]
@@ -7175,7 +7175,7 @@
             ],
             [
               "B",
-              "A habit your code already follows consistently."
+              "A habit your code already follows, everywhere or in most places."
             ],
             [
               "C",
@@ -9514,7 +9514,7 @@
           [
             [
               "A",
-              "This inspection derived no conventions. A convention is listed here only when your code follows one consistently, or when it demonstrably has none."
+              "This inspection derived no conventions. A convention is listed here only when your code follows one, or when it demonstrably has none."
             ]
           ]
         ]

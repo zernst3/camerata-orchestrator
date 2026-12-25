@@ -515,6 +515,7 @@ fn the_scorecards_and_the_cover_count_the_places_all_problems_lists() {
             standard_source: None,
             differs_from_default: None,
             other_places: 0,
+            checked_places: None,
         }));
         rows.push(convention);
     }
@@ -579,6 +580,7 @@ fn your_conventions_is_counts_and_short_lines() {
             standard_source: None,
             differs_from_default: None,
             other_places: 0,
+            checked_places: None,
         }));
         rows.push(f);
     }
@@ -590,6 +592,7 @@ fn your_conventions_is_counts_and_short_lines() {
         standard_source: None,
         differs_from_default: None,
         other_places: 2,
+        checked_places: None,
     }));
     rows.push(mostly);
     let mut none = finding("ARCH-NONE-1", "src/n.rs", 1, "low");

@@ -979,6 +979,7 @@ fn the_fix_plan_lists_only_fixes_and_rules_checked_never_calls_a_convention_a_pr
         standard_source: None,
         differs_from_default: None,
         other_places: 0,
+        checked_places: None,
     }));
     report.findings.push(convention);
     report
@@ -1118,6 +1119,7 @@ mod convention_wording {
                     standard_source: Some(StandardSource::Reviewer),
                     differs_from_default: None,
                     other_places: 0,
+                    checked_places: None,
                 }),
             ),
             rule_row(
@@ -1129,6 +1131,7 @@ mod convention_wording {
                     standard_source: None,
                     differs_from_default: None,
                     other_places: 2,
+                    checked_places: Some(6),
                 }),
             ),
             rule_row(
@@ -1187,6 +1190,15 @@ mod convention_wording {
             status,
             crate::xlsx_export::CONVENTION_STATUS_FOLLOWED_MOSTLY
         );
+        let t = table(&xlsx, v::YOUR_CONVENTIONS);
+        let looked_at = |rule: &str| {
+            let at = (1..t.len())
+                .find(|r| cell_of(&t, *r, v::H_RULE_ID) == rule)
+                .unwrap();
+            cell_of(&t, at, v::H_PLACES_LOOKED_AT).to_string()
+        };
+        assert_eq!(looked_at("ARCH-MOSTLY-1"), "6", "the places checked");
+        assert_eq!(looked_at("ARCH-OPEN-1"), "4", "3 and 1");
         let (status, what) = conventions_row(&xlsx, "ARCH-OPEN-1");
         assert_eq!(status, crate::xlsx_export::CONVENTION_STATUS_OPEN_QUESTION);
         assert!(

@@ -6251,7 +6251,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   count. It is not the group reviewer, which is the model step that makes rule groups.
 - **Kind**: what a row says. **Defect** (an objective fault), **Deviation** (a place that departs from
   a convention the codebase mostly follows; it caps at medium by default), **Convention observed** (the
-  codebase follows it everywhere; zero violations), **No convention** (the codebase is split with no
+  codebase follows it and nothing departs from it; the row says when some places do it another way), **No convention** (the codebase is split with no
   clear majority; one row per rule), **Not assessed** (the rule was armed but could not be evaluated;
   an honesty row), and **Unspecified** (a row that reached the screen with no kind: a gap in Camerata,
   shown in the Queue with an alarm chip).

@@ -1148,8 +1148,8 @@ pub(in crate::cockpit) fn kind_chip_parts(tag: &str) -> (&'static str, &'static 
         "convention_observed" => (
             "kind-chip kind-informational",
             "Convention observed",
-            "The codebase follows this convention consistently, with zero violations. \
-             Informational — there is nothing here to dispose.",
+            "The codebase follows this convention and no place departs from it. \
+             Informational: there is nothing here to decide.",
         ),
         "no_convention" => (
             "kind-chip kind-informational",
