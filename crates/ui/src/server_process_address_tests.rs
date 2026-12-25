@@ -238,6 +238,34 @@ async fn another_program_on_the_address_is_named_and_left_alone() {
     );
 }
 
+/// The program was found and left before the app says so, as a server on its way out does: the
+/// address is free and nothing is said. This process holds the address here, so no copy is needed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_left_after_it_was_found_is_not_in_the_way() {
+    for leaves in [true, false] {
+        let scene = Scene::new();
+        let held = TcpListener::bind(&scene.addr).unwrap();
+        let held = std::sync::Mutex::new(Some(held));
+        let look = |addr: &str| {
+            let found = port_holder::listeners(addr);
+            if leaves {
+                held.lock().unwrap().take();
+            }
+            found
+        };
+        let mut cfg = scene.launch();
+        cfg.patience = Duration::from_millis(300);
+        let room = make_room(&cfg, &scene.line, When::AtLaunch, look).await;
+        if leaves {
+            assert_eq!(room, Ok(LaunchDecision::SpawnNew));
+            continue;
+        }
+        let found = port_holder::listeners(&scene.addr);
+        let holder = found.iter().find(|l| l.on_our_address);
+        assert_eq!(room, Err(address_is_taken(&scene.addr, holder)));
+    }
+}
+
 /// Each answer takes longer than the first look waits.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_server_is_used() {
