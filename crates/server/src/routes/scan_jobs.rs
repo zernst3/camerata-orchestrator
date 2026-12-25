@@ -1943,7 +1943,7 @@ pub(crate) async fn run_resume_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<ResumeQuery>,
-) -> impl IntoResponse {
+) -> Response {
     let record = match crate::run_store::read_record(&id) {
         Ok(r) => r,
         Err(e) => {
@@ -2000,10 +2000,15 @@ pub(crate) async fn run_resume_start(
             )
                 .into_response(),
         };
+    let claim = match crate::claim_inspection(&state, None) {
+        Ok(claim) => claim,
+        Err(there) => return already_running(&there),
+    };
     let job_id = start_audit_job(
         &state,
         query.apply(req),
         AuditJobOptions {
+            claim: Some(claim),
             resume_run: Some(id),
             ..AuditJobOptions::default()
         },
@@ -2062,7 +2067,7 @@ pub(crate) async fn run_restart_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<RestartQuery>,
-) -> impl IntoResponse {
+) -> Response {
     let record = match crate::run_store::read_record(&id) {
         Ok(r) => r,
         Err(e) => {
@@ -2117,10 +2122,15 @@ pub(crate) async fn run_restart_start(
     }
     // From scratch: no baseline from the incremental cache, whichever build left it.
     req.incremental = false;
+    let claim = match crate::claim_inspection(&state, None) {
+        Ok(claim) => claim,
+        Err(there) => return already_running(&there),
+    };
     let job_id = start_audit_job(
         &state,
         req,
         AuditJobOptions {
+            claim: Some(claim),
             restarted_from: Some(id),
             // A restart is a fresh start: the same spend checks as Start (#564, #634).
             spend_checks: true,
@@ -2133,6 +2143,15 @@ pub(crate) async fn run_restart_start(
         Json(serde_json::json!({ "job_id": job_id })),
     )
         .into_response()
+}
+
+/// The answer to a start for a project whose inspection is not over: nothing was started, and which
+/// one is there, for the app to show.
+fn already_running(there: &crate::jobs::AlreadyRunning) -> Response {
+    let refusal = serde_json::json!({
+        "error": crate::jobs::AlreadyRunning::SENTENCE, "running_job": there.job_id,
+    });
+    (StatusCode::CONFLICT, Json(refusal)).into_response()
 }
 
 /// The project an inspection is started for, blank for none. The app names it, because another window
@@ -2160,12 +2179,16 @@ pub(crate) async fn onboard_audit_start(
         )
             .into_response();
     }
+    let claim = match crate::claim_inspection(&state, project_id.as_deref()) {
+        Ok(claim) => claim,
+        Err(there) => return already_running(&there),
+    };
     // A fresh start from the scan screen makes the spend checks (#564).
     let job_id = start_audit_job(
         &state,
         req,
         AuditJobOptions {
-            project_id: project_id.filter(|id| !id.is_empty()),
+            claim: Some(claim),
             spend_checks: true,
             ..AuditJobOptions::default()
         },
@@ -2274,6 +2297,9 @@ pub(crate) struct AuditJobOptions {
     /// on the new run ([`crate::run_store::RunRecord::restarted_from`]). Never set with
     /// `resume_run`.
     pub restarted_from: Option<String>,
+    /// The project, taken for this job by whoever starts it. `None`: the start takes it itself,
+    /// and its job fails at once when the project has an inspection already.
+    pub claim: Option<crate::jobs::StartClaim>,
 }
 
 /// The commits a delta retest ran between.

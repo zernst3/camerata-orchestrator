@@ -48,13 +48,35 @@ pub(crate) async fn onboard_audit_job(
     }
 }
 
-/// `POST /api/onboard/audit/job/:id/cancel` — cancel an in-flight audit job.
+/// The query of a stop.
+#[derive(serde::Deserialize)]
+pub(crate) struct StopOf {
+    /// The project whose inspection is stopped, blank for none.
+    project_id: Option<String>,
+}
+
+/// `POST /api/onboard/audit/job/:id/cancel?project_id=` — cancel an in-flight audit job. Ids count
+/// from `job-1` on every start of the server, so the app also names the project: after a restart
+/// the id may be the inspection of another one, which is left alone.
 pub(crate) async fn cancel_audit_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> impl IntoResponse {
+    axum::extract::Query(StopOf { project_id }): axum::extract::Query<StopOf>,
+) -> Response {
+    let is_of = |project: &str| {
+        let job = state.jobs.get(&id);
+        job.is_some_and(|job| job.project_id.as_deref().unwrap_or("") == project)
+    };
+    if project_id.is_some_and(|project| !is_of(&project)) {
+        let why = "This inspection is not running any more: the app's server was started again.";
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "message": why })),
+        )
+            .into_response();
+    }
     state.jobs.cancel(&id);
-    StatusCode::NO_CONTENT
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `GET /api/onboard/finding-context` — the enclosing-code-block lookup for the scan-review

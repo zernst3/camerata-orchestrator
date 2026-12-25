@@ -33,7 +33,7 @@ fn run_folders() -> Vec<String> {
 
 /// A saved inspection of the rig's project, started under a $5 limit (under the projection of
 /// about $13) with no start spend checks: its checkpoint paused it before the first piece.
-async fn saved_inspection(rig: &Rig) -> String {
+pub(crate) async fn saved_inspection(rig: &Rig) -> String {
     let agent = Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>;
     let job_id = with_agent_override(
         agent,

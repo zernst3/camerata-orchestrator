@@ -2900,6 +2900,23 @@ pub(crate) fn inspection_stage_efforts(
     }
 }
 
+/// The project an inspection is started for: `named`, else the open one.
+fn project_of_start(state: &AppState, named: Option<&str>) -> Option<crate::project::Project> {
+    named
+        .and_then(|id| state.projects.get(id))
+        .or_else(|| state.projects.active())
+}
+
+/// Take the project of an inspection that is being started (see [`jobs::StartClaim`]). A route takes
+/// it itself, to answer with the inspection that is already there.
+pub(crate) fn claim_inspection(
+    state: &AppState,
+    named: Option<&str>,
+) -> Result<jobs::StartClaim, jobs::AlreadyRunning> {
+    let project = project_of_start(state, named);
+    state.jobs.claim_start(project.map(|p| p.id))
+}
+
 /// Start the audit job for `req` and return its id. The body of [`onboard_audit_start`] (the
 /// app's only audit start since #829 removed the synchronous route), shared with the delta
 /// rescan (`client_source::rescan`) so there is ONE implementation of "run an audit as a job".
@@ -2917,11 +2934,23 @@ pub(crate) async fn start_audit_job(
     // The job's own project (the named one, else the active one): every model the run calls is
     // read from it, so a job for a project that is not the active one runs (and is lock-checked)
     // on its own project's models.
-    let active_project = options
-        .project_id
-        .as_deref()
-        .and_then(|id| state.projects.get(id))
-        .or_else(|| state.projects.active());
+    // The project is taken first of all: what follows can take a while.
+    let claim = match options.claim {
+        Some(claim) => claim,
+        None => match claim_inspection(&state, options.project_id.as_deref()) {
+            Ok(claim) => claim,
+            Err(_) => {
+                let project = project_of_start(&state, options.project_id.as_deref());
+                let job_id = state.jobs.create("audit", project.map(|p| p.id));
+                state.jobs.fail(&job_id, jobs::AlreadyRunning::SENTENCE);
+                return job_id;
+            }
+        },
+    };
+    let active_project = claim.project_id().and_then(|id| state.projects.get(id));
+    if claim.project_id().is_some() && active_project.is_none() {
+        return claim.refuse("the project of this inspection was deleted");
+    }
     let mut run_controls = req.run_controls_for_project(active_project.as_ref());
     let scan_scope = run_controls.scope.clone();
     // The request as given, for the spend checks after the client lock (#564).
@@ -2993,7 +3022,7 @@ pub(crate) async fn start_audit_job(
     // the refusal (and the rule file it names, for the app's Show), before a run record exists and
     // before any model call. The resume, the restart and the delta rescan start here too.
     if let Err(refusal) = refuse_short_rule_library(&corpus_load_failures) {
-        let job_id = state.jobs.create("audit", project_id);
+        let job_id = claim.job_id().to_string();
         state.jobs.fail_on_rule_library(&job_id, refusal);
         return job_id;
     }
@@ -3002,9 +3031,7 @@ pub(crate) async fn start_audit_job(
         .as_deref()
         .and_then(|id| state.source_ops.deleting_refusal(id))
     {
-        let job_id = state.jobs.create("audit", project_id);
-        state.jobs.fail(&job_id, why);
-        return job_id;
+        return claim.refuse(why);
     }
     // The project's limits (#673), read at the inspection start: a saved stage effort that
     // cannot be read fails the job with the sentence naming it, before anything is read or sent.
@@ -3012,9 +3039,7 @@ pub(crate) async fn start_audit_job(
     let stage_efforts = match inspection_stage_efforts(active_project.as_ref()) {
         Ok(efforts) => efforts,
         Err(why) => {
-            let job_id = state.jobs.create("audit", project_id);
-            state.jobs.fail(&job_id, why);
-            return job_id;
+            return claim.refuse(why);
         }
     };
     // The same efforts, for the run's pre-flight estimate (#866): it prices each stage at them.
@@ -3028,17 +3053,13 @@ pub(crate) async fn start_audit_job(
         deep,
         &run_controls,
     ) {
-        let job_id = state.jobs.create("audit", project_id);
-        state.jobs.fail(&job_id, why);
-        return job_id;
+        return claim.refuse(why);
     }
     // A fresh start's spend checks (#564): a client inspection needs a spend limit, and a limit
     // under the projection refuses as the command line's does.
     if let Some(spend_req) = &spend_req {
         if let Some(why) = start_spend_refusal(&state, active_project.as_ref(), spend_req).await {
-            let job_id = state.jobs.create("audit", project_id);
-            state.jobs.fail(&job_id, why);
-            return job_id;
+            return claim.refuse(why);
         }
     }
     // Local-first: resolve each repo's local working tree up front (the spawned job owns them).
@@ -3048,9 +3069,7 @@ pub(crate) async fn start_audit_job(
         unresolved,
     } = resolve_local_sources(&state, &repos);
     if let Some(why) = partial_run_refusal(&unresolved, repos.len(), req.allow_partial) {
-        let job_id = state.jobs.create("audit", project_id);
-        state.jobs.fail(&job_id, why);
-        return job_id;
+        return claim.refuse(why);
     }
     // A file over the read limit that the project does not exclude by agreement is a warning,
     // never a refusal: it is not read for the inspection and, with the security floor on, the
@@ -3062,9 +3081,7 @@ pub(crate) async fn start_audit_job(
     )
     .await;
     if let Some(why) = refusal {
-        let job_id = state.jobs.create("audit", project_id);
-        state.jobs.fail(&job_id, why);
-        return job_id;
+        return claim.refuse(why);
     }
     // A pattern that matches only files never read is a warning the run goes ahead with.
     notes.extend(start_warnings);
@@ -3073,7 +3090,9 @@ pub(crate) async fn start_audit_job(
     let client_tooling = project_client_tooling(active_project.as_ref());
     // Moved into the spawned task, which records the engagement in the scan's ledger.
     let engagement_project = active_project.clone();
-    let job_id = state.jobs.create("audit", project_id.clone());
+    let job_id = claim.job_id().to_string();
+    // The plan is made and the work starts: only now may a silent job be taken for a stalled one.
+    state.jobs.touch_activity(&job_id);
     // Looked for once the job is registered, so a branch switch that starts now sees the job. The
     // delta rescan holds the claim itself.
     let busy = project_id
@@ -3081,7 +3100,10 @@ pub(crate) async fn start_audit_job(
         .filter(|_| delta.is_none())
         .and_then(|id| crate::client_source::guard::tree_busy_refusal(&state, id, &repos));
     if let Some(why) = busy {
-        state.jobs.fail(&job_id, why);
+        return claim.refuse(why);
+    }
+    // Another window may have found the job and stopped it while the plan was made.
+    if state.jobs.is_cancel_requested(&job_id) {
         return job_id;
     }
     state.transcripts.clear(SCAN_AUDIT_KEY);
@@ -3097,10 +3119,7 @@ pub(crate) async fn start_audit_job(
             run_controls.efficiency,
             &mut notes,
         ),
-        Err(e) => {
-            state.jobs.fail(&job_id, e);
-            return job_id;
-        }
+        Err(e) => return claim.refuse(e),
     };
     // Audit-integrated alternative recommendation: this project's persisted chosen options,
     // computed up front (like `backend_resolution`) and moved into the spawned task below.
@@ -3152,6 +3171,8 @@ pub(crate) async fn start_audit_job(
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
     let job_body = async move {
+        // First in, last out: the project is free once everything else here has let go.
+        let _claim = claim;
         // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
         // rationale): everything below runs the entire AI + deterministic pipeline in this
         // detached background task. `body_jobs` / `body_jid` are clones moved into the
@@ -6414,6 +6435,9 @@ mod det_only_no_key_tests;
 
 #[cfg(test)]
 mod restart_spend_tests;
+
+#[cfg(test)]
+mod one_inspection_tests;
 
 #[cfg(test)]
 mod resume_batch_gate_tests;
