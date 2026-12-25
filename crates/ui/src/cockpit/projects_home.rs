@@ -158,19 +158,15 @@ async fn reset_project_onboarding(folder: &AppFolder, id: &str) -> Result<(), St
 /// answer that says why is `Done(Err(message))` with the server's reason; an answer without one
 /// and a network failure are `Failed`.
 async fn create_app_api(
+    folder: &AppFolder,
     name: &str,
 ) -> crate::delivery_notice::Delivery<Result<serde_json::Value, String>> {
     use crate::delivery_notice::Delivery;
     let answer: Option<serde_json::Value> = async {
-        reqwest::Client::new()
+        let request = reqwest::Client::new()
             .post(format!("{}/api/apps", crate::bff_base()))
-            .json(&serde_json::json!({ "name": name, "description": "" }))
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()
+            .json(&serde_json::json!({ "name": name, "description": "" }));
+        sent(folder, request).await.ok()?.json().await.ok()
     }
     .await;
     let Some(v) = answer else {
@@ -359,6 +355,7 @@ pub(super) fn ProjectsHome() -> Element {
     let mut resume_prompt = use_signal(|| Option::<String>::None);
     let folder = use_app_folder();
     let (folder_create, folder_import) = (folder.clone(), folder.clone());
+    let folder_app = folder.clone();
     // Distinguish "still fetching" (outer None) from "resolved, no projects"
     // (Some(empty)). Without this the home flashes "No projects yet" for ~2.5s
     // on launch while the resource is pending.
@@ -655,7 +652,7 @@ pub(super) fn ProjectsHome() -> Element {
                                 let (folder, name) = (folder_create.clone(), new_name());
                                 if name.trim().is_empty() { return; }
                                 spawn(async move {
-                                    if let Some(p) = create_project(&name, Vec::new()).await {
+                                    if let Some(p) = create_project(&folder, &name, Vec::new()).await {
                                         // Newly-created project: set it active so chat grounds on it.
                                         let _ = set_active_project(&folder, &p.id).await;
                                         screen.set(CockpitScreen::InProject);
@@ -719,11 +716,12 @@ pub(super) fn ProjectsHome() -> Element {
                                 disabled: creating_app(),
                                 onclick: move |_| {
                                     let name = new_app_name().trim().to_string();
+                                    let folder = folder_app.clone();
                                     if name.is_empty() || creating_app() { return; }
                                     app_notice.set(None);
                                     creating_app.set(true);
                                     spawn(async move {
-                                        let answer = create_app_api(&name).await;
+                                        let answer = create_app_api(&folder, &name).await;
                                         creating_app.set(false);
                                         match answer {
                                             crate::delivery_notice::Delivery::Done(Ok(answer)) => {

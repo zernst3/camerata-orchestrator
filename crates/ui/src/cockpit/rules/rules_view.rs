@@ -203,7 +203,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                     onclick: move |_| {
                         let n = new_name();
                         if n.trim().is_empty() { return; }
-                        spawn(async move { if create_project(&n, Vec::new()).await.is_some() { refresh += 1; } });
+                        spawn(async move { if create_project(&app_folder(), &n, Vec::new()).await.is_some() { refresh += 1; } });
                         new_name.set(String::new());
                     },
                     "New project"

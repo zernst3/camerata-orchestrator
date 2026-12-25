@@ -110,16 +110,15 @@ pub(super) async fn open_project_id(folder: &AppFolder) -> Option<String> {
     Some(open.map(|p| p.id).unwrap_or_default())
 }
 
-pub(super) async fn create_project(name: &str, repos: Vec<String>) -> Option<ProjectView> {
-    let v: serde_json::Value = reqwest::Client::new()
+pub(super) async fn create_project(
+    folder: &AppFolder,
+    name: &str,
+    repos: Vec<String>,
+) -> Option<ProjectView> {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects", crate::bff_base()))
-        .json(&serde_json::json!({ "name": name, "repos": repos }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+        .json(&serde_json::json!({ "name": name, "repos": repos }));
+    let v: serde_json::Value = sent(folder, request).await.ok()?.json().await.ok()?;
     serde_json::from_value(v.get("project")?.clone()).ok()
 }
 
@@ -332,11 +331,11 @@ pub(super) async fn set_client_name(
 }
 
 /// Add a project-memory entry (#112, Layer 3) — human-added, persisted as Approved.
-pub(super) async fn add_memory_entry(id: &str, kind: &str, text: &str) -> bool {
-    reqwest::Client::new()
+pub(super) async fn add_memory_entry(folder: &AppFolder, id: &str, kind: &str, text: &str) -> bool {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects/{}/memory", crate::bff_base(), id))
-        .json(&serde_json::json!({ "kind": kind, "text": text }))
-        .send()
+        .json(&serde_json::json!({ "kind": kind, "text": text }));
+    sent(folder, request)
         .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)

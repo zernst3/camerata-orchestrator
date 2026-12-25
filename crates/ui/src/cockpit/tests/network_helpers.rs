@@ -114,7 +114,9 @@ async fn create_project_posts_name_and_repos() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let p = super::super::create_project("New", vec!["acme/web".to_string()]).await;
+    let p =
+        super::super::create_project(&AppFolder::default(), "New", vec!["acme/web".to_string()])
+            .await;
 
     let p = p.expect("project parses from the nested key");
     assert_eq!(p.id, "p-new");
@@ -453,7 +455,13 @@ async fn add_memory_entry_posts_kind_and_text() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::add_memory_entry("p-1", "gotcha", "Watch the FK index.").await;
+    let ok = super::super::add_memory_entry(
+        &AppFolder::default(),
+        "p-1",
+        "gotcha",
+        "Watch the FK index.",
+    )
+    .await;
 
     assert!(ok);
 }

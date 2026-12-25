@@ -452,7 +452,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                         let mut busy = busy;
                         busy.set(true);
                         spawn(async move {
-                            let ok = add_memory_entry(&id, &k, &t).await;
+                            let ok = add_memory_entry(&app_folder(), &id, &k, &t).await;
                             busy.set(false);
                             let mut refresh = refresh;
                             let mut new_text = new_text;
