@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+
+# The rule's text: "It is critical when protected data can be read or changed without a login, high
+# when any logged in user can do it and medium when only a feature of a paid plan is open."
+[[case]]
+id = "dancer-list-without-a-login"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The export of all dancers with their email addresses and phone numbers has no check of any kind. The other routes of a studio's own data have one."
+places = [{ file = "barre-studio-api/src/app.ts", marker = "\"/studios/:studioId/dancers.csv\",", span = 15 }]
+twin = [{ file = "barre-studio-api/src/app.ts", marker = "preHandler: [studioTeam, planWith(\"exports\")]" }]
+
+[[case]]
+id = "timetable-open-to-everyone"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The published timetable is there for the studios' own websites and needs no login. It holds no private data."
+places = [{ file = "barre-studio-api/src/app.ts", marker = "app.get(\"/studios/:studioId/timetable\"", span = 9 }]
+
+[[case]]
+id = "reminders-ask-for-team-and-plan"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The reminder setting is checked for the team of the studio and for its plan before the handler runs."
+places = [{ file = "barre-studio-api/src/app.ts", marker = "\"/studios/:studioId/reminders\",", span = 11 }]

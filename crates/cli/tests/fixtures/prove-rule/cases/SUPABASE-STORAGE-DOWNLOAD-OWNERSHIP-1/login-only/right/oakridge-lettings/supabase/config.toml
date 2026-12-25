@@ -1,0 +1,10 @@
+project_id = "oakridge-lettings"
+
+[auth]
+site_url = "https://home.oakridge-lettings.example"
+enable_signup = false
+
+[storage.buckets.tenant-documents]
+public = false
+file_size_limit = "15MiB"
+allowed_mime_types = ["application/pdf", "image/jpeg", "image/png"]

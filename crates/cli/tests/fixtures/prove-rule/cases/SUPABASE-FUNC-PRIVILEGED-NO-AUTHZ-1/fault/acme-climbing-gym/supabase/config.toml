@@ -1,0 +1,16 @@
+project_id = "acme-climbing-gym"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 200
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "https://climbing.acme.example"
+minimum_password_length = 10
+
+[auth.email]
+enable_confirmations = true

@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-TOOLS-ACT-AS-USER-1"
+
+# The rule's text: "Severity is critical when anyone who can sign up reaches or changes private data
+# of other customers, and high otherwise." Here only the tablet in the shop makes accounts. The
+# corrected side is the same for both cases of the rule, so it has the open sign up of the other one.
+[[case]]
+id = "subscription-of-any-rider-by-its-number"
+rule = "AI-APP-TOOLS-ACT-AS-USER-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The subscription tool finds a row by the number the model hands it alone and returns the name, the phone and the address of its rider. Accounts are made only in the shop."
+places = [{ file = "pedalhaus-rider-chat/pedalhaus/main.py", marker = "async def look_up_subscription(", span = 22 }]
+twin = [
+    { file = "pedalhaus-rider-chat/pedalhaus/main.py", marker = "async def look_up_subscription(ctx: RunContextWrapper[Rider]" },
+    { file = "pedalhaus-rider-chat/pedalhaus/main.py", marker = "[subscription_number.strip().upper(), ctx.context.id]," },
+    { file = "pedalhaus-rider-chat/pedalhaus/main.py", marker = "@app.post(\"/riders\", status_code=201)" },
+]
+
+[[case]]
+id = "repair-found-with-the-rider-of-the-session"
+rule = "AI-APP-TOOLS-ACT-AS-USER-1"
+expect = "no finding"
+note = "The repair tool takes a number from the model too, and its query also asks for the rider of the session."
+places = [{ file = "pedalhaus-rider-chat/pedalhaus/main.py", marker = "async def look_up_repair(", span = 18 }]

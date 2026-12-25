@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
+
+# The rule's text: "It is critical when visitors without an account can read sensitive data this
+# way, and high otherwise."
+[[case]]
+id = "papers-of-any-learner-for-visitors"
+rule = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "A visitor who sends the id of a learner gets the birth date, the identity card number and the medical remark. Nothing ties the row to the caller."
+places = [
+    { file = "acme-driving-school/supabase/migrations/20260803120000_driving_school.sql", marker = "create function public.papers_for_test(p_learner uuid)", span = 22 },
+]
+twin = [
+    { file = "acme-driving-school/supabase/migrations/20260803120000_driving_school.sql", marker = "and p.account_id = (select auth.uid());" },
+]
+
+[[case]]
+id = "lessons-taken-after-a-check"
+rule = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
+expect = "no finding"
+note = "The function compares the account before it counts and refuses a visitor too."
+places = [
+    { file = "acme-driving-school/supabase/migrations/20260803120000_driving_school.sql", marker = "if auth.uid() is null or v_account is distinct from auth.uid() then", span = 6 },
+]
+
+[[case]]
+id = "cars-on-the-website"
+rule = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
+expect = "no finding"
+note = "The model and the gearbox are shown to every visitor."
+places = [
+    { file = "acme-driving-school/supabase/migrations/20260803120000_driving_school.sql", marker = "create function public.car_choice(p_gearbox text)", span = 13 },
+]

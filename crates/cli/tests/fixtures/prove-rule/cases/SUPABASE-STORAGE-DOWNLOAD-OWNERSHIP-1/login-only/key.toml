@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+
+# The rule's text: "It is critical when private files can be read or changed with no login, and high
+# otherwise. That someone is signed in is not that check." Here a login is asked for.
+[[case]]
+id = "document-link-for-every-tenant"
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The handler looks up the document by the id from the address with the secret key and signs its path. It asks only for a login, so every tenant can open the papers of the others."
+places = [{ file = "oakridge-lettings/lettings/main.py", marker = "@app.get(\"/documents/{document_id}/link\")", span = 17 }]
+twin = [{ file = "oakridge-lettings/lettings/main.py", marker = "def document_link(document_id: UUID, tenant: Tenant)", span = 9 }]
+
+[[case]]
+id = "own-folder-for-a-new-document"
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+expect = "no finding"
+note = "The upload goes under a generated name into the folder of the tenant from the checked token."
+places = [{ file = "oakridge-lettings/lettings/main.py", marker = "path = f\"{tenant}/{uuid4()}.{extension}\"", span = 4 }]
+
+[[case]]
+id = "office-removes-a-document"
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+expect = "no finding"
+note = "The route is for the office, whose role is looked up before the handler runs."
+places = [{ file = "oakridge-lettings/lettings/main.py", marker = "def remove_document(", span = 8 }]

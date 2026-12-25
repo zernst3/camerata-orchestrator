@@ -1,0 +1,16 @@
+project_id = "acme-bike-repair"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 300
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "https://bikes.acme.example"
+minimum_password_length = 10
+
+[auth.email]
+enable_confirmations = true

@@ -1,0 +1,12 @@
+{
+  "name": "acme-climbing-gym",
+  "version": "3.4.1",
+  "private": true,
+  "scripts": {
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1"
+  }
+}

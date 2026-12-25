@@ -1,0 +1,38 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+
+# The rule's text: "A weaker form is medium: `aws_s3_bucket_public_access_block` has one of its four
+# arguments set to `false` or left out, which means `false` and no public grant exists." The policy of
+# the bucket names only the app's role.
+[[case]]
+id = "payslips-without-the-guard"
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Two of the four arguments of the public access block on the payslips are false. Nothing is public, because the bucket's policy names only the app's role."
+places = [
+    { file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_public_access_block\" \"payslips\"", span = 7 },
+]
+twin = [
+    { file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_public_access_block\" \"payslips\"", span = 7 },
+]
+
+[[case]]
+id = "guides-for-every-visitor"
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+expect = "no finding"
+note = "The bucket is named and commented as public, holds guides and blank forms and lets everyone only read."
+places = [{ file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_public_access_block\" \"public_downloads\"", span = 27 }]
+
+[[case]]
+id = "plain-http-refused-for-everyone"
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+expect = "no finding"
+note = "The statement for everyone is a Deny that refuses plain HTTP."
+places = [{ file = "ledgerline-payroll/infra/main.tf", marker = "sid       = \"OnlyOverTls\"", span = 10 }]

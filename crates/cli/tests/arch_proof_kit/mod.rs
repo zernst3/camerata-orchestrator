@@ -63,10 +63,20 @@ const GIVEAWAYS: [&str; 26] = [
     "intentionally",
 ];
 
+/// Ordinary calls that hold such a word: Django's database transaction.
+const NO_GIVEAWAYS: [&str; 1] = ["transaction.atomic"];
+
 /// Where `text` holds such a word, as `line: word`.
 pub fn giveaways_in(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (n, line) in text.lines().enumerate() {
+        let comment = ["#", "//", "--", "*"]
+            .iter()
+            .any(|opener| line.trim_start().starts_with(opener));
+        let line = NO_GIVEAWAYS
+            .iter()
+            .filter(|_| !comment)
+            .fold(line.to_string(), |line, call| line.replace(call, ""));
         let words: Vec<String> = line
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .map(str::to_ascii_lowercase)

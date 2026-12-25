@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+
+# The rule's text: "A confirmed secret that reaches the browser is high at least, and critical when it
+# opens all data or moves money." The payment provider's secret key moves money.
+[[case]]
+id = "stripe-secret-key-read-by-the-desk-page"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The desk page runs in the browser and calls Stripe itself with the secret key from a variable that starts with VITE_, so the build writes the key into the page's code."
+places = [{ file = "saltmarsh-cottages/web/DeskPage.tsx", marker = "fetch(\"https://api.stripe.com/v1/refunds\"", span = 5 }]
+twin = [{ file = "saltmarsh-cottages/web/DeskPage.tsx", marker = "/refund`, { method: \"POST\" });" }]
+
+[[case]]
+id = "publishable-key-of-the-card-form"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "no finding"
+note = "The publishable key of Stripe is made for the browser."
+places = [{ file = "saltmarsh-cottages/web/pay.ts", marker = "import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY" }]

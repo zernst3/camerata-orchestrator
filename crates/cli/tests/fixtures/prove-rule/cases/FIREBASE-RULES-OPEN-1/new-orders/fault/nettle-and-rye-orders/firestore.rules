@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // What the canteen cooks this week. The office script fills it on Fridays.
+    match /dishes/{dishId} {
+      allow read: if true;
+    }
+
+    // The claim is given by the office script when somebody starts in the kitchen.
+    function isKitchen() {
+      return request.auth != null && request.auth.token.kitchen == true;
+    }
+
+    // Guests order without an account.
+    match /orders/{orderId} {
+      allow read: if isKitchen();
+      allow update: if isKitchen()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state']);
+      allow create: if true;
+    }
+  }
+}
