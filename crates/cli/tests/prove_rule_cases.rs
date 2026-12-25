@@ -148,6 +148,8 @@ fn a_case_has_the_size_of_ordinary_code() {
                 .into_iter()
                 .filter(|(name, _)| is_code(name))
                 .map(|(name, text)| (name, text.lines().count()))
+                // An empty `__init__.py` only marks a folder as a package.
+                .filter(|(_, lines)| *lines > 0)
                 .collect();
             match code.as_slice() {
                 [(_, lines)] => assert!(
