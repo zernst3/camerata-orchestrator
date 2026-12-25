@@ -401,11 +401,11 @@ fn external_tool_row_groups_under_the_native_rule_and_keeps_its_own_rule_id() {
         "var a = 1;",
     )]);
     assert_eq!(rows[0].group_path[1], "rule:eslint/no-such-lint");
-    assert_eq!(rows[0].group_path[0], "cat:other-tools");
+    assert_eq!(rows[0].group_path[0], "cat:other");
 }
 
 #[test]
-fn ai_named_row_groups_under_its_category_node() {
+fn ai_named_row_groups_under_its_category_and_the_area_of_it() {
     let (rows, tree) = grouped(vec![ai_row(
         "AI-ADMIN-ROUTE-NO-CHECK",
         Some("authorization"),
@@ -413,7 +413,7 @@ fn ai_named_row_groups_under_its_category_node() {
         30,
         "router.get(\"/admin\", list_users)",
     )]);
-    assert_eq!(rows[0].group_path[0], "cat:authorization");
+    assert_eq!(rows[0].group_path[0], "cat:sign-in");
     assert_eq!(rows[0].group_path[1], "rule:ai/authorization");
     let rule = tree.node("rule:ai/authorization").unwrap();
     assert_eq!(rule.label, "Model-named: authorization");
@@ -423,7 +423,7 @@ fn ai_named_row_groups_under_its_category_node() {
 }
 
 #[test]
-fn unmapped_row_lands_in_uncategorised_never_dropped() {
+fn a_row_nothing_can_place_stands_under_other_and_is_never_dropped() {
     let (rows, tree) = grouped(vec![
         // A model row with no category.
         ai_row("AI-WHO-KNOWS", None, "src/x.rs", 5, "mystery()"),
@@ -440,9 +440,9 @@ fn unmapped_row_lands_in_uncategorised_never_dropped() {
     ]);
     assert_eq!(rows.len(), 3, "nothing is dropped");
     for f in &rows {
-        assert_eq!(f.group_path[0], "cat:uncategorised", "{}", f.rule_id);
+        assert_eq!(f.group_path[0], "cat:other", "{}", f.rule_id);
     }
-    assert!(tree.node("cat:uncategorised").is_some());
+    assert!(tree.node("cat:other").is_some());
 }
 
 #[test]

@@ -35,8 +35,8 @@
         },
         "node_path": [
           {
-            "id": "cat:uncategorised",
-            "label": "Uncategorised"
+            "id": "cat:other",
+            "label": "Other"
           },
           {
             "id": "rule:SEC-A",
@@ -65,7 +65,7 @@
           "fix_type": "Standard fix",
           "snippet": "run(\"SEC-A\", 5)",
           "group_path": [
-            "cat:uncategorised",
+            "cat:other",
             "rule:SEC-A",
             "sub:SEC-A/0"
           ],
@@ -215,8 +215,8 @@
         },
         "node_path": [
           {
-            "id": "cat:uncategorised",
-            "label": "Uncategorised"
+            "id": "cat:other",
+            "label": "Other"
           },
           {
             "id": "rule:SEC-B",
@@ -245,7 +245,7 @@
           "fix_type": "Standard fix",
           "snippet": "run(\"SEC-B\", 5)",
           "group_path": [
-            "cat:uncategorised",
+            "cat:other",
             "rule:SEC-B",
             "sub:SEC-B/0"
           ],

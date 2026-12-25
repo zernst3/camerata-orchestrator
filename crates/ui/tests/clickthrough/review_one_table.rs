@@ -1552,7 +1552,7 @@ fn open_sql_rows(stack: &Stack) -> String {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     open_subgroup(
         stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,

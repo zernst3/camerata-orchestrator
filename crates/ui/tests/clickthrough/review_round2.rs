@@ -65,6 +65,20 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
         "a level 2 header after the first group opened",
         "T.count('tr.chorale-group-header[aria-level=\"2\"]') >= 1",
     );
+    // And the area with the most rules, so there are more than twenty stops.
+    let tree = support::get_json(&format!("{}/review/tree", stack.api));
+    let nodes = tree["nodes"].as_array().expect("nodes");
+    let rules_in = |area: &serde_json::Value| {
+        let under = nodes.iter().filter(|n| n["parent"] == area["id"]);
+        under.count()
+    };
+    let areas = nodes.iter().filter(|n| n["level"] == "category");
+    let most = areas.max_by_key(|n| rules_in(n)).expect("an area");
+    assert!(rules_in(most) > 15, "{}", rules_in(most));
+    let id = most["id"].as_str().expect("an id");
+    let header = format!("tr:has(.tree-node[data-node=\"{}\"])", token(id));
+    stack.click(&format!("{header} .chorale-group-toggle"), "");
+    stack.wait_for("its rules", "T.count('.tree-node') > 21");
     // Search narrows.
     stack.type_into(".review-search", "", "file042");
     stack.wait_for(
@@ -103,7 +117,10 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
     }
     // A run of Down presses moves the cursor twenty stops.
     stack.click(".tree-node .tree-label", "");
-    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+    stack.wait_for(
+        "the cursor on the first area and the keys to arm",
+        "T.count('.tree-node.focused') === 1 && T.has('.pane-keys.armed', '')",
+    );
     let stop_index = "(() => { const stops = [...document.querySelectorAll('.review-table tr')].filter(tr => tr.querySelector('.tree-node') || tr.classList.contains('site-row')); return stops.findIndex(tr => tr.querySelector('.tree-node.focused') || tr.classList.contains('focused')); })()";
     let begin = stack
         .js(stop_index)
@@ -374,10 +391,10 @@ fn a_jump_to_a_row_in_a_closed_group_under_a_tab_that_hides_it_opens_it_and_back
     assert_ne!(target_path.2, sub, "two sub-groups");
     open_subgroup(&stack, &cat, &rule, &sub, rows);
     let (from_place, to_place) = (place_of(&model, from), place_of(&model, to));
-    // The target's group (its category) is closed before the jump.
+    // The target's group (its rule) is closed before the jump. Its area is the first row's too.
     let toggle = format!(
         "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
-        token(&target_path.0)
+        token(&target_path.1)
     );
     stack.wait_reads(
         "the target's group closed before the jump",

@@ -462,12 +462,12 @@ fn a_long_unbroken_area_name_wraps_and_the_pdf_stays_in_budget() {
     }
     let long = "W".repeat(90);
     let built = std::thread::spawn(move || {
-        let mut sealed = synthetic_report(30, 5).into_inner();
-        for f in &mut sealed.findings {
-            f.category = Some(long.clone());
-        }
-        let reviewed = apply_overlay(&sealed.seal(), &[], &[], &[]);
-        let data = render_data_json(&build_report_json(&reviewed, None, &options())).unwrap();
+        let sealed = synthetic_report(30, 5);
+        let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+        // No area has such a name; the template must hold for any text it is given.
+        let mut json = build_report_json(&reviewed, None, &options());
+        json.scorecard.rows[0].category.clone_from(&long);
+        let data = render_data_json(&json).unwrap();
         let pdf = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -569,7 +569,7 @@ fn your_conventions_is_counts_and_short_lines() {
         ConventionObservedKind, DeviationKind, FindingKind, NoConventionKind,
     };
     let mut rows = Vec::new();
-    for (n, area) in ["Area One", "Area Two"].into_iter().enumerate() {
+    for (n, area) in ["performance", "testing-style"].into_iter().enumerate() {
         let mut f = finding(&format!("ARCH-CONV-{n}"), &format!("src/c{n}.rs"), 1, "low");
         f.category = Some(area.to_string());
         f.kind = Some(FindingKind::ConventionObserved(ConventionObservedKind {
@@ -588,7 +588,7 @@ fn your_conventions_is_counts_and_short_lines() {
     rows.push(none);
     for line in [3, 4] {
         let mut f = finding("ARCH-DEP-1", "src/d.rs", line, "medium");
-        f.category = Some("Area One".to_string());
+        f.category = Some("performance".to_string());
         f.kind = Some(FindingKind::Deviation(DeviationKind {
             deviating_sites: 2,
             assessed_sites: Some(5),
@@ -679,13 +679,13 @@ fn the_cover_the_matrix_the_scorecard_and_the_summary_count_the_same_places() {
 #[test]
 fn an_area_row_counts_each_place_where_a_rule_of_that_area_fired() {
     let mut a = finding("SEC-A-1", "src/a.rs", 1, "critical");
-    a.category = Some("universal".to_string());
+    a.category = Some("performance".to_string());
     let mut b = finding("SEC-B-1", "src/a.rs", 1, "critical");
     b.category = Some("secret-exposure".to_string());
     let report = report_with(vec![a, b], vec!["SEC-A-1", "SEC-B-1"]).seal();
     let reviewed = apply_overlay(&report, &[], &[], &[]);
     let json = build_report_json(&reviewed, None, &options());
-    for area in ["Universal", "Secret Exposure"] {
+    for area in ["API and server", "Security"] {
         let row = json
             .scorecard
             .rows
@@ -716,8 +716,8 @@ fn an_area_row_counts_each_place_where_a_rule_of_that_area_fired() {
     assert_eq!(total[1], "1");
     let secret = grid
         .iter()
-        .find(|r| r.first().is_some_and(|c| c == "Secret Exposure"))
-        .expect("Secret Exposure row");
+        .find(|r| r.first().is_some_and(|c| c == "Security"))
+        .expect("Security row");
     assert_eq!(secret[1], "1");
 }
 
@@ -896,7 +896,7 @@ fn your_conventions_words_reviewer_conventions_and_open_questions() {
     let mut rows = Vec::new();
     for line in [3, 4] {
         let mut f = finding("ARCH-REV-1", "src/d.rs", line, "low");
-        f.category = Some("Area One".to_string());
+        f.category = Some("performance".to_string());
         f.kind = Some(FindingKind::Deviation(DeviationKind {
             deviating_sites: 2,
             assessed_sites: Some(5),

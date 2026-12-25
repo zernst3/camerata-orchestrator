@@ -723,7 +723,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    held to. A Blockchain client reads "Blockchain client (ethers): read under the general rules
    only; no blockchain rules yet." and an Anchor program reads "Anchor program: read under the
    general Rust rules only; smart contract checks are outside this inspection." Coverage also
-   names, per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a
+   names, per repo, the areas whose rules ran on it ("Rules applied: Security, API and server, Tests."): a
    line under "Checked against:" in the PDF's Coverage and a row of the workbook's Rules checked
    sheet. It is not a gap, so a
    run with nothing left out still says "Everything in scope was checked."
@@ -1245,7 +1245,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      stored beside it) and never writes a count: the numbers come from the tree. The review screens call a place a "site". Its model is
      Claude Opus 5.5 by default, changed only by `--group-review-model` or the project's review
      settings. In a client engagement it must be an Anthropic API model like every other stage.
-   - **Tree.** The operator works through areas (categories), rules and rule groups. A node is either
+   - **Tree.** The operator works through areas, rules and rule groups. A node is either
      an escalation node (it holds a security-class place or a critical or high one, so the operator expects
      to open it) or a bulk node (routine places that can be decided as a batch). Decisions and
      edits are stored under a site key, so on a rerun a decision on an unchanged place is kept, a
@@ -1819,6 +1819,15 @@ of whatever the cursor is on (a node or a place).
   title or counts line wraps onto a second line of the row, and the arrow stays on the first. The
   words are: `esc` escalated, `outl` outliers, `new` new since a decision, `stale` stale, `held`
   held, `decided` decided. The review screens call a place a "site".
+- **The areas (#1789).** Every finding stands in one of nine areas, always in this order: **Security**,
+  **Sign-in and permissions**, **Database**, **API and server**, **Architecture**, **AI**,
+  **Interface**, **Tests**, **Build and delivery**. The rule decides the area, so a rule about AI in
+  the client's app is under AI and under its own name. The client package uses the same words. A
+  finding under a name the model made up stays in its "Model-named" group, in the area its problem
+  belongs to. **Other** holds only what nothing can place: a check of an outside tool that no rule
+  covers, or a made-up name that says nothing. An inspection from before the areas opens with every
+  finding and every decision; only the group rows at the top are new. A note on a decision about one
+  of the old top groups isn't shown on an area, and the decision still stands on every row it covered.
 - **Opening a group** shows its sites in the same table. The first page of every group is read
   when the lane opens, so every group is there to open; a group with more than one page says
   "Show next N of M remaining" and "N of M loaded" in its row, and a failed page shows its reason
@@ -1847,6 +1856,15 @@ of whatever the cursor is on (a node or a place).
   table at 1280 and at 1440 pixels wide.
   On a Linux machine without the Inter font, the page uses DejaVu Sans scaled to Inter's size, so
   the columns, headers and line counts stay the same.
+- **One area at a time (#1789).** Under the tabs is a button for each area of the inspection, with the
+  number of its findings that still need a decision. The **Unresolved** tab can show a few rows more: it
+  also lists the rows the engine ruled out, which need no decision. The number is
+  for the whole inspection, also while rows are still being read, and goes down as you decide. Click
+  **AI** and the table shows the findings under AI alone; **All areas** shows the others again. The area
+  works together with the tabs, the chips and the search: a row must pass all of them. A decision on a
+  group or on a place also covers its findings that the filter hides, and the prompt says how many. The
+  package holds all findings whatever the filter shows: a line above **Export product** says so while a
+  filter is on.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
   **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you
@@ -1854,7 +1872,7 @@ of whatever the cursor is on (a node or a place).
   positives** narrow the tab further; with two on, a row must carry both. The search box takes
   words and shows the rows that contain every one of them in their rule, file and line, headline or
   detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
-  filters** brings every row back. The keys skip a row the view hides. The tabs, the chips and the
+  filters** brings every row back. The keys skip a row the view hides. The tabs, the areas, the chips and the
   search see only the sites that have been read: a group reads its first 500 sites and the rest on
   **Show next**. Whenever some are not read, a line under the tabs says so ("2,112 sites are not
   read yet and are not searched") with **Read them**, which reads every page that is left. While
@@ -1863,14 +1881,14 @@ of whatever the cursor is on (a node or a place).
   covers every site of the group, including the ones the view hides, and its prompt says "including
   N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on; when your decision takes that row out of the tab, press Down for the next one first: until then the letters decide nothing and the app says so, and a second letter pressed while a row is still being saved is not saved). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
 - **Order, Export CSV and the palette (#1588).** The **Order** select above the table has two
-  orders. **Category first** (the default) shows the rows under their area, rule and group rows.
+  orders. **Area first** (the default) shows the rows under their area, rule and group rows.
   **Flat** shows every row that has been read in one list with no group rows, in the same order,
   so a closed group's rows show too, and the arrow keys walk the rows (Left has no group to go to
   and keeps the row). A cursor on a group when you pick **Flat** goes to that group's first row.
   The order is saved with the inspection, in the same place the Queue's Order select saved its
   choice, so it comes back after a reload: the Queue's **Critical first** reads as **Flat** here
-  and its other three orders read as **Category first**. **Export CSV** saves the rows the table
-  shows, in the order it shows them: the state tab, the chips and the search decide the rows, and
+  and its other three orders read as **Area first**. **Export CSV** saves the rows the table
+  shows, in the order it shows them: the state tab, the area, the chips and the search decide the rows, and
   a closed group's rows are in the file too. The file is `camerata-review.csv`, one line per row,
   with the repository, the area, the rule and the group, then severity, kind, path, line,
   headline, Stage 1, Stage 2, decision, the hold reason, the markers and the site key. A cell a
@@ -1884,7 +1902,7 @@ of whatever the cursor is on (a node or a place).
 - **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
   other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
   in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,
-  scrolls it into view, selects it and opens its detail. If the state tab, a chip or the search
+  scrolls it into view, selects it and opens its detail. If the state tab, the area, a chip or the search
   would hide that finding, the jump switches to the finding's own tab or clears what hides it, so
   you always land on it. A **Back to RULE at file:line** button then appears above the detail and
   returns you to the row you left (and puts the view back the way that row needs). It is one step:
@@ -6182,7 +6200,9 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   `camerata run rule-candidates`, never in a client package. Not the same as a proposed rule.
 - **Rule fit**: the step that moves a finding the finder named itself under a library rule when that
   rule genuinely describes it, and leaves it as found when none does.
-- **Area** (also **category**): the part of the system a rule belongs to, such as security or testing.
+- **Area**: the part of the system a rule belongs to, one of nine: Security, Sign-in and permissions,
+  Database, API and server, Architecture, AI, Interface, Tests, Build and delivery. **Other** holds what
+  none of them fits.
   The top level of the tree.
 - **Cause**: why the places of one group belong together.
 - **Fix**: one cause and one change that clears a whole set of problems in one repository. A Fix is
@@ -6257,7 +6277,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip and the Tree lane's strip (§3).
 - **Order**: how the Queue is cut (Curated, By file, By rule, Critical first), and how the Tree
-  lane's table lays out its rows (Category first or Flat). The two share one saved choice.
+  lane's table lays out its rows (Area first or Flat). The two share one saved choice.
 - **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with
   code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
@@ -6549,7 +6569,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Tree lane | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
 | Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
 | Tree lane | **Back to** (row), **Back to** (lane: Escalations or Engine Check) | 3a |
-| Tree lane | **Order** (Category first, Flat), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
+| Tree lane | **All areas** and a button for each area, with its open findings; **Order** (Area first, Flat), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
 | Flat view lane | **Show the flat list** | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
 | Site detail | **Possible duplicate of**, **merge into** and **Go to it**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier**, the outlier links of a group | 3a |

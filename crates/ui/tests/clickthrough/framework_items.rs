@@ -196,7 +196,7 @@ fn the_framework_items_sheet_counts_open_problems_and_a_ruled_out_one_drops_out(
         site["path"].as_str().unwrap(),
         site["line"].as_u64().unwrap()
     );
-    open_site(&stack, "cat:injection", SQL_RULE, &place);
+    open_site(&stack, "cat:security", SQL_RULE, &place);
     stack.click(".site-detail-actions .pane-dispose", "False positive");
     stack.wait_for("the reason prompt", "T.count('.queue-reason-input') === 1");
     let reason = "the table name comes from the deployment, not from a request";

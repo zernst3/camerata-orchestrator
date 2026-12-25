@@ -145,6 +145,10 @@ mod scheduler_entry;
 #[path = "clickthrough/task_headline.rs"]
 mod task_headline;
 
+/// #1789: each of the nine areas from the filter above the table to the exported package.
+#[path = "clickthrough/nine_areas.rs"]
+mod nine_areas;
+
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]
 mod coverage_note_repos;
@@ -489,12 +493,25 @@ fn node_chevron(node: &str) -> String {
     )
 }
 
+/// Open `node` with a click on its chevron, unless an earlier step already opened it: a second
+/// click would close it. Two rules can stand in one area, so an area is often open already.
+fn open_node(stack: &Stack, node: &str) {
+    let sel = node_chevron(node);
+    stack.wait_for(
+        &format!("{node} in the table"),
+        &format!("T.count({}) === 1", support::js_str(&sel)),
+    );
+    let open = format!("{sel}[aria-expanded=\"true\"]");
+    if !stack.js_bool(&format!("T.count({}) === 1", support::js_str(&open))) {
+        stack.click(&sel, "");
+    }
+}
+
 /// Open the tree down to the sub-group of `rule` under `category`, with a real click on each
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        stack.click(&node_chevron(node), "");
-        // The next node (or the sites) draws once this one is open.
+        open_node(stack, node);
     }
     stack.wait_for(
         "the sub-group's sites",
@@ -566,7 +583,7 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
 
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &subgroup,
         members.len(),
@@ -922,7 +939,7 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
 
     // Review shows the row as decided by the edit: no held line, and the export panel counts it out.
     stack.click(".triage-tab", "Tree");
-    open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
+    open_site(&stack, "cat:security", "SEC-NO-RAW-SQL-CONCAT-1", &place);
     stack.wait_for(
         "Review no longer to hold the row after its severity edit",
         &format!(
@@ -1159,7 +1176,7 @@ fn edit_a_headline_and_the_workbook_export_carries_it() {
     let site = model.site("sql-05");
     let place = format!("{}:{}", site["path"].as_str().unwrap(), site["line"]);
     let old = site["title"].as_str().unwrap().to_string();
-    open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
+    open_site(&stack, "cat:security", "SEC-NO-RAW-SQL-CONCAT-1", &place);
     let new = "Export builds a table name from a deployment setting, never from a request";
     stack.click_in(".site-detail-line", "Headline", ".site-detail-edit");
     stack.wait_for(
@@ -1234,7 +1251,7 @@ fn merge_into_a_target_and_the_row_remains() {
     let stack = Stack::open(Seed::Base);
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     let (source, target) = (place_of(&model, "sql-04"), place_of(&model, "sql-03"));
-    open_site(&stack, "cat:injection", rule, &source);
+    open_site(&stack, "cat:security", rule, &source);
     let rows_before = 13;
     stack.wait_reads("the sub-group's rows", "T.count('.site-row')", rows_before);
 
@@ -1333,7 +1350,7 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
     let (decided, edited) = (moved_place(&model, "sql-03"), moved_place(&model, "sql-04"));
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1477,7 +1494,7 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     let (decided, edited) = (moved_place(&model, "sql-03"), moved_place(&model, "sql-04"));
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1539,7 +1556,7 @@ fn the_code_arriving_in_the_pane_does_not_move_the_decision_buttons() {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1578,7 +1595,7 @@ fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
     let (other, decided) = (moved_place(&model, "sql-01"), moved_place(&model, "sql-03"));
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1670,7 +1687,7 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     let edited = moved_place(&model, "sql-04");
     open_subgroup(
         &stack,
-        "cat:injection",
+        "cat:security",
         &format!("rule:{rule}"),
         &format!("sub:{rule}/0"),
         1,
@@ -1985,7 +2002,7 @@ fn adding_a_finding_with_a_stale_snippet_is_held_and_the_gate_refuses_the_export
     // Open a site (the Add button lives in the detail pane) and open the form.
     open_site(
         &stack,
-        "cat:injection",
+        "cat:security",
         "SEC-NO-RAW-SQL-CONCAT-1",
         &place_of(&model, "sql-01"),
     );
@@ -2099,16 +2116,17 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
     let stack = Stack::open(Seed::Base);
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     // Put the cursor on the tree (one click, as a reviewer does), then use only the keyboard:
-    // Down to Injection, Right to open it, Down to the rule, Right, Down to the sub-group,
-    // Right, then Enter to go into its sites.
-    stack.click(".tree-node .tree-label", "Authorization");
+    // Up to Security, Right to open it, Down past its first rule to this one, Right, Down to the
+    // sub-group, Right, then Enter to go into its sites.
+    stack.click(".tree-node .tree-label", "Sign-in and permissions");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
     let node_is = |id: &str| {
         format!("T.find('.tree-node.focused', '') && T.find('.tree-node.focused', '').getAttribute('data-node') === {}", support::js_str(&token(id)))
     };
     for (key, then_on) in [
-        ("ArrowDown", "cat:injection"),
+        ("ArrowUp", "cat:security"),
         ("ArrowRight", ""),
+        ("ArrowDown", "rule:SEC-NO-HARDCODED-SECRETS-1"),
         ("ArrowDown", &format!("rule:{rule}")),
         ("ArrowRight", ""),
         ("ArrowDown", &format!("sub:{rule}/0")),
@@ -2343,7 +2361,7 @@ fn the_add_forms_file_picker_goes_through_the_platform_and_fills_the_path() {
     let stack = Stack::open(Seed::Base);
     open_site(
         &stack,
-        "cat:injection",
+        "cat:security",
         "SEC-NO-RAW-SQL-CONCAT-1",
         &place_of(&model, "sql-01"),
     );
@@ -2490,7 +2508,7 @@ fn o_opens_real_code_and_y_copies_the_permalink_through_the_platform() {
 
     // O on the open site: the viewer shows the real file at the inspected commit, the finding's
     // own line among them.
-    open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
+    open_site(&stack, "cat:security", "SEC-NO-RAW-SQL-CONCAT-1", &place);
     stack.key("o");
     stack.wait_for("the viewer", "T.count('.cv-lines') === 1");
     stack.wait_text(".cv-lines", &snippet);

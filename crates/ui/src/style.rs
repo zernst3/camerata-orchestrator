@@ -7412,13 +7412,15 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .table-widths-bar { margin: 0 0 4px; }
 .review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; }
-.review-tabs, .review-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.review-tab, .review-chip {
+.review-tabs, .review-chips, .review-areas { display: flex; flex-wrap: wrap; gap: 4px; }
+.review-areas { flex: 1 1 100%; }
+.review-tab, .review-chip, .review-area {
   border: 1px solid var(--line); background: transparent; color: var(--ink-soft); border-radius: 999px;
   padding: 2px 10px; font-size: 12px; cursor: pointer; white-space: nowrap;
 }
-.review-tab:hover, .review-chip:hover { border-color: var(--accent); color: var(--ink); }
-.review-tab.active, .review-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.review-tab:hover, .review-chip:hover, .review-area:hover { border-color: var(--accent); color: var(--ink); }
+.review-tab.active, .review-chip.active, .review-area.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.review-area-open { font-weight: 700; margin-left: 2px; }
 .review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
 .node-outliers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 12px; }
 .node-outliers-label { color: var(--ink-soft); font-weight: 700; }

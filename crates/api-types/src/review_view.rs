@@ -798,6 +798,10 @@ pub struct NodeCountsView {
     pub stale: usize,
     pub held: usize,
     pub decided: usize,
+    /// Sites that still need a decision, as the review table's Unresolved tab counts them: a row the
+    /// engine threw out and somebody put back is decided to be there, and still open.
+    #[serde(default)]
+    pub open: usize,
     /// Sites the group reviewer did not place in a sub-group.
     pub unplaced: usize,
 }
@@ -825,7 +829,7 @@ pub struct NodeDecisionSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TreeNodeView {
-    /// `cat:authorization`, `rule:SEC-RLS-1`, `sub:SEC-RLS-1/3`.
+    /// `cat:sign-in` (an area), `rule:SEC-RLS-1`, `sub:SEC-RLS-1/3`.
     pub id: String,
     pub level: TreeLevel,
     pub parent: Option<String>,

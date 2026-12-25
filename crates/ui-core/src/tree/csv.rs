@@ -14,7 +14,7 @@ use super::{decision_cell, kind_tag_of, marker_chips, stage1_cell, stage2_cell};
 use crate::rules::csv_field;
 
 /// The header row, in the order of the cells.
-pub const REVIEW_CSV_HEADER: &str = "repo,category,rule,group,severity,kind,path,line,headline,stage_1,stage_2,decision,held,markers,site_key";
+pub const REVIEW_CSV_HEADER: &str = "repo,area,rule,group,severity,kind,path,line,headline,stage_1,stage_2,decision,held,markers,site_key";
 
 /// The CSV of the rows the table shows, header first, one line per row, each line ended by `\n`.
 pub fn review_csv(index: &TreeIndex, state: &TreeState) -> String {
@@ -144,8 +144,8 @@ mod tests {
             .find(|l| l.ends_with(&format!(",{}", row.site_key)))
             .expect("the held row's line");
         let chain = index.path_to(&node);
-        let category = &index.node(&chain[0]).unwrap().label;
-        assert!(line.contains(category.as_str()), "{line}");
+        let area = &index.node(&chain[0]).unwrap().label;
+        assert!(line.contains(area.as_str()), "{line}");
         assert!(line.contains(&format!("{}", row.line)), "{line}");
         assert!(line.contains(row.held.unwrap().phrase()), "{line}");
         assert!(line.contains(&decision_cell(&row).label), "{line}");

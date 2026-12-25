@@ -628,7 +628,9 @@ fn each_editable_field_round_trips_into_the_exports() {
         let got = &findings["findings"][0];
         let want: serde_json::Value = match field {
             EditField::Category => {
-                serde_json::json!(crate::report_export::category_display_label(new))
+                serde_json::json!(camerata_api_types::areas::label_of(
+                    camerata_api_types::areas::Area::of_category(new)
+                ))
             }
             _ => serde_json::json!(new),
         };

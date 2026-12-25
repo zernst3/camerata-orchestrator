@@ -684,11 +684,11 @@
       "tree": {
         "nodes": [
           {
-            "id": "cat:uncategorised",
+            "id": "cat:other",
             "level": "category",
             "parent": "",
             "fix_id": "",
-            "label": "Uncategorised",
+            "label": "Other",
             "cause": "",
             "summary": "",
             "sites": 1,
@@ -700,7 +700,7 @@
           {
             "id": "rule:SEC-1",
             "level": "rule",
-            "parent": "cat:uncategorised",
+            "parent": "cat:other",
             "fix_id": "",
             "label": "SEC-1",
             "cause": "",
@@ -1729,7 +1729,7 @@
             ],
             [
               "B",
-              "The part of your system a rule belongs to, such as security or testing."
+              "The part of your system a rule belongs to, such as Security or Tests."
             ],
             [
               "C",
@@ -5046,7 +5046,7 @@
           [
             [
               "A",
-              "Uncategorised"
+              "Other"
             ],
             [
               "B",
@@ -5074,7 +5074,7 @@
             ],
             [
               "K",
-              "cat:uncategorised"
+              "cat:other"
             ]
           ],
           [
@@ -5088,7 +5088,7 @@
             ],
             [
               "C",
-              "Uncategorised"
+              "Other"
             ],
             [
               "E",
@@ -5116,7 +5116,7 @@
             ],
             [
               "L",
-              "cat:uncategorised"
+              "cat:other"
             ]
           ],
           [
@@ -5892,11 +5892,11 @@
       "tree": {
         "nodes": [
           {
-            "id": "cat:uncategorised",
+            "id": "cat:other",
             "level": "category",
             "parent": "",
             "fix_id": "",
-            "label": "Uncategorised",
+            "label": "Other",
             "cause": "",
             "summary": "",
             "sites": 1,
@@ -5908,7 +5908,7 @@
           {
             "id": "rule:SEC-1",
             "level": "rule",
-            "parent": "cat:uncategorised",
+            "parent": "cat:other",
             "fix_id": "",
             "label": "SEC-1",
             "cause": "",
@@ -6937,7 +6937,7 @@
             ],
             [
               "B",
-              "The part of your system a rule belongs to, such as security or testing."
+              "The part of your system a rule belongs to, such as Security or Tests."
             ],
             [
               "C",
@@ -10234,7 +10234,7 @@
           [
             [
               "A",
-              "Uncategorised"
+              "Other"
             ],
             [
               "B",
@@ -10262,7 +10262,7 @@
             ],
             [
               "K",
-              "cat:uncategorised"
+              "cat:other"
             ]
           ],
           [
@@ -10276,7 +10276,7 @@
             ],
             [
               "C",
-              "Uncategorised"
+              "Other"
             ],
             [
               "E",
@@ -10304,7 +10304,7 @@
             ],
             [
               "L",
-              "cat:uncategorised"
+              "cat:other"
             ]
           ],
           [

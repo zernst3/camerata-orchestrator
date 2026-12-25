@@ -23,7 +23,7 @@ mod unfold;
 pub(crate) mod work_count;
 
 pub use build::{
-    build_tree, engine_outlier_reasons, is_thrown_out_id, kind_of, resolve_rule_categories,
+    build_tree, engine_outlier_reasons, is_thrown_out_id, kind_of, resolve_rule_areas,
     unplaced_summary, THROWN_OUT_SUFFIX, UNPLACED_SEGMENT,
 };
 pub use collapse::{collapse_identical, mark_located, same_place, CollapseOutcome, CollapsedRow};
@@ -33,8 +33,8 @@ pub use fixes::{
 };
 pub use grouping::{group_semantic, residual_sub_id, sub_id, SubgroupAllocator};
 pub use mapping::{
-    family_of, is_external_tool_row, place_row, rule_node_for, RulePlacement, ToolMap, OTHER_TOOLS,
-    UNCATEGORISED,
+    area_of_row, area_of_rule, family_of, has_area_of_its_own, is_external_tool_row, place_row,
+    ProblemCategories, RulePlacement, ToolMap,
 };
 pub use places::{
     class_of_fix, class_of_place, distinct_places, group_by_place, is_place_row, merge_places,

@@ -14,6 +14,8 @@
 
 use std::collections::HashMap;
 
+use camerata_api_types::areas::Area;
+
 use super::archive::xlsx_sheet_grid;
 use super::rule_fit_tests::{decision, row, FIT_REASON};
 use super::tests::{client_options, scan_report};
@@ -301,7 +303,7 @@ fn a_fitted_place_lives_in_its_library_rules_area() {
     let mut base = scan_report();
     base.provenance.audited_rule_ids = vec![RULE.to_string()];
     let made_up_row = Finding {
-        category: Some("performance".to_string()),
+        category: Some("testing-style".to_string()),
         ..row(MADE_UP, "src/list.rs", 40, "The orders query has no limit")
     };
     assert_ne!(
@@ -366,8 +368,8 @@ fn a_reviewer_edited_category_never_leaves_the_rule_clean_in_its_own_area() {
         key: own.site_key.clone(),
         field: EditField::Category,
         old: String::new(),
-        new: "performance".to_string(),
-        reason: "the reviewer reads it as a performance problem".to_string(),
+        new: "testing-style".to_string(),
+        reason: "the reviewer reads it as a problem of the tests".to_string(),
         by: "REVIEWER".to_string(),
         at: "2026-12-01T10:00:00Z".to_string(),
         run_id: "insp-1".to_string(),
@@ -381,7 +383,7 @@ fn a_reviewer_edited_category_never_leaves_the_rule_clean_in_its_own_area() {
     };
     let reviewed = apply_overlay(&sealed, &[], &[edit], &[]);
     let json = build_report_json(&reviewed, Some(&corpus), &client_options());
-    let edited_area = crate::report_export::category_display_label("performance");
+    let edited_area = Area::of_category("testing-style").expect("known").label();
     assert_ne!(edited_area, area, "anti-vacuity");
     let row_of = |name: &str| {
         json.scorecard
@@ -391,7 +393,7 @@ fn a_reviewer_edited_category_never_leaves_the_rule_clean_in_its_own_area() {
             .unwrap_or_else(|| panic!("no scorecard row for {name}: {:?}", json.scorecard.rows))
     };
     assert_eq!(
-        row_of(&edited_area).medium,
+        row_of(edited_area).medium,
         1,
         "the place is in the edited area"
     );

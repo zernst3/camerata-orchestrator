@@ -218,30 +218,6 @@ fn more_places_than_one_sheet_holds_continue_on_a_second_sheet() {
 }
 
 #[test]
-fn an_area_named_like_a_sheet_is_only_a_cell() {
-    let mut f = finding_with_sites(3);
-    f.category = Some("All source rows".to_string());
-    let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
-    let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
-        None,
-        &empty_opts(),
-    )
-    .unwrap();
-    let names = crate::release_gate::xlsx_sheet_names(&bytes).unwrap();
-    assert_eq!(
-        names.iter().filter(|n| *n == "All source rows").count(),
-        1,
-        "{names:?}"
-    );
-    let strings = sheet_cell_strings(&bytes, "All source rows");
-    assert!(
-        strings.iter().any(|s| s.starts_with("Raw record.")),
-        "the sheet called All source rows must be the record of every row, got {strings:?}"
-    );
-}
-
-#[test]
 fn the_cap_helper_is_exact_at_the_boundary() {
     let items: Vec<String> = (0..10).map(|i| format!("site-{i}")).collect();
     // 10 items of 6 chars + 9 separators = 69.

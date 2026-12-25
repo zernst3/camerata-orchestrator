@@ -78,6 +78,7 @@ pub const RULED_OUT_SHEET: &str = "Ruled out";
 pub const DRAFT_OF_ANOTHER_PROJECT: &str = "draft_of_another_project";
 
 pub mod app_server;
+pub mod areas;
 pub mod audit;
 pub mod claude_cli;
 pub mod cost_checkpoint;

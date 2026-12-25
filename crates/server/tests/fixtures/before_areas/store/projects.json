@@ -1,0 +1,22 @@
+{
+ "projects": [
+  {
+   "id": "proj-1",
+   "name": "Acme",
+   "repos": [
+    "acme/app"
+   ],
+   "ruleset": {
+    "selections": [],
+    "cross_repo": [],
+    "process": [],
+    "custom": []
+   },
+   "onboarded": [],
+   "client_engagement": true,
+   "backend": "api"
+  }
+ ],
+ "active": "proj-1",
+ "counter": 1
+}
