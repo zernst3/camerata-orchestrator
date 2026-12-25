@@ -5778,12 +5778,15 @@ backend. For another finder model the same tokens are priced at its prices, whic
 the `cli` backend and for a rule the clone judge answers, the estimate of `camerata inspect` stays.
 When a stage of a proof is given more to read or write, compare the constants with new results.
 
-**The real cost and the limit.** Each inspection gets what is left of the one limit as its own, so it
-stops when the real cost reaches it: before the next turn of the finder and before each later call. A
-call that was sent is finished, so the sum can pass the limit by about one call. An inspection that was
-stopped is "not judged". A repetition whose estimate no longer fits is not started, and neither is
-`right` when `fault` cost so much that the estimate of `right` no longer fits; that repetition is not
-judged (exit 2).
+**The real cost and the limit.** Each inspection gets what is left of the one limit as its own, so
+it stops when the real cost reaches it: before the next turn of the finder and before each later
+call. A call that was sent is finished, so the sum can pass the limit by about one call, and that
+one call can cost nearly as much as the estimate of one side. An inspection that was stopped is "not
+judged". A repetition whose estimate no longer fits is not started, and neither is `right` when
+`fault` cost so much that the estimate of `right` no longer fits; that repetition is not judged
+(exit 2). A limit just above the estimate leaves no room for a timeout or a retry: a call that has
+to be sent again costs more, and the run can then stop before its last inspection. Leave some
+headroom, for example the estimate of one more side.
 
 **Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
 the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
@@ -5836,14 +5839,22 @@ that cannot be written to the file is still printed, with the reason (exit 2, or
 and no further repetition is started.
 
 **The words of a finding** (`judge::Words`) are kept too, so a person can see why the AI reported
-correct code without paying for another run. A record holds each row of the tested rule: `found` (on
-the planted fault, held ones included), `wrong`, `discarded` and `not_assessed`. Its `words` are the
-title, the explanation, the AI's own severity (`ai_severity`), the code it quoted (`code`) and, for a
-row that would be held, the whole reason (`held`: for a quote that was not found the place, for a
-finding the AI was unsure about its own sentence). A row under another rule (`others`) keeps the
-title and the explanation. The report prints the words of wrong and held findings below their place,
-indented, with a long text cut at `[...]`; the record and `--json` hold them whole. A record from
-before the words were kept still reads and has none.
+correct code without paying for another run. A record lists the rows of the tested rule in four
+lists: `found` (on the planted fault, held ones included), `wrong`, `discarded` and `not_assessed`.
+A row that only notes a convention or that there is none (`convention_observed`, `no_convention`)
+reports no problem and is in none of them, unless the engine threw it out. A row the engine joined
+into another row of the same rule has no entry of its own either, so its words are lost. The `words`
+of a listed row are the title, the explanation, the AI's own severity (`ai_severity`), the code it
+quoted (`code`) and, for a row that would be held, the whole reason (`held`: for a quote that was
+not found the place, for a finding the AI was unsure about its own sentence). A row under another
+rule (`others`) keeps the title and the explanation. When the engine joins a row of the tested rule
+into one of another rule, it keeps the other row's text, and of the tested rule's row only the rule
+and the place. The entry then stands under the tested rule with the other rule's title, explanation,
+quoted code and hold reason. `written_for` names that rule, and the report says "these are the words
+of OTHER-RULE; the engine kept only the place of this rule's row". The report prints the words of
+wrong and held findings below their place, indented, with a long text cut at `[...]`; the record and
+`--json` hold them whole. A record from before the words were kept still reads and has none; one
+from before `written_for` does not say when the words are another rule's.
 
 **The control run** (`--control`) keeps the rule's id and replaces its text by one about dates in file
 names. It inspects `fault` only and has three results, kept by name in `verdict`. `not_found`:

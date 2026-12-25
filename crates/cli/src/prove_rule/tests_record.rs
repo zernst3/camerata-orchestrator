@@ -530,6 +530,7 @@ fn said_at(at: &str, words: Words) -> Place {
 fn the_words_of_a_wrong_finding_are_printed_short_and_kept_whole() {
     let long = "The view hands out every row. ".repeat(40);
     let words = Words {
+        written_for: None,
         title: "Everybody reads the view".to_string(),
         explanation: long.clone(),
         ai_severity: Some("critical".to_string()),
@@ -609,4 +610,28 @@ fn a_result_kept_before_the_words_were_still_reads() {
     let said = printed(read, false);
     assert!(said.contains("wrong: acme-one/a.sql:7"), "{said}");
     assert!(!said.contains("title:"), "{said}");
+}
+
+#[test]
+fn words_written_for_another_rule_are_printed_as_its_words() {
+    let words = Words {
+        written_for: Some("ACME-OTHER-1".to_string()),
+        title: "Everybody reads the view".to_string(),
+        ..Words::default()
+    };
+    let mut e = entry(Verdict::Failed);
+    e.judgement.wrong = vec![said_at("acme-one/a.sql:7", words)];
+    let said = printed(e.clone(), false);
+    let whose = "under ACME-ONE-1 (elsewhere)\n      these are the words of ACME-OTHER-1; the \
+                 engine kept only the place of this rule's row\n      title: Everybody";
+    assert!(said.contains(whose), "{said}");
+
+    // A result kept before this was said reads as it did.
+    let mut old = serde_json::to_value(&e).expect("a record");
+    let words = old["wrong"][0]["words"].as_object_mut().expect("words");
+    words.remove("written_for").expect("the new field");
+    let read: Entry = serde_json::from_value(old).expect("it reads");
+    let said = printed(read, false);
+    assert!(said.contains("title: Everybody reads the view"), "{said}");
+    assert!(!said.contains("these are the words of"), "{said}");
 }

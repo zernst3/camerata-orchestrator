@@ -608,3 +608,65 @@ fn a_row_thrown_out_or_not_assessed_keeps_its_words_and_another_rule_only_two() 
         "{j}"
     );
 }
+
+#[test]
+fn words_of_a_row_the_engine_joined_name_the_rule_they_were_written_for() {
+    // One row of the two, as the engine makes it: it keeps the text of the other rule's.
+    let own = with(
+        written(line(false), "this rule"),
+        "rule_id",
+        json!(TAKEN_IN),
+    );
+    let other = with(
+        written(line(false), "the other rule"),
+        "rule_id",
+        json!(SPEAKS_FIRST),
+    );
+    let joined = collapsed(vec![other, own.clone()]);
+    assert_eq!(joined.len(), 1, "the engine makes one row of them");
+    let shown = |rule: &str, rows: Vec<Value>| {
+        judged_as(&case_of(rule), report(rows), Some(report(vec![])), false)
+    };
+    let j = shown(TAKEN_IN, joined.clone());
+    let wrong = &j["wrong"][0];
+    assert_eq!(wrong["rule"], TAKEN_IN, "{j}");
+    assert_eq!(wrong["words"]["title"], "the other rule", "{j}");
+    assert_eq!(wrong["words"]["written_for"], SPEAKS_FIRST, "{j}");
+    // A row of the rule itself names none, whether it took another one in or stands alone.
+    for (rule, rows) in [(SPEAKS_FIRST, joined), (TAKEN_IN, vec![own])] {
+        let j = shown(rule, rows);
+        let words = &j["wrong"][0]["words"];
+        assert!(words["title"].is_string(), "{j}");
+        assert!(words.get("written_for").is_none(), "{j}");
+    }
+}
+
+#[test]
+fn every_list_of_the_tested_rule_names_the_rule_of_a_joined_row() {
+    let joined = |line: usize| {
+        let by = json!([{
+            "rule_id": RULE, "tool": null, "site_key": "k", "path": "parcels/main.py",
+            "line": line,
+        }]);
+        let kept = with(
+            written(line, "the other rule"),
+            "rule_id",
+            json!("SEC-NO-OPEN-REDIRECT-1"),
+        );
+        with(kept, "flagged_by", by)
+    };
+    let open = with(joined(line(true)), "kind", json!("not_assessed"));
+    let open = with(open, "reason", json!("pass_failed"));
+    let open = with(open, "reason_detail", json!("The helper is not here."));
+    let mut fault = report(vec![joined(line(true)), joined(line(false)), open]);
+    fault["discarded"] = json!([joined(line(true))]);
+    let j = judged(fault, Some(report(vec![])), false);
+    for list in ["found", "wrong", "discarded", "not_assessed"] {
+        let row = &j[list][0];
+        assert_eq!(row["rule"], RULE, "{list}: {j}");
+        assert_eq!(
+            row["words"]["written_for"], "SEC-NO-OPEN-REDIRECT-1",
+            "{list}: {j}"
+        );
+    }
+}
