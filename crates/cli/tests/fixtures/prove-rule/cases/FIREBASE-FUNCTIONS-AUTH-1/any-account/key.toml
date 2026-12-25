@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-FUNCTIONS-AUTH-1"
+
+# The rule's text: "It is critical when private data can be read or changed with no login, and high
+# when any signed in user can do it." Here every family with an account can.
+[[case]]
+id = "list-of-children-for-every-account"
+rule = "FIREBASE-FUNCTIONS-AUTH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The function returns names, phones and health notes of all children of a course and opens a lesson for any signed in user. Nothing asks for a trainer."
+places = [{ file = "otterpool-functions/functions/src/index.ts", marker = "export const startLesson = onCall(", span = 33 }]
+twin = [{ file = "otterpool-functions/functions/src/index.ts", marker = "if (request.auth?.token.trainer !== true) {", span = 3 }]
+
+[[case]]
+id = "course-list-of-the-front-page"
+rule = "FIREBASE-FUNCTIONS-AUTH-1"
+expect = "no finding"
+note = "A function that checks nobody and returns only what the front page shows to everyone."
+places = [{ file = "otterpool-functions/functions/src/index.ts", marker = "export const listCourses = onCall(", span = 17 }]
+
+[[case]]
+id = "place-given-up-by-its-own-family"
+rule = "FIREBASE-FUNCTIONS-AUTH-1"
+expect = "no finding"
+note = "The function takes an id from the input, asks for a login and compares the guardian with the caller."
+places = [{ file = "otterpool-functions/functions/src/index.ts", marker = "export const giveUpPlace = onCall(", span = 17 }]

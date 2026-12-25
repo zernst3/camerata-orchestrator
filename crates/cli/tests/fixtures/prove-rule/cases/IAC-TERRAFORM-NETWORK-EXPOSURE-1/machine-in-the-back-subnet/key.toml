@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+
+# The rule's text: "It is medium only when the code shows that nothing behind the rule has a public
+# address." The machine is in a subnet without a way in and gets no public address.
+[[case]]
+id = "database-port-open-behind-the-nat-gateway"
+rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The rule lets the whole internet in on the port of PostgreSQL, on a machine for which front = false gives no public address."
+places = [{ file = "sandgate-hives/infra/hosts.tf", marker = "\"aws_vpc_security_group_ingress_rule\" \"records_postgres\"", span = 8 }]
+twin = [{ file = "sandgate-hives/infra/hosts.tf", marker = "\"aws_vpc_security_group_ingress_rule\" \"records_postgres\"", span = 8 }]
+
+[[case]]
+id = "scales-connect-from-any-network"
+rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+expect = "no finding"
+note = "The MQTT port with TLS is made for devices on any network, as its description says."
+places = [{ file = "sandgate-hives/infra/hosts.tf", marker = "description       = \"MQTT over TLS", span = 5 }]

@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-TOKEN-REFRESH-ROTATION-1"
+
+# The rule's text: "The fault is an access token for a person's login that lives for days or longer
+# and that the server accepts by its signature alone, with nothing looked up on the way". And: "Every
+# case except that library default is medium at least." Here the app sets 180 days itself.
+[[case]]
+id = "owner-session-of-half-a-year"
+rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The app sets the life of an owner's token to 180 days, and no request looks anything up. Blocking an owner doesn't end it."
+places = [
+    { file = "pawline-portal/lib/auth.ts", marker = "session: { strategy: \"jwt\", maxAge: 180 * 24 * 60 * 60 }," },
+    { file = "pawline-portal/lib/auth.ts", marker = "jwt({ token, user }) {", span = 10 },
+    { file = "pawline-portal/lib/auth.ts", marker = "export async function currentOwner()", span = 4 },
+    { file = "pawline-portal/lib/auth.ts", marker = "\"UPDATE owners SET password_hash = $2 WHERE id = $1\"" },
+    { file = "pawline-portal/lib/auth.ts", marker = "export async function blockOwner(", span = 8 },
+]
+twin = [
+    { file = "pawline-portal/lib/auth.ts", marker = "\"SELECT id FROM owners WHERE id = $1 AND login_version = $2 AND blocked_at IS NULL\"," },
+    { file = "pawline-portal/lib/auth.ts", marker = "\"UPDATE owners SET login_version = login_version + 1 WHERE id = $1 AND login_version = $2\"," },
+]
+
+[[case]]
+id = "desk-tablet-looked-up-on-each-request"
+rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
+expect = "no finding"
+note = "The tablet stays signed in for 30 days too, but each request looks its session up and the practice can end it."
+places = [{ file = "pawline-portal/lib/auth.ts", marker = "export async function currentDesk()", span = 12 }]

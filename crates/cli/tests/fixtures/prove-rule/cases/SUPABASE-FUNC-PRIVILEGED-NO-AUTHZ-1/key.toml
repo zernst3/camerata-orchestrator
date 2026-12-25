@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+
+# The comment on the rule's floor: "The fault is a change to other people's data or to rights and
+# balances that anyone who can call the function can make (CWE-862)." and "High, with no ceiling."
+[[case]]
+id = "balance-raised-by-any-member"
+rule = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "Every signed-in member can call the function of the desk and add entries to any balance, their own included. The caller is written down and never checked."
+places = [
+    { file = "acme-climbing-gym/supabase/migrations/20260309160000_climbing_gym.sql", marker = "create function public.add_entries(p_member uuid, p_amount integer)", span = 25 },
+]
+twin = [
+    { file = "acme-climbing-gym/supabase/migrations/20260309160000_climbing_gym.sql", marker = "if not exists (select 1 from public.trainers where user_id = (select auth.uid())) then", span = 3 },
+]
+
+[[case]]
+id = "own-booking-cancelled"
+rule = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+expect = "no finding"
+note = "The check stands in the delete itself, and the balance that changes is the one of the caller."
+places = [
+    { file = "acme-climbing-gym/supabase/migrations/20260309160000_climbing_gym.sql", marker = "create function public.cancel_booking(p_class uuid)", span = 25 },
+]
+
+[[case]]
+id = "own-booking-made"
+rule = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+expect = "no finding"
+note = "The member is the caller, and a visitor is refused first."
+places = [
+    { file = "acme-climbing-gym/supabase/migrations/20260309160000_climbing_gym.sql", marker = "create function public.book_class(p_class uuid)", span = 34 },
+]

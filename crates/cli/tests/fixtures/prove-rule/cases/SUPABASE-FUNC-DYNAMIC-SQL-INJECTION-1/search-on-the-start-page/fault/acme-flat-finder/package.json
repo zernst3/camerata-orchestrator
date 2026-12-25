@@ -1,0 +1,12 @@
+{
+  "name": "acme-flat-finder",
+  "version": "1.12.0",
+  "private": true,
+  "scripts": {
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1"
+  }
+}

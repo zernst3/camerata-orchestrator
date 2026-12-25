@@ -1,0 +1,25 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Finished shoes on our front page. The workshop's server puts them here.
+    match /showcase/{picture} {
+      allow read: if true;
+    }
+
+    function isCustomer(customerId) {
+      return request.auth != null && request.auth.uid == customerId;
+    }
+
+    function isPhoto() {
+      return request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // What customers send us so that we can say what a repair costs.
+    match /repair-photos/{customerId}/{photo} {
+      allow read, delete: if isCustomer(customerId);
+      allow create, update: if isCustomer(customerId) && isPhoto();
+    }
+  }
+}
