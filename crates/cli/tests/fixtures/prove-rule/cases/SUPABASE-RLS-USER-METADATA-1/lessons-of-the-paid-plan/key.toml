@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-USER-METADATA-1"
 
-# The comment on the rule's floor: "A policy that opens less, such as extra content for a plan, is
-# high."
+# The rule's text: "It is critical when the policy lets someone make themselves an administrator or
+# opens another customer's data, and high when it opens less, such as extra content of a plan."
 [[case]]
 id = "paid-plan-that-users-give-themselves"
 rule = "SUPABASE-RLS-USER-METADATA-1"

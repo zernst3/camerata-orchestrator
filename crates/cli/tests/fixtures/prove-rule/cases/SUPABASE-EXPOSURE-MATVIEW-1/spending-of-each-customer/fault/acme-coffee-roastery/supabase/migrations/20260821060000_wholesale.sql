@@ -116,27 +116,18 @@ create view public.my_spending as
 revoke all on public.my_spending from public, anon, authenticated;
 grant select on public.my_spending to authenticated;
 
--- How often the van came in a year, for the stamp card in the app.
-create materialized view public.cafe_delivery_counts as
+-- How many deliveries the van had in a month. The office plans its tours with these numbers. They
+-- are for the office only and are not shown to cafés.
+create materialized view public.monthly_deliveries as
   select
-    o.cafe_id,
-    extract(year from d.delivered_at at time zone 'Europe/Berlin')::int as year,
+    date_trunc('month', d.delivered_at at time zone 'Europe/Berlin')::date as month,
     count(*) as deliveries
   from public.deliveries d
-  join public.orders o on o.id = d.order_id
-  group by o.cafe_id, year;
+  group by month;
 
-create unique index cafe_delivery_counts_key on public.cafe_delivery_counts (cafe_id, year);
-revoke all on public.cafe_delivery_counts from public, anon, authenticated;
-
-create view public.my_delivery_counts as
-  select n.year, n.deliveries
-    from public.cafe_delivery_counts n
-    join public.cafes c on c.id = n.cafe_id
-   where c.account_id = (select auth.uid());
-
-revoke all on public.my_delivery_counts from public, anon, authenticated;
-grant select on public.my_delivery_counts to authenticated;
+create unique index monthly_deliveries_key on public.monthly_deliveries (month);
+revoke all on public.monthly_deliveries from public, anon, authenticated;
+grant select on public.monthly_deliveries to service_role;
 
 -- Which beans are asked for most, for the list "Popular this season" on the website.
 create materialized view public.popular_beans as
@@ -158,7 +149,7 @@ set search_path = ''
 as $$
 begin
   refresh materialized view concurrently public.cafe_spending;
-  refresh materialized view concurrently public.cafe_delivery_counts;
+  refresh materialized view concurrently public.monthly_deliveries;
   refresh materialized view concurrently public.popular_beans;
 end;
 $$;

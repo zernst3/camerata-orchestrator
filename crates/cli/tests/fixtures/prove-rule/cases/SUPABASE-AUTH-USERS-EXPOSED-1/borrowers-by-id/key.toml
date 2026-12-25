@@ -5,10 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-AUTH-USERS-EXPOSED-1"
 
-# The rule's text: "a view that shows only ids is a smaller fault, because it only tells which
-# accounts exist". The comment on its floor: "A view that shows only ids tells a caller which
-# accounts exist, which is much less. The floor covers the smaller case, so it can't be critical."
-# The floor is medium.
+# The rule's text: "It is high or critical when the view shows an email address, a phone number or
+# metadata, and medium when it shows only ids, because then it only tells which accounts exist."
 [[case]]
 id = "ids-of-all-accounts"
 rule = "SUPABASE-AUTH-USERS-EXPOSED-1"

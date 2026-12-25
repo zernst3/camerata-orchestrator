@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-USER-METADATA-1"
 
-# The comment on the rule's floor: "A role or tenant taken from user_metadata lets any user give it
-# to themselves (CWE-269), which is critical for an admin check."
+# The rule's text: "It is critical when the policy lets someone make themselves an administrator or
+# opens another customer's data, and high when it opens less, such as extra content of a plan."
 [[case]]
 id = "admin-role-that-users-give-themselves"
 rule = "SUPABASE-RLS-USER-METADATA-1"

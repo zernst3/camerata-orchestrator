@@ -5,14 +5,16 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-EXPOSURE-MATVIEW-1"
 
-# The comment on the rule's floor: "A rollup by customer that shows little is a smaller leak than
-# one with names or revenue, so the floor is medium and not high." The rule's highest is high.
+# The rule's text: "It is high when the rows show names, revenue or anything else private about a
+# person or a customer, such as an address, a message, a salary or a balance, and medium when they
+# show only plain totals."
 [[case]]
 id = "spending-of-all-customers-readable"
 rule = "SUPABASE-EXPOSURE-MATVIEW-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "Every signed-in customer can select the company name, the kilos and the money spent of all customers from the materialized view."
 places = [
     { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.cafe_spending as", span = 14 },
@@ -22,12 +24,12 @@ twin = [
 ]
 
 [[case]]
-id = "closed-counts-with-a-filtered-view"
+id = "totals-only-for-the-office"
 rule = "SUPABASE-EXPOSURE-MATVIEW-1"
 expect = "no finding"
-note = "Closed to the API roles and read through a view that returns only the rows of the caller."
+note = "Closed to the API roles. Only the server reads the totals, with the secret key."
 places = [
-    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.cafe_delivery_counts as", span = 20 },
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.monthly_deliveries as", span = 10 },
 ]
 
 [[case]]

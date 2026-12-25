@@ -3,6 +3,10 @@
 Written with the first twelve cases of the database part (`camerata prove-rule`). Nothing in the
 rules was changed. Each point names the rule, the sentence, why it is a question and a proposal.
 
+**State after PR 1823** (commit 67a32d22e): the directives of six of these rules now name their
+severities. That settles point 1 for all but `SUPABASE-FUNC-SEARCH-PATH-1`, and point 3 for the
+directive. The keys quote the new directives. The points below are kept as they were asked.
+
 ## 1. The severities of seven rules stand only in a comment that the AI never reads
 
 The finder gets a rule's title, its directive, `min_severity`, `max_severity` and the labels of its
@@ -46,8 +50,12 @@ second mistake on the server before it hurts (CWE-89), so the floor is medium." 
 "critical when anon, public or authenticated can and high when none of them can."
 
 **Why:** for the same function the comment allows medium and `qualifies` says high. The case
-`list-of-the-office` accepts both. The two also differ for a function that only signed-in users can
+`list-of-the-office` accepted both. The two also differ for a function that only signed-in users can
 call: "high or critical" in the comment, "critical" in `qualifies`. No case covers that one.
+
+**What is left after PR 1823:** the directive now says medium when only the server can call the
+function, and the case accepts only that. `qualifies` still says "high when none of them can", and
+with the rule index the AI reads both. The proposal for the pattern check stands.
 
 **Proposal:** one sentence in the directive for all three callers, for example "Critical when a
 visitor or any signed-in user can call it, medium when only the server can", and the pattern check

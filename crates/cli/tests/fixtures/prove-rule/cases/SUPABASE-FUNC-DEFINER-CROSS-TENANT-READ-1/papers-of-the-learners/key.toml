@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
 
-# The comment on the rule's floor: "High, with no ceiling: sensitive data that visitors can read is
-# critical."
+# The rule's text: "It is critical when visitors without an account can read sensitive data this
+# way, and high otherwise."
 [[case]]
 id = "papers-of-any-learner-for-visitors"
 rule = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"

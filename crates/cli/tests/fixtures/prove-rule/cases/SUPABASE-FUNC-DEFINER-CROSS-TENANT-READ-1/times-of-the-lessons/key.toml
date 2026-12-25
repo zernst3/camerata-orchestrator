@@ -5,10 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
 
-# The comment on the rule's floor: "The fault is private data of other people that anyone who can
-# call the function reads by sending another id (CWE-639)." and "High, with no ceiling: sensitive
-# data that visitors can read is critical." Here visitors can't call the function and the rows are
-# private but not sensitive.
+# The rule's text: "It is critical when visitors without an account can read sensitive data this
+# way, and high otherwise." Here visitors can't call the function and the rows are private but not
+# sensitive.
 [[case]]
 id = "lesson-times-of-any-learner-for-members"
 rule = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"

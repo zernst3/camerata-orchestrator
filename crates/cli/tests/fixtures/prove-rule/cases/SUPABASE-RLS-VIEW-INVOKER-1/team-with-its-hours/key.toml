@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
 
-# The comment on the rule's floor: "A view that lets a visitor see a few columns too many is less."
-# Less than "high or critical", with a floor of medium.
+# The rule's text: "That is high or critical when private rows or other people's contact details get
+# out, and medium when the view only shows a few other columns too many."
 [[case]]
 id = "working-hours-on-the-website"
 rule = "SUPABASE-RLS-VIEW-INVOKER-1"

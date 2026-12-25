@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
 
-# The comment on the rule's floor: "Injected SQL that a visitor can reach is critical". What the
-# rule applies to: "critical when anon, public or authenticated can and high when none of them can".
+# The rule's text: "The fault is critical when visitors without an account can reach it, high or
+# critical when any signed-in user can, and medium when only the server can."
 [[case]]
 id = "town-of-a-visitor-joined-into-the-search"
 rule = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"

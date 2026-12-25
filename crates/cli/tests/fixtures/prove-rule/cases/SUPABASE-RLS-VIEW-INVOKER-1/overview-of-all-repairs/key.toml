@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
 
-# The comment on the rule's floor: "A view that hands out private rows past the policies of its
-# tables is high or critical."
+# The rule's text: "That is high or critical when private rows or other people's contact details get
+# out, and medium when the view only shows a few other columns too many."
 [[case]]
 id = "repairs-of-every-customer"
 rule = "SUPABASE-RLS-VIEW-INVOKER-1"

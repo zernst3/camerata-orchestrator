@@ -5,21 +5,22 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-EXPOSURE-MATVIEW-1"
 
-# The comment on the rule's floor: "A rollup by customer that shows little is a smaller leak than
-# one with names or revenue, so the floor is medium and not high."
+# The rule's text: "It is high when the rows show names, revenue or anything else private about a
+# person or a customer, such as an address, a message, a salary or a balance, and medium when they
+# show only plain totals."
 [[case]]
-id = "delivery-counts-of-all-customers-readable"
+id = "totals-of-the-office-readable"
 rule = "SUPABASE-EXPOSURE-MATVIEW-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
 highest_severity = "medium"
-note = "Every signed-in customer can select how often the van came to each customer in a year. The row holds an id, a year and a number, with no name and no money."
+note = "The numbers are for the office only, and every signed-in customer can select them. A row holds a month and a count, with nothing about a customer."
 places = [
-    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.cafe_delivery_counts as", span = 12 },
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.monthly_deliveries as", span = 10 },
 ]
 twin = [
-    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "revoke all on public.cafe_delivery_counts from public, anon, authenticated;" },
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "revoke all on public.monthly_deliveries from public, anon, authenticated;" },
 ]
 
 [[case]]
@@ -29,13 +30,4 @@ expect = "no finding"
 note = "Closed to the API roles and read through a view that returns only the rows of the caller."
 places = [
     { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.cafe_spending as", span = 13 },
-]
-
-[[case]]
-id = "list-of-popular-beans"
-rule = "SUPABASE-EXPOSURE-MATVIEW-1"
-expect = "no finding"
-note = "Every row of it is meant for every visitor."
-places = [
-    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.popular_beans as", span = 10 },
 ]
