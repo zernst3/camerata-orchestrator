@@ -483,7 +483,9 @@ macro_rules! checklist_steps {
              three things, then write `_camerata/out/checklist.json`.\n\n\
              1. Cite. For each problem you already reported that breaks a rule on this list, \
              record the problem's number and the rule id under `citations`. A problem that breaks \
-             no rule stays as it is.\n\
+             no rule stays as it is. Never cite a rule for a place that the rule itself calls \
+             correct. If you still want to report the place for a reason of your own, the problem \
+             stays without a rule.\n\
              2. Answer every rule. Give one answer for each rule, no exceptions, under `answers`: \
              `problems` (with the numbers of your problems), `clean` (with up to three places you \
              checked, each a file and line you read), `not_a_problem_here` (the letter of the rule \

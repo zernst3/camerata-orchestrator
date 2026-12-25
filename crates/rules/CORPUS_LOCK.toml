@@ -467,7 +467,7 @@
 "SUPABASE-REALTIME-CHANNEL-SCOPE-1" = { version = 7, hash = "sha256:44b1e0630f5ff60ff9cc2d73010e1259bc90f8aee53c55ef4bafbbb4569ff556", security = true }
 "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1" = { version = 7, hash = "sha256:a7588b15d3c5ac406963d5cd1c4fee3764765e6f84c5314378299348e667f0bc", security = true }
 "SUPABASE-REALTIME-PRESENCE-IDENTITY-1" = { version = 6, hash = "sha256:35555219d8ed59b4c06600bf1c794830f0bbfdb92a7a944aedd874d8d8155fea", security = true }
-"SUPABASE-RLS-ENABLED-1" = { version = 12, hash = "sha256:5d0b47a6bedf88602a818033eff8c3d91fd28e8feb753416c1b44e4d61860a5f", security = true }
+"SUPABASE-RLS-ENABLED-1" = { version = 13, hash = "sha256:dd718fd7a8d2bf6915cc71a2bc077481c214358076622c4416cc3756395ca202", security = true }
 "SUPABASE-RLS-INITPLAN-1" = { version = 9, hash = "sha256:24d4c2cc3a533176a20b79f14e8121abed979e37faf90e61e35c9840612c2cb4" }
 "SUPABASE-RLS-NO-POLICY-1" = { version = 8, hash = "sha256:1c61aa3bba3c58f2d24fadce7ce1e338c55644d3db6c67d244c185256cb03ad6" }
 "SUPABASE-RLS-PERMISSIVE-TRUE-1" = { version = 10, hash = "sha256:d5afaf90c7f994dcf2b1d2b84f503a25191bb9340719276fe97df66596aa45fc", security = true }

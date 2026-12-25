@@ -7693,7 +7693,9 @@ their twins are `crates/server/tests/fixtures/waiting_rules/`, read by
 The checklist asks the agent to do three things, then write `_camerata/out/checklist.json`:
 
 1. **Cite.** For each problem it already reported that breaks a rule on the list, record the
-   problem's number and the rule id. A problem that breaks no rule stays as it is.
+   problem's number and the rule id. A problem that breaks no rule stays as it is. A rule is
+   never cited for a place that the rule itself calls correct: a problem reported there for another
+   reason stays without a rule.
 2. **Answer every rule**, one answer each, with one of four answers.
    * `problems` with the numbers of its problems;
    * `clean` with up to three places it checked, each a file and line it read;
