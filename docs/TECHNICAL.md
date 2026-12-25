@@ -3452,8 +3452,9 @@ and `merge_semantic_groups` clusters same-rule findings that describe one proble
 The primary is chosen by `primary_rank` (the adopted corpus rule id beats an
 invented `AI-` id, a deterministic tier beats an AI tier); the absorbed rule ids
 become `also_matches`. Line 0 (file-level/uncited) findings are never merged.
-Verbatim snippet-based line resolution (`resolve_finding_lines`) corrects the
-model's approximate line estimates to actual line numbers from the code.
+Verbatim snippet-based line resolution (`resolve_finding_lines`) moves each
+finding to the line its snippet starts on, over as many lines as the snippet
+has ("Where a quote stands" under "The evidence check").
 
 The merge is the hardest part of this pipeline, because its two failure modes are
 observationally identical from outside: an over-merge (three real sites collapsed
@@ -6693,7 +6694,7 @@ for is a failed part (#1159); a deterministic-only run plans no AI part and ends
 | Merge | Same-rule same-place dedup (`dedup_findings_keep_max_severity`), then `collapse_identical` (identical rows fold into a survivor and stay on its `flagged_by`), then `group_semantic` (writes `group_path`, `group_role` and `possible_duplicate_of`, removes nothing). Section 6l. | none |
 | Severity bounds | `apply_scan_severity_bounds` (section 6h) | none |
 | Fix stage | One concrete fix per row (`generate_fix_specifics_in`). Runs as batches when the run is a batch run. The rule's own authored fix replaces a fix the checks turn down, and the row is labelled a Standard fix (section 14). | the fix model |
-| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
+| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line, then in the whole file: a row whose code stands elsewhere moves there. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
 
 ### Where each stage is documented
 
@@ -6777,8 +6778,9 @@ survivor's rule, still gives every merged rule a fix, with no model call.
 quoted snippet it opens the file from the scanned tree and asks whether the snippet, with whitespace
 normalised (every run of whitespace becomes one space, ends trimmed), occurs within
 `EVIDENCE_WINDOW_LINES` (3) lines of the row's cited line, on either side. The model counts lines badly,
-so one or two lines off is the usual honest error; further than three the quote is not where the row
-says. A row where it does not is marked with the `evidence_unverified` capture (a sentence saying why).
+so one or two lines off is the usual honest error. A row further off is moved to where its quote stands
+(below) and asked again. A row whose quote stands nowhere keeps its line and is marked with the
+`evidence_unverified` capture (a sentence saying why).
 It is held for review, never dropped, and its text is never changed. The release gate refuses to export
 it without a reviewer decision (section 6c, check 7).
 
@@ -6791,6 +6793,37 @@ deterministic rows only). A file that was not among the scanned files (over the 
 unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
 checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
 (section 6l). The counts go to the ledger (`record_evidence_check`).
+
+**Where a quote stands** (`onboard/evidence_check/quote_place.rs`, `locate`). `resolve_finding_lines`, the
+check of a row and the check of an absorbed site all ask it. It tries, in this order:
+
+1. the quote letter for letter on one line;
+2. the whole quote over as many lines as it takes, compared as above: whitespace normalised, against the
+   file as it is and as it is redacted;
+3. a quote with parts left out. A line that holds only `...` or `…` stands for code the model skipped.
+   Dots on a line with anything else are code. A file that really has a line of dots, such as the body of
+   a Python stub, is matched by the second form.
+
+| Limit | Value | Why |
+|---|---|---|
+| A quote looked for over several lines, and each part of one with gaps | at least 12 characters with 8 letters or digits | A bracket or `as $$` stands in every file and proves nothing. `security definer` is long enough. |
+| First to last line of a quote with gaps (`MAX_LINES_WITH_GAPS`) | 60 lines | A function of the usual length with its grants. Parts further apart are not evidence of one piece of code. |
+
+Every part has to be in the file word for word, in the quoted order, and no part may cut a word. One part
+that is altered, missing or too short holds the row. Of several places the nearest to the cited line
+wins, counted from the lines the quote covers, so a line inside a quoted function is not moved to a copy
+of the function further down. The row's line becomes the line the quote starts on. An end line the finder
+named (`finder-end-line`) stays when the named lines and the quoted ones overlap, and moves along with
+the line when they do not, so it is never before the line.
+
+A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
+bookkeeping capture that no client file shows. The merges read it: two findings of one function often
+quote it from its first line on, so standing at one line since the move does not make them one finding
+(section 6l). The line is not part of a finding's key (`site_key`), so decisions still find their row.
+
+A saved inspection keeps the lines and marks its own scan gave it. Opening or exporting it again looks for
+nothing new in the whole file, so a row held then for a quote that would be found now still needs its
+decision, or a new scan.
 
 ### The export re-check (`export_recheck.rs`, #559)
 
@@ -10620,7 +10653,10 @@ model at one line. Two rows collapse only when all of these hold:
    native rule. An `AI-` id is never in a native family, so only an identical `AI-` id shares one.
 3. They are at the same place (`same_place`): the same resolved line; or lines within
    `SEMANTIC_MERGE_WINDOW` (5) of each other where the snippets share a captured object or one snippet
-   contains the other. Two rows that quote no code are never the same place.
+   contains the other. Two rows that quote no code are never the same place. A row that was moved to the
+   start of a quote of several lines (`quote-moved-from`, "The evidence check") counts as at the same
+   place only when both quote the same, or when the lines the model named are the same place too.
+   `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
    same credential (`same_credential`), because a collapse lets one decision dispose of both.

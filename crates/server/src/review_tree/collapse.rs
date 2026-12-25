@@ -8,7 +8,8 @@
 //!    `AI-` id is never in a native family;
 //! 3. the same place ([`same_place`]): the same resolved line, or lines within
 //!    [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] where the snippets share a captured object or
-//!    one contains the other.
+//!    one contains the other. A row that was moved to where its quote starts is held to the line
+//!    the model named as well, unless both quote the same.
 //!
 //! The rules of one [`crate::one_speaker`] group count as one family here and nowhere else: they
 //! judge the same code from another side. A place gets at most one row of a group, the earliest of
@@ -33,7 +34,7 @@ use crate::ai_audit::{
     asserted_rank, cap_placeholder_severity, class_rank, confidence_rank, dedup_snippet_key,
     finding_class, finding_origin, inherit_fix, is_placeholder_secret_row, is_secret_rule,
     kind_actionability_rank, kinds_merge_compatible, record_severity_adjustment, same_credential,
-    same_snippet, severity_rank, shared_captured_object, Origin, MIN_MERGE_SNIPPET,
+    same_snippet, severity_rank, shared_captured_object, told_line, Origin, MIN_MERGE_SNIPPET,
     OUTLIER_REASONS_CAPTURE, SEMANTIC_MERGE_WINDOW, STAGE1_CAPTURE,
 };
 use crate::conventions::row_range;
@@ -145,13 +146,18 @@ fn eligible(f: &Finding) -> bool {
 /// Condition 3 of 3A.1 (the one the repeatability pass shares): the same resolved line, or lines
 /// within the window where the snippets share a captured object or one contains the other.
 pub fn same_place(a: &Finding, b: &Finding) -> bool {
-    if a.repo != b.repo || a.path != b.path || a.line == 0 || b.line == 0 {
+    same_place_at(a, a.line, b, b.line)
+}
+
+/// [`same_place`] with `a` at `line_a` and `b` at `line_b`.
+fn same_place_at(a: &Finding, line_a: usize, b: &Finding, line_b: usize) -> bool {
+    if a.repo != b.repo || a.path != b.path || line_a == 0 || line_b == 0 {
         return false;
     }
-    if a.line == b.line {
+    if line_a == line_b {
         return true;
     }
-    if a.line.abs_diff(b.line) > SEMANTIC_MERGE_WINDOW {
+    if line_a.abs_diff(line_b) > SEMANTIC_MERGE_WINDOW {
         return false;
     }
     if shared_captured_object(a, b) {
@@ -166,6 +172,13 @@ pub fn same_place(a: &Finding, b: &Finding) -> bool {
 /// Whether two rows of one family are mechanically the same site.
 fn identical(a: &Finding, b: &Finding) -> bool {
     if !kinds_merge_compatible(a, b) || !same_place(a, b) {
+        return false;
+    }
+    // Two rows of one place because one was moved to where its quote starts: only the same quote,
+    // or the lines the model named, say that they are one finding.
+    if dedup_snippet_key(&a.snippet) != dedup_snippet_key(&b.snippet)
+        && !same_place_at(a, told_line(a), b, told_line(b))
+    {
         return false;
     }
     // Two secrets are one finding only when they are the same credential: "both are a leaked
