@@ -2662,6 +2662,10 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(process_env)]
     async fn the_audit_drops_what_osv_reports_in_an_excluded_lockfile() {
+        if camerata_test_env::own_process(the_audit_drops_what_osv_reports_in_an_excluded_lockfile)
+        {
+            return;
+        }
         let _path = camerata_test_env::EnvGuard::set("PATH", "/usr/bin:/bin");
         let repo = tempfile::tempdir().unwrap();
         let root = repo.path().canonicalize().unwrap();
@@ -2689,6 +2693,11 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(process_env)]
     async fn a_symlinked_repo_root_does_not_let_an_excluded_lockfile_through() {
+        if camerata_test_env::own_process(
+            a_symlinked_repo_root_does_not_let_an_excluded_lockfile_through,
+        ) {
+            return;
+        }
         let _path = camerata_test_env::EnvGuard::set("PATH", "/usr/bin:/bin");
         let real = tempfile::tempdir().unwrap();
         let real_root = real.path().canonicalize().unwrap();
@@ -2719,6 +2728,11 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(process_env)]
     async fn a_path_that_cannot_be_made_relative_is_dropped_when_a_list_is_set() {
+        if camerata_test_env::own_process(
+            a_path_that_cannot_be_made_relative_is_dropped_when_a_list_is_set,
+        ) {
+            return;
+        }
         let _path = camerata_test_env::EnvGuard::set("PATH", "/usr/bin:/bin");
         let repo = tempfile::tempdir().unwrap();
         let tools = fake_osv(&["/elsewhere/seeds/package-lock.json".to_string()]);

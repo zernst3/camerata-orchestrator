@@ -586,6 +586,9 @@ exit 1"#,
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn cli_missing_binary_is_not_retried() {
+    if camerata_test_env::own_process(cli_missing_binary_is_not_retried) {
+        return;
+    }
     let empty = std::env::temp_dir().join(format!("camerata-llm-nobin-{}", std::process::id()));
     std::fs::create_dir_all(&empty).expect("dir");
     let _path = camerata_test_env::EnvGuard::set("PATH", empty.display().to_string());

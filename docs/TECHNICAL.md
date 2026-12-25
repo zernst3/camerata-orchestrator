@@ -9791,6 +9791,9 @@ The guard's own tests never touch a real folder: they build a stand-in (a made-u
 folder, with `TMPDIR` pointed at a sibling folder so the home counts as outside the temp folder, as
 a real home does) in `run_store/tests/real_state_guard.rs` and
 `crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+The first file runs each test in a process of its own (`camerata_test_env::own_process`), because
+`TMPDIR` belongs to the whole test program and nearly every other test makes its folders there. A
+test that takes programs off `PATH` does the same.
 
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
