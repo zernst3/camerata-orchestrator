@@ -13,6 +13,7 @@ mod key_material;
 mod key_material_round2;
 mod key_values;
 mod model_input;
+mod own_name;
 mod prose_credentials;
 mod redaction;
 mod rules;

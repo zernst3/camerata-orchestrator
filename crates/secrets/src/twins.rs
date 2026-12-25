@@ -520,7 +520,7 @@ const KEY_QUALIFIERS: &[&str] = &[
 /// Trailing words that say which copy of a credential an identifier names, not what it is
 /// (`API_KEY_PROD`, `API_TOKEN_STAGING`, `access_token_value`). Dropped before the last word is
 /// read, with any all-digit word and any `v<digits>` word.
-const NAME_SUFFIX_WORDS: &[&str] = &[
+pub(crate) const NAME_SUFFIX_WORDS: &[&str] = &[
     "prod",
     "production",
     "staging",
@@ -564,7 +564,7 @@ const KEY_COMPOUNDS: &[&str] = &[
 
 /// The words of `text`, lowercased, split on anything that is not a letter or digit and at a
 /// camel-case boundary (`apiKey` is `api`, `key`; `APIKey` is `api`, `key`).
-fn identifier_words(text: &str) -> Vec<String> {
+pub(crate) fn identifier_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut current = String::new();
     let chars: Vec<char> = text.chars().collect();

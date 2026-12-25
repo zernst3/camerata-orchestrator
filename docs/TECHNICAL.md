@@ -345,6 +345,19 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 | `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`, in any letter case). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
 | `SEC-NO-GIT-STATE-MUTATION-1` | content | File content containing a git command that mutates working-tree state (`git stash`, `git reset --hard`, `git clean -f/-d`, `git checkout -- ` / `git checkout .`, `git rebase`, `git restore`, `git worktree remove`). Agents have no shell access but could encode these in a script. |
 
+**Whose value a long literal is (`crates/secrets/src/own_name.rs`).** The named-literal shape matches a
+credential name with a quoted text of 24 or more characters within 40 characters after it. Masking (for a
+model and for a client), the export's release gate and the write gate use every match. An inspection's rows
+(`match_lines_for_rule`, `match_lines_for_rule_in_file`) leave out a match that its own line shows to be
+another name's value: in `{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to
+`x-api-host`. The line is read up to the text as names, values, brackets and separators, and a row is left
+out only when the text is the whole value of its own name, that name says nothing about a credential (not
+`value`, `default`, `prod`, `signature` and the like), and every credential name the match read has a value
+that ended before the text and holds no secret of its own (a variable, an environment lookup, a number). A
+fallback, an argument, a type between name and value, code inside a string, a short text as the
+credential's own value, a bare `key` and a line that can't be read this way all keep their row. The look of
+the text is never asked.
+
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
 `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`,
 `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`,
