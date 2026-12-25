@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! An inspection costs money, so a project has one at a time. Clicked through on the whole-app
-//! harness (#757) with the answer to **Start inspection** held back for four seconds, as on a large
+//! harness (#757) with the answer to **Start inspection** held back for ten seconds, as on a large
 //! repository, where the server works its plan out before it answers: whoever goes to another screen
 //! and back meanwhile finds the inspection being started and no way to start a second one, neither
 //! then nor once it runs. A second window that asks the server all the same is refused and told
@@ -45,7 +45,8 @@ fn a_start_that_waits_for_its_answer_cannot_be_pressed_a_second_time() {
     // The run stays at work until the test has looked at it.
     let held = stack.app_server().finder_gate.hold();
     let before = stack.mark();
-    stack.answer_late(START, Duration::from_secs(4));
+    // Long enough to go to another screen and back on a slow machine.
+    stack.answer_late(START, Duration::from_secs(10));
     stack.press_start();
     stack.wait_for(
         "the start to be sent",
