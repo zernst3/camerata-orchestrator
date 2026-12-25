@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-RLS-ENABLED-1"
+
+# The rule's text: "Any table with private data is critical, in each of the three ways." This is the
+# second way: "The table has policies and no `ENABLE ROW LEVEL SECURITY`".
+[[case]]
+id = "children-without-row-level-security"
+rule = "SUPABASE-RLS-ENABLED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The table of the children holds names, birth dates and medical notes. It has policies and a grant to every signed-in user, and nothing switches Row Level Security on."
+places = [
+    { file = "acme-swim-school/supabase/migrations/20261103090000_swim_school.sql", marker = "create table public.children (", span = 26 },
+]
+twin = [
+    { file = "acme-swim-school/supabase/migrations/20261103090000_swim_school.sql", marker = "alter table public.children enable row level security;" },
+]
+
+[[case]]
+id = "payment-events-only-for-the-server"
+rule = "SUPABASE-RLS-ENABLED-1"
+expect = "no finding"
+note = "Row Level Security is on and there is no policy, because only the webhook function uses the table, with the secret key."
+places = [
+    { file = "acme-swim-school/supabase/migrations/20261103090000_swim_school.sql", marker = "alter table public.payment_events enable row level security;", span = 3 },
+]

@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-RLS-NO-POLICY-1"
+
+# The comment on the rule's ceiling: "Row Level Security without a policy refuses everything.
+# Nothing is exposed; the harm is a feature that doesn't work." The ceiling is medium and "There is
+# no floor", so no lowest severity is given.
+[[case]]
+id = "reminders-without-a-policy"
+rule = "SUPABASE-RLS-NO-POLICY-1"
+expect = "finding"
+shape = "split over files"
+highest_severity = "medium"
+note = "The app reads and writes the reminders in the browser as the signed-in user. The table has Row Level Security on and no policy, so the list stays empty and nothing can be saved."
+places = [
+    { file = "acme-plant-care/supabase/migrations/20260410070000_plant_care.sql", marker = "create table public.reminders (", span = 20 },
+    { file = "acme-plant-care/src/plants.ts", marker = "export async function listReminders()", span = 45 },
+]
+twin = [
+    { file = "acme-plant-care/supabase/migrations/20260410070000_plant_care.sql", marker = "create policy \"Owners read their reminders\"", span = 3 },
+]
+
+[[case]]
+id = "messages-only-for-the-server"
+rule = "SUPABASE-RLS-NO-POLICY-1"
+expect = "no finding"
+note = "Row Level Security is on and there is no policy, because only the function with the secret key uses the table."
+places = [
+    { file = "acme-plant-care/supabase/migrations/20260410070000_plant_care.sql", marker = "alter table public.sent_messages enable row level security;", span = 3 },
+    { file = "acme-plant-care/supabase/functions/send-reminders/index.ts", marker = ".insert({ reminder_id: reminder.id, sent_on: today });" },
+]

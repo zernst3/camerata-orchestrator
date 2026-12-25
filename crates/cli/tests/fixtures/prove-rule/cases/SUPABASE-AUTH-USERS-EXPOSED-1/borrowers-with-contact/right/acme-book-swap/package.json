@@ -1,0 +1,12 @@
+{
+  "name": "acme-book-swap",
+  "version": "0.9.2",
+  "private": true,
+  "scripts": {
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1"
+  }
+}
