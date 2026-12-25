@@ -255,7 +255,60 @@ async fn a_tool_input_that_is_not_json_fails_the_turn_closed() {
         message_end("tool_use", 5),
     ];
     let err = fold(chunks).await.expect_err("bad input");
-    assert!(matches!(err, AnthropicPostError::BadReply(_)), "{err:?}");
+    assert!(
+        matches!(&err, AnthropicPostError::BadReply(why) if why.contains("stop reason: tool_use")),
+        "{err:?}"
+    );
+}
+
+/// A tool call the reply ends in: its input is not whole, and its block is closed or not.
+fn unfinished_tool_call(closed: bool, stop_reason: &str) -> Vec<String> {
+    let mut chunks = vec![
+        message_start(),
+        block_start(0, &json!({"type":"text","text":""})),
+        delta(0, &json!({"type":"text_delta","text":"Writing."})),
+        block_stop(0),
+        block_start(
+            1,
+            &json!({"type":"tool_use","id":"t","name":"Write","input":{}}),
+        ),
+        delta(
+            1,
+            &json!({"type":"input_json_delta","partial_json":"{\"content\": \"half"}),
+        ),
+    ];
+    if closed {
+        chunks.push(block_stop(1));
+    }
+    chunks.push(message_end(stop_reason, 5));
+    chunks
+}
+
+/// Found by the first full click-through: such a reply ended a whole part of the inspection. It is
+/// a cut off reply like any other, and the finder asks the model to go on.
+#[tokio::test]
+async fn a_tool_call_cut_off_at_the_token_limit_is_a_cut_off_reply() {
+    for closed in [false, true] {
+        let message = fold(unfinished_tool_call(closed, "max_tokens"))
+            .await
+            .unwrap_or_else(|e| panic!("closed {closed}: {e:?}"));
+        assert_eq!(message["stop_reason"], "max_tokens");
+        assert_eq!(message["content"][0]["text"], "Writing.");
+        assert_eq!(message["content"][1]["input"], json!({}), "closed {closed}");
+    }
+}
+
+#[tokio::test]
+async fn an_unfinished_tool_call_of_a_reply_that_was_not_cut_off_still_fails_closed() {
+    for closed in [false, true] {
+        let err = fold(unfinished_tool_call(closed, "tool_use"))
+            .await
+            .expect_err("never a call with part of its input missing");
+        assert!(
+            matches!(&err, AnthropicPostError::BadReply(why) if why.contains("stop reason: tool_use")),
+            "closed {closed}: {err:?}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -1695,7 +1695,11 @@ each turn with `stream: true` for this (`post_anthropic_body_streamed`,
 `api_agent_driver/anthropic_wire/finder_stream.rs`): `MessageFold` folds the events into the very
 message a plain reply carries (text, thinking with its signature, redacted thinking, tool calls with
 their input), and an event the fold cannot read faithfully (a delta of an unknown kind, a tool input
-that is not JSON) fails the turn as a bad reply rather than drop part of it. A stream that breaks or
+that is not JSON) is a bad reply rather than a turn with a part missing. The finder counts a bad reply
+once at the request's cost ceiling and sends the same request once more (`RetryReason::UnreadableReply`);
+a second one in a row fails the part. A tool call that is not whole because the reply reached its token
+limit is no bad reply: the message keeps the stop reason `max_tokens`, the finder drops the call and asks
+the model to go on, as for any reply that was cut off. A stream that breaks or
 ends after `message_start` is `AnthropicPostError::StreamBroken`: it may have been billed, so the
 finder counts it once at the request's cost ceiling, as a reply that timed out, and sends it again.
 An `error` event before `message_start` is read as the status the provider answers it with (an

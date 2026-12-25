@@ -624,3 +624,51 @@ async fn a_mid_stream_overload_is_counted_once_at_the_request_ceiling() {
         "the mid-stream overload counts once at its ceiling: {spent} - {baseline} vs {ceiling}"
     );
 }
+
+/// Found by the first full click-through: one damaged reply ended a third of the inspection. It is
+/// asked for once more, and it counts, because the provider generated it.
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_cannot_be_read_is_asked_for_once_more_and_counted() {
+    let damaged = || {
+        Answer::Stream(vec![
+            message_start(),
+            sse(
+                "content_block_start",
+                &json!({"type":"content_block_start","index":0,
+                        "content_block":{"type":"tool_use","id":"t","name":"Read","input":{}}}),
+            ),
+            sse(
+                "message_delta",
+                &json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},
+                        "usage":{"output_tokens":5}}),
+            ),
+            sse("message_stop", &json!({"type":"message_stop"})),
+        ])
+    };
+    let (baseline, _) = spent_on(vec![Answer::Reply(final_reply())]).await;
+    let (spent, bodies) = spent_on(vec![damaged(), Answer::Reply(final_reply())]).await;
+    assert_eq!(bodies.len(), 2, "the damaged reply is asked for again");
+    assert_eq!(bodies[0], bodies[1], "with the same request");
+    let ceiling = crate::api_agent_driver::request_ceiling_usd_for_body(MODEL, &bodies[0])
+        .expect("the finder model is priced");
+    assert!(
+        (spent - baseline - ceiling).abs() < 1e-6,
+        "it counts once at its ceiling: {spent} - {baseline} vs {ceiling}"
+    );
+
+    // A second one in a row fails the part, and says why.
+    let (jobs, id, meter) = job();
+    let wire = Scripted::new(&jobs, &id, vec![damaged(), damaged()]);
+    let run = ApiPieceAgent::new(MODEL, "sk-test-not-a-real-key")
+        .with_wire(wire.clone() as Arc<dyn FinderWire>)
+        .with_meter(meter)
+        .run(&room(), "Review the code.", &limits())
+        .await
+        .expect("the piece ran");
+    assert_eq!(wire.bodies.lock().expect("lock").len(), 2, "once, not more");
+    assert!(
+        format!("{:?}", run.stop).contains("a tool call was never closed"),
+        "{:?}",
+        run.stop
+    );
+}
