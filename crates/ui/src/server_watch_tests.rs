@@ -488,11 +488,13 @@ async fn the_apps_own_server_that_does_not_answer_is_left_alone_and_the_line_say
     task.abort();
 }
 
-/// The test binary under the server's name: what is stopped goes by the program file.
+/// The test binary under the server's name: what is stopped goes by the program file. The link is of
+/// this test, and the system shows the shared copy it leads to.
 #[cfg(target_os = "macos")]
 fn server_program(scene: &Scene) -> PathBuf {
     let bin = scene.place.dir.join(crate::server_process::SERVER_BIN_NAME);
-    std::fs::copy(std::env::current_exe().unwrap(), &bin).unwrap();
+    let copy = crate::test_program::named(crate::server_process::SERVER_BIN_NAME);
+    std::os::unix::fs::symlink(copy, &bin).unwrap();
     bin
 }
 

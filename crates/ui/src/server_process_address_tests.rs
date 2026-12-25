@@ -104,30 +104,37 @@ impl Drop for Program {
 struct Scene {
     addr: String,
     line: Line,
+    #[cfg(not(target_os = "macos"))]
     dir: tempfile::TempDir,
 }
 
 impl Scene {
     fn new() -> Self {
         let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let exe = std::env::current_exe().unwrap();
         Self {
             addr: free.local_addr().unwrap().to_string(),
             line: Line::new(),
-            dir: tempfile::tempdir_in(exe.parent().unwrap()).unwrap(),
+            #[cfg(not(target_os = "macos"))]
+            dir: tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap()).unwrap(),
         }
     }
 
-    /// Start `name` in `role` and wait until it holds the address, or its connection to it.
+    /// Start `name` in `role`.
     fn run(&self, name: &str, role: &str) -> Program {
-        let program = self.dir.path().join(name);
-        let exe = std::env::current_exe().unwrap();
-        // A second link shows its first name on macOS; a copy there shares the blocks.
         #[cfg(target_os = "macos")]
-        std::fs::copy(exe, &program).unwrap();
+        let program = crate::test_program::named(name);
         #[cfg(not(target_os = "macos"))]
-        std::fs::hard_link(exe, &program).unwrap();
-        let mut child = Command::new(&program)
+        let program = {
+            let program = self.dir.path().join(name);
+            std::fs::hard_link(std::env::current_exe().unwrap(), &program).unwrap();
+            program
+        };
+        self.run_file(&program, role)
+    }
+
+    /// Start `program` in `role` and wait until it holds the address, or its connection to it.
+    fn run_file(&self, program: &Path, role: &str) -> Program {
+        let mut child = Command::new(program)
             .args(self.launch().args)
             .env(ROLE, role)
             .env(SERVER_ADDR_ENV, &self.addr)
@@ -187,7 +194,7 @@ async fn a_dead_server_is_replaced_and_what_is_connected_to_it_survives() {
     use std::os::unix::process::ExitStatusExt;
     let scene = Scene::new();
     let mut dead = scene.run(SERVER_BIN_NAME, "dead");
-    let mut client = scene.run("browser", "client");
+    let mut client = scene.run_file(&std::env::current_exe().unwrap(), "client");
     let _of_this_process = TcpStream::connect(&scene.addr).unwrap();
 
     let guard = scene.start().await.expect("a new server");
