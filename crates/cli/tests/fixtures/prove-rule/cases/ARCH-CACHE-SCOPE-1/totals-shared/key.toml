@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-CACHE-SCOPE-1"
+
+# The rule's text: "critical when contact, payment or health data, private messages or a login token
+# can reach another person and high otherwise". Only sums and days of deliveries are kept here. In
+# `right`, which both cases share, the figures hold the doorstep and the key names the customer.
+[[case]]
+id = "overview-with-totals-under-one-key"
+rule = "ARCH-CACHE-SCOPE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The overview of the signed-in customer is kept for 15 minutes under a key that names nobody. The next customer sees the deliveries and the sums of the one before."
+places = [
+    { file = "greenlane-boxes/boxes/views.py", marker = "def overview(request: HttpRequest)", span = 5 },
+    { file = "greenlane-boxes/boxes/views.py", marker = "\"size\": subscription.get_size_display(),", span = 7 },
+    { file = "greenlane-boxes/boxes/views.py", marker = "cache.delete(\"overview\")" },
+]
+twin = [{ file = "greenlane-boxes/boxes/views.py", marker = "f\"overview:{subscription.pk}\", lambda: overview_of(subscription)" }]
+
+[[case]]
+id = "packing-list-the-same-for-everyone"
+rule = "ARCH-CACHE-SCOPE-1"
+expect = "no finding"
+note = "The packing list of the farm is cached under one key for all too. It is the same for everybody and holds nothing personal."
+places = [{ file = "greenlane-boxes/boxes/views.py", marker = "def box_of_the_week()", span = 9 }]
