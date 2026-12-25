@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui::app_folder::AppFolder;
 
 // ── in-chatbox model selector: it must NEVER render empty/invisible ────────
 // (this selector has regressed away repeatedly; these guard the option-building logic).
@@ -92,6 +93,7 @@ async fn send_chat_posts_prompt_model_system_and_history() {
         },
     ];
     let res = super::send_chat(
+        &AppFolder::default(),
         "What is CAM-1 blocked on?",
         "claude-opus-5",
         "SYS PROMPT",
@@ -124,7 +126,7 @@ async fn send_chat_surfaces_backend_error_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::send_chat("hi", "m", "s", None, Vec::new()).await;
+    let res = super::send_chat(&AppFolder::default(), "hi", "m", "s", None, Vec::new()).await;
 
     let err = res.expect_err("a 500 must be an Err");
     assert!(
@@ -154,7 +156,7 @@ async fn save_app_chat_model_posts_model_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_app_chat_model("claude-sonnet-4").await;
+    let ok = super::save_app_chat_model(&AppFolder::default(), "claude-sonnet-4").await;
 
     assert!(ok, "a 2xx response must be reported as success");
 }
@@ -173,7 +175,7 @@ async fn save_app_chat_model_reports_failure_on_non_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_app_chat_model("x").await;
+    let ok = super::save_app_chat_model(&AppFolder::default(), "x").await;
 
     assert!(
         !ok,
@@ -1004,11 +1006,11 @@ async fn choosing_the_placeholder_option_posts_nothing() {
         backend: String::new(),
     });
     // Registry not loaded: nothing is savable, not even a real-looking id.
-    assert!(!super::persist_chat_choice(&None, "", None).await);
-    assert!(!super::persist_chat_choice(&None, "default", None).await);
+    assert!(!super::persist_chat_choice(&AppFolder::default(), &None, "", None).await);
+    assert!(!super::persist_chat_choice(&AppFolder::default(), &None, "default", None).await);
     // Registry loaded: the placeholder and unknown ids are still refused.
-    assert!(!super::persist_chat_choice(&loaded, "", None).await);
-    assert!(!super::persist_chat_choice(&loaded, "default", None).await);
+    assert!(!super::persist_chat_choice(&AppFolder::default(), &loaded, "", None).await);
+    assert!(!super::persist_chat_choice(&AppFolder::default(), &loaded, "default", None).await);
     // (the server mock's expect(0) verifies on drop that no POST was made)
 }
 
@@ -1036,7 +1038,9 @@ async fn choosing_a_registry_model_posts_it() {
         default: String::new(),
         backend: String::new(),
     });
-    assert!(super::persist_chat_choice(&loaded, "claude-opus-5", None).await);
+    assert!(
+        super::persist_chat_choice(&AppFolder::default(), &loaded, "claude-opus-5", None).await
+    );
 }
 
 #[tokio::test]
@@ -1054,7 +1058,7 @@ async fn choosing_the_router_clears_the_saved_model() {
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    assert!(super::persist_chat_choice(&None, "router", None).await);
+    assert!(super::persist_chat_choice(&AppFolder::default(), &None, "router", None).await);
 }
 
 #[tokio::test]
@@ -1099,5 +1103,5 @@ async fn choosing_the_router_inside_a_project_saves_the_router_for_that_project(
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    assert!(super::persist_chat_choice(&None, "router", Some("p1")).await);
+    assert!(super::persist_chat_choice(&AppFolder::default(), &None, "router", Some("p1")).await);
 }

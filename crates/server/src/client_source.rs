@@ -131,6 +131,8 @@ pub struct Refusal {
     /// The rule file a refusal on a rule library that did not load in full stopped on (#816), for
     /// the app's **Show**. `None` for every other refusal and when only the folder is the problem.
     pub rule_file: Option<crate::RuleFileProblem>,
+    /// The inspection because of which another one was not started, for the app to show.
+    pub running_job: Option<String>,
 }
 
 impl Refusal {
@@ -141,6 +143,7 @@ impl Refusal {
             code,
             message: message.into(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -151,6 +154,7 @@ impl Refusal {
             code,
             message: message.into(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -161,6 +165,7 @@ impl Refusal {
             code,
             message: message.into(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -171,12 +176,22 @@ impl Refusal {
         self
     }
 
+    /// The refusal is because of the inspection `job`.
+    #[must_use]
+    pub fn with_running_job(mut self, job: Option<String>) -> Self {
+        self.running_job = job;
+        self
+    }
+
     /// The JSON body every error response carries.
     pub fn body(&self) -> serde_json::Value {
         let mut body =
             serde_json::json!({ "ok": false, "code": self.code, "message": self.message });
         if let Some(file) = &self.rule_file {
             body["rule_file"] = serde_json::json!(file);
+        }
+        if let Some(job) = &self.running_job {
+            body["running_job"] = serde_json::json!(job);
         }
         body
     }

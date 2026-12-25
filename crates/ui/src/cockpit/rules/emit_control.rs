@@ -15,6 +15,7 @@ pub(in crate::cockpit) const CTRL_EMIT_PR: &str = "emit-pr";
 /// section on delivery (#814). Writing locally with neither ticked sends nothing and still works.
 #[component]
 pub(in crate::cockpit) fn EmitControl(project_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut emitting = use_signal(|| false);
     // Emitting writes into (and would re-clone) every repo's checkout, so it is off while any
@@ -38,7 +39,7 @@ pub(in crate::cockpit) fn EmitControl(project_id: String) -> Element {
                         emitting.set(true);
                         notice.set(None);
                         spawn(async move {
-                            let answer = emit_project_local(&id, b, pu, pr).await;
+                            let answer = emit_project_local(&app_folder(), &id, b, pu, pr).await;
                             if let Some(n) = answer.notice {
                                 notice.set(Some(n));
                             }

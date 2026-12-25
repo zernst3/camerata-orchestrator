@@ -135,13 +135,22 @@ pub(in crate::cockpit) fn phase_chat_body(
 /// project id the request names none, and the server refuses a system prompt that carries story
 /// data (nothing is sent to a model).
 pub(in crate::cockpit) async fn phase_chat_turn(
+    folder: &AppFolder,
     prompt: &str,
     model: &str,
     system: &str,
     history: Vec<PhaseChatHistoryTurn>,
 ) -> Result<String, String> {
     let project_id = super::fetch_active_project().await.map(|p| p.id);
-    send_phase_chat(prompt, model, system, project_id.as_deref(), history).await
+    send_phase_chat(
+        folder,
+        prompt,
+        model,
+        system,
+        project_id.as_deref(),
+        history,
+    )
+    .await
 }
 
 /// The AI reply text returned by `/api/chat` (`crate::llm::LlmResponse`); only `text` is
@@ -160,6 +169,7 @@ struct PhaseChatResp {
 /// `system` prompt the caller built (`investigation_chat_system_prompt` /
 /// `development_chat_system_prompt`).
 pub(in crate::cockpit) async fn send_phase_chat(
+    folder: &AppFolder,
     prompt: &str,
     model: &str,
     system: &str,
@@ -167,12 +177,14 @@ pub(in crate::cockpit) async fn send_phase_chat(
     history: Vec<PhaseChatHistoryTurn>,
 ) -> Result<String, String> {
     let body = phase_chat_body(prompt, model, system, project_id, &history);
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/chat", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("request to /api/chat failed: {e}"))?;
+    let resp = crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/chat", crate::bff_base()))
+            .json(&body),
+    )
+    .await
+    .map_err(|e| format!("request to /api/chat failed: {e}"))?;
     let status = resp.status();
     // Read the body as text first so a non-2xx error body is preserved verbatim instead of
     // being swallowed by a failed deserialize (mirrors the global assistant's send_chat).

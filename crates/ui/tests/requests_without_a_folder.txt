@@ -1,0 +1,24 @@
+# The functions of the window that send a change and do not name the window's data folder yet, as
+# `file function` under crates/ui/src. See requests_name_the_folder.rs. Take a line away when the
+# function sends its request with `server_line::sent`; add none without a reason beside it.
+# What is left here only reads or adds: none of these deletes or replaces something, stops a run or
+# starts paid work.
+chat/wire.rs add_chat_learning
+cockpit/app.rs fetch_gate_probe
+cockpit/outside_runs.rs import_run
+cockpit/pane_context.rs fetch_batch
+cockpit/rules/apply_api.rs preflight_apply
+cockpit/scan/audit_calls.rs fetch_repo_sizes
+cockpit/scan/audit_calls.rs make_diagnostic_bundle
+cockpit/scan/exports.rs export_product_zip
+cockpit/scan/onboard.rs detect_repo_at
+cockpit/scan/onboard.rs scaffold_greenfield_api
+cockpit/scan/preflight_panel.rs fetch_plan
+cockpit/scan/repo_address.rs start
+cockpit/uow/api_git.rs fetch_uow_branches
+cockpit/uow/persistence.rs append_development_chat
+cockpit/uow/persistence.rs append_investigation_chat
+design.rs api_design_blank
+source_ui.rs probe_remote
+vcs_settings.rs test_bypass
+workspace.rs api_git_fetch

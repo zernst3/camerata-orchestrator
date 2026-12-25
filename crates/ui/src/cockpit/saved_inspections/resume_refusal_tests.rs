@@ -51,7 +51,7 @@ fn panel() -> Element {
             on_resume: EventHandler::new(|run_id: String| {
                 RESUMED.with(|r| r.borrow_mut().push(run_id.clone()));
                 spawn(async move {
-                    let _ = crate::cockpit::scan::resume_start(&run_id).await;
+                    let _ = crate::cockpit::scan::resume_start(&AppFolder::default(), &run_id).await;
                 });
             }),
         }

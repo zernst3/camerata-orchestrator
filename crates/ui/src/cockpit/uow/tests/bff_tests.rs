@@ -79,7 +79,14 @@ async fn start_update_branch_run_sends_body_and_returns_run_id() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::start_update_branch_run("CAM-9", "main", "origin", "claude-opus-5").await;
+    let out = super::start_update_branch_run(
+        &AppFolder::default(),
+        "CAM-9",
+        "main",
+        "origin",
+        "claude-opus-5",
+    )
+    .await;
 
     match out {
         StartRunOutcome::Started(id) => assert_eq!(id, "run-42"),
@@ -104,7 +111,8 @@ async fn start_update_branch_run_maps_400_to_blocked_reason() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::start_update_branch_run("CAM-9", "main", "origin", "m").await;
+    let out =
+        super::start_update_branch_run(&AppFolder::default(), "CAM-9", "main", "origin", "m").await;
 
     match out {
         StartRunOutcome::Blocked(reason) => assert_eq!(reason, "no branch yet"),
@@ -166,7 +174,7 @@ async fn open_uow_pr_sends_base_branch_and_returns_opened() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::open_uow_pr("CAM-3", "develop").await;
+    let out = super::open_uow_pr(&AppFolder::default(), "CAM-3", "develop").await;
 
     match out {
         OpenPrOutcome::Opened(n, url) => {
@@ -194,7 +202,7 @@ async fn open_uow_pr_maps_400_to_blocked() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::open_uow_pr("CAM-3", "").await;
+    let out = super::open_uow_pr(&AppFolder::default(), "CAM-3", "").await;
 
     match out {
         OpenPrOutcome::Blocked(r) => assert_eq!(r, "branch not pushed"),
@@ -219,7 +227,7 @@ async fn save_intake_context_posts_context_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_intake_context("CAM-1", "some context").await;
+    let ok = super::save_intake_context(&AppFolder::default(), "CAM-1", "some context").await;
 
     assert!(ok);
 }
@@ -238,7 +246,7 @@ async fn save_intake_context_reports_false_on_non_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_intake_context("CAM-1", "x").await;
+    let ok = super::save_intake_context(&AppFolder::default(), "CAM-1", "x").await;
 
     assert!(!ok, "a 500 must be reported as failure");
 }
@@ -262,7 +270,7 @@ async fn save_intake_repos_posts_repos_envelope() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let saved = super::save_intake_repos("CAM-1", repos).await;
+    let saved = super::save_intake_repos(&AppFolder::default(), "CAM-1", repos).await;
 
     assert_eq!(saved, Ok(()));
 }
@@ -302,18 +310,18 @@ async fn save_intake_repos_returns_the_servers_refusal_message() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let repos = serde_json::json!([]);
 
-    let err = super::save_intake_repos("BAD-1", repos.clone())
+    let err = super::save_intake_repos(&AppFolder::default(), "BAD-1", repos.clone())
         .await
         .unwrap_err();
     assert!(err.contains("not a valid branch name"), "{err}");
-    let err = super::save_intake_repos("OUT-1", repos.clone())
+    let err = super::save_intake_repos(&AppFolder::default(), "OUT-1", repos.clone())
         .await
         .unwrap_err();
     assert!(
         err.contains("other/web") && err.contains("active project"),
         "{err}"
     );
-    let err = super::save_intake_repos("EMPTY-1", repos)
+    let err = super::save_intake_repos(&AppFolder::default(), "EMPTY-1", repos)
         .await
         .unwrap_err();
     assert!(err.contains("not saved") && err.contains("500"), "{err}");
@@ -336,7 +344,7 @@ async fn set_uow_branch_returns_the_servers_refusal_message() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let err = super::set_uow_branch("CAM-9", "camerata/x")
+    let err = super::set_uow_branch(&AppFolder::default(), "CAM-9", "camerata/x")
         .await
         .unwrap_err();
     assert!(err.contains("other/web"), "{err}");
@@ -546,7 +554,8 @@ async fn send_phase_chat_posts_to_api_chat_and_returns_text() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::send_phase_chat("hi", "m", "SYS", Some("p-1"), hist).await;
+    let out =
+        super::send_phase_chat(&AppFolder::default(), "hi", "m", "SYS", Some("p-1"), hist).await;
 
     assert_eq!(out.unwrap(), "grounded reply");
 }
@@ -566,7 +575,7 @@ async fn send_phase_chat_surfaces_backend_error() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::send_phase_chat("hi", "m", "SYS", None, vec![]).await;
+    let out = super::send_phase_chat(&AppFolder::default(), "hi", "m", "SYS", None, vec![]).await;
 
     let err = out.unwrap_err();
     assert!(err.contains("500"), "status surfaced: {err}");
@@ -588,7 +597,7 @@ async fn send_phase_chat_rejects_empty_model_reply() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::send_phase_chat("hi", "m", "SYS", None, vec![]).await;
+    let out = super::send_phase_chat(&AppFolder::default(), "hi", "m", "SYS", None, vec![]).await;
 
     assert!(out.unwrap_err().contains("empty response"));
 }
@@ -611,7 +620,7 @@ async fn save_contract_posts_contract_and_boundary_flag() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_contract("CAM-1", "fn foo()", true).await;
+    let ok = super::save_contract(&AppFolder::default(), "CAM-1", "fn foo()", true).await;
 
     assert!(ok);
 }
@@ -633,7 +642,7 @@ async fn save_meta_posts_arbitrary_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_meta("CAM-1", body).await;
+    let ok = super::save_meta(&AppFolder::default(), "CAM-1", body).await;
 
     assert!(ok);
 }
@@ -657,7 +666,9 @@ async fn comment_on_uow_pr_returns_url_on_success() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::comment_on_uow_pr("CAM-1", "ship it").await.done();
+    let url = super::comment_on_uow_pr(&AppFolder::default(), "CAM-1", "ship it")
+        .await
+        .done();
 
     assert_eq!(url.as_deref(), Some("http://gh/c/1"));
 }
@@ -676,7 +687,9 @@ async fn comment_on_uow_pr_returns_none_on_non_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::comment_on_uow_pr("CAM-1", "x").await.done();
+    let url = super::comment_on_uow_pr(&AppFolder::default(), "CAM-1", "x")
+        .await
+        .done();
 
     assert!(url.is_none());
 }
@@ -700,7 +713,7 @@ async fn start_pr_resolve_run_sends_model_and_returns_started() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::start_pr_resolve_run("CAM-1", "claude-sonnet-4").await;
+    let out = super::start_pr_resolve_run(&AppFolder::default(), "CAM-1", "claude-sonnet-4").await;
 
     match out {
         StartRunOutcome::Started(id) => assert_eq!(id, "run-7"),
@@ -771,10 +784,10 @@ async fn fetch_provenance_parses_summary() {
     assert_eq!(prov.rules_in_force, vec!["ARCH-1"]);
 }
 
-// ── cancel_run / cancel_audit_job: 204 = success, else false ─────────────────
+// ── cancel_run: only 204 is a stop ─────────────────────────────────────────────
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn cancel_run_true_only_on_204() {
+async fn a_run_is_stopped_on_204() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -787,14 +800,14 @@ async fn cancel_run_true_only_on_204() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::cancel_run("run-1").await;
+    let ok = super::cancel_run(&AppFolder::default(), "run-1").await;
 
-    assert!(ok);
+    assert_eq!(ok, Ok(()));
 }
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn cancel_run_false_on_200() {
+async fn a_run_is_not_stopped_on_200() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -806,29 +819,9 @@ async fn cancel_run_false_on_200() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::cancel_run("run-1").await;
+    let ok = super::cancel_run(&AppFolder::default(), "run-1").await;
 
-    assert!(!ok, "only 204 counts as a successful cancel");
-}
-
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn cancel_audit_job_true_on_204() {
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/audit/job/job-1/cancel"))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::cancel_audit_job("job-1").await;
-
-    assert!(ok);
+    assert!(ok.is_err(), "only 204 counts as a successful cancel");
 }
 
 // ── sign_off_run: POST /api/runs/:id/sign-off ────────────────────────────────
@@ -852,7 +845,14 @@ async fn sign_off_run_sends_body_and_returns_ok_uow() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::sign_off_run("run-1", "zach", Some("looks good"), None).await;
+    let out = super::sign_off_run(
+        &AppFolder::default(),
+        "run-1",
+        "zach",
+        Some("looks good"),
+        None,
+    )
+    .await;
 
     match out {
         SignOffOutcome::Ok(uow) => assert_eq!(uow.story_id, "CAM-1"),
@@ -876,7 +876,7 @@ async fn sign_off_run_maps_409_to_blocked_reason() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::sign_off_run("run-1", "zach", None, None).await;
+    let out = super::sign_off_run(&AppFolder::default(), "run-1", "zach", None, None).await;
 
     match out {
         SignOffOutcome::Blocked(r) => assert_eq!(r, "Critical finding open"),

@@ -104,6 +104,7 @@ pub(super) use camerata_ui_core::adopt::{
 };
 
 mod audit_calls;
+mod audit_jobs;
 mod banners_panels;
 mod cost_panel;
 mod decision_desk;
@@ -128,10 +129,12 @@ mod rescan;
 mod rule_draft;
 mod rule_options;
 mod run_figures_panel;
+mod running_inspection;
 mod scan_results;
 mod start_panel;
 mod wire;
 pub use audit_calls::*;
+pub(crate) use audit_jobs::*;
 pub use banners_panels::*;
 pub use cost_panel::*;
 pub(in crate::cockpit) use decision_desk::*;
@@ -148,6 +151,7 @@ pub use rescan::*;
 use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
+use running_inspection::*;
 pub use scan_results::*;
 pub(super) use start_panel::*;
 pub(super) use wire::*;
@@ -336,3 +340,6 @@ mod coverage_groups;
 /// The coverage list and the not-read files sit in collapsible, scrolling, aligned containers.
 #[cfg(test)]
 mod coverage_layout_tests;
+
+#[cfg(test)]
+mod job_of_project_tests;

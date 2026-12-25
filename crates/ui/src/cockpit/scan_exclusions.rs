@@ -3,7 +3,10 @@
 //! bills exactly the files the list does not name, so this field is where a quote's agreement
 //! about seed data or a vendored export is recorded.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 /// The html id of the list's text box and of its Save button, so a test drives the real controls.
 pub(crate) const EXCLUSIONS_TEXT_ID: &str = "scan-exclusions-text";
@@ -68,20 +71,23 @@ pub(crate) struct Saved {
 /// Save the list, or the server's reason: a pattern that is not valid is refused by name and
 /// nothing is saved.
 pub(crate) async fn save_scan_exclusions(
+    folder: &AppFolder,
     project_id: &str,
     patterns: &[String],
     based_on: &[String],
 ) -> Result<Saved, SaveRefused> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/scan-exclusions",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "patterns": patterns, "based_on": based_on }))
-        .send()
-        .await
-        .map_err(|_| SaveRefused::plain("The server could not be reached."))?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/scan-exclusions",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "patterns": patterns, "based_on": based_on })),
+    )
+    .await
+    .map_err(|_| SaveRefused::plain("The server could not be reached."))?;
     let body: serde_json::Value = resp
         .json()
         .await
@@ -129,6 +135,7 @@ pub(super) fn ScanExclusionsEditor(
     #[props(default)]
     disabled: bool,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut text = use_signal(|| initial.join("\n"));
     // The list the editor last loaded or saved: a save names it, and the server refuses the save
     // when the stored list has changed since, so a stale editor can never drop an agreed
@@ -172,7 +179,7 @@ pub(super) fn ScanExclusionsEditor(
         saved.set(false);
         error.set(None);
         spawn(async move {
-            match save_scan_exclusions(&pid, &patterns, &based_on).await {
+            match save_scan_exclusions(&app_folder(), &pid, &patterns, &based_on).await {
                 Ok(done) => {
                     let list = done.list;
                     text.set(list.join("\n"));

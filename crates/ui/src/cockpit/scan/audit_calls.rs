@@ -87,23 +87,26 @@ pub(in crate::cockpit) struct RescanAlternativesResp {
 /// server-reported `{ ok: false, message }` still deserializes into `Some(..)` so the caller
 /// can read `message` (see this type's doc comment).
 pub(in crate::cockpit) async fn rescan_alternatives(
+    folder: &AppFolder,
     project_id: &str,
     overrides: &[AlternativeOverride],
 ) -> Option<RescanAlternativesResp> {
     let _guard = crate::loading::LoadingGuard::new();
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/rescan-alternatives",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "overrides": overrides }))
-        .send()
-        .await
-        .ok()?
-        .json::<RescanAlternativesResp>()
-        .await
-        .ok()
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/rescan-alternatives",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "overrides": overrides })),
+    )
+    .await
+    .ok()?
+    .json::<RescanAlternativesResp>()
+    .await
+    .ok()
 }
 
 /// Response body of `POST /api/projects/:id/accept-alternatives`: `{ ok, message?, accepted,
@@ -136,6 +139,7 @@ pub(in crate::cockpit) struct AcceptAlternativesResp {
 /// Not an AI call (it only persists the current selection into `chosen_option`), so — unlike
 /// `rescan_alternatives` — this does NOT take a `LoadingGuard`; no model runs.
 pub(in crate::cockpit) async fn accept_alternatives(
+    folder: &AppFolder,
     project_id: &str,
     rule_ids: Option<&[String]>,
     choices: &std::collections::HashMap<String, String>,
@@ -147,19 +151,21 @@ pub(in crate::cockpit) async fn accept_alternatives(
     if !choices.is_empty() {
         body["choices"] = serde_json::json!(choices);
     }
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/accept-alternatives",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&body)
-        .send()
-        .await
-        .ok()?
-        .json::<AcceptAlternativesResp>()
-        .await
-        .ok()
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/accept-alternatives",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&body),
+    )
+    .await
+    .ok()?
+    .json::<AcceptAlternativesResp>()
+    .await
+    .ok()
 }
 
 /// Merge a batched rescan's updated findings + recommendations into the audit report's
@@ -620,19 +626,22 @@ pub(in crate::cockpit) fn over_limit_block_of(
 
 /// Remove one pattern from Excluded by agreement (`POST /api/projects/:id/scan-exclusions/remove`).
 pub(in crate::cockpit) async fn remove_exclusion_pattern(
+    folder: &AppFolder,
     project_id: &str,
     pattern: &str,
 ) -> Result<Vec<String>, String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/scan-exclusions/remove",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "pattern": pattern }))
-        .send()
-        .await
-        .map_err(|_| "The server could not be reached.".to_string())?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/scan-exclusions/remove",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "pattern": pattern })),
+    )
+    .await
+    .map_err(|_| "The server could not be reached.".to_string())?;
     let body: serde_json::Value = resp
         .json()
         .await
@@ -655,20 +664,23 @@ pub(in crate::cockpit) async fn remove_exclusion_pattern(
 /// Exclude one file by agreement: add its exact path to the project's exclusion list
 /// (`POST /api/projects/:id/scan-exclusions/add`). The server's reason on a refusal, else `Ok`.
 pub(in crate::cockpit) async fn exclude_file_by_agreement(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     path: &str,
 ) -> Result<Vec<String>, String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/scan-exclusions/add",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "repo": repo, "path": path }))
-        .send()
-        .await
-        .map_err(|_| "The server could not be reached.".to_string())?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/scan-exclusions/add",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "repo": repo, "path": path })),
+    )
+    .await
+    .map_err(|_| "The server could not be reached.".to_string())?;
     let body: serde_json::Value = resp
         .json()
         .await
@@ -923,6 +935,9 @@ pub(in crate::cockpit) struct DetProgressView {
 pub(in crate::cockpit) struct JobStateView {
     #[serde(default)]
     pub status: String,
+    /// The project whose code the job inspects. `None` when none was open.
+    #[serde(default)]
+    pub project_id: Option<String>,
     #[serde(default)]
     pub done: usize,
     #[serde(default)]
@@ -1050,12 +1065,15 @@ pub(in crate::cockpit) fn job_exec_mode(picked: &str) -> String {
     }
 }
 
-/// Mode 3: START an async audit job, returning its id (the request returns immediately).
+/// Mode 3: START an async audit job, returning its id (the request returns immediately), or why it
+/// did not start. The server inspects as `project`, whichever one it has open.
 /// `deep` forwards the opt-in deep compliance & security tier (#55); the server
 /// runs the three lenses after the standard audit completes and attaches the result
 /// to the final job report's `deep` field.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) async fn audit_job_start(
+    folder: &AppFolder,
+    project: &str,
     repos: &[String],
     rules: &[SelectedAuditRule],
     exec_mode: &str,
@@ -1064,7 +1082,7 @@ pub(in crate::cockpit) async fn audit_job_start(
     run_ai_review: bool,
     run_deterministic: bool,
     max_cost_usd: Option<f64>,
-) -> Option<String> {
+) -> Result<String, NotStarted> {
     let body = audit_request_json(
         repos,
         rules,
@@ -1075,16 +1093,19 @@ pub(in crate::cockpit) async fn audit_job_start(
         run_deterministic,
         max_cost_usd,
     );
-    let v: serde_json::Value = reqwest::Client::new()
+    let request = reqwest::Client::new()
         .post(format!("{}/api/onboard/audit/start", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    v.get("job_id").and_then(|j| j.as_str()).map(String::from)
+        .query(&[("project_id", project)])
+        .json(&body);
+    let resp = crate::server_line::sent(folder, request).await?;
+    let answer: serde_json::Value = resp.json().await.unwrap_or_default();
+    match answer["job_id"].as_str() {
+        Some(id) => Ok(id.to_string()),
+        None => Err(NotStarted::answered(
+            &answer,
+            "the request to submit it failed.",
+        )),
+    }
 }
 
 /// Recommend a scan mode by the scanned codebase's SCALE (the design's auto-select):
@@ -1146,32 +1167,34 @@ pub(in crate::cockpit) fn resume_url(base: &str, run_id: &str, limit: Option<f64
 }
 
 /// Start the resume of a saved run as a background job; returns the job id, or the plain reason.
-pub(in crate::cockpit) async fn resume_start(run_id: &str) -> Result<String, String> {
-    resume_start_at(run_id, None).await
+pub(in crate::cockpit) async fn resume_start(
+    folder: &AppFolder,
+    run_id: &str,
+) -> Result<String, NotStarted> {
+    resume_start_at(folder, run_id, None).await
 }
 
 /// [`resume_start`] at a raised spend limit (the operator approved a paused run's new estimate).
 pub(in crate::cockpit) async fn resume_start_at(
+    folder: &AppFolder,
     run_id: &str,
     limit: Option<f64>,
-) -> Result<String, String> {
-    let resp = reqwest::Client::new()
-        .post(resume_url(&crate::bff_base(), run_id, limit))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+) -> Result<String, NotStarted> {
+    let resp = crate::server_line::sent(
+        folder,
+        reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit)),
+    )
+    .await
+    .map_err(|e| format!("could not reach the app's server: {e}"))?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {
         body["job_id"]
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| "the server did not return a job".to_string())
+            .ok_or_else(|| "the server did not return a job".to_string().into())
     } else {
-        Err(body["error"]
-            .as_str()
-            .unwrap_or("the run could not be resumed")
-            .to_string())
+        Err(NotStarted::answered(&body, "the run could not be resumed"))
     }
 }
 
@@ -1219,64 +1242,25 @@ pub(in crate::cockpit) async fn make_diagnostic_bundle(
 /// end of the polling: the guard is the first thing built, so it covers the start request, the
 /// job's whole run (`poll`) and every early return. `start` and `poll` are the requests, passed in
 /// so the flow is testable without a server.
-pub(in crate::cockpit) async fn run_what_remains<S, SF, P, PF>(
+pub(in crate::cockpit) async fn run_what_remains<J, S, SF, P, PF>(
     loading_count: crate::loading::LoadingCount,
     start: S,
     poll: P,
 ) -> Result<(), String>
 where
     S: FnOnce() -> SF,
-    SF: std::future::Future<Output = Result<String, String>>,
-    P: FnOnce(String) -> PF,
+    SF: std::future::Future<Output = Result<J, String>>,
+    P: FnOnce(J) -> PF,
     PF: std::future::Future<Output = ()>,
 {
     let _guard = crate::loading::LoadingGuard::from_count(loading_count);
-    let job_id = start().await?;
-    poll(job_id).await;
+    let job = start().await?;
+    poll(job).await;
     Ok(())
 }
 
-/// What one poll of a job came back with.
-pub(in crate::cockpit) enum PollAnswer {
-    /// The job's state.
-    Status(Box<JobStatusEnvelope>),
-    /// A definite answer that the server does not know this job (a 200 with null: the server
-    /// restarted, so the job is certainly not running).
-    Unknown,
-    /// No usable answer (a network error, a bad status, a body that is not a job): the job may be
-    /// fine.
-    NoAnswer,
-}
-
-pub(in crate::cockpit) async fn audit_job_poll_answer(job_id: &str) -> PollAnswer {
-    let Ok(resp) = reqwest::get(format!(
-        "{}/api/onboard/audit/job/{}",
-        crate::bff_base(),
-        job_id
-    ))
-    .await
-    else {
-        return PollAnswer::NoAnswer;
-    };
-    if !resp.status().is_success() {
-        return PollAnswer::NoAnswer;
-    }
-    match resp.json::<Option<JobStatusEnvelope>>().await {
-        Ok(Some(env)) => PollAnswer::Status(Box::new(env)),
-        Ok(None) => PollAnswer::Unknown,
-        Err(_) => PollAnswer::NoAnswer,
-    }
-}
-
-pub(in crate::cockpit) async fn audit_job_poll(job_id: &str) -> Option<JobStatusEnvelope> {
-    match audit_job_poll_answer(job_id).await {
-        PollAnswer::Status(env) => Some(*env),
-        PollAnswer::Unknown | PollAnswer::NoAnswer => None,
-    }
-}
-
 /// Drive an async audit job to completion: poll every ~1.5s, update progress + (on done) the
-/// final report, clearing the shared `active_audit_job` so a later mount doesn't re-resume.
+/// final report, and let go of the job at its end so a later mount doesn't re-resume.
 /// Shared by the manual start AND the resume-on-mount path. It ends when the server says how the
 /// job ended or that it does not know it (it restarted). Without an answer it says so and goes on.
 ///
@@ -1298,7 +1282,8 @@ pub(in crate::cockpit) async fn audit_job_poll(job_id: &str) -> Option<JobStatus
 /// passed straight through here.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) async fn poll_job(
-    jid: String,
+    job: AuditJob,
+    jobs: AuditJobs,
     mut audit: Signal<Option<ScanReportView>>,
     mut auditing: Signal<bool>,
     mut job_progress: Signal<Option<(usize, usize, usize, usize)>>,
@@ -1308,7 +1293,6 @@ pub(in crate::cockpit) async fn poll_job(
     // The run's cost checkpoint as of the latest poll. Kept after the job ends so the panel
     // shows a pause the run stopped on; a poll without one leaves the last in place.
     mut cost_checkpoint: Signal<Option<camerata_api_types::cost_checkpoint::CostCheckpoint>>,
-    mut active_audit_job: Signal<Option<String>>,
     mut scan_idle_ms: Signal<Option<u128>>,
     // The wait the provider asked for as of the latest poll (#948), shown in place of the stall
     // warning; cleared when the poll ends.
@@ -1329,7 +1313,7 @@ pub(in crate::cockpit) async fn poll_job(
     let mut misses = 0u32;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        let answer = audit_job_poll_answer(&jid).await;
+        let answer = job.poll().await;
         match answer {
             PollAnswer::Unknown => {
                 // The server answered, and it does not know the job: it restarted, so the job is
@@ -1339,7 +1323,7 @@ pub(in crate::cockpit) async fn poll_job(
                 auditing.set(false);
                 job_progress.set(None);
                 det_progress.set(None);
-                active_audit_job.set(None);
+                jobs.let_go(&job);
                 break;
             }
             PollAnswer::Status(js) => {
@@ -1369,7 +1353,7 @@ pub(in crate::cockpit) async fn poll_job(
                         auditing.set(false);
                         job_progress.set(None);
                         det_progress.set(None);
-                        active_audit_job.set(None);
+                        jobs.let_go(&job);
                         break;
                     }
                     "failed" => {
@@ -1380,14 +1364,14 @@ pub(in crate::cockpit) async fn poll_job(
                         auditing.set(false);
                         job_progress.set(None);
                         det_progress.set(None);
-                        active_audit_job.set(None);
+                        jobs.let_go(&job);
                         break;
                     }
                     "cancelled" => {
                         auditing.set(false);
                         job_progress.set(None);
                         det_progress.set(None);
-                        active_audit_job.set(None);
+                        jobs.let_go(&job);
                         break;
                     }
                     _ => {}
@@ -1417,7 +1401,7 @@ pub(in crate::cockpit) async fn poll_job(
 pub(in crate::cockpit) const JOB_GONE_MESSAGE: &str = "The scan is no longer running: the server was restarted and lost the job. It is saved. Open it from the saved inspections and use Run what remains.";
 
 /// After how many polls in a row without an answer the screen says so.
-const LOST_AFTER: u32 = 3;
+pub(super) const LOST_AFTER: u32 = 3;
 
 /// What the screen says when the scan's status cannot be read [`LOST_AFTER`] times in a row. The
 /// scan is saved and may still be running on the server, so it must not be started again.

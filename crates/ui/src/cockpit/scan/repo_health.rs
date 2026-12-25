@@ -44,7 +44,9 @@ pub(in crate::cockpit) async fn fetch_repo_health(
 /// Save `folder` as `repo`'s local folder for the project `project` under the repo path rule
 /// (#788). A refusal or a confirm lands in `notice`, under that repo's row; a save refreshes.
 /// `busy` holds while the save runs: one save at a time, so a double click sends one.
+#[allow(clippy::too_many_arguments)]
 async fn resolve_repo_path(
+    app_folder: AppFolder,
     repo: String,
     folder: String,
     project: String,
@@ -59,7 +61,7 @@ async fn resolve_repo_path(
     }
     busy.set(true);
     notice.set(None);
-    let saved = save_repo_path(&repo, &folder, Some(&project), confirm).await;
+    let saved = save_repo_path(&app_folder, &repo, &folder, Some(&project), confirm).await;
     busy.set(false);
     match saved {
         SaveOutcome::Saved => refresh += 1,
@@ -80,6 +82,7 @@ async fn resolve_repo_path(
 /// (the Rules view today); the same data backs an import's "resolve paths" prompt.
 #[component]
 pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let refresh = use_signal(|| 0u32);
     // The notice under one repo's row: (repo, what the server said about the folder picked).
     let mut notice = use_signal(|| Option::<(String, super::repo_picker::PathNotice)>::None);
@@ -168,7 +171,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                                     .await
                                                 {
                                                     let p = folder.to_string_lossy().to_string();
-                                                    resolve_repo_path(repo, p, project, false, notice, refresh, busy).await;
+                                                    resolve_repo_path(app_folder(), repo, p, project, false, notice, refresh, busy).await;
                                                 }
                                             });
                                         }
@@ -191,10 +194,10 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                             notice: current,
                                             busy: busy(),
                                             on_use: move |root: String| {
-                                                spawn(resolve_repo_path(use_repo.clone(), root, use_project.clone(), false, notice, refresh, busy));
+                                                spawn(resolve_repo_path(app_folder(), use_repo.clone(), root, use_project.clone(), false, notice, refresh, busy));
                                             },
                                             on_change_all: move |_| {
-                                                spawn(resolve_repo_path(all_repo.clone(), folder.clone(), all_project.clone(), true, notice, refresh, busy));
+                                                spawn(resolve_repo_path(app_folder(), all_repo.clone(), folder.clone(), all_project.clone(), true, notice, refresh, busy));
                                             },
                                             on_cancel: move |_| notice.set(None),
                                         }

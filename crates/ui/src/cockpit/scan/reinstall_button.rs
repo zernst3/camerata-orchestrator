@@ -18,12 +18,16 @@ use camerata_api_types::tool_reinstall::{button_label, refused_tool, route_for, 
 pub(in crate::cockpit) const CTRL_REINSTALL_TOOL: &str = "reinstall-tool";
 
 /// Ask the server to reinstall `tool`: its sentence, or its refusal sentence.
-pub(in crate::cockpit) async fn reinstall_tool_call(tool: &str) -> Result<String, String> {
-    let resp = reqwest::Client::new()
-        .post(format!("{}{}", crate::bff_base(), route_for(tool)))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+pub(in crate::cockpit) async fn reinstall_tool_call(
+    folder: &AppFolder,
+    tool: &str,
+) -> Result<String, String> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new().post(format!("{}{}", crate::bff_base(), route_for(tool))),
+    )
+    .await
+    .map_err(|e| format!("could not reach the app's server: {e}"))?;
     if !resp.status().is_success() {
         let body: serde_json::Value = resp.json().await.unwrap_or_default();
         return Err(body["error"]
@@ -41,6 +45,7 @@ pub(in crate::cockpit) async fn reinstall_tool_call(tool: &str) -> Result<String
 /// `id` is the element's id, so each place keeps its own.
 #[component]
 pub(in crate::cockpit) fn ReinstallToolButton(id: String, text: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut busy = use_signal(|| false);
     // The server's sentence once the reinstall finished, or its refusal.
     let mut outcome = use_signal(|| Option::<Result<String, String>>::None);
@@ -64,7 +69,7 @@ pub(in crate::cockpit) fn ReinstallToolButton(id: String, text: String) -> Eleme
                     busy.set(true);
                     spawn(async move {
                         let _guard = crate::loading::LoadingGuard::new();
-                        outcome.set(Some(reinstall_tool_call(tool).await));
+                        outcome.set(Some(reinstall_tool_call(&app_folder(), tool).await));
                         busy.set(false);
                     });
                 },

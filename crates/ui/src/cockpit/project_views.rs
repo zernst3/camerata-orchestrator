@@ -335,18 +335,24 @@ pub(super) fn schema_remove_relation(schema: &mut HierarchySchemaView, parent: &
 
 /// Save the project's work hierarchy schema (the whole graph) — the drag-and-drop builder's Save.
 /// POSTs the schema object directly (the server handler deserializes a `HierarchySchema` body).
-pub(super) async fn set_hierarchy_schema(id: &str, schema: &HierarchySchemaView) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/hierarchy",
-            crate::bff_base(),
-            id
-        ))
-        .json(schema)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn set_hierarchy_schema(
+    folder: &AppFolder,
+    id: &str,
+    schema: &HierarchySchemaView,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/hierarchy",
+                crate::bff_base(),
+                id
+            ))
+            .json(schema),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// UI mirror of `camerata_fleet::tier::TierMap`. Three model-id slots, one per

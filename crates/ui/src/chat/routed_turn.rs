@@ -3,6 +3,7 @@
 //! stub them.
 
 use super::*;
+use camerata_ui::app_folder::AppFolder;
 use camerata_ui_core::chat_router::{
     choose_model, keyword_pick, parse_followup, parse_router_reply, router_prompt,
     router_system_prompt, strip_followup, validate_chat_context_budget, FOLLOWUP_FETCH_CAP,
@@ -79,7 +80,7 @@ pub(super) trait ChatCaller {
 }
 
 /// The real caller: `POST /api/chat`.
-pub(super) struct HttpCaller;
+pub(super) struct HttpCaller(pub AppFolder);
 
 impl ChatCaller for HttpCaller {
     async fn call(
@@ -90,7 +91,7 @@ impl ChatCaller for HttpCaller {
         project_id: Option<&str>,
         history: Vec<ChatHistoryTurn>,
     ) -> Result<ChatResp, String> {
-        send_chat(prompt, model, system, project_id, history).await
+        send_chat(&self.0, prompt, model, system, project_id, history).await
     }
 }
 

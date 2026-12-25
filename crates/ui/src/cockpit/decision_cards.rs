@@ -11,6 +11,7 @@
 //! The decision logic is pure functions over [`DecisionRecordView`] so it is unit-tested
 //! without a VirtualDom; the component only wires it to the buttons.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_worktracker::investigation::{chosen_rationale, parse_recommended_rationale};
 use dioxus::prelude::*;
 
@@ -159,6 +160,7 @@ pub(super) fn reject(
 /// and the toast list. Signals are `Copy`, so this is too.
 #[derive(Clone, Copy)]
 struct Wiring {
+    app_folder: Signal<AppFolder>,
     busy: Signal<bool>,
     local_refresh: Signal<u32>,
     toasts: Signal<Vec<crate::toast::Toast>>,
@@ -175,6 +177,7 @@ fn submit(
     failure: &'static str,
 ) {
     let Wiring {
+        app_folder,
         mut busy,
         mut local_refresh,
         toasts,
@@ -186,7 +189,7 @@ fn submit(
     updated[index] = record;
     busy.set(true);
     spawn(async move {
-        if post_decisions(&story_id, &updated).await {
+        if post_decisions(&app_folder(), &story_id, &updated).await {
             local_refresh += 1;
         } else {
             crate::toast::push_toast(
@@ -211,6 +214,7 @@ pub(super) fn ProposedDecisionCard(
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let wiring = Wiring {
+        app_folder: use_app_folder_copy(),
         busy,
         local_refresh,
         toasts,
@@ -486,9 +490,11 @@ mod tests {
             ..pending_ai()
         };
         let list = vec![other.clone(), approve_recommended(&pending_ai(), NOW)];
-        assert!(post_decisions("acme/api#4", &list).await);
+        assert!(post_decisions(&AppFolder::default(), "acme/api#4", &list).await);
 
-        let requests = server.received_requests().await.unwrap();
+        let mut requests = server.received_requests().await.unwrap();
+        // Which data folder the server is on is asked first.
+        requests.retain(|r| r.url.path() != "/api/health");
         assert_eq!(requests.len(), 1);
         let body: Vec<serde_json::Value> = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(body.len(), 2, "the whole list, not just the changed record");

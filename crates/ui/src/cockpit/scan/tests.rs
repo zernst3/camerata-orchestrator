@@ -2,6 +2,7 @@
 
 use super::OnboardingDraft;
 use crate::cockpit::rules::SINGLE_REPO_SELECTION_KEY;
+use camerata_ui::app_folder::AppFolder;
 
 fn minimal_scan_json() -> &'static str {
     r#"{"files_scanned":0,"findings":[],"proposed_rules":[],"gated":false}"#
@@ -1091,7 +1092,14 @@ async fn set_repo_path_posts_repo_and_path() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::repo_picker::save_repo_path("owner/a", "/local/a", None, false).await;
+    let out = super::repo_picker::save_repo_path(
+        &AppFolder::default(),
+        "owner/a",
+        "/local/a",
+        None,
+        false,
+    )
+    .await;
 
     assert_eq!(out, super::repo_picker::SaveOutcome::Saved);
 }
@@ -1120,9 +1128,15 @@ async fn ignore_findings_posts_payload_and_returns_url() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::ignore_findings("owner/repo", &[f], "noise", Some("CAM-9".to_string()))
-        .await
-        .done();
+    let url = super::ignore_findings(
+        &AppFolder::default(),
+        "owner/repo",
+        &[f],
+        "noise",
+        Some("CAM-9".to_string()),
+    )
+    .await
+    .done();
 
     assert_eq!(url.as_deref(), Some("https://github.com/owner/repo/pull/9"));
 }
@@ -1141,7 +1155,7 @@ async fn ignore_findings_returns_none_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::ignore_findings("owner/repo", &[], "r", None)
+    let url = super::ignore_findings(&AppFolder::default(), "owner/repo", &[], "r", None)
         .await
         .done();
 
@@ -1172,8 +1186,11 @@ async fn propose_rules_posts_repos_and_parses_report() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let report =
-        super::propose::propose_rules(&["owner/a".to_string(), "owner/b".to_string()]).await;
+    let report = super::propose::propose_rules(
+        &AppFolder::default(),
+        &["owner/a".to_string(), "owner/b".to_string()],
+    )
+    .await;
 
     let report = report.expect("scan report parses");
     assert_eq!(report.files_scanned, 12);
@@ -1207,7 +1224,7 @@ async fn load_onboarding_draft_parses_present_draft() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let draft = super::load_onboarding_draft().await;
+    let draft = super::load_onboarding_draft(&AppFolder::default()).await;
 
     let draft = draft
         .expect("a present draft loads")
@@ -1230,7 +1247,7 @@ async fn load_onboarding_draft_none_when_null() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let draft = super::load_onboarding_draft().await;
+    let draft = super::load_onboarding_draft(&AppFolder::default()).await;
 
     assert!(
         draft.expect("a null body loads").is_none(),
@@ -1260,7 +1277,7 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::save_onboarding_draft("p1", &draft)
+    super::save_onboarding_draft(&AppFolder::default(), "p1", &draft)
         .await
         .expect("a 200 with ok: true is a saved draft");
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
@@ -1288,7 +1305,7 @@ async fn save_onboarding_draft_returns_the_servers_refusal() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let refused = super::save_onboarding_draft("p1", &draft).await;
+    let refused = super::save_onboarding_draft(&AppFolder::default(), "p1", &draft).await;
     assert_eq!(
         refused,
         Err(super::DraftNotSaved::Refused(
@@ -1307,13 +1324,15 @@ async fn clear_onboarding_draft_posts_clear() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/draft/clear"))
+        .and(wiremock::matchers::query_param("project_id", "p1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
         .expect(1)
         .mount(&server)
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::clear_onboarding_draft().await;
+    let cleared = super::clear_onboarding_draft(&AppFolder::default(), "p1").await;
+    assert_eq!(cleared, Ok(()));
 }
 
 #[tokio::test]
@@ -1330,7 +1349,7 @@ async fn complete_onboarding_reads_the_answer() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let done = super::complete_onboarding().await;
+    let done = super::complete_onboarding(&AppFolder::default()).await;
     assert_eq!(done, Ok(()), "ok:true means onboarding completed");
 
     server.reset().await;
@@ -1342,7 +1361,9 @@ async fn complete_onboarding_reads_the_answer() {
         )
         .mount(&server)
         .await;
-    let refused = super::complete_onboarding().await.expect_err("refused");
+    let refused = super::complete_onboarding(&AppFolder::default())
+        .await
+        .expect_err("refused");
     assert_eq!(refused.message, "no active project");
 }
 
@@ -1423,6 +1444,8 @@ async fn audit_job_start_returns_job_id() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let jid = super::audit_job_start(
+        &AppFolder::default(),
+        "proj-1",
         &["owner/a".to_string()],
         &rules,
         "job",
@@ -1434,12 +1457,21 @@ async fn audit_job_start_returns_job_id() {
     )
     .await;
 
-    assert_eq!(jid.as_deref(), Some("job-123"));
+    assert_eq!(jid.unwrap(), "job-123");
+}
+
+/// What a poll of the job `id` of no project says about it.
+async fn polled(id: &str) -> Option<super::JobStatusEnvelope> {
+    let job = super::AuditJob::new(&AppFolder::default(), "", id);
+    match job.poll().await {
+        super::PollAnswer::Status(status) => Some(*status),
+        _ => None,
+    }
 }
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn audit_job_poll_parses_envelope() {
+async fn a_poll_parses_envelope() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1455,7 +1487,7 @@ async fn audit_job_poll_parses_envelope() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let env = super::audit_job_poll("job-1").await;
+    let env = polled("job-1").await;
 
     let env = env.expect("envelope parses");
     assert_eq!(env.job.status, "running");
@@ -1468,14 +1500,14 @@ async fn audit_job_poll_parses_envelope() {
 /// Confirms the background-job delivery path actually carries `ai_error` all the way
 /// through: `jobs.finish` on the server attaches the full report (including `ai_error`)
 /// to the job, `GET /api/onboard/audit/job/:id` serializes it under `job.report`, and
-/// `audit_job_poll` must deserialize that nested field intact — this is the exact chain
+/// a poll must deserialize that nested field intact — this is the exact chain
 /// `poll_job`'s `"done"` branch reads (`audit.set(js.job.report)`) before
 /// `AiReviewBlockedBanner` ever gets a chance to render it. Without this, a background
 /// scan whose AI review failed (but the job still finished "done") could silently lose
 /// the error on the wire and present as a clean, empty result.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn audit_job_poll_carries_ai_error_through_a_finished_reports_job() {
+async fn a_poll_carries_ai_error_through_a_finished_reports_job() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1505,7 +1537,7 @@ async fn audit_job_poll_carries_ai_error_through_a_finished_reports_job() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let env = super::audit_job_poll("job-2").await;
+    let env = polled("job-2").await;
 
     let env = env.expect("envelope parses");
     assert_eq!(env.job.status, "done");
@@ -1652,6 +1684,7 @@ async fn rescan_alternatives_posts_the_overrides_payload() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let resp = super::rescan_alternatives(
+        &AppFolder::default(),
         "proj-1",
         &[super::AlternativeOverride {
             rule_id: "ARCH-1".to_string(),
@@ -1687,6 +1720,7 @@ async fn rescan_alternatives_surfaces_ok_false_message_instead_of_failing_silent
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let resp = super::rescan_alternatives(
+        &AppFolder::default(),
         "proj-1",
         &[super::AlternativeOverride {
             rule_id: "ARCH-1".to_string(),
@@ -1708,6 +1742,7 @@ async fn rescan_alternatives_surfaces_ok_false_message_instead_of_failing_silent
 async fn rescan_alternatives_returns_none_on_network_failure() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
     let resp = super::rescan_alternatives(
+        &AppFolder::default(),
         "proj-1",
         &[super::AlternativeOverride {
             rule_id: "ARCH-1".to_string(),
@@ -1740,7 +1775,9 @@ async fn accept_alternatives_with_no_rule_ids_posts_empty_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let resp = super::accept_alternatives("proj-1", None, &Default::default()).await;
+    let resp =
+        super::accept_alternatives(&AppFolder::default(), "proj-1", None, &Default::default())
+            .await;
 
     let resp = resp.expect("a 200 response must parse");
     assert!(resp.ok);
@@ -1766,9 +1803,13 @@ async fn accept_alternatives_scopes_to_the_given_rule_ids() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let resp =
-        super::accept_alternatives("proj-1", Some(&["ARCH-1".to_string()]), &Default::default())
-            .await;
+    let resp = super::accept_alternatives(
+        &AppFolder::default(),
+        "proj-1",
+        Some(&["ARCH-1".to_string()]),
+        &Default::default(),
+    )
+    .await;
 
     assert_eq!(resp.expect("parses").accepted, 1);
 }

@@ -4,8 +4,11 @@
 //! Backend APIs are under `/api/designs/*`; all nodes are `UnitOfWork`s linked by
 //! `draft_parent_id` (draft story_id). The root node has no `draft_parent_id`.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::designs::{short_updated, DesignSummary};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 // ── Data models ───────────────────────────────────────────────────────────────
 
@@ -155,72 +158,83 @@ async fn api_fetch_design_nodes(root_id: &str) -> Vec<DesignNode> {
         .unwrap_or_default()
 }
 
-async fn api_design_author(node_id: &str, message: &str) -> Option<DesignNode> {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/designs/{}/author",
-            crate::bff_base(),
-            node_id
-        ))
-        .json(&serde_json::json!({ "message": message }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()
+async fn api_design_author(folder: &AppFolder, node_id: &str, message: &str) -> Option<DesignNode> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/designs/{}/author",
+                crate::bff_base(),
+                node_id
+            ))
+            .json(&serde_json::json!({ "message": message })),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()
 }
 
 async fn api_design_materialize(
+    folder: &AppFolder,
     root_id: &str,
     parent_draft_id: &str,
     nodes: Vec<serde_json::Value>,
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/designs/{}/nodes",
-            crate::bff_base(),
-            root_id
-        ))
-        .json(&serde_json::json!({
-            "parent_draft_id": parent_draft_id,
-            "nodes": nodes,
-        }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/designs/{}/nodes",
+                crate::bff_base(),
+                root_id
+            ))
+            .json(&serde_json::json!({
+                "parent_draft_id": parent_draft_id,
+                "nodes": nodes,
+            })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
-async fn api_design_delete_node(root_id: &str, node_id: &str) -> bool {
-    reqwest::Client::new()
-        .delete(format!(
+async fn api_design_delete_node(folder: &AppFolder, root_id: &str, node_id: &str) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new().delete(format!(
             "{}/api/designs/{}/nodes/{}",
             crate::bff_base(),
             root_id,
             node_id,
-        ))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+        )),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Publish the whole design tree. Sends an EMPTY body: the server reads each node's own
 /// `publish_repos` assignment (falling back to the project repos), so no repo is passed
 /// from the UI. `Done((ok, human-readable message))` is the server's answer; a delivery refusal
 /// on a client engagement (#785) is `Refused` with the notice to show under the button (#1097).
-async fn api_design_publish(root_id: &str) -> crate::delivery_notice::Delivery<(bool, String)> {
+async fn api_design_publish(
+    folder: &AppFolder,
+    root_id: &str,
+) -> crate::delivery_notice::Delivery<(bool, String)> {
     use crate::delivery_notice::Delivery;
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/designs/{}/publish",
-            crate::bff_base(),
-            root_id
-        ))
-        .json(&serde_json::json!({}))
-        .send()
-        .await
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/designs/{}/publish",
+                crate::bff_base(),
+                root_id
+            ))
+            .json(&serde_json::json!({})),
+    )
+    .await
     {
         Ok(r) => r.json().await.unwrap_or_default(),
         Err(_) => return Delivery::Failed,
@@ -291,18 +305,20 @@ async fn fetch_project_repos(_project_id: &str) -> Vec<String> {
 
 /// `POST /api/uow/:id/publish-repos` `{ repos: [...] }` → set a node's per-node publish
 /// repo assignment. Returns `true` on a 2xx response, `false` otherwise.
-async fn api_set_publish_repos(node_id: &str, repos: Vec<String>) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/publish-repos",
-            crate::bff_base(),
-            node_id
-        ))
-        .json(&serde_json::json!({ "repos": repos }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+async fn api_set_publish_repos(folder: &AppFolder, node_id: &str, repos: Vec<String>) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/publish-repos",
+                crate::bff_base(),
+                node_id
+            ))
+            .json(&serde_json::json!({ "repos": repos })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// `GET /api/projects/:id/designs` → the project's saved designs (server sorts newest-first,
@@ -326,12 +342,13 @@ async fn fetch_designs(project_id: &str) -> Vec<DesignSummary> {
 
 /// `DELETE /api/designs/:id` → deletes the whole design tree. Returns `true` on a 2xx
 /// `{ "ok": true }`, `false` otherwise (404 / network error).
-async fn delete_design(id: &str) -> bool {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .delete(format!("{}/api/designs/{}", crate::bff_base(), id))
-        .send()
-        .await
-        .ok()
+async fn delete_design(folder: &AppFolder, id: &str) -> bool {
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new().delete(format!("{}/api/designs/{}", crate::bff_base(), id)),
+    )
+    .await
+    .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
         None => return false,
@@ -341,14 +358,16 @@ async fn delete_design(id: &str) -> bool {
 
 /// `POST /api/designs/:id/status` `{ "status": ... }` → set a design's lifecycle status
 /// (draft | published | archived). Returns `true` on a 2xx response, `false` on 400/404/network.
-async fn set_design_status(id: &str, status: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!("{}/api/designs/{}/status", crate::bff_base(), id))
-        .json(&serde_json::json!({ "status": status }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+async fn set_design_status(folder: &AppFolder, id: &str, status: &str) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/designs/{}/status", crate::bff_base(), id))
+            .json(&serde_json::json!({ "status": status })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 // ── SavedDesignRow ────────────────────────────────────────────────────────────
@@ -417,6 +436,7 @@ fn SavedDesignRow(
 /// author each node with AI on the right.
 #[component]
 pub fn DesignCanvasView() -> Element {
+    let app_folder = use_app_folder_copy();
     let mut root_id: Signal<Option<String>> = use_signal(|| None);
     let mut selected_node_id: Signal<Option<String>> = use_signal(|| None);
     let mut refresh = use_signal(|| 0u32);
@@ -512,7 +532,7 @@ pub fn DesignCanvasView() -> Element {
                                             let next = if is_archived { "draft" } else { "archived" };
                                             archiving.set(true);
                                             spawn(async move {
-                                                set_design_status(&id, next).await;
+                                                set_design_status(&app_folder(), &id, next).await;
                                                 archiving.set(false);
                                                 designs_refresh += 1;
                                             });
@@ -593,7 +613,7 @@ pub fn DesignCanvasView() -> Element {
                                                     let id = did_del.clone();
                                                     confirm_delete.set(None);
                                                     spawn(async move {
-                                                        delete_design(&id).await;
+                                                        delete_design(&app_folder(), &id).await;
                                                         designs_refresh += 1;
                                                     });
                                                 },
@@ -663,7 +683,7 @@ pub fn DesignCanvasView() -> Element {
                                                 let n = nid_del.clone();
                                                 let r = rid.clone();
                                                 spawn(async move {
-                                                    api_design_delete_node(&r, &n).await;
+                                                    api_design_delete_node(&app_folder(), &r, &n).await;
                                                     selected_node_id.set(None);
                                                     refresh += 1;
                                                 });
@@ -771,6 +791,7 @@ fn DesignNodeAuthorPanel(
     // ("Publishes N nodes across…") re-fetches the tree instead of showing a stale count.
     #[props(default)] refresh: Signal<u32>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let node_id = node.story_id.clone();
     let node_type = node.node_type.clone().unwrap_or_else(|| "Node".to_string());
     let authoring = node.authoring.clone().unwrap_or_default();
@@ -890,7 +911,7 @@ fn DesignNodeAuthorPanel(
                             sending.set(true);
                             spawn(async move {
                                 let _guard = crate::loading::LoadingGuard::new();
-                                match api_design_author(&nid, &msg).await {
+                                match api_design_author(&app_folder(), &nid, &msg).await {
                                     Some(_) => {
                                         message.set(String::new());
                                         on_refresh.call(());
@@ -918,7 +939,7 @@ fn DesignNodeAuthorPanel(
                         sending.set(true);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
-                            match api_design_author(&nid, &msg).await {
+                            match api_design_author(&app_folder(), &nid, &msg).await {
                                 Some(_) => {
                                     message.set(String::new());
                                     on_refresh.call(());
@@ -992,7 +1013,7 @@ fn DesignNodeAuthorPanel(
                                         }))
                                         .collect();
                                     spawn(async move {
-                                        api_design_materialize(&r, &p, children).await;
+                                        api_design_materialize(&app_folder(), &r, &p, children).await;
                                         on_refresh.call(());
                                     });
                                 },
@@ -1088,7 +1109,7 @@ fn DesignNodeAuthorPanel(
                                                 }
                                                 let nid = nid.clone();
                                                 spawn(async move {
-                                                    api_set_publish_repos(&nid, next).await;
+                                                    api_set_publish_repos(&app_folder(), &nid, next).await;
                                                     on_refresh.call(());
                                                 });
                                             },
@@ -1154,7 +1175,7 @@ fn DesignNodeAuthorPanel(
                                         pub_msg.set(String::new());
                                         publish_notice.set(None);
                                         spawn(async move {
-                                            match api_design_publish(&root).await {
+                                            match api_design_publish(&app_folder(), &root).await {
                                                 crate::delivery_notice::Delivery::Done((ok, msg)) => {
                                                     pub_msg.set(if ok { msg } else { format!("Error: {msg}") });
                                                 }
@@ -1192,16 +1213,18 @@ fn DesignNodeAuthorPanel(
 
 /// `POST /api/uow/:id/mockup` — generate HTML + save as mockup.html attachment.
 /// Returns `{ html, uow }`.
-async fn api_generate_mockup(uow_id: &str, message: &str) -> Option<String> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/uow/{}/mockup", crate::bff_base(), uow_id))
-        .json(&serde_json::json!({ "message": message }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+async fn api_generate_mockup(folder: &AppFolder, uow_id: &str, message: &str) -> Option<String> {
+    let v: serde_json::Value = crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/uow/{}/mockup", crate::bff_base(), uow_id))
+            .json(&serde_json::json!({ "message": message })),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()?;
     v.get("html").and_then(|h| h.as_str()).map(String::from)
 }
 
@@ -1210,6 +1233,7 @@ async fn api_generate_mockup(uow_id: &str, message: &str) -> Option<String> {
 /// as a `mockup.html` attachment on the UoW.
 #[component]
 fn MockupPanel(uow_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut expanded = use_signal(|| false);
     let mut mockup_html: Signal<Option<String>> = use_signal(|| None);
     let mut message = use_signal(String::new);
@@ -1254,7 +1278,7 @@ fn MockupPanel(uow_id: String) -> Element {
                                     error_msg.set(String::new());
                                     spawn(async move {
                                         let _guard = crate::loading::LoadingGuard::new();
-                                        match api_generate_mockup(&uid, &msg).await {
+                                        match api_generate_mockup(&app_folder(), &uid, &msg).await {
                                             Some(html) => mockup_html.set(Some(html)),
                                             None => error_msg.set("AI generation failed or no token configured.".to_string()),
                                         }
@@ -1518,7 +1542,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, msg) = super::api_design_publish("root-1")
+        let (ok, msg) = super::api_design_publish(&AppFolder::default(), "root-1")
             .await
             .done()
             .expect("the server answered");
@@ -1547,7 +1571,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::api_design_publish("root-1").await;
+        let out = super::api_design_publish(&AppFolder::default(), "root-1").await;
 
         match out {
             crate::delivery_notice::Delivery::Refused(notice) => {
@@ -1574,7 +1598,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::api_design_publish("root-1").await;
+        let out = super::api_design_publish(&AppFolder::default(), "root-1").await;
 
         match out {
             crate::delivery_notice::Delivery::Done((false, msg)) => {
@@ -1588,7 +1612,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn api_design_publish_transport_failure_is_failed() {
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
-        let out = super::api_design_publish("root-1").await;
+        let out = super::api_design_publish(&AppFolder::default(), "root-1").await;
 
         assert!(matches!(out, crate::delivery_notice::Delivery::Failed));
     }
@@ -1764,7 +1788,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::delete_design("draft-a").await;
+        let ok = super::delete_design(&AppFolder::default(), "draft-a").await;
 
         assert!(ok, "{{ ok: true }} => delete succeeded");
     }
@@ -1786,7 +1810,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::delete_design("missing").await;
+        let ok = super::delete_design(&AppFolder::default(), "missing").await;
 
         assert!(!ok, "404 (no ok:true) => false");
     }
@@ -1810,7 +1834,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::set_design_status("draft-a", "archived").await;
+        let ok = super::set_design_status(&AppFolder::default(), "draft-a", "archived").await;
 
         assert!(ok, "2xx => status update succeeded");
     }

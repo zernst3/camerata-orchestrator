@@ -17,15 +17,16 @@ pub(in crate::cockpit) const KEY_VALUE_CHECK_MARK: &str = "key-value-check";
 pub(in crate::cockpit) const KEY_VALUE_CHECK_LABEL: &str = "Check this inspection for key values";
 
 /// Post the check: the server's sentence on success, its refusal's sentence otherwise.
-pub(in crate::cockpit) async fn check_key_values(project_id: &str) -> Result<String, String> {
+pub(in crate::cockpit) async fn check_key_values(
+    folder: &AppFolder,
+    project_id: &str,
+) -> Result<String, String> {
     let url = format!(
         "{}/api/projects/{}/key-value-check",
         crate::bff_base(),
         project_id,
     );
-    let resp = reqwest::Client::new()
-        .post(url)
-        .send()
+    let resp = sent(folder, reqwest::Client::new().post(url))
         .await
         .map_err(|e| e.to_string())?;
     let ok = resp.status().is_success();
@@ -49,6 +50,7 @@ pub(in crate::cockpit) fn KeyValueCheckOffer(
     project_id: String,
     refusal: Signal<Option<String>>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut refusal = refusal;
     let mut checking = use_signal(|| false);
@@ -68,7 +70,7 @@ pub(in crate::cockpit) fn KeyValueCheckOffer(
                     checking.set(true);
                     spawn(async move {
                         let _guard = crate::loading::LoadingGuard::new();
-                        match check_key_values(&pid).await {
+                        match check_key_values(&app_folder(), &pid).await {
                             Ok(done) => {
                                 failed.set(None);
                                 refusal.set(None);

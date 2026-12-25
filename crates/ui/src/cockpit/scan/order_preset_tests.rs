@@ -387,6 +387,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
     let transport = HttpDecisions {
+        folder: AppFolder::default(),
         project_id: "p1".to_string(),
     };
     let loaded = load_decisions(&transport, &DraftQueue::default()).await;
@@ -576,6 +577,7 @@ async fn the_decision_transport_reports_a_no_rows_refusal_apart_from_an_outage()
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
 
     let transport = HttpDecisions {
+        folder: AppFolder::default(),
         project_id: "p1".to_string(),
     };
     let req = MigrateDraftReq {
@@ -627,6 +629,7 @@ async fn other_migration_failures_still_give_the_banner() {
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let transport = HttpDecisions {
+            folder: AppFolder::default(),
             project_id: "p1".to_string(),
         };
         let loaded = load_decisions(&transport, &DraftQueue::default()).await;

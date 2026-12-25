@@ -925,3 +925,39 @@ async fn rescan_changes_refuses_a_short_rule_library_and_changes_nothing() {
         "the project's inspection is unchanged"
     );
 }
+
+/// "Rescan changes" works out what changed before it has a job, and that takes a while. It counts
+/// as the project's inspection from the start: a Start pressed meanwhile makes no second one.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn rescan_changes_and_a_start_at_the_same_moment_make_one_inspection() {
+    let rig = rig();
+    first_inspection(&rig).await;
+    write_file(
+        &rig.fx.checkout,
+        "src/changed.ts",
+        &changed_ts(CHANGED_MARKER_NEW),
+    );
+    commit_all(&rig.fx.checkout, "edit the changed file");
+    let request = scan_request(&rig.fx).await;
+    let mut rescan = Box::pin(rescan_changes(&rig.fx.state, &rig.fx.project_id, REPO));
+    assert!(futures::poll!(&mut rescan).is_pending());
+
+    let start = tower::ServiceExt::oneshot(
+        crate::router(rig.fx.state.clone()),
+        axum::http::Request::post(format!(
+            "/api/onboard/audit/start?project_id={}",
+            rig.fx.project_id
+        ))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_string(&request).unwrap(),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(start.await.unwrap().status(), 409);
+    let RescanOutcome::Started { job_id, .. } = rescan.await.expect("the rescan starts") else {
+        panic!("expected a job");
+    };
+    assert_eq!(wait_for_job(&rig.fx, &job_id).await, "done");
+}

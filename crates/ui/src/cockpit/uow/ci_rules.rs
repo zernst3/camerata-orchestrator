@@ -94,6 +94,7 @@ pub(in crate::cockpit) fn ci_story_tier_for(item: &CiRuleItem) -> &'static str {
 /// answer failure reason; `Refused(notice)` is the delivery refusal on a client engagement (#785),
 /// shown under the clicked button.
 pub(in crate::cockpit) async fn wire_ci_rules_tier(
+    folder: &AppFolder,
     repo: &str,
     tier: &str,
     rules: Vec<CiRuleItem>,
@@ -103,11 +104,13 @@ pub(in crate::cockpit) async fn wire_ci_rules_tier(
         "tier": tier,
         "rules": rules,
     });
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!("{}/api/onboard/ci-rules", crate::bff_base()))
-        .json(&payload)
-        .send()
-        .await
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/onboard/ci-rules", crate::bff_base()))
+            .json(&payload),
+    )
+    .await
     {
         Ok(response) => match response.json().await {
             Ok(v) => v,
@@ -155,6 +158,7 @@ struct CiStoryTier {
 /// File one CI-story tier for `repo`. A delivery refusal shows as the notice under the clicked
 /// button; a filed story or any other failure keeps the panel's message line.
 async fn file_ci_story(
+    folder: AppFolder,
     repo: String,
     tier: CiStoryTier,
     mut busy: Signal<bool>,
@@ -168,7 +172,7 @@ async fn file_ci_story(
         story,
         rules,
     } = tier;
-    match wire_ci_rules_tier(&repo, tier_name, rules).await {
+    match wire_ci_rules_tier(&folder, &repo, tier_name, rules).await {
         Delivery::Done(Ok(url)) => {
             msg.set(format!("Filed {story} CI-rules story for {repo}: {url}"));
         }
@@ -209,6 +213,7 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
 
 #[component]
 fn CiRulesPanelBody(repos: Vec<String>, rules: Vec<CiRuleItem>) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut msg = use_signal(String::new);
     let mut busy = use_signal(|| false);
     // The delivery notice under a refused CI-story button (#1281), cleared on the next click.
@@ -300,7 +305,7 @@ fn CiRulesPanelBody(repos: Vec<String>, rules: Vec<CiRuleItem>) -> Element {
                                                     msg.set(String::new());
                                                     notice.set(None);
                                                     spawn(async move {
-                                                        file_ci_story(r, tier, busy, msg, notice).await;
+                                                        file_ci_story(app_folder(), r, tier, busy, msg, notice).await;
                                                     });
                                                 },
                                                 "{button}"

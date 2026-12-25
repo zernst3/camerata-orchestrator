@@ -51,7 +51,7 @@ async fn post_uow_status_sends_wire_string_and_returns_some_on_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::post_uow_status("CAM-1", DevStatus::InProgress).await;
+    let out = super::post_uow_status(&AppFolder::default(), "CAM-1", DevStatus::InProgress).await;
 
     assert_eq!(out, Some(()));
 }
@@ -72,7 +72,7 @@ async fn post_uow_transition_ok_on_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::post_uow_transition("CAM-1", "approve-decisions").await;
+    let out = super::post_uow_transition(&AppFolder::default(), "CAM-1", "approve-decisions").await;
 
     assert!(matches!(out, TransitionOutcome::Ok));
 }
@@ -94,7 +94,7 @@ async fn post_uow_transition_maps_409_to_blocked() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::post_uow_transition("CAM-1", "approve-decisions").await;
+    let out = super::post_uow_transition(&AppFolder::default(), "CAM-1", "approve-decisions").await;
 
     match out {
         TransitionOutcome::Blocked(r) => assert_eq!(r, "decisions pending"),
@@ -867,7 +867,7 @@ async fn post_decisions_posts_serialized_records() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::post_decisions("CAM-1", &decisions).await;
+    let ok = super::post_decisions(&AppFolder::default(), "CAM-1", &decisions).await;
 
     assert!(ok);
 }
@@ -888,7 +888,7 @@ async fn mark_investigation_reviewed_true_when_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::mark_investigation_reviewed("CAM-1").await;
+    let ok = super::mark_investigation_reviewed(&AppFolder::default(), "CAM-1").await;
 
     assert!(ok);
 }
@@ -907,7 +907,7 @@ async fn mark_investigation_reviewed_false_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::mark_investigation_reviewed("CAM-1").await;
+    let ok = super::mark_investigation_reviewed(&AppFolder::default(), "CAM-1").await;
 
     assert!(!ok);
 }
@@ -942,7 +942,7 @@ async fn wire_ci_rules_tier_sends_payload_and_returns_url() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", rules).await;
+    let out = super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", rules).await;
 
     assert_eq!(out.done(), Some(Ok("http://gh/issue/1".to_string())));
 }
@@ -964,7 +964,8 @@ async fn wire_ci_rules_tier_err_uses_message() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+    let out =
+        super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;
 
     assert_eq!(out.done(), Some(Err("repo not onboarded".to_string())));
 }
@@ -986,7 +987,8 @@ async fn wire_ci_rules_tier_refusal_is_the_delivery_notice() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+    let out =
+        super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;
 
     assert_eq!(
         out,
@@ -1008,7 +1010,8 @@ async fn wire_ci_rules_tier_missing_url_is_an_error() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+    let out =
+        super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;
 
     assert_eq!(
         out.done(),
@@ -1030,7 +1033,8 @@ async fn wire_ci_rules_tier_missing_message_uses_unknown_error() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+    let out =
+        super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;
 
     assert_eq!(out.done(), Some(Err("unknown error".to_string())));
 }
@@ -1049,7 +1053,8 @@ async fn wire_ci_rules_tier_unreadable_answer_keeps_the_reason() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+    let out =
+        super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;
 
     assert_eq!(
         out.done(),
@@ -1067,12 +1072,13 @@ async fn wire_ci_rules_tier_send_error_keeps_the_reason() {
     drop(listener);
     let base = format!("http://127.0.0.1:{port}");
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &base);
-    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+    let out =
+        super::wire_ci_rules_tier(&AppFolder::default(), "o/r", "mechanical", Vec::new()).await;
 
     assert_eq!(
         out.done(),
         Some(Err(format!(
-            "request failed: error sending request for url ({base}/api/onboard/ci-rules)"
+            "request failed: the server could not be reached (error sending request for url ({base}/api/health))."
         )))
     );
 }

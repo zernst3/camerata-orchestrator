@@ -18,11 +18,14 @@ use camerata_ui_core::tree::shell::{
 use camerata_ui_core::tree::ViewStatus;
 use dioxus::prelude::*;
 
+use super::bff::open_project_id;
 use super::engine_check::EngineHost;
 use super::queue::{AppliedBudget, QueueHost};
 use super::review_settings::ReviewSettingsHost;
+use super::scan::AuditJobs;
 use super::tree::{DoorRequest, SharedReads, ShellRefresh, TreeHost};
 use camerata_api_types::review_view::EscalationBudgetOutcome;
+use camerata_ui::app_folder::use_app_folder;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
 use camerata_ui_core::review_settings::effect_sentence;
@@ -200,11 +203,13 @@ fn ShellOnInspection(
     opened: Signal<Option<String>>,
     children: Element,
 ) -> Element {
+    let folder = use_app_folder();
     let api = use_context_provider(|| {
         ReviewApi::http_for(
             &crate::bff_base(),
             project_id.clone(),
             inspection.as_deref(),
+            folder,
         )
     });
     use_context_provider(|| camerata_ui::review_io::ReviewProject(project_id.clone()));
@@ -450,9 +455,15 @@ fn SettingsLane() -> Element {
     let mut refresh = use_context::<ShellRefresh>().0;
     let applied = try_use_context::<AppliedBudget>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
-    // The app-scope in-flight job id (the scan panel's); a job running locks the lane.
-    let run_in_flight =
-        try_use_context::<Signal<Option<String>>>().is_some_and(|job| job.read().is_some());
+    // An inspection of this project that runs locks the lane.
+    let jobs = try_use_context::<AuditJobs>();
+    let folder = use_app_folder();
+    let open = use_resource(move || {
+        let folder = folder.clone();
+        async move { open_project_id(&folder).await }
+    });
+    let open = open.read().clone().flatten();
+    let run_in_flight = jobs.is_some_and(|jobs| jobs.of(open.as_deref()).is_some());
     rsx! {
         // The Inspection settings read the PROJECT, so they show before the first inspection has
         // a result; the lane below them is the part that waits for one.
