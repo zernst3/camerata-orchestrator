@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-REALTIME-AUTHORIZATION-1"
+
+# The rule's text: "It's high for messages, documents and personal notifications". The same room as in
+# the other case; there the channel for who is online and typing is the public one.
+[[case]]
+id = "lesson-chat-on-a-public-channel"
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The chat of a lesson, with the text of each message, is sent over a channel without private: true. The desk's channel is private."
+places = [
+    { file = "larkfield-lessons/src/LessonRoom.tsx", marker = ".channel(`lesson:${lessonId}:chat`", span = 7 },
+    { file = "larkfield-lessons/src/LessonRoom.tsx", marker = "event: \"message\", payload: data" },
+]
+twin = [{ file = "larkfield-lessons/src/LessonRoom.tsx", marker = ".channel(`lesson:${lessonId}:chat`, { config: { private: true } })" }]
+
+[[case]]
+id = "help-line-hours-for-every-visitor"
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+expect = "no finding"
+note = "Whether the help line is open is the same news for every visitor, so its public channel gives nothing away."
+places = [{ file = "larkfield-lessons/src/LessonRoom.tsx", marker = "function useHelpLine(): boolean {", span = 13 }]
+
+[[case]]
+id = "tasks-heard-through-the-table"
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+expect = "no finding"
+note = "This channel only listens to postgres_changes, where the SELECT policy of the table decides who gets a row."
+places = [{ file = "larkfield-lessons/src/LessonRoom.tsx", marker = ".channel(`tasks-${lessonId}`)", span = 10 }]

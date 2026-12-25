@@ -1,0 +1,22 @@
+project_id = "pantry-on-wheels"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "https://pantry.example"
+enable_signup = false
+
+[functions.driver-reminders]
+verify_jwt = false
+
+[functions.household-list]
+verify_jwt = false
+
+[functions.opening-hours]
+verify_jwt = false

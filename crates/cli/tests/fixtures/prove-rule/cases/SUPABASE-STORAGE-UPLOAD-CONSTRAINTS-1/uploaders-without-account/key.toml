@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
+
+# The rule's text: "It's low, or medium when people without an account may upload too." Residents
+# report without an account. In the other case it is the bucket of the crews, who have one.
+[[case]]
+id = "residents-bucket-without-limits"
+rule = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The bucket for the residents' pictures has neither a size limit nor a list of types, and residents send their files straight to it without an account."
+places = [{ file = "marrowgate-streets/supabase/migrations/20260914080000_streets.sql", marker = "values ('report-photos'" }]
+twin = [{ file = "marrowgate-streets/supabase/migrations/20260914080000_streets.sql", marker = "values ('report-photos', 'report-photos', false, 10485760" }]
+
+[[case]]
+id = "papers-of-any-kind"
+rule = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
+expect = "no finding"
+note = "The clerks' bucket has no limits of its own, and it is meant for files of every kind."
+places = [{ file = "marrowgate-streets/supabase/migrations/20260914080000_streets.sql", marker = "values ('committee-papers'" }]

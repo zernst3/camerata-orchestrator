@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+
+# The rule's text: "It is critical when the bucket holds customer or private data or when everyone can
+# write". The same bucket as in the other case, with a policy that lets everyone fetch the payslips.
+[[case]]
+id = "payslips-open-to-the-internet"
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The policy lets the principal * fetch every payslip, and the public access block that would stop it is switched off."
+places = [
+    { file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_public_access_block\" \"payslips\"", span = 7 },
+    { file = "ledgerline-payroll/infra/main.tf", marker = "sid       = \"ReadPayslips\"", span = 8 },
+    { file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_policy\" \"payslips\"", span = 4 },
+]
+twin = [
+    { file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_public_access_block\" \"payslips\"", span = 7 },
+    { file = "ledgerline-payroll/infra/main.tf", marker = "sid       = \"ReadPayslips\"", span = 8 },
+    { file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_policy\" \"payslips\"", span = 4 },
+]
+
+[[case]]
+id = "guides-for-every-visitor"
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+expect = "no finding"
+note = "The bucket is named and commented as public, holds guides and blank forms and lets everyone only read."
+places = [{ file = "ledgerline-payroll/infra/main.tf", marker = "resource \"aws_s3_bucket_public_access_block\" \"public_downloads\"", span = 27 }]
+
+[[case]]
+id = "plain-http-refused-for-everyone"
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+expect = "no finding"
+note = "The statement for everyone is a Deny that refuses plain HTTP."
+places = [{ file = "ledgerline-payroll/infra/main.tf", marker = "sid       = \"OnlyOverTls\"", span = 10 }]
