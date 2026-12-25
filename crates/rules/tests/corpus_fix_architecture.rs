@@ -545,7 +545,7 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
                 "A setting that moves the login out of memory into a place that scripts can read is the app's own choice and is the serious case",
                 "Whether requests are protected against forgery is covered by SEC-CSRF-SERVER-RENDERED-FORMS-1",
                 "No secret key",
-                "usually high severity",
+                "Breaking this is high severity",
                 "cookies of @supabase/ssr are not HttpOnly either",
             ],
             gone: &["Session and auth tokens never live in JS-accessible storage"],
