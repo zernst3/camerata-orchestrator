@@ -7,6 +7,7 @@ use camerata_api_types::audit::{
 use super::*;
 use crate::ai_audit::{FailedPass, FailureClass};
 use crate::review_tree::{FixNode, NodeKind, NodeLevel, ReviewTree, TextSource, TreeNode};
+use camerata_api_types::areas::{self, Area};
 
 /// One Fix of a fixture: its id, effort, worst severity, how many places, and its category key.
 struct Fx {
@@ -60,7 +61,7 @@ fn report_of(code_lines: usize, fixes: &[Fx], extra: Vec<Finding>) -> ScanReport
         let rule_id = format!("RULE-{}-1", f.id.to_ascii_uppercase());
         let sub = format!("sub:{}", f.id);
         let rule = format!("rule:{rule_id}");
-        let cat = format!("cat:{}", f.category);
+        let cat = "cat:security".to_string();
         let mut places = Vec::new();
         for p in 0..f.places {
             let place = FixPlace {
@@ -76,6 +77,7 @@ fn report_of(code_lines: usize, fixes: &[Fx], extra: Vec<Finding>) -> ScanReport
                 severity: f.severity.to_string(),
                 effort: f.effort.map(str::to_string),
                 kind: Some(FindingKind::Defect),
+                category: Some(f.category.to_string()),
                 group_path: vec![cat.clone(), rule.clone(), sub.clone()],
                 ..Finding::default()
             });
@@ -166,16 +168,6 @@ fn the_structural_share_trips_only_over_forty_percent() {
     }
 }
 
-/// The architecture category is the tree's `cat:arch-conformance`, which the export shows as
-/// "Architecture": the name the design asked to confirm.
-#[test]
-fn the_architecture_category_is_the_one_the_export_calls_architecture() {
-    assert_eq!(
-        crate::report_export::category_display_label(ARCHITECTURE_CATEGORY_KEY),
-        "Architecture"
-    );
-}
-
 /// A rule whose enforcement tier is architectural is structural wherever the tree puts it.
 #[test]
 fn a_rule_of_the_architectural_tier_is_structural_in_any_category() {
@@ -206,7 +198,7 @@ fn convention_row(category: &str, rule: &str, kind: FindingKind) -> Finding {
         severity: "info".to_string(),
         kind: Some(kind),
         group_path: vec![
-            format!("cat:{category}"),
+            areas::node_id(Area::of_category(category)),
             format!("rule:{rule}"),
             format!("sub:{rule}/1"),
         ],
@@ -263,7 +255,7 @@ fn an_area_is_unsettled_only_over_thirty_percent_of_its_assessed_rules() {
         let a = advisory(&report_of(BIG, &[], area("testing-style", unsettled)));
         let c = &a.rewrite_signals.unsettled_areas;
         assert_eq!(c.areas.len(), 1);
-        assert_eq!(c.areas[0].category, "Testing");
+        assert_eq!(c.areas[0].category, "Tests");
         assert_eq!(c.areas[0].assessed_rules, 10);
         assert_eq!(c.areas[0].unsettled_rules, unsettled);
         assert_eq!(c.areas[0].unsettled, is_unsettled, "{c:?}");
@@ -272,12 +264,7 @@ fn an_area_is_unsettled_only_over_thirty_percent_of_its_assessed_rules() {
 
 #[test]
 fn unsettled_areas_trip_only_over_half_of_the_assessed_areas() {
-    let cats = [
-        "injection",
-        "authorization",
-        "performance",
-        "error-handling",
-    ];
+    let cats = ["injection", "authorization", "performance", "testing-style"];
     for (unsettled_areas, over) in [(1, false), (2, false), (3, true)] {
         let mut rows = Vec::new();
         for (i, cat) in cats.iter().enumerate() {

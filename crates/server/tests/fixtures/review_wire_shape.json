@@ -1001,6 +1001,7 @@
           "escalated": "number",
           "held": "number",
           "new_since_decision": "number",
+          "open": "number",
           "outliers": "number",
           "sites": "number",
           "stale": "number",

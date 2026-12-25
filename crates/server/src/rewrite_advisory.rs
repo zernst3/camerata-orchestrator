@@ -69,8 +69,9 @@ pub const SIGNALS_TO_FIRE: usize = 2;
 pub const MIN_CODE_LINES: usize = 2_000;
 /// Guard: over this share (percent) of the Fixes without an effort estimate is not enough to say.
 pub const MAX_UNESTIMATED_PERCENT: u64 = 20;
-/// The review tree's architecture category (`cat:arch-conformance`, shown as "Architecture" by
-/// [`crate::report_export::category_display_label`]).
+/// The problem category of a break with the architecture
+/// ([`crate::review_tree::ProblemCategories`]). It is not the area Architecture, which also holds
+/// rules about plain code quality: the threshold was set on problems of this category.
 pub const ARCHITECTURE_CATEGORY_KEY: &str = "arch-conformance";
 
 // ── The shapes ──────────────────────────────────────────────────────────────────────────────
@@ -300,19 +301,12 @@ fn is_problem(f: &Finding) -> bool {
     )
 }
 
-/// The review-tree category key of a row (`arch-conformance`), from its tree path, else from its
-/// rule id the way the tree places it.
-fn category_key(f: &Finding) -> String {
-    if let Some(cat) = f.group_path.first() {
-        return cat.strip_prefix("cat:").unwrap_or(cat).to_string();
-    }
-    crate::ai_audit::categorize_rule_id(&f.rule_id)
-        .or_else(|| f.category.clone())
-        .unwrap_or_else(|| crate::review_tree::UNCATEGORISED.to_string())
-}
-
-fn is_structural(f: &Finding, corpus: Option<&camerata_rules::RuleSet>) -> bool {
-    category_key(f) == ARCHITECTURE_CATEGORY_KEY
+fn is_structural(
+    f: &Finding,
+    categories: &crate::review_tree::ProblemCategories,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> bool {
+    categories.of_row(f) == ARCHITECTURE_CATEGORY_KEY
         || corpus
             .and_then(|c| c.get_by_id(&f.rule_id))
             .is_some_and(|r| r.enforcement == camerata_rules::EnforcementKind::Architectural)
@@ -374,6 +368,7 @@ fn tally_fixes(report: &ScanReport, corpus: Option<&camerata_rules::RuleSet>) ->
         structural: bool,
     }
     let mut rows: BTreeMap<String, Rows<'_>> = BTreeMap::new();
+    let categories = crate::review_tree::ProblemCategories::of(&report.findings);
     for f in report.findings.iter().filter(|f| is_problem(f)) {
         let fix = index.fix_id_of(f);
         if fix.is_empty() {
@@ -389,7 +384,7 @@ fn tally_fixes(report: &ScanReport, corpus: Option<&camerata_rules::RuleSet>) ->
         let sub = f.group_path.get(2).map_or("", String::as_str);
         entry.by_sub.entry(sub).or_default().push(effort);
         entry.worst = entry.worst.min(severity_rank(&f.severity));
-        entry.structural |= is_structural(f, corpus);
+        entry.structural |= is_structural(f, &categories, corpus);
     }
     index
         .fixes()
@@ -466,9 +461,10 @@ fn structural_share(fixes: &[&FixTally]) -> Structural {
     }
 }
 
-fn unsettled_areas(report: &ScanReport) -> Unsettled {
-    // Category key, then rule id, then whether the rule departed or had no convention.
-    let mut by_area: BTreeMap<String, BTreeMap<&str, bool>> = BTreeMap::new();
+fn unsettled_areas(report: &ScanReport, corpus: Option<&camerata_rules::RuleSet>) -> Unsettled {
+    // Area, then rule id, then whether the rule departed or had no convention.
+    let mut by_area: BTreeMap<Option<camerata_api_types::areas::Area>, BTreeMap<&str, bool>> =
+        BTreeMap::new();
     for f in &report.findings {
         let unsettled = match &f.kind {
             Some(FindingKind::Deviation(_)) | Some(FindingKind::NoConvention(_)) => true,
@@ -476,7 +472,7 @@ fn unsettled_areas(report: &ScanReport) -> Unsettled {
             _ => continue,
         };
         let rule = by_area
-            .entry(category_key(f))
+            .entry(crate::review_tree::area_of_row(f, corpus))
             .or_default()
             .entry(f.rule_id.as_str())
             .or_insert(false);
@@ -484,11 +480,11 @@ fn unsettled_areas(report: &ScanReport) -> Unsettled {
     }
     let areas: Vec<Area> = by_area
         .into_iter()
-        .map(|(key, rules)| {
+        .map(|(area, rules)| {
             let assessed_rules = rules.len();
             let unsettled_rules = rules.values().filter(|u| **u).count();
             Area {
-                category: crate::report_export::category_display_label(&key),
+                category: camerata_api_types::areas::label_of(area).to_string(),
                 assessed_rules,
                 unsettled_rules,
                 unsettled: over_percent(
@@ -648,7 +644,7 @@ pub fn compute(report: &ScanReport, corpus: Option<&camerata_rules::RuleSet>) ->
     let signals = Signals {
         fix_hours_per_kloc: fix_hours(&estimated, report.code_lines),
         structural_share: structural_share(&estimated),
-        unsettled_areas: unsettled_areas(report),
+        unsettled_areas: unsettled_areas(report, corpus),
         repeat_cause_share: repeat_cause(&estimated),
     };
     let critical_high_fixes = all.iter().filter(|fx| fx.worst <= 1).count();

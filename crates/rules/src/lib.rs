@@ -24,6 +24,8 @@ use thiserror::Error;
 pub mod applies_to;
 pub use applies_to::AppliesTo;
 
+pub mod areas;
+
 pub mod candidates;
 pub use candidates::{CandidateLocator, Candidates};
 

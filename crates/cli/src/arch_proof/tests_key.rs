@@ -559,3 +559,47 @@ fn a_case_key_may_leave_out_story_and_severity_and_an_app_key_may_not() {
     // What is given is checked as before.
     assert!(parse_case_key(&short.replace("\"src/a.ts\"", "\"\""), "a case").is_err());
 }
+
+#[test]
+fn a_planted_case_of_one_rule_may_say_which_severity_is_right() {
+    let with = |lines: &str| GOOD.replacen("shape = \"", &format!("{lines}\nshape = \""), 1);
+    let read = |lines: &str| parse_case_key(&with(lines), "a case");
+    let accepted = |lines: &str| {
+        let key = read(lines).expect("it reads");
+        let of = key.cases.iter().find(|c| c.expect == Expect::Finding);
+        of.expect("a planted case").accepted
+    };
+    assert!(!accepted("").is_stated(), "both may be left out");
+    let low = accepted("lowest_severity = \"high\"");
+    assert_eq!((low.lowest, low.highest), (Some(Severity::High), None));
+    assert_eq!(low.words(), "at least high");
+    let high = accepted("highest_severity = \"medium\"");
+    assert_eq!((high.lowest, high.highest), (None, Some(Severity::Medium)));
+    assert_eq!(high.words(), "at most medium");
+    let one = accepted("lowest_severity = \"high\"\nhighest_severity = \"high\"");
+    assert_eq!(one.words(), "high");
+    let two = accepted("lowest_severity = \"medium\"\nhighest_severity = \"high\"");
+    assert_eq!(two.words(), "medium to high");
+
+    let refused = |lines: &str| read(lines).expect_err("refused").to_string();
+    let said = refused("lowest_severity = \"high\"\nhighest_severity = \"low\"");
+    assert!(
+        said.contains("lowest severity is above its highest"),
+        "{said}"
+    );
+    let said = refused("lowest_severity = \"info\"");
+    assert!(said.contains("info is not a severity"), "{said}");
+    // The key of an app has its rule's range and does not take these.
+    let said = parse_key(&with("lowest_severity = \"high\""), "an app").expect_err("refused");
+    assert!(
+        said.to_string().contains("only in the case of one rule"),
+        "{said}"
+    );
+    // A correct look-alike is not rated.
+    let trap = GOOD.replace(
+        "expect = \"no finding\"",
+        "expect = \"no finding\"\nlowest_severity = \"high\"",
+    );
+    assert_ne!(trap, GOOD);
+    assert!(parse_case_key(&trap, "a case").is_err());
+}

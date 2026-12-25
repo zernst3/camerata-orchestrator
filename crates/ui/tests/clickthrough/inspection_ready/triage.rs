@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 use crate::full_app::INSPECTION;
-use crate::node_chevron;
+use crate::open_node;
 use crate::support::{get_json, js_str, Seed, Stack, Strip};
 
 /// The rule whose sub-group the test triages.
@@ -82,11 +82,11 @@ pub(super) fn decidable_rows(stack: &Stack) -> (String, Vec<Row>) {
 /// Open the tree down to `subgroup` with a click on each chevron and wait for its rows.
 pub(super) fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
     for node in [
-        "cat:injection".to_string(),
+        "cat:security".to_string(),
         format!("rule:{RULE}"),
         subgroup.to_string(),
     ] {
-        stack.click(&node_chevron(&node), "");
+        open_node(stack, &node);
     }
     stack.wait_for(
         "the sub-group's sites",

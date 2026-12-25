@@ -34,6 +34,24 @@ of the app; the server is there for the look-alike.
 parser gets one more entry in which story and severity may be left out, since the library already
 holds the rule's severity.
 
+### Several cases and the right severity
+
+Added on 2026-12-24. The operator reads high and critical closely and only
+skims medium and low, and nothing raises a rating of the agent finder that is too low: a rule's
+`min_severity` is only guidance for it. So a rule is not proven by a fault that is found and rated
+too low.
+
+- The planted case may say `lowest_severity` and `highest_severity`, each optional. They stand on the
+  case and not on its rule, because two cases of one rule expect different ones.
+- A rule with several cases has one folder for each below its own: `<RULE-ID>/<case>/fault`, `right`
+  and `key.toml`. A rule with one case stays as it is, and its kept results stay valid. A folder that
+  is a case and holds others too is refused. The name of a case's folder is held to the same check as
+  the key's text: it is in no file of the case and in no call.
+- A pair is the same fault once harmless and once serious, in the same code but for the lines that
+  make the difference. The first is `ARCH-NO-PAN-STORAGE-1`. The rule says "Storing or logging it is
+  critical. Only passing it on to the provider is high." The look-alikes of both cases are the
+  ferry's own gift card, whose number the server does take, and a receipt with the last four digits.
+
 ## The inspection
 
 Each repetition is two inspections, `fault` and `right`, with nothing carried between them.
@@ -72,6 +90,18 @@ all of them: each inspection may spend what is left.
 - **Found, but held for review**: every row that reports the fault is one a real inspection holds back
   (its quoted code was not found, or it is marked `needs-review`). This is no pass. Where nothing is
   wrong, a held row is wrong like any other.
+- **Rated too low** or **too severe**: found and nothing wrong, but outside the severities the key
+  accepts. Both fail, each in its own words, and neither is called a miss. `right` is then not paid
+  for. The severity that counts is the one triage shows, after every limit; the AI's own stands
+  beside it when they differ. When several rows report the fault, the most severe one that is not held
+  counts: it is what the reader sees first, for a case that is too low as well as one that is too
+  severe.
+- **Severity unclear**: the row is shared with another rule. The engine makes one row of related rules
+  at one place and keeps the highest severity, without what each rule had. That severity may be the
+  other rule's, so the repetition is no pass and says whose row it shares. A row that is filed under
+  the rule and was not raised by what it took in is not in doubt, and a row of the rule alone counts
+  first. Keeping each source's severity in the engine's row would settle more of these cases. It
+  changes the saved report, so it is not done here.
 - A row counts under the rule it is filed under, as `arch_proof` counts it. Rows under other rules or
   without one are listed and decide nothing.
 - An inspection with a failed part that can change its problems, or in which the rule was not
@@ -84,8 +114,13 @@ Each repetition is kept in the operator's state folder, `rule-proofs/<RULE-ID>.j
 repository: the hash of the rule text, the hash of the case, the models, the backend, the efficiency
 measures, the build, cost, the result, and for `fault` and `right` apart the tokens and whether the
 rule was read alone in one part. A rule is **proven** when its last three judged repetitions with
-the same rule text, case, models, backend and efficiency measures all pass. When the rule text or
-the case has changed since, the proof is **out of date**. `--status` prints this without a call. The
+the same rule text, case, models, backend and efficiency measures all pass, for each of its cases and
+with the same models, backend and measures for all of them.
+Its severity is proven by a count of its own, three right ratings in a row for each case that expects
+some, and only when one case names a lowest severity. When the rule text or
+the case has changed since, the proof is **out of date**. `--status` prints this without a
+call, and says in the same line when the results are of another model than a run without a model flag
+would use now. The
 older results are read and the file is opened before the first call; a paid result that cannot be
 kept is still printed.
 
@@ -109,7 +144,7 @@ planted place; no word, name or comment gives the fault away and no key text is 
 inspection would select the rule. A rule the AI reads needs a case or a line in `without-case.txt`,
 which may only shrink.
 
-## Cases in this change
+## Cases in the first change
 
 Three, enough to test the command: two in one file, and one between two files of an app, with its
 server as a second repository. The rest come when the rule texts are settled.
@@ -122,3 +157,12 @@ server as a second repository. The rest come when the rule texts are settled.
 3. Other models, another backend or other efficiency measures start a new count to three. Another build is only recorded.
 4. A fault between two repositories cannot be found today. The case format stays as it is, so such a
    case later needs only new folders and a key.
+
+## What the severity check does not show
+
+- The group reviewer is left out, so a change it makes to a severity is not seen. It can give a
+  consistency deviation back what the deviation limit took off, and it can hold a row it doubts and
+  give it back the finder's rating.
+- A limit in the engine can lower a right rating, and the one raise that is left (access without a
+  sign-in) can lift one that was too low. That is judged as it reaches the operator. The AI's own
+  rating beside it shows whether the model or a limit was wrong.

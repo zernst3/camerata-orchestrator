@@ -1044,6 +1044,8 @@ pub(crate) fn TreeHost(
     let mut tree_error = use_signal(|| Option::<String>::None);
     let mut tree_loading = use_signal(|| true);
     let mut state = use_signal(TreeState::default);
+    let narrowed = use_memo(move || !state.read().view.is_default());
+    super::export_gate::use_narrowed_table("tree", narrowed);
     let mut focus = use_signal(|| PaneFocus::Elsewhere);
     let mut prompt = use_signal(|| Option::<TreePrompt>::None);
     let mut undo = use_signal(|| Option::<TreeUndo>::None);
@@ -1604,6 +1606,7 @@ pub(crate) fn TreeHost(
     // A decision on a row that carries other rules at its place is a decision on the place
     // (D2): the plan names every rule it writes and every rule it leaves out, and the reason is
     // required. Returns false for a row that carries nothing, which decides as before.
+    let place_api = api.clone();
     let open_place = use_callback(move |st: TriageState| -> bool {
         let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() else {
             return false;
@@ -1624,14 +1627,55 @@ pub(crate) fn TreeHost(
             &decision,
             &state.peek().place_unticked,
         );
-        prompt.set(Some(TreePrompt::Batch {
-            node: plan.node.clone(),
+        let view = state.peek().view.clone();
+        let mut open_prompt = move |mut plan: BatchPlan, mut ruling, place: &[SiteRow]| {
+            camerata_ui_core::tree::place::note_place_hidden_by_view(
+                &mut plan,
+                Option::as_mut(&mut ruling),
+                place,
+                &view,
+            );
+            prompt.set(Some(TreePrompt::Batch {
+                node: plan.node.clone(),
+                state: st,
+                plan,
+                reason: String::new(),
+                error: None,
+                ruling,
+            }));
+        };
+        // The rows of the place, to say how many of them the view hides. With every row shown
+        // nothing is hidden, and nothing has to be read.
+        if state.peek().view.is_default() {
+            open_prompt(plan, ruling, &[]);
+            return true;
+        }
+        let place = plan.node.clone();
+        prompt.set(Some(TreePrompt::Planning {
+            node: place.clone(),
             state: st,
-            plan,
-            reason: String::new(),
-            error: None,
-            ruling,
+            read: 0,
+            total: row.carries.len() + 1,
         }));
+        let api = place_api.clone();
+        let loaded = row.carries.iter();
+        let loaded = loaded.filter_map(|c| state.peek().site(&c.node_id, &c.site_key).cloned());
+        let loaded: Vec<SiteRow> = loaded.collect();
+        spawn(async move {
+            let rows = place_rows(&*api.reads, loaded, &row).await;
+            // The reviewer may have closed the prompt while the rows were coming.
+            if !matches!(prompt.peek().as_ref(), Some(TreePrompt::Planning { node, .. }) if *node == place)
+            {
+                return;
+            }
+            match rows {
+                Ok(rows) => open_prompt(plan, ruling, &rows),
+                Err(message) => prompt.set(Some(TreePrompt::PlanFailed {
+                    node: place,
+                    message,
+                })),
+            }
+        });
         true
     });
     // A jump to another finding (#1137): remember the row the reviewer is on, so "Back to" can
@@ -2339,6 +2383,28 @@ pub(crate) async fn plan_batch(
         on_page,
     )
     .await
+}
+
+/// The rows of the place `carrier` heads: itself and every row it carries. Those not in `loaded`,
+/// which the tree has read, are read now. A row that is not found is left out here and counts as
+/// hidden (`note_place_hidden_by_view`).
+async fn place_rows(
+    reads: &dyn camerata_ui::review_source::ReviewSource,
+    loaded: Vec<SiteRow>,
+    carrier: &SiteRow,
+) -> Result<Vec<SiteRow>, String> {
+    let mut rows = vec![carrier.clone()];
+    rows.extend(loaded);
+    for carried in &carrier.carries {
+        if rows.iter().any(|r| r.site_key == carried.site_key) {
+            continue;
+        }
+        let read = read_all_sites(reads, &carried.node_id, |_, _| {})
+            .await
+            .map_err(|e| e.message)?;
+        rows.extend(read.into_iter().find(|r| r.site_key == carried.site_key));
+    }
+    Ok(rows)
 }
 
 /// The same plan, with a count of the rows `view` hides that the decision still covers: the

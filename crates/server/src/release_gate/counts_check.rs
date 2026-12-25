@@ -122,6 +122,16 @@ pub(super) fn severity_slot(s: &str) -> usize {
     }
 }
 
+/// The rows of the dependencies file by severity: critical, high, medium, low. The scorecard counts
+/// them in the Security row (#1789).
+pub(super) fn advisories_by_severity(entries: &Entries) -> [usize; 4] {
+    let mut counts = [0; 4];
+    for row in array_of(entries, DEPENDENCIES_JSON).unwrap_or_default() {
+        counts[severity_slot(row["severity"].as_str().unwrap_or_default())] += 1;
+    }
+    counts
+}
+
 /// The recount, from the archive's own files, with a tally written for this check alone. A file
 /// it needs that is missing or of the wrong shape is a problem, never a pass (fail closed).
 pub(super) fn recount(
@@ -941,7 +951,8 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
             )),
         }
     }
-    // The scorecard's Total row on Start here: the problems by severity and in all.
+    // The scorecard's Total row on Start here: the problems and the vulnerable packages by severity
+    // and in all.
     let sev = &want.problems.by_severity;
     let total_row: Option<Vec<usize>> = start
         .iter()
@@ -955,12 +966,13 @@ fn workbook_problems(entries: &Entries, want: &ReportCounts) -> Vec<Problem> {
                 })
                 .collect()
         });
+    let [critical, high, medium, low] = advisories_by_severity(entries);
     let wanted = vec![
-        sev.critical,
-        sev.high,
-        sev.medium,
-        sev.low,
-        want.problems.total,
+        sev.critical + critical,
+        sev.high + high,
+        sev.medium + medium,
+        sev.low + low,
+        want.problems.total + critical + high + medium + low,
     ];
     match total_row {
         Some(printed) if printed != wanted => problems.push(problem(

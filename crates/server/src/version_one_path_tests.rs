@@ -39,7 +39,7 @@ async fn library_option(rule: &str, option: &str) -> camerata_rules::RuleOption 
 }
 
 /// The rig's fake model and fixture repository, and the server state with every part off.
-fn rig_with_every_part_off() -> (AppRig, AppState) {
+pub(crate) fn rig_with_every_part_off() -> (AppRig, AppState) {
     // No stage is called "none": nothing is down.
     let rig = app_rig("drop:none", false);
     let mut state = rig.state.clone();
@@ -51,7 +51,7 @@ fn rig_with_every_part_off() -> (AppRig, AppState) {
 }
 
 /// One request through the whole router: `200`, and never the switched-off refusal.
-async fn call(state: &AppState, method: &str, uri: &str, body: Value) -> Vec<u8> {
+pub(crate) async fn call(state: &AppState, method: &str, uri: &str, body: Value) -> Vec<u8> {
     let request = Request::builder()
         .method(method)
         .uri(uri)
@@ -75,12 +75,12 @@ async fn call(state: &AppState, method: &str, uri: &str, body: Value) -> Vec<u8>
     bytes
 }
 
-async fn get(state: &AppState, uri: &str) -> Value {
+pub(crate) async fn get(state: &AppState, uri: &str) -> Value {
     let bytes = call(state, "GET", uri, Value::Null).await;
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{uri}: {e}"))
 }
 
-async fn post(state: &AppState, uri: &str, body: Value) -> Value {
+pub(crate) async fn post(state: &AppState, uri: &str, body: Value) -> Value {
     let bytes = call(state, "POST", uri, body).await;
     let answer: Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{uri}: {e}"));
     assert_ne!(answer["ok"], json!(false), "{uri}: {answer}");
@@ -88,7 +88,7 @@ async fn post(state: &AppState, uri: &str, body: Value) -> Value {
 }
 
 /// Start an inspection over HTTP and wait for its end; the finished job as the app polls it.
-async fn inspect(state: &AppState, request: &Value) -> Value {
+pub(crate) async fn inspect(state: &AppState, request: &Value) -> Value {
     let started = post(state, "/api/onboard/audit/start", request.clone()).await;
     let job = started["job_id"].as_str().expect("a job id").to_string();
     finished(state, &job).await;

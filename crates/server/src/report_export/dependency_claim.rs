@@ -24,8 +24,9 @@ pub(crate) fn audit_ran(report: &ScanReport) -> bool {
             .is_some_and(|s| matches!(s.osv, FeedStamp::NotChecked { .. }))
 }
 
-/// Whether the audit ran and no coverage note says it left something out (M11).
-fn fully_checked(report: &ScanReport) -> bool {
+/// Whether the audit ran and no coverage note says it left something out (M11). A report with no
+/// record of an audit does not show that it ran.
+pub(crate) fn fully_checked(report: &ScanReport) -> bool {
     audit_ran(report)
         && report
             .coverage_notes

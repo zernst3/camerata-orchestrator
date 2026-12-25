@@ -121,8 +121,8 @@ fn signal_lines(a: &RewriteAdvisory) -> Vec<String> {
             verdict(hours.over)
         ),
         format!(
-            "Structural share: {} percent of the Fix hours are on architectural rules or in the \
-             Architecture area. Starting threshold: over {STRUCTURAL_SHARE_OVER_PERCENT} percent. \
+            "Structural share: {} percent of the Fix hours are on architectural rules or on \
+             problems with the architecture. Starting threshold: over {STRUCTURAL_SHARE_OVER_PERCENT} percent. \
              {}",
             dec(structural.percent),
             verdict(structural.over)

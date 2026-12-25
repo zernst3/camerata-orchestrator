@@ -6,7 +6,7 @@
 //! The gate itself stays mechanical in `release_gate.rs`; this only mirrors it. The count and the
 //! set of held rows come only from `ExportGateView`: nothing is recomputed here.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use camerata_api_types::review_view::{ExportGateView, TreeView};
 use camerata_ui_core::held_tree::{held_tree, HeldLevel, HeldNode};
@@ -40,6 +40,9 @@ pub(crate) struct HeldRows {
     /// which rows need a decision of their own, and with no answer the table cannot tell, so it
     /// decides nothing (#615).
     pub read: Signal<GateRead>,
+    /// The tables on screen that a filter narrows now, by name. The package is never narrowed, so
+    /// the export panel says so while there is one ([`PackageHoldsAll`]).
+    pub narrowed: Signal<BTreeSet<&'static str>>,
 }
 
 /// How the release gate's last read went, for the group actions that wait on it.
@@ -65,6 +68,42 @@ impl HeldRows {
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
             read: Signal::new(GateRead::Reading),
+            narrowed: Signal::new(BTreeSet::new()),
+        }
+    }
+}
+
+/// Tell the export panel whether a filter narrows the table `name`. A table that leaves the screen
+/// narrows nothing.
+pub(crate) fn use_narrowed_table(name: &'static str, narrowed: Memo<bool>) {
+    let shared = try_use_context::<HeldRows>();
+    let say = move |now: bool| {
+        if let Some(mut h) = shared {
+            if h.narrowed.peek().contains(name) != now {
+                let mut names = h.narrowed.write();
+                if now {
+                    names.insert(name);
+                } else {
+                    names.remove(name);
+                }
+            }
+        }
+    };
+    use_effect(move || say(narrowed()));
+    use_drop(move || say(false));
+}
+
+/// The line beside the package button while a filter narrows the table: a filter is for reading,
+/// and the package holds every finding.
+#[component]
+pub(crate) fn PackageHoldsAll() -> Element {
+    let shared = try_use_context::<HeldRows>();
+    if shared.is_none_or(|h| h.narrowed.read().is_empty()) {
+        return rsx! {};
+    }
+    rsx! {
+        p { class: "section-hint export-holds-all", role: "status",
+            {camerata_ui_core::export_panel::PACKAGE_HOLDS_ALL}
         }
     }
 }

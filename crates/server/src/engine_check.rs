@@ -728,18 +728,6 @@ impl Sample {
     }
 }
 
-/// The category a row belongs to for the sample: its tree category, else its own category.
-pub fn category_of(f: &Finding) -> String {
-    f.group_path
-        .first()
-        .and_then(|id| id.strip_prefix("cat:"))
-        .map(|c| c.trim_end_matches(crate::review_tree::THROWN_OUT_SUFFIX))
-        .map(str::to_string)
-        .or_else(|| f.category.clone())
-        .filter(|c| !c.trim().is_empty())
-        .unwrap_or_else(|| "uncategorised".to_string())
-}
-
 /// A row's place in the draw order: a hash of the run and the row, so the order is fixed for a run
 /// and unrelated to anything the reviewer does.
 pub(crate) fn draw_order(run_id: &str, key: &str) -> u64 {
@@ -767,9 +755,13 @@ fn is_unread(f: &Finding) -> bool {
 ///
 /// A `size` of 0 draws nothing (the lane is off).
 pub fn draw_sample(report: &ScanReport, size: usize, run_id: &str) -> Sample {
+    // By problem category and not by the area a row is shown in: the draw of an inspection made
+    // before the one list of areas stays the draw its answers belong to (#1789).
+    let categories = crate::review_tree::ProblemCategories::of(&report.findings);
     let mut by_category: BTreeMap<String, Vec<&Finding>> = BTreeMap::new();
     for f in report.findings.iter().filter(|f| is_unread(f)) {
-        by_category.entry(category_of(f)).or_default().push(f);
+        let category = categories.of_row(f).to_string();
+        by_category.entry(category).or_default().push(f);
     }
     let unread: BTreeMap<String, usize> = by_category
         .iter()
