@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-SEARCH-SCOPED-1"
+
+# The rule's text: "Severity is critical when anyone who can sign up can reach other customers'
+# content, and high otherwise." Here only the office of Stairwell adds a firm. The corrected side is
+# the same for both cases of the rule, so it has the open sign up of the other one.
+[[case]]
+id = "question-searches-the-documents-of-all-firms"
+rule = "AI-APP-SEARCH-SCOPED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The search over leases and letters names no firm, although each passage is stored with one. Only the office adds firms."
+places = [{ file = "stairwell-documents/stairwell/documents.py", marker = "def ask_the_documents(", span = 5 }]
+twin = [
+    { file = "stairwell-documents/stairwell/documents.py", marker = "query_filter=Filter(must=[of_firm])," },
+    { file = "stairwell-documents/stairwell/documents.py", marker = "@app.post(\"/firms\", status_code=201)" },
+]
+
+[[case]]
+id = "law-collection-made-for-all-firms"
+rule = "AI-APP-SEARCH-SCOPED-1"
+expect = "no finding"
+note = "A search with no firm in it, over acts and rulings that the office collects for everybody."
+places = [{ file = "stairwell-documents/stairwell/documents.py", marker = "def ask_the_law(question: Question, person: SignedIn)", span = 6 }]

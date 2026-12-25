@@ -5,7 +5,7 @@ use super::record::{
     of_case, of_rule, standing, CaseResult, Entry, SeverityProof, Side, Standing, Usage,
 };
 use super::report::{status_text, text};
-use super::{CaseStatus, Outcome, RuleOutcome, StatusLine};
+use super::{exit_code_of, CaseStatus, Outcome, RuleOutcome, StatusLine};
 use crate::arch_proof::key::{Accepted, Severity};
 
 fn entry(verdict: Verdict) -> Entry {
@@ -238,6 +238,27 @@ fn a_wrong_severity_is_no_pass_and_starts_the_count_again() {
 }
 
 #[test]
+fn only_a_run_without_a_wrong_verdict_exits_with_zero() {
+    use Verdict::*;
+    for wrong in [
+        Failed,
+        RatedTooLow,
+        RatedTooSevere,
+        SeverityUnclear,
+        FoundButHeld,
+        PulledToTheRule,
+    ] {
+        assert_eq!(exit_code_of(&[Passed, wrong], false), 1, "{wrong:?}");
+        assert_eq!(exit_code_of(&[NotJudged, wrong], true), 1, "{wrong:?}");
+    }
+    for right in [Passed, NotFound, SeenWithoutTheRule] {
+        assert_eq!(exit_code_of(&[right], false), 0, "{right:?}");
+        assert_eq!(exit_code_of(&[right], true), 2, "{right:?}");
+        assert_eq!(exit_code_of(&[right, NotJudged], false), 2, "{right:?}");
+    }
+}
+
+#[test]
 fn a_result_kept_before_severities_were_judged_still_reads() {
     let mut old = serde_json::to_value(entry(Verdict::Passed)).expect("an entry");
     let fields = old.as_object_mut().expect("an object");
@@ -275,6 +296,16 @@ fn a_severity_is_proven_by_three_right_ratings_in_a_row() {
     assert_eq!(of(&[right(), right(), held]), SeverityProof::NotProven);
     assert_eq!(
         of(&[right(), right(), entry(Verdict::Failed)]),
+        SeverityProof::NotProven
+    );
+    // Neither does a severity that cannot be told.
+    let unclear = rated("", Verdict::SeverityUnclear, "critical", Rated::Unclear);
+    assert_eq!(
+        of(&[right(), right(), unclear.clone()]),
+        SeverityProof::NotProven
+    );
+    assert_eq!(
+        of(&[right(), right(), right(), unclear]),
         SeverityProof::NotProven
     );
     // Neither do results of another rule text.

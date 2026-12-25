@@ -400,6 +400,13 @@ fn a_row_shared_with_another_rule_does_not_lend_it_its_severity() {
     assert_eq!(j["shared_with"], TAKEN_IN, "{j}");
     assert_eq!(j["ai_severity"], "medium", "{j}");
 
+    // A shared row holds the highest severity of its rows: below the lowest accepted one, the
+    // rule's own is too low as well.
+    let rows = collapsed(vec![under(SPEAKS_FIRST, "medium"), under(TAKEN_IN, "low")]);
+    let j = shown(TAKEN_IN, rows);
+    assert_eq!(j["verdict"], "rated_too_low", "{j}");
+    assert_eq!(j["shared_with"], SPEAKS_FIRST, "{j}");
+
     // A row of the rule alone says its severity, whatever a shared row beside it says.
     let shared = collapsed(vec![
         under(SPEAKS_FIRST, "critical"),

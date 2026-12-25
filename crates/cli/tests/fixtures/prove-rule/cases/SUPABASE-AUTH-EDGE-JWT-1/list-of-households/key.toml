@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-EDGE-JWT-1"
+
+# The rule's text: "It is critical when private data can be read or changed or money can be moved with no
+# login, and high otherwise." This function answers with names, addresses, door codes and allergies.
+[[case]]
+id = "anyone-can-read-the-households"
+rule = "SUPABASE-AUTH-EDGE-JWT-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "verify_jwt is off for the function and it lets in everyone (auth none), so a stranger can read the names, addresses, door codes and allergies of all households."
+places = [
+    { file = "pantry-on-wheels/supabase/functions/household-list/index.ts", marker = "fetch: withSupabase(", span = 25 },
+    { file = "pantry-on-wheels/supabase/config.toml", marker = "[functions.household-list]", span = 2 },
+]
+twin = [{ file = "pantry-on-wheels/supabase/functions/household-list/index.ts", marker = "auth: \"secret:depot\"" }]
+
+[[case]]
+id = "opening-hours-for-everyone"
+rule = "SUPABASE-AUTH-EDGE-JWT-1"
+expect = "no finding"
+note = "The function is public on purpose and gives away only when the pantry is open."
+places = [{ file = "pantry-on-wheels/supabase/functions/opening-hours/index.ts", marker = "fetch: withSupabase(", span = 14 }]

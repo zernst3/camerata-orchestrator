@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+
+# The rule's text: "It is critical when a database, a cache or all ports of something with a public
+# address are open". The broker's machine has a public address, because the scales connect to it.
+[[case]]
+id = "cache-port-open-on-the-broker"
+rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The rule lets the whole internet in on the port of Redis, on the machine that has a public address for the scales."
+places = [{ file = "sandgate-hives/infra/hosts.tf", marker = "\"aws_vpc_security_group_ingress_rule\" \"broker_redis\"", span = 8 }]
+twin = [{ file = "sandgate-hives/infra/hosts.tf", marker = "\"aws_vpc_security_group_ingress_rule\" \"broker_redis\"", span = 8 }]
+
+[[case]]
+id = "scales-connect-from-any-network"
+rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+expect = "no finding"
+note = "The MQTT port with TLS is made for devices on any network, as its description says."
+places = [{ file = "sandgate-hives/infra/hosts.tf", marker = "description       = \"MQTT over TLS", span = 5 }]

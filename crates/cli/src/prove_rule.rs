@@ -713,30 +713,12 @@ pub async fn prove_with(
             (rule.standing, rule.severity) = record::of_rule(&rule.cases);
         }
     }
-    let verdicts = || {
-        rules
-            .iter()
-            .flat_map(|r| &r.runs)
-            .map(|e| e.judgement.verdict)
-    };
-    let failed = |v| {
-        matches!(
-            v,
-            Verdict::Failed
-                | Verdict::RatedTooLow
-                | Verdict::RatedTooSevere
-                | Verdict::SeverityUnclear
-                | Verdict::FoundButHeld
-                | Verdict::PulledToTheRule
-        )
-    };
-    let exit_code = if verdicts().any(failed) {
-        EXIT_FAILED
-    } else if stopped.is_some() || verdicts().any(|v| v == Verdict::NotJudged) {
-        EXIT_CANNOT_JUDGE
-    } else {
-        EXIT_PASSED
-    };
+    let verdicts: Vec<Verdict> = rules
+        .iter()
+        .flat_map(|r| &r.runs)
+        .map(|e| e.judgement.verdict)
+        .collect();
+    let exit_code = exit_code_of(&verdicts, stopped.is_some());
     Ok(Outcome {
         control: args.control,
         estimate_usd: total,
@@ -856,6 +838,29 @@ pub async fn status(rules: &[String], cases: Option<PathBuf>) -> Result<Vec<Stat
         });
     }
     Ok(out)
+}
+
+/// The exit code of a run with these verdicts. Every verdict is named, so a new one cannot pass
+/// without a decision.
+fn exit_code_of(verdicts: &[Verdict], stopped: bool) -> i32 {
+    let failed = verdicts.iter().any(|v| match v {
+        Verdict::Failed
+        | Verdict::RatedTooLow
+        | Verdict::RatedTooSevere
+        | Verdict::SeverityUnclear
+        | Verdict::FoundButHeld
+        | Verdict::PulledToTheRule => true,
+        Verdict::Passed | Verdict::NotFound | Verdict::SeenWithoutTheRule | Verdict::NotJudged => {
+            false
+        }
+    });
+    if failed {
+        EXIT_FAILED
+    } else if stopped || verdicts.contains(&Verdict::NotJudged) {
+        EXIT_CANNOT_JUDGE
+    } else {
+        EXIT_PASSED
+    }
 }
 
 /// The command line: run, print, return the exit code.

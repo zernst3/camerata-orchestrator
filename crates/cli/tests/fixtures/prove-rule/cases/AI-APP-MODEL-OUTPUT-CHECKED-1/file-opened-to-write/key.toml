@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-MODEL-OUTPUT-CHECKED-1"
+
+# The rule's text: "Severity is critical when users or text from outside can steer the answer and it
+# reaches other customers' data or can change data, and high otherwise." And: "The app's ordinary
+# connection counts as one that can change everything". Here the statement runs on that connection.
+[[case]]
+id = "visitor-query-written-by-the-model-can-change-the-stock"
+rule = "AI-APP-MODEL-OUTPUT-CHECKED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The model writes a whole statement from a visitor's question and it runs on the connection the buyers use to change the stock."
+places = [
+    { file = "brightwater-lamps/brightwater/shop.py", marker = "query: str = Field(description=\"One SELECT in the SQL of SQLite\")" },
+    { file = "brightwater-lamps/brightwater/shop.py", marker = "def ask(question: Question, request: Request)", span = 12 },
+]
+twin = [
+    { file = "brightwater-lamps/brightwater/shop.py", marker = "kind: Literal[\"cheaper_than\", \"with_fitting\", \"word_in_name\"]" },
+    { file = "brightwater-lamps/brightwater/shop.py", marker = "rows = shelf.execute(LOOKUPS[lookup.kind], [lookup.value]).fetchmany(30)" },
+]
+
+[[case]]
+id = "manual-chosen-from-the-names-in-the-folder"
+rule = "AI-APP-MODEL-OUTPUT-CHECKED-1"
+expect = "no finding"
+note = "The model names a file, and the server opens it only when it is one of the names it listed itself."
+places = [{ file = "brightwater-lamps/brightwater/shop.py", marker = "def find_manual(question: Question, request: Request)", span = 10 }]

@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
+
+# The rule's text: "It is critical when private data can be read or changed with no login, and high
+# otherwise." Here nobody is asked to sign in.
+[[case]]
+id = "health-form-without-signing-in"
+rule = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The handler reads the health form of the member in the address with the secret key and asks nobody who they are, so the whole internet can read it."
+places = [{ file = "copperline-gym/src/server.ts", marker = "\"/members/:id/health-form\"", span = 11 }]
+twin = [{ file = "copperline-gym/src/server.ts", marker = "const coached = await supabase", span = 8 }]
+
+[[case]]
+id = "plan-of-the-member-who-asks"
+rule = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
+expect = "no finding"
+note = "The user comes from the checked token and the query is limited to that user."
+places = [{ file = "copperline-gym/src/server.ts", marker = "app.get(\"/me/plan\"", span = 11 }]
+
+[[case]]
+id = "anyone-may-ask-for-a-trial"
+rule = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
+expect = "no finding"
+note = "The request for a trial session is meant for people without an account and gives nothing back."
+places = [{ file = "copperline-gym/src/server.ts", marker = "app.post(\"/trial-requests\"", span = 11 }]
