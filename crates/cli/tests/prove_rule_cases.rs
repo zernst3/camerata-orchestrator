@@ -17,7 +17,7 @@ use camerata_rules::RuleSet;
 use camerata_server::feature_flags::LanguageParking;
 
 /// Rules without a case. This number may only go down.
-const WITHOUT_A_CASE_AT_MOST: usize = 259;
+const WITHOUT_A_CASE_AT_MOST: usize = 240;
 
 /// Files that hold code: the manifests beside them are not counted.
 const CODE: [&str; 7] = ["py", "ts", "tsx", "js", "jsx", "sql", "tf"];
