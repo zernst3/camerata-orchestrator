@@ -73,6 +73,10 @@ pub mod extract;
 /// `docs/design/2026-12-22_client-server-contract.md`.
 pub mod client_server;
 
+/// What the app asks its database for and what the database holds (#1776), read from the code
+/// alone, and the comparison of the two. See `docs/design/2026-12-23_compare-app-and-database.md`.
+pub mod app_database;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of

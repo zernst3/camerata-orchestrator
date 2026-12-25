@@ -40,6 +40,7 @@ mod accept_options;
 pub mod add_by_url;
 pub mod ai_audit;
 pub mod api_agent_driver;
+pub mod app_database;
 pub mod app_dirs;
 pub mod app_server;
 pub mod arm;
@@ -265,6 +266,7 @@ pub mod tool_provisioning;
 mod tool_row_groups;
 pub use tool_row_groups::settle_tool_causes;
 pub mod transcript;
+pub mod two_ends;
 pub mod uow;
 pub mod update_branch_run;
 pub mod usage_ledger;
@@ -3435,6 +3437,11 @@ pub(crate) async fn start_audit_job(
                         if let Some(notice) = store.hold_compare_app_and_server(&mut run_controls) {
                             store.add_note(&notice);
                         }
+                        // And the one with its database.
+                        if let Some(notice) = store.hold_compare_app_and_database(&mut run_controls)
+                        {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
@@ -3928,6 +3935,12 @@ pub(crate) async fn start_audit_job(
             // What comparing the app with its server left open (#1776), only when the run made the
             // lists.
             for line in crate::app_server::stage::note_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
+            // The same for the app and its database.
+            for line in crate::app_database::note_in_scan(&mut report) {
                 if let Some(store) = &run_store {
                     store.add_note(&line);
                 }

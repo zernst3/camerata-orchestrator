@@ -3,34 +3,16 @@
 
 use std::ops::RangeInclusive;
 
-use camerata_api_types::app_server::{Comparison, Difference, Entry, Place, Saved, What};
+use camerata_api_types::app_server::{Comparison, Difference, Entry, Saved, What};
 
-use super::spelling::Spelling;
 use super::{Lists, RepoCode};
-use crate::app_server::rows::about::is_about;
+use crate::app_server::rows::about::may_be;
 use crate::app_server::servers::servers;
+pub use crate::two_ends::sheet::{Reported, SHEET_PATH};
+use crate::two_ends::spelling::Spelling;
 
-/// Where the reviewer finds the questions.
-pub const SHEET_PATH: &str = "_camerata/compare/questions.md";
-
-/// How many lines are shown before and after the lines of a place.
-const AROUND: usize = 8;
-
-/// The most lines shown of one place. The rest is read in the file.
-const MOST_LINES: usize = 90;
-
-/// A problem the review already reported that may be the same.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reported {
-    /// Its number for the reviewer.
-    pub n: u32,
-    pub repo: String,
-    pub path: String,
-    pub line: usize,
-    pub title: String,
-    /// Everything it says, to see whether it names what differs.
-    pub text: String,
-}
+/// The questions about an app and its server.
+pub type Sheet = crate::two_ends::sheet::Sheet<Question>;
 
 /// One difference as a question.
 #[derive(Debug, Clone)]
@@ -49,22 +31,6 @@ pub struct Question {
     pub spelling: Option<Spelling>,
     /// The problems it was offered.
     pub offered: Vec<u32>,
-}
-
-/// Lines of a file that stand on the sheet.
-#[derive(Debug, Clone)]
-pub struct Excerpt {
-    pub path: String,
-    pub lines: RangeInclusive<usize>,
-    /// The line of the sheet that shows the first of them.
-    pub at: usize,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Sheet {
-    pub text: String,
-    pub questions: Vec<Question>,
-    pub excerpts: Vec<Excerpt>,
 }
 
 impl Sheet {
@@ -90,11 +56,6 @@ impl Sheet {
             sheet.question(n, *at, difference, app, server, lists, known);
         }
         sheet
-    }
-
-    fn line(&mut self, text: &str) {
-        self.text.push_str(text);
-        self.text.push('\n');
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -151,36 +112,16 @@ impl Sheet {
             });
             self.code(server, &to.place)
         });
-        let same_place = |r: &&Reported| {
-            let within = |repo: &str, place: &Place| {
-                r.repo == repo
-                    && r.path == place.path
-                    && (place.line..=place.end_line).contains(&r.line)
-            };
-            within(&difference.repo, &difference.place)
-                || difference
-                    .compared_with
-                    .as_ref()
-                    .is_some_and(|to| within(&difference.server, &to.place))
-        };
-        // A name is often read or put together in another file than the call.
-        let same_thing = |r: &&Reported| {
-            [&difference.repo, &difference.server].contains(&&r.repo)
-                && is_about(r, difference, lists.repos)
-        };
-        let offered: Vec<&Reported> = known
-            .iter()
-            .filter(|r| same_place(r) || same_thing(r))
-            .collect();
-        if !offered.is_empty() {
-            self.line("");
-            self.line("Already reported, and maybe the same:");
-            for r in &offered {
-                self.line(&format!("- problem {}: {}", r.n, r.title));
-            }
-        }
-        let spelling =
-            (!difference.other_spelling.is_empty()).then(|| self.spelling(difference, app, server));
+        let maybe = known.iter();
+        let maybe = maybe.filter(|r| may_be(r, difference, lists.repos));
+        let offered = self.offer(maybe.collect());
+        let spelling = (!difference.other_spelling.is_empty()).then(|| {
+            let spelling = super::spelling::of(difference, app, server);
+            let names = difference.names.iter().map(String::as_str);
+            let others = difference.other_spelling.iter().map(String::as_str);
+            self.spelling(&names.zip(others).collect::<Vec<_>>(), &spelling);
+            spelling
+        });
         self.questions.push(Question {
             n,
             difference: at,
@@ -189,62 +130,8 @@ impl Sheet {
             server: there,
             names_a_host: host.is_some(),
             spelling,
-            offered: offered.iter().map(|r| r.n).collect(),
+            offered,
         });
-    }
-
-    /// Say that only the spelling differs, and ask for the places that show whether something in
-    /// between changes it.
-    fn spelling(&mut self, d: &Difference, app: &RepoCode, server: &RepoCode) -> Spelling {
-        let spelling = Spelling::of(app, server);
-        let pairs: Vec<String> = (d.names.iter().zip(&d.other_spelling))
-            .map(|(one, other)| format!("`{one}` and `{other}`"))
-            .collect();
-        self.line("");
-        self.line(&format!(
-            "These names differ only in their spelling: {}. A setting, an alias, a serializer or \
-             a helper around the requests may change one into the other. Find out whether one \
-             does, and write `spelling` for this question.",
-            pairs.join(", ")
-        ));
-        if !spelling.signs.is_empty() {
-            self.line("Read these lines first, because they may do it:");
-            for (path, line) in &spelling.signs {
-                self.line(&format!("- {path}, line {line}"));
-            }
-        }
-        spelling
-    }
-
-    /// Show the lines of a place, and what stands around them.
-    fn code(&mut self, repo: &RepoCode, place: &Place) -> (String, RangeInclusive<usize>) {
-        let path = repo.in_room(&place.path);
-        let own = place.line..=place.end_line;
-        let file = repo.files.iter().find(|(p, _)| *p == place.path);
-        let lines: Vec<&str> = file.map_or_else(Vec::new, |(_, text)| text.lines().collect());
-        let from = place.line.saturating_sub(AROUND).max(1);
-        let to = (place.end_line + AROUND)
-            .min(lines.len())
-            .min(from + MOST_LINES - 1);
-        self.line(&format!(
-            "{path}, lines {} to {}",
-            place.line, place.end_line
-        ));
-        self.line("```");
-        let at = self.text.lines().count() + 1;
-        for n in from..=to {
-            self.line(&format!("{n:>5}  {}", lines[n - 1]));
-        }
-        self.line("```");
-        if to < place.end_line {
-            self.line(&format!("The rest is in the file, from line {}.", to + 1));
-        }
-        self.excerpts.push(Excerpt {
-            path: path.clone(),
-            lines: from..=to,
-            at,
-        });
-        (path, own)
     }
 }
 

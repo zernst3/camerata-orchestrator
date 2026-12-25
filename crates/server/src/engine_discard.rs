@@ -127,7 +127,7 @@ impl RestoredKeys {
             return false;
         }
         let key = if f.site_key.is_empty() {
-            camerata_api_types::site_key::site_key(&f.repo, &f.path, &f.rule_id, &f.snippet, 0)
+            f.first_site_key()
         } else {
             f.site_key.clone()
         };

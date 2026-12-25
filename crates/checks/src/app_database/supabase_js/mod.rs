@@ -1,0 +1,507 @@
+//! The queries of supabase-js: `.from("orders").select("id, customers(name)").eq("id", id)` and
+//! `.rpc("close_order", { order_id: id })`.
+//!
+//! Only a call on a client counts that comes from a package of Supabase ([`client`]). One that
+//! looks like it and is not traced to it is said ([`NotRead`]).
+
+mod address;
+mod callers;
+mod chain;
+mod client;
+mod origin;
+mod other_places;
+mod query;
+mod rows;
+mod select;
+
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use camerata_api_types::app_database::{
+    Asks, Fields, Hides, Name, NotRead, Place, Query, RepoDatabase, Shown,
+};
+
+use self::address::{Addresses, Project};
+use self::chain::{chain, Chain, Link};
+use self::client::Client;
+use self::other_places::Signs;
+use self::query::Reading;
+use super::Reader;
+use crate::client_server::syntax::module::{Module, Scoped};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{At, FileId, Program};
+use crate::client_server::text::{plain, Reader as Texts};
+use crate::model_calls::skipped;
+
+pub(super) struct SupabaseJs;
+
+/// The reasons a query or a part of it is not shown.
+mod reasons {
+    pub(super) const BUILT: &str = "the name is put together while the app runs";
+    pub(super) const PROJECT: &str =
+        "the repo holds more than one Supabase project, and the code does not show which one this \
+         client asks";
+    pub(super) const SCHEMA: &str = "the code does not show the schema it asks";
+    pub(super) const CLIENT: &str = "its client was not traced to a package of Supabase";
+    pub(super) const FILE: &str = "queries in this file type are not read";
+    pub(super) const TAKEN_OUT: &str =
+        "the method is taken away from its client, and such a call is not read";
+    pub(super) const LISTENER: &str = "a listener on the changes of a table is not compared";
+    pub(super) const ADDRESS: &str = "a request to the address of the database is not read";
+    pub(super) const OF_A_FUNCTION: &str =
+        "the columns of what a function gives back are not compared";
+    pub(super) const MIXED: &str =
+        "a condition decides on the table and on the columns, and the code does not show which go \
+         together";
+}
+
+/// What a query on a table does first.
+const STARTS: &[&str] = &["select", "insert", "update", "upsert", "delete"];
+
+impl Reader for SupabaseJs {
+    fn read(&self, files: &[(String, String)]) -> RepoDatabase {
+        let mut found = RepoDatabase::default();
+        let (program, unread) = Program::read(files, |path| !skipped(path));
+        let signs = Signs::read(&program, files);
+        if signs.any {
+            other_places::other_packages(&program, &mut found);
+            for (path, reason) in unread {
+                found.queries_not_read.push(whole_file(&path, reason));
+            }
+            other_places::by_text(files, &mut found);
+        }
+        let addresses = Addresses::read(&program, files);
+        for (file, module) in program.files() {
+            let asks = Asking {
+                program: &program,
+                module,
+                file,
+                addresses: &addresses,
+                signs: &signs,
+                clients: RefCell::default(),
+            };
+            asks.read(&mut found);
+        }
+        found
+    }
+}
+
+fn whole_file(path: &str, reason: &str) -> NotRead {
+    NotRead {
+        place: Place {
+            path: path.to_string(),
+            line: 1,
+            end_line: 1,
+        },
+        reason: reason.to_string(),
+        hides: Hides::Nothing,
+    }
+}
+
+/// The queries of one file.
+struct Asking<'p, 's> {
+    program: &'p Program<'s>,
+    module: &'p Module<'s>,
+    file: FileId,
+    addresses: &'p Addresses,
+    signs: &'p Signs,
+    /// The names that were looked up, each once: many queries go through one name.
+    clients: RefCell<HashMap<Scoped<'s>, Option<Client>>>,
+}
+
+impl<'s> Asking<'_, 's> {
+    fn here(&self, node: NodeId) -> At {
+        At {
+            file: self.file,
+            node,
+        }
+    }
+
+    fn read(&self, found: &mut RepoDatabase) {
+        self.given_away(found);
+        for method in ["from", "rpc"] {
+            for member in self.module.members_called(method) {
+                self.member(method, *member, found);
+            }
+            for name in self.module.taken_as(method) {
+                for at in other_places::taken_out(self.program, self.here(*name), method) {
+                    found
+                        .queries_not_read
+                        .push(self.not_read(at.node, reasons::TAKEN_OUT));
+                }
+            }
+        }
+    }
+
+    /// A client that goes into a package: what that asks the database for is in no file here.
+    fn given_away(&self, found: &mut RepoDatabase) {
+        for part in other_places::parts_of_packages(self.program, self.file) {
+            if !part.given.iter().any(|one| self.client(*one).is_some()) {
+                continue;
+            }
+            found.queries_not_read.push(match part.is_shown {
+                true => self.given_to(part.name, part.tag),
+                false => {
+                    let to = part.name;
+                    let why = "the code does not show where that comes from";
+                    self.not_read(part.tag, &format!("its client goes into `{to}`, and {why}"))
+                }
+            });
+        }
+        for call in &self.module.calls {
+            let Some(to) = other_places::package_called(self.program, self.here(*call)) else {
+                continue;
+            };
+            let arguments = self.module.arguments(*call).into_iter();
+            let mut parts = arguments.flat_map(|a| other_places::own_values(self.module, a));
+            if parts.any(|part| self.client(part).is_some()) {
+                found.queries_not_read.push(self.given_to(to, *call));
+            }
+        }
+    }
+
+    fn given_to(&self, to: &str, at: NodeId) -> NotRead {
+        let reason = format!("its client goes into `{to}`, and what that asks for is not read");
+        self.not_read(at, &reason)
+    }
+
+    /// `supabase.from` or `supabase.rpc`, most often with a call.
+    fn member(&self, method: &str, member: NodeId, found: &mut RepoDatabase) {
+        let tree = &self.module.tree;
+        let Some(object) = tree.child(member, "object") else {
+            return;
+        };
+        if self.is_storage(object) {
+            return;
+        }
+        let call = tree.parent(member);
+        let is_called = tree.is(call, "call_expression") && tree.field(member) == "function";
+        if !is_called {
+            if self.client(object).is_some() {
+                found
+                    .queries_not_read
+                    .push(self.not_read(member, reasons::TAKEN_OUT));
+            }
+            return;
+        }
+        let arguments = self.module.arguments(call);
+        let Some(first) = arguments.first() else {
+            return;
+        };
+        let Some(client) = self.client(object) else {
+            if self.is_like_one(method, object, call, *first) {
+                found
+                    .queries_not_read
+                    .push(self.not_read(*first, reasons::CLIENT));
+            }
+            return;
+        };
+        let chain = chain(self.program, self.here(call));
+        let place = Place {
+            path: self.program.path(self.file).to_string(),
+            line: tree.line(*first) as usize,
+            end_line: chain.last as usize,
+        };
+        // Which columns a query of another project asks for says nothing about these files.
+        if let Some(why) = self.addresses.elsewhere(&client) {
+            let table = Shown::NotShown { not_shown: why };
+            let nothing = Fields {
+                names: Vec::new(),
+                all: true,
+            };
+            let asks = if method == "from" {
+                Asks::Table {
+                    table,
+                    reads: nothing.clone(),
+                    writes: nothing,
+                    adds_rows: false,
+                    related: Vec::new(),
+                }
+            } else {
+                Asks::Function {
+                    function: table,
+                    arguments: nothing,
+                }
+            };
+            found.queries.push(Query {
+                database: None,
+                place,
+                does: chain.does(method),
+                asks,
+                all_columns: false,
+                open: Vec::new(),
+            });
+            return;
+        }
+        let mut open: Vec<String> = chain.open.iter().cloned().collect();
+        let database = match self.addresses.project(self.program, &client, &place.path) {
+            Project::Only => None,
+            Project::In(folder) => Some(folder),
+            Project::NotShown => {
+                open.push(reasons::PROJECT.to_string());
+                None
+            }
+        };
+        let names = self.names(*first, client.schema.as_deref());
+        let is_one = names.len() == 1;
+        for name in names {
+            let read = if method == "from" {
+                self.table(name, is_one, &chain)
+            } else {
+                self.function(name, is_one, arguments.get(1).copied(), &chain)
+            };
+            let mut open = open.clone();
+            open.extend(read.open.map(str::to_string));
+            found.queries.push(Query {
+                database: database.clone(),
+                place: place.clone(),
+                does: chain.does(method),
+                asks: read.asks,
+                all_columns: read.all_columns,
+                open,
+            });
+        }
+    }
+
+    fn client(&self, object: NodeId) -> Option<Client> {
+        let object = self.module.bare(object);
+        let tree = &self.module.tree;
+        let name = tree.is(object, "identifier").then(|| tree.text(object));
+        let key = name.and_then(|name| self.module.key_of(name, object));
+        let look = || client::client(self.program, self.here(object));
+        let Some(key) = key else {
+            return look();
+        };
+        if let Some(known) = self.clients.borrow().get(&key) {
+            return known.clone();
+        }
+        let found = look();
+        self.clients.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    fn not_read(&self, at: NodeId, reason: &str) -> NotRead {
+        let tree = &self.module.tree;
+        NotRead {
+            place: Place {
+                path: self.program.path(self.file).to_string(),
+                line: tree.line(at) as usize,
+                end_line: tree.end_line(at) as usize,
+            },
+            reason: reason.to_string(),
+            hides: Hides::Nothing,
+        }
+    }
+
+    /// Whether a call on something that is not traced looks like one on a client.
+    fn is_like_one(&self, method: &str, object: NodeId, call: NodeId, first: NodeId) -> bool {
+        let object = self.here(object);
+        let goes_on = || other_places::starts_like_one(self.program, self.here(call));
+        if method == "rpc" {
+            return self.signs.any && !other_places::is_of_another_builder(self.program, object);
+        }
+        // In a repository that says nothing of Supabase the client may come from a package of the
+        // company.
+        let may_be = self.signs.any
+            || (self.module.tree.is(first, "string")
+                && other_places::is_of_a_package(self.program, object));
+        may_be && goes_on() && !other_places::is_of_another_builder(self.program, object)
+    }
+
+    /// `supabase.storage.from("avatars")` names a bucket for files.
+    fn is_storage(&self, object: NodeId) -> bool {
+        let tree = &self.module.tree;
+        let mut object = self.module.bare(object);
+        if tree.is(object, "identifier") {
+            let name = tree.text(object);
+            if let Some(crate::client_server::syntax::module::Binding::Value(value)) =
+                self.module.binding(name, object)
+            {
+                object = self.module.bare(*value);
+            }
+        }
+        tree.is(object, "member_expression")
+            && tree.child(object, "property").map(|p| tree.text(p)) == Some("storage")
+    }
+
+    /// Every name the argument may be.
+    fn names(&self, at: NodeId, schema: Option<&str>) -> Vec<Shown<Name>> {
+        let not_shown = |why: &str| Shown::NotShown {
+            not_shown: why.to_string(),
+        };
+        let texts = Texts::new(self.program).read(self.here(at));
+        texts
+            .iter()
+            .map(|text| match (plain(text), schema) {
+                (Some(name), Some(schema)) if !name.is_empty() => {
+                    Shown::Shown(Name::new(schema, name))
+                }
+                (Some(_), None) => not_shown(reasons::SCHEMA),
+                _ => not_shown(reasons::BUILT),
+            })
+            .collect()
+    }
+
+    /// The table and its columns. When a condition decides on both, nobody knows which column
+    /// belongs to which table, so only the table is told.
+    fn table(&self, table: Shown<Name>, is_one: bool, chain: &Chain<'s>) -> Read {
+        let mut reading = Reading::default();
+        let mut varies = false;
+        let is_known = |link: &&Link<'s>| {
+            let is_mixed = link.is_later && (!is_one || chain.is_one_of_several);
+            !(is_mixed && link.may_name_a_column())
+        };
+        let links: Vec<&Link<'s>> = chain.links.iter().filter(is_known).collect();
+        let is_mixed = links.len() < chain.links.len();
+        // What the query selects first: a filter may name a table by the alias it gets there.
+        for link in links.iter().filter(|l| l.method == "select") {
+            let texts = link.arguments.first().map(|at| {
+                let texts = Texts::new(self.program).read(*at);
+                let texts: Vec<Option<String>> = texts.iter().map(|t| plain(t)).collect();
+                texts
+            });
+            let texts = texts.unwrap_or_else(|| vec![Some("*".to_string())]);
+            varies |= texts.len() > 1;
+            reading.select(texts);
+        }
+        for link in &links {
+            varies |= self.link(link, &mut reading);
+        }
+        if varies && !is_one {
+            reading = Reading::default();
+        }
+        let all_columns = reading.asks_for_every();
+        let adds_rows = reading.makes_rows();
+        let (reads, writes, related) = reading.into_parts();
+        Read {
+            asks: Asks::Table {
+                table,
+                reads,
+                writes,
+                adds_rows,
+                related,
+            },
+            all_columns,
+            open: (is_mixed || (varies && !is_one)).then_some(reasons::MIXED),
+        }
+    }
+
+    /// Whether a condition decides on the names it writes or matches.
+    fn link(&self, link: &Link<'s>, reading: &mut Reading) -> bool {
+        let mut varies = false;
+        let first = link.arguments.first().copied();
+        let text = |at: At| client::text(self.program, at);
+        match (link.method, first) {
+            ("insert" | "update" | "upsert", Some(at)) => {
+                let row = rows::names(self.program, at);
+                varies = row.varies;
+                reading.write(row.names, row.all);
+                if link.method != "update" {
+                    reading.adds_rows();
+                }
+                let options = link.arguments.get(1).copied();
+                match options.map(|at| self.option(at, "onConflict")) {
+                    None | Some(Found::No) => {}
+                    Some(Found::Text(columns)) => {
+                        let columns = columns.split(',').map(|c| Some(c.trim().to_string()));
+                        columns.for_each(|c| reading.filter(c, None));
+                    }
+                    Some(Found::NotShown) => reading.filter(None, None),
+                }
+            }
+            ("match", Some(at)) => {
+                let row = rows::names(self.program, at);
+                varies = row.varies;
+                for name in row.names {
+                    reading.filter(Some(name), None);
+                }
+                if !row.all {
+                    reading.filter(None, None);
+                }
+            }
+            ("or", Some(_)) => reading.filter(None, None),
+            ("order", Some(at)) => {
+                let options = link.arguments.get(1).copied();
+                let of = |key| options.map_or(Found::No, |at| self.option(at, key));
+                match (of("referencedTable"), of("foreignTable")) {
+                    (Found::No, Found::No) => reading.filter(text(at), None),
+                    (Found::Text(table), _) | (Found::No, Found::Text(table)) => {
+                        reading.filter(text(at), Some(table));
+                    }
+                    _ => reading.filter(None, None),
+                }
+            }
+            (method, Some(at)) if query::takes_a_column(method) => reading.filter(text(at), None),
+            _ => {}
+        }
+        varies
+    }
+
+    fn option(&self, options: At, key: &'s str) -> Found {
+        use crate::client_server::syntax::Value;
+        match self.program.member_of(self.program.value(options), key) {
+            Value::Absent => Found::No,
+            Value::Code(at) => client::text(self.program, at).map_or(Found::NotShown, Found::Text),
+            _ => Found::NotShown,
+        }
+    }
+
+    fn function(
+        &self,
+        function: Shown<Name>,
+        is_one: bool,
+        arguments: Option<NodeId>,
+        chain: &Chain<'s>,
+    ) -> Read {
+        let given = arguments.filter(|at| !self.module.tree.is(*at, "undefined"));
+        let given = given.map(|at| rows::names(self.program, self.here(at)));
+        let mut open = None;
+        let arguments = match given {
+            None => Fields {
+                names: Vec::new(),
+                all: true,
+            },
+            Some(row) if row.varies && !is_one => {
+                open = Some(reasons::MIXED);
+                Fields {
+                    names: Vec::new(),
+                    all: false,
+                }
+            }
+            Some(row) => Fields {
+                names: row.names.into_iter().collect(),
+                // An argument that a condition gives may be missing as well as there.
+                all: row.all && !row.varies,
+            },
+        };
+        if chain.links.iter().any(Link::names_columns) {
+            open = open.or(Some(reasons::OF_A_FUNCTION));
+        }
+        Read {
+            asks: Asks::Function {
+                function,
+                arguments,
+            },
+            all_columns: false,
+            open,
+        }
+    }
+}
+
+/// What one query asks for.
+struct Read {
+    asks: Asks,
+    all_columns: bool,
+    /// Why more names may be asked for.
+    open: Option<&'static str>,
+}
+
+/// The value of an option.
+enum Found {
+    No,
+    Text(String),
+    NotShown,
+}

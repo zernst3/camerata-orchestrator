@@ -4,6 +4,9 @@ Status: open questions for the owner, written with server batch 1 on 2026-12-24.
 Each part names the rule, the sentence, why it is a question and what I would propose. The last
 part is about the test tool.
 
+**State after PR 1823:** the owner has answered the questions about severities, and the rule files hold
+the answers. The keys quote the new sentences. The points below are kept as they were asked.
+
 ## Rules
 
 ### 1. ARCH-SERVER-AUTHZ-1 and ARCH-SERVER-ENFORCED-RULES-1 disagree about a paid feature

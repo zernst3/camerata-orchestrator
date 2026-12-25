@@ -326,6 +326,10 @@ pub struct ModelsRecord {
     /// [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_server`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_server: bool,
+    /// Whether the run compares the app with its database (#1776). Written only when it is on.
+    /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compare_app_and_database: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -374,6 +378,7 @@ impl ModelsRecord {
                 == crate::ai_audit::agent_finder::FinderChoice::Agent
                 && controls.review.finder_rule_index,
             compare_app_and_server: controls.compares_app_and_server(),
+            compare_app_and_database: controls.compare_app_and_database,
         }
     }
 
@@ -481,6 +486,22 @@ impl ModelsRecord {
         differs.then(|| {
             format!(
                 "Comparing the app with its server stays {}, as this run started.",
+                if recorded { "on" } else { "off" }
+            )
+        })
+    }
+
+    /// Hold a resumed run to comparing the app with its database, or not, as it started (#1776),
+    /// and return the run note when that differs from what the controls chose.
+    pub fn hold_compare_app_and_database(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.compare_app_and_database;
+        let chosen = std::mem::replace(&mut controls.compare_app_and_database, recorded);
+        (chosen != recorded).then(|| {
+            format!(
+                "Comparing the app with its database stays {}, as this run started.",
                 if recorded { "on" } else { "off" }
             )
         })
@@ -1961,6 +1982,14 @@ impl RunStore {
         self.record().models.hold_compare_app_and_server(controls)
     }
 
+    /// [`ModelsRecord::hold_compare_app_and_database`] for this run.
+    pub fn hold_compare_app_and_database(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_compare_app_and_database(controls)
+    }
+
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.
     pub fn hold_finder_rule_index(
         &self,
@@ -3201,7 +3230,7 @@ pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
 /// once. A note that stays in `run.json` alone is one no one reads; the cockpit shows the
 /// message under the scan result and the command line prints the notes in its summary.
 pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
-    let notes = store.record().notes;
+    let notes = in_short(store.record().notes);
     if notes.is_empty() {
         return;
     }
@@ -3216,6 +3245,33 @@ pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
         }
     }
     report.message = Some(parts.join(" · "));
+}
+
+/// The notes for the message of a report. The comparisons of an app with its server and its database
+/// (#1776) write a line for each difference, so only the first line of each, with its counts, is
+/// shown there. The record of the run keeps them all.
+fn in_short(notes: Vec<String>) -> Vec<String> {
+    let mut short = Vec::new();
+    let mut long: Vec<(&str, usize, usize)> = Vec::new();
+    for note in notes {
+        let own = ["App and server", "App and database"];
+        let Some(own) = own.into_iter().find(|own| note.starts_with(own)) else {
+            short.push(note);
+            continue;
+        };
+        match long.iter_mut().find(|(known, ..)| *known == own) {
+            Some((.., more)) => *more += 1,
+            None => {
+                long.push((own, short.len(), 0));
+                short.push(note);
+            }
+        }
+    }
+    for (_, at, more) in long.into_iter().filter(|(.., more)| *more > 0) {
+        let lines = if more == 1 { "line" } else { "lines" };
+        short[at].push_str(&format!(" ({more} more {lines} in the notes of the run.)"));
+    }
+    short
 }
 
 /// The store's view of a failed part. A stage whose replies are each recorded as rejected at the

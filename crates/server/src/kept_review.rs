@@ -43,13 +43,15 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use camerata_api_types::decisions::{effective_by_key, DecisionState, RulingScope, StandardRuling};
+use camerata_api_types::decisions::{
+    effective_by_key, Decision, DecisionState, RulingScope, StandardRuling,
+};
 use camerata_api_types::edits::Edit;
 use camerata_api_types::project::{ReviewSettings, StepModels};
 use camerata_api_types::review_view::{EngineCheckVerdict, MovedFromView};
 use camerata_rules::RuleSet;
 
-use crate::decisions::AppliedDecisions;
+use crate::decisions::{made_last, AppliedDecisions};
 use crate::engine_check::FileNow;
 use crate::engine_discard::RestoredKeys;
 use crate::onboard::SealedReport;
@@ -66,7 +68,7 @@ const KEPT: usize = 3;
 
 /// Where the sites of an inspection were in the earlier runs the reviewer worked on
 /// ([`crate::decisions::stale::moved_between`]).
-pub(crate) type MovedSites = (Vec<KeyLink>, HashMap<String, MovedFromView>);
+pub(crate) type MovedSites = (Vec<KeyLink>, HashMap<String, Vec<MovedFromView>>);
 
 /// Everything a review is built from, as it stood when the build began.
 #[derive(PartialEq)]
@@ -302,12 +304,22 @@ pub(crate) fn stale_waiting_on(
         return None;
     }
     // The same three conditions as `apply_to`, asked of one row.
-    from.into_iter()
-        .filter_map(|link| Some((link, in_force.get(link.old_key.as_str())?)))
-        .find_map(|(link, decision)| {
-            let members = members(state, id, inspection, &mut held)?;
-            (members.contains(key) && !members.contains(&link.old_key)).then(|| decision.id.clone())
+    let mut waiting: Vec<(&str, &Decision)> = from
+        .into_iter()
+        .filter_map(|link| {
+            let old = link.old_key.as_str();
+            Some((old, *in_force.get(old)?))
         })
+        .collect();
+    if waiting.is_empty() {
+        return None;
+    }
+    let members = members(state, id, inspection, &mut held)?;
+    if !members.contains(key) {
+        return None;
+    }
+    waiting.retain(|(old, _)| !members.contains(*old));
+    made_last(waiting, &active).map(|(_, decision)| decision.id.clone())
 }
 
 /// The site keys the reviewed tree of `inspection` holds, kept or worked out.

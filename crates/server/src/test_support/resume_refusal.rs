@@ -99,6 +99,7 @@ pub async fn seed_unpriced_run(project_id: &str, repo: &str, dir: &Path) -> Resu
         scan_exclusions: Vec::new(),
         finder_rule_index: false,
         compare_app_and_server: false,
+        compare_app_and_database: false,
     };
     let ai_scan_key = AiScanKey {
         audit_model: UNPRICED_MODEL.to_string(),

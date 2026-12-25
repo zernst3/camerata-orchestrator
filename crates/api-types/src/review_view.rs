@@ -293,6 +293,9 @@ pub struct MovedFromView {
     pub key: String,
     /// The line in the earlier run, when that run is still stored.
     pub line: Option<usize>,
+    /// For a row about all calls of its kind: what changed among them since then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls: Option<crate::site_key::CallsSince>,
 }
 
 /// A source collapsed into a row (spec section 8: "Also flagged by"). It keeps its own location.

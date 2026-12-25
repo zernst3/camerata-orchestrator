@@ -1,176 +1,16 @@
-//! The confirmed differences as rows of the report (#1776). The text is written by code: it names
-//! both places, and it does not say which side is wrong, because the comparison cannot know.
+//! The text of a row about an app and its server (#1776). It names both places, and it does not say
+//! which side is wrong, because the comparison cannot know. [`crate::two_ends::rows`] makes the row.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use camerata_api_types::app_server::{ComparedWith, Difference, What};
 
-use camerata_api_types::app_server::{
-    AlreadyReported, ComparedWith, Difference, Place, ReportRow, What,
-};
-
-use super::review::sheet::Reported;
-use super::review::{Confirmed, Lists};
+use super::review::Confirmed;
 use super::stage::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
-use crate::ai_audit::agent_finder::run::compare::rows_of;
-use crate::onboard::Finding;
+use crate::two_ends::spelling::Spelled;
 
 pub mod about;
 
-/// What adding the rows gave.
-#[derive(Debug, Default)]
-pub struct Added {
-    /// The new ones by the repository of their call.
-    pub rows: BTreeMap<String, Vec<Finding>>,
-    /// The differences that got none, because another row stands for them.
-    pub already_reported: Vec<AlreadyReported>,
-}
-
-/// The rows of the rule that may already report a difference, each with a number the reviewer can
-/// name: its place in `findings`, counted from 1.
-pub fn reported(findings: &[Finding]) -> Vec<Reported> {
-    (1u32..)
-        .zip(findings)
-        .filter(|(_, f)| f.rule_id == RULE || f.also_matches.iter().any(|r| r == RULE))
-        .map(|(n, f)| as_reported(n, f))
-        .collect()
-}
-
-/// A row as the reviewer is told of it. The code it quotes is left out of its text: a line holds
-/// more names than the problem on it is about.
-fn as_reported(n: u32, row: &Finding) -> Reported {
-    let fix = row.fix_specific.as_deref().unwrap_or_default();
-    Reported {
-        n,
-        repo: row.repo.clone(),
-        path: row.path.clone(),
-        line: row.line,
-        title: crate::ai_audit::finding_headline(row),
-        text: [&row.detail, fix].join("\n"),
-    }
-}
-
-/// Turn the confirmed differences into rows. One that a row of `findings` already reports is
-/// written on that row instead; `offered` are the numbers the reviewer was shown for it.
-pub fn add(
-    confirmed: Vec<(Confirmed, Vec<u32>)>,
-    findings: &mut [Finding],
-    lists: &Lists<'_>,
-) -> Added {
-    let mut added = Added::default();
-    // The rows that already stand for a difference. Another one on top would be shown nowhere.
-    let mut taken: BTreeSet<u32> = BTreeSet::new();
-    // One address that is missing for three calls is one problem with three places.
-    let mut problems: Vec<(Confirmed, Vec<Place>)> = Vec::new();
-    for (one, offered) in confirmed {
-        let n = one.covered_by.filter(|n| offered.contains(n));
-        if let Some(n) = n.filter(|n| !taken.contains(n)) {
-            if let Some(row) = already_reported(n, &one, findings, lists) {
-                taken.insert(n);
-                added.already_reported.push(AlreadyReported {
-                    difference: one.difference,
-                    row,
-                });
-                continue;
-            }
-        }
-        let known = problems.iter_mut().find(|(p, _)| is_one_problem(p, &one));
-        match known {
-            Some((first, places)) => {
-                if rank(&one.severity) > rank(&first.severity) {
-                    first.severity = one.severity;
-                }
-                let place = one.read_at.as_ref().unwrap_or(&one.difference.place);
-                let known = first.read_at.as_ref().unwrap_or(&first.difference.place);
-                if place != known && !places.contains(place) {
-                    places.push(place.clone());
-                    continue;
-                }
-                // Two calls on one line are one place of the problem.
-                let row = ReportRow {
-                    repo: one.difference.repo.clone(),
-                    path: place.path.clone(),
-                    line: place.line,
-                    title: title(one.difference.what).to_string(),
-                };
-                added.already_reported.push(AlreadyReported {
-                    difference: one.difference,
-                    row,
-                });
-            }
-            None => problems.push((one, Vec::new())),
-        }
-    }
-    let adopted: HashSet<String> = [RULE.to_string()].into();
-    for (n, (one, places)) in (1u32..).zip(problems) {
-        let repo = one.difference.repo.clone();
-        let files = lists.code_of(&repo);
-        let snippet = |place: &Place| {
-            let file = files.and_then(|c| c.files.iter().find(|(p, _)| *p == place.path));
-            let lines = file.map_or_else(Vec::new, |(_, text)| text.lines().collect());
-            first_line(&lines, place)
-        };
-        let at = one.read_at.as_ref().unwrap_or(&one.difference.place);
-        let (line, code) = snippet(at);
-        let problem = problem(n, &one, at, line, code);
-        let fix = problem.fix.clone();
-        for mut row in rows_of(&repo, &[problem], &adopted) {
-            row.compared_with = other_place(&one.difference);
-            row.fix_specific = Some(fix.clone());
-            let rows = added.rows.entry(repo.clone()).or_default();
-            rows.push(row.clone());
-            for place in &places {
-                let (line, code) = snippet(place);
-                let mut sibling =
-                    crate::review_tree::sibling_row(&row, &repo, &place.path, line, &code);
-                sibling.compared_with.clone_from(&row.compared_with);
-                sibling.fix_specific.clone_from(&row.fix_specific);
-                rows.push(sibling);
-            }
-        }
-    }
-    added
-}
-
-/// Write the difference on row `n`, which the reviewer says is the same problem. That holds only
-/// for a row that is about it, so a wrong answer never takes a problem away. The more serious of
-/// the two severities counts.
-fn already_reported(
-    n: u32,
-    one: &Confirmed,
-    findings: &mut [Finding],
-    lists: &Lists<'_>,
-) -> Option<ReportRow> {
-    let row = findings.get_mut((n as usize).checked_sub(1)?)?;
-    let d = &one.difference;
-    let as_it_was = as_reported(n, row);
-    if !about::is_about(&as_it_was, d, lists.repos) {
-        return None;
-    }
-    if rank(&one.severity) > rank(&row.severity) {
-        row.severity.clone_from(&one.severity);
-    }
-    if row.compared_with.is_none() {
-        let at_server = row.repo == d.server
-            && (d.compared_with.as_ref()).is_some_and(|to| row.path == to.place.path);
-        row.compared_with = if !at_server && row.repo == d.repo {
-            other_place(d)
-        } else {
-            Some(ComparedWith {
-                repo: d.repo.clone(),
-                path: d.place.path.clone(),
-                line: d.place.line,
-            })
-        };
-    }
-    Some(ReportRow {
-        repo: as_it_was.repo,
-        path: as_it_was.path,
-        line: as_it_was.line,
-        title: super::review::own_words(&as_it_was.title),
-    })
-}
-
-fn other_place(d: &Difference) -> Option<ComparedWith> {
+pub fn other_place(d: &Difference) -> Option<ComparedWith> {
     d.compared_with.as_ref().map(|to| ComparedWith {
         repo: d.server.clone(),
         path: to.place.path.clone(),
@@ -179,35 +19,61 @@ fn other_place(d: &Difference) -> Option<ComparedWith> {
 }
 
 /// Whether two calls show one problem: the same thing differs at the same address of the server.
-fn is_one_problem(a: &Confirmed, b: &Confirmed) -> bool {
-    let (a, b) = (&a.difference, &b.difference);
+pub fn is_one_problem(a: &Difference, b: &Difference) -> bool {
     (a.what, &a.repo, &a.server, &a.method, &a.address, &a.names)
         == (b.what, &b.repo, &b.server, &b.method, &b.address, &b.names)
         && a.compared_with == b.compared_with
 }
 
-fn rank(severity: &str) -> usize {
-    ["low", "medium", "high", "critical"]
-        .iter()
-        .position(|s| *s == severity)
-        .unwrap_or(0)
+/// Where a call writes names in another way than the server, and both ways.
+pub fn spelled(d: &Difference) -> Spelled {
+    let pairs = d.names.iter().zip(&d.other_spelling);
+    let pairs: Vec<String> = pairs.map(|(a, b)| format!("`{a}` and `{b}`")).collect();
+    let there = d.compared_with.as_ref().map_or(String::new(), |to| {
+        format!(" (`{}`, line {})", to.place.path, to.place.line)
+    });
+    Spelled {
+        call: format!("{} in `{}`", call(d), d.place.path),
+        line: d.place.line,
+        names: pairs.join(", "),
+        there,
+        worked_out: d.worked_out_from.is_some(),
+    }
 }
 
-/// The first line of a place that holds code, and its text.
-fn first_line(lines: &[&str], place: &Place) -> (usize, String) {
-    let own = place.line..=place.end_line;
-    own.filter_map(|n| Some((n, lines.get(n.checked_sub(1)?)?.trim())))
-        .find(|(_, text)| !text.is_empty())
-        .map_or((place.line, String::new()), |(n, text)| {
-            let mut text = text.to_string();
-            crate::onboard::redact::redact_string(&mut text);
-            (n, text)
-        })
+/// What the app sends and what it reads go two ways, so one line may change the one and not the
+/// other.
+pub fn kind(d: &Difference) -> &'static str {
+    match d.what {
+        What::NotSent => "what the app sends",
+        What::NotGiven => "what the app reads from the answers",
+        What::MissingAddress | What::WrongMethod => "addresses",
+    }
+}
+
+/// One check for what the app sends and one for what it reads: each has a way of its own.
+pub fn check(all: &[&Difference]) -> String {
+    let first = |what: What| all.iter().find(|d| d.what == what);
+    let checks = [What::NotGiven, What::NotSent]
+        .into_iter()
+        .filter_map(first);
+    let checks: Vec<String> = checks.map(|d| super::review::spelling::check(d)).collect();
+    checks.join(" ")
+}
+
+fn call(d: &Difference) -> String {
+    match &d.method {
+        Some(method) => format!("`{method} {}`", d.address),
+        None => format!("`{}`", d.address),
+    }
 }
 
 /// What the report calls such a problem.
-fn title(what: What) -> &'static str {
-    match what {
+pub fn title(one: &Confirmed) -> &'static str {
+    if one.held.is_some() {
+        return "The app and the server may write a name differently";
+    }
+    match one.difference.what {
         What::MissingAddress => "The app calls an address the server does not have",
         What::WrongMethod => "The app calls the server with a method it does not answer",
         What::NotSent => "The app leaves out what the server asks for",
@@ -215,12 +81,10 @@ fn title(what: What) -> &'static str {
     }
 }
 
-fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -> Problem {
+pub fn as_problem(n: u32, one: &Confirmed, line: usize, code: String) -> Problem {
     let d = &one.difference;
-    let call = match &d.method {
-        Some(method) => format!("`{method} {}`", d.address),
-        None => format!("`{}`", d.address),
-    };
+    let stands = one.read_at.as_ref().unwrap_or(&d.place);
+    let call = call(d);
     let names: Vec<String> = d.names.iter().map(|name| format!("`{name}`")).collect();
     let names = names.join(", ");
     let there = d.compared_with.as_ref();
@@ -288,6 +152,20 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
         true => String::new(),
         false => format!(" The server writes it {}.", spelled.join(", ")),
     };
+    let check = super::review::spelling::check(d);
+    let (held, unsure_why) = match &one.held {
+        None => (String::new(), String::new()),
+        Some(held) => (
+            format!(
+                " Only the spelling differs, and something on the way may change it. {} {check}",
+                held.in_words("The call and the address of the server")
+            ),
+            format!(
+                "Only the spelling of the names differs, and the code cannot show that nothing on \
+                 the way changes it. {check}"
+            ),
+        ),
+    };
     let file = &stands.path;
     let fix = match d.what {
         What::MissingAddress => format!(
@@ -313,16 +191,19 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
         line,
         end_line: Some(stands.end_line.max(line)),
         severity: one.severity.clone(),
-        title: title(d.what).to_string(),
+        title: title(one).to_string(),
         code,
-        what: format!("{what}{spelled}{doubt}"),
+        what: format!("{what}{spelled}{doubt}{held}"),
         why: why.to_string(),
-        fix,
-        sure: true,
+        fix: match one.held {
+            None => fix,
+            Some(_) => format!("When the check shows that the names do differ: {fix}"),
+        },
+        sure: one.held.is_none(),
         effort: "low".to_string(),
         label: RULE.to_string(),
         business: String::new(),
-        unsure_why: String::new(),
+        unsure_why,
         only_another_way: false,
         places: Vec::new(),
     }

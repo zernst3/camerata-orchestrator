@@ -6,11 +6,12 @@ use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::EscalationState;
 use camerata_api_types::review_view::{
     BreadcrumbItem, CarriedByView, CarriedRuleView, DecisionView, DuplicateView, EditView,
-    EscalationStatus, FlaggedByView, Marker, MergedIntoView, NewSinceDecisionView,
+    EscalationStatus, FlaggedByView, Marker, MergedIntoView, MovedFromView, NewSinceDecisionView,
     ReplacedDecisionView, SamePlaceView, SiteRow, Stage1View, Stage2View,
 };
 
 use super::ReviewComposer;
+use crate::decisions::SiteStanding;
 use crate::onboard::Finding;
 use crate::report_export::overlay::{
     current_value, merged_target, PROVENANCE_CAPTURE, REVIEWER_EDITED_CAPTURE, REVIEWER_PROVENANCE,
@@ -253,6 +254,15 @@ impl<'a> ReviewComposer<'a> {
         })
     }
 
+    /// Where the row was: in the run of the decision that waits on it, so that what is said to be new
+    /// is new to that decision. Without one, in the newest earlier run that had it.
+    fn moved_from(&self, key: &str, standing: Option<&SiteStanding>) -> Option<MovedFromView> {
+        let all = self.inputs.moved.get(key)?;
+        let waits = standing.and_then(|s| s.stale.as_ref());
+        let its_own = waits.and_then(|stale| all.iter().find(|m| m.key == stale.from_key));
+        its_own.or(all.first()).cloned()
+    }
+
     /// The flagged-by entries of `f`.
     pub(super) fn flagged_by_views(f: &Finding) -> Vec<FlaggedByView> {
         f.flagged_by
@@ -413,7 +423,7 @@ impl<'a> ReviewComposer<'a> {
                         .map_or(0, |d| d.applies_to.len()),
                     node_state: self.record(&n.decision_id).map(|d| d.state.clone()),
                 }),
-            moved_from: self.inputs.moved.get(key).cloned(),
+            moved_from: self.moved_from(key, standing),
             flagged_by: Self::flagged_by_views(f),
             possible_duplicate_of: self.duplicate_view(f),
             merged_into: merged_target(f).map(|target| MergedIntoView {

@@ -96,8 +96,8 @@ pub struct ReviewInputs<'a> {
     /// The Engine Check verdicts given on this run, the latest per site.
     pub verdicts: &'a [EngineCheckVerdict],
     /// The sites that moved since an earlier run a decision or an edit was made on: new key to
-    /// where it was.
-    pub moved: &'a HashMap<String, MovedFromView>,
+    /// where it was, the newest run first.
+    pub moved: &'a HashMap<String, Vec<MovedFromView>>,
     /// The same moves as key links, for the stale-decision standing.
     pub links: &'a [KeyLink],
     /// The rows the second look at rows ruled out while flagged has drawn on this run, kept in

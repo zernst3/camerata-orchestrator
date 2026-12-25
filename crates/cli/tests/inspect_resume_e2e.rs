@@ -325,7 +325,9 @@ fn stage_fixture_planted(dest: &Path) {
 /// (one stored string) and two staged a second apart got different ones (two stored strings);
 /// which of the two the baseline pair and the resumed pair fell into was a matter of timing, and
 /// the sheets then differed by one string. A fixture commit is a function of its content alone.
+/// It holds the key because `elsewhere_folders` moves `TMPDIR`, where these folders are made.
 #[test]
+#[serial_test::serial(process_env)]
 fn fixture_repos_have_the_same_commit_whenever_they_are_staged() {
     let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     stage_fixture(first.path());
@@ -1557,6 +1559,7 @@ async fn a_cockpit_run_is_refused_by_the_command_line_with_words_naming_the_cock
                 scan_exclusions: Vec::new(),
                 finder_rule_index: false,
                 compare_app_and_server: false,
+                compare_app_and_database: false,
             },
             ai_scan_key: camerata_server::scan_cache::AiScanKey::new("m", Some("m"), &[]),
             // The cockpit's scan request, not the command line's flags.

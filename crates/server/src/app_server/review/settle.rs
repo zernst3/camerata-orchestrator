@@ -16,12 +16,15 @@ use super::{own_words, reasons, Confirmed, Ended, Lists};
 use crate::app_server::entries::{self, Code};
 use crate::app_server::servers::servers;
 use crate::app_server::{address, pair};
+use crate::two_ends::spelling::Held;
+use crate::two_ends::{out_of_room, severity};
 
 type Repos = BTreeMap<String, Saved<RepoLists>>;
 
 pub fn settle(
     difference: &Difference,
     answer: &Answer,
+    held: Option<Held>,
     lists: &Lists<'_>,
     first: &Comparison,
     corrected: &mut Vec<Corrected>,
@@ -48,35 +51,29 @@ pub fn settle(
         first
     };
     match (shows(now, first, difference, &call), answer.answer) {
-        (Shows::Same(same), Verdict::Differ) => Ended::Confirmed(Box::new(Confirmed {
-            severity: severity(answer, &same),
-            covered_by: answer.covered_by,
-            read_at: read_at(&same, answer, lists),
-            difference: *same,
-        })),
-        (Shows::Nothing, Verdict::Agree) => Ended::Agrees(own_words(&answer.why)),
-        // It names no place that changes the spelling, or one that does: no problem either way,
-        // and nothing that shows that the names arrive.
-        (Shows::Same(same), Verdict::Agree) if !same.other_spelling.is_empty() => {
-            Ended::Open(reasons::SPELLING.to_string())
+        // Only the spelling differs: whatever the reviewer says, a person decides. A line that it
+        // names as the one that changes the names stands in the row.
+        (Shows::Same(same), verdict) if verdict == Verdict::Differ || held.is_some() => {
+            Ended::Confirmed(Box::new(Confirmed {
+                severity: severity(answer.severity.as_deref(), doubt(&same)),
+                covered_by: answer.covered_by,
+                read_at: read_at(&same, answer, lists),
+                difference: *same,
+                held,
+                disagrees: None,
+            }))
         }
+        (Shows::Nothing, Verdict::Agree) => Ended::Agrees(own_words(&answer.why)),
         (Shows::Left(why), _) => Ended::Open(why),
         (Shows::Another, _) => Ended::Open(reasons::ANOTHER_DIFFERENCE.to_string()),
         _ => Ended::Open(reasons::CONTRADICTS_ITSELF.to_string()),
     }
 }
 
-/// A server that was only worked out from the other calls keeps a doubt, so whatever differs there
-/// is at most `medium`.
-fn severity(answer: &Answer, difference: &Difference) -> String {
-    let given = answer.severity.as_deref().unwrap_or("").trim();
-    let given = given.to_ascii_lowercase();
-    let doubt = difference.worked_out_from.is_some();
-    match given.as_str() {
-        "critical" | "high" if doubt => "medium".to_string(),
-        "critical" | "high" | "medium" | "low" => given,
-        _ => "medium".to_string(),
-    }
+/// A server that was only worked out from the other calls keeps a doubt, and so does a name that
+/// only its spelling sets apart.
+fn doubt(difference: &Difference) -> bool {
+    difference.worked_out_from.is_some() || !difference.other_spelling.is_empty()
 }
 
 /// The line the reviewer says reads the missing name, when the name stands there.
@@ -212,11 +209,8 @@ fn read_route(
     repos: &mut Repos,
     notes: &mut Vec<Corrected>,
 ) -> Result<(), String> {
-    let mut all = lists.code.iter();
-    let there = all.find_map(|c| {
-        let path = server.path.strip_prefix(&c.folder)?.strip_prefix('/')?;
-        Some((c.repo.clone(), path.to_string()))
-    });
+    let there = out_of_room(lists.code, &server.path);
+    let there = there.map(|(c, path)| (c.repo.clone(), path.to_string()));
     let Some((repo, path)) = there else {
         return Err("the code the reviewer names is in no inspected repository".to_string());
     };

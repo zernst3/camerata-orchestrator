@@ -1,0 +1,349 @@
+//! What an app asks its database for and what the database holds, as an inspection saves them
+//! (#1776). The design is `docs/design/2026-12-23_compare-app-and-database.md`.
+//!
+//! # One form for every client
+//!
+//! A [`Query`] and a [`Schema`] say nothing of the client or the tool they were read from. Each
+//! client and each schema source has a reader of its own that fills this form and says what it
+//! could not read ([`NotRead`]). Every name in it is the name in the database: a name that a
+//! client maps to another one is resolved by its reader. The comparison knows only this form.
+//!
+//! # Nothing is guessed
+//!
+//! What the code does not show is said: a [`Shown::NotShown`] with its reason, [`Fields::all`] set
+//! to `false`, a [`Table::not_whole`], a [`NotRead`] with what it may hide.
+
+mod comparison;
+pub use comparison::{
+    AlreadyReported, Comparison, DatabaseOf, Difference, InTypesOnly, NotCompared, NotConfirmed,
+    SchemaPlace, SecondLook, SecondMeasure, TablesUsed, Used, What, Why,
+};
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub use crate::app_server::{Fields, Place, Saved, Shown, FORMAT};
+
+/// What an inspection saved about the queries and the schemas of its repositories.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AppDatabase {
+    /// What was read in each repository.
+    #[serde(default)]
+    pub repos: BTreeMap<String, Saved<RepoDatabase>>,
+    /// What comparing them gave. `None` when they were not compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Saved<Comparison>>,
+}
+
+/// What the readers found in one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoDatabase {
+    pub format: u32,
+    pub queries: Vec<Query>,
+    /// One for each database, and one for each folder of migrations that may be a database of its
+    /// own.
+    pub schemas: Vec<Schema>,
+    /// Names from files that a tool wrote from the live database.
+    #[serde(default)]
+    pub in_types: Vec<LiveName>,
+    /// Columns that the same files let a new row leave out: the live database fills them, or they
+    /// may be empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_be_left_out: Vec<LiveName>,
+    /// What models say about columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<Claim>,
+    /// The code that may ask the database for something and was not read.
+    #[serde(default)]
+    pub queries_not_read: Vec<NotRead>,
+}
+
+impl Default for RepoDatabase {
+    fn default() -> Self {
+        RepoDatabase {
+            format: FORMAT,
+            queries: Vec::new(),
+            schemas: Vec::new(),
+            in_types: Vec::new(),
+            may_be_left_out: Vec::new(),
+            claims: Vec::new(),
+            queries_not_read: Vec::new(),
+        }
+    }
+}
+
+impl RepoDatabase {
+    /// Put what another reader found beside this.
+    pub fn add(&mut self, other: RepoDatabase) {
+        self.queries.extend(other.queries);
+        self.schemas.extend(other.schemas);
+        self.in_types.extend(other.in_types);
+        self.may_be_left_out.extend(other.may_be_left_out);
+        self.claims.extend(other.claims);
+        self.queries_not_read.extend(other.queries_not_read);
+    }
+}
+
+/// The name of a table, a view or a function, with the schema (namespace) it stands in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Name {
+    pub schema: String,
+    pub name: String,
+}
+
+/// The schema a name stands in when nothing says another one.
+pub const DEFAULT_SCHEMA: &str = "public";
+
+impl Name {
+    pub fn new(schema: impl Into<String>, name: impl Into<String>) -> Self {
+        Name {
+            schema: schema.into(),
+            name: name.into(),
+        }
+    }
+
+    /// A name in the [`DEFAULT_SCHEMA`].
+    pub fn public(name: impl Into<String>) -> Self {
+        Name::new(DEFAULT_SCHEMA, name)
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.schema == DEFAULT_SCHEMA {
+            f.write_str(&self.name)
+        } else {
+            write!(f, "{}.{}", self.schema, self.name)
+        }
+    }
+}
+
+/// One thing the app asks its database for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Query {
+    /// Which database it goes to, as [`Schema::database`] names it. `None` when the code does not
+    /// say: a name is then looked for in all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    #[serde(flatten)]
+    pub place: Place,
+    /// More than one when a condition decides, none when the code does not show it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub does: Vec<Does>,
+    pub asks: Asks,
+    /// It asks for every column of a table and names none of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_columns: bool,
+    /// Why it may ask for more names than `asks` holds, or for some of them of another table.
+    /// Empty when the lists that say so ([`Fields::all`]) say it well enough.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<String>,
+}
+
+/// What a query does with the rows of a table, or that it calls a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Does {
+    Read,
+    Insert,
+    Update,
+    /// It inserts a row, or updates the one that is there.
+    Upsert,
+    Delete,
+    Call,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Asks {
+    /// Rows of a table or a view.
+    Table {
+        table: Shown<Name>,
+        /// The columns it selects, filters and sorts by.
+        reads: Fields,
+        writes: Fields,
+        /// It makes new rows of `writes`, so they need every required column.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        adds_rows: bool,
+        /// The tables it reaches through this one.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        related: Vec<Related>,
+    },
+    Function {
+        function: Shown<Name>,
+        /// The names of the arguments it gives.
+        arguments: Fields,
+    },
+}
+
+/// A table that a query reaches through another one. The name is what the query writes: a table, a
+/// view, a foreign key or its column.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Related {
+    pub name: String,
+    /// What the query says of the way there: a foreign key, its column or the table between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<String>,
+    pub reads: Fields,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Related>,
+}
+
+/// One database at the end of its history.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Schema {
+    /// The folder or file it was read from.
+    pub database: String,
+    pub tables: Vec<Table>,
+    pub views: Vec<View>,
+    /// One entry for each overload.
+    pub functions: Vec<Function>,
+    /// What an earlier file made and a later one took away or renamed.
+    #[serde(default)]
+    pub removed: Vec<Removed>,
+    /// What is still listed and may be gone: a statement takes it away, and nothing shows whether
+    /// that ran, or ran last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_be_gone: Vec<Removed>,
+    #[serde(default)]
+    pub not_read: Vec<NotRead>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub name: Name,
+    /// Where it is made, or first changed when nothing makes it.
+    #[serde(flatten)]
+    pub place: Place,
+    /// Whether a file makes it. `false`: the files only change it, so it was made somewhere else.
+    pub made: bool,
+    pub columns: Vec<Column>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_keys: Vec<ForeignKey>,
+    /// Why it may have columns that are not listed. `None`: these are all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_whole: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    #[serde(flatten)]
+    pub place: Place,
+    /// It accepts no empty value.
+    pub required: bool,
+    /// It fills itself when a write leaves it out.
+    pub default: bool,
+    /// Why something in the database may fill it, when that was not read in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_be_filled: Option<String>,
+    /// Alone, not together with others.
+    pub unique: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeignKey {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub columns: Vec<String>,
+    pub to: Name,
+}
+
+/// A view. Its columns are not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    pub name: Name,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Function {
+    pub name: Name,
+    #[serde(flatten)]
+    pub place: Place,
+    /// The arguments a caller gives.
+    pub arguments: Vec<Argument>,
+    /// It gets everything the caller sends as one value, so it fits any call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_any: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Argument {
+    /// `None` for one that has only a type.
+    pub name: Option<String>,
+    /// A call may leave it out.
+    pub optional: bool,
+}
+
+/// Something that was there and is not any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removed {
+    /// The table, the view or the function, or the one the column was in.
+    pub of: Name,
+    /// The column, when only that went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_to: Option<String>,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+/// A name in a file that a tool wrote from the live database.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LiveName {
+    /// A table, a view or a function.
+    pub of: Name,
+    /// A column of it, or an argument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+}
+
+/// What a model says about a column. No reader fills it yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    pub table: Name,
+    pub column: String,
+    pub says: Claimed,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Claimed {
+    Exists,
+    Required,
+    Unique,
+    /// It leads to a row of this table.
+    ForeignKey(Name),
+}
+
+/// Something a reader could not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotRead {
+    #[serde(flatten)]
+    pub place: Place,
+    pub reason: String,
+    pub hides: Hides,
+}
+
+/// What may exist although no list has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hides {
+    /// Something, but nothing that the comparison asks for.
+    Nothing,
+    /// Any table, column or function with one of these names.
+    Names(Vec<String>),
+    /// Functions with one of these names.
+    Functions(Vec<String>),
+    /// Any table, view or function, and no column of a table that is listed.
+    TablesAndFunctions,
+    Everything,
+}
+
+#[cfg(test)]
+mod tests;

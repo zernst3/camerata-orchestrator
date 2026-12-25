@@ -247,6 +247,11 @@ async fn a_client_repository_story_not_stored_yet_is_refused_before_anything_sta
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_unit_made_under_a_client_engagement_is_refused_under_an_internal_project() {
+    if camerata_test_env::own_process(
+        a_unit_made_under_a_client_engagement_is_refused_under_an_internal_project,
+    ) {
+        return;
+    }
     let empty = TempDir::new().unwrap();
     let _path = camerata_test_env::EnvGuard::set("PATH", empty.path().to_str().unwrap());
     for (run, uri, body, mode) in starts() {
@@ -742,6 +747,9 @@ async fn the_investigation_run_refuses_at_its_start() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn the_investigation_resume_refuses_before_the_driver() {
+    if camerata_test_env::own_process(the_investigation_resume_refuses_before_the_driver) {
+        return;
+    }
     let empty = TempDir::new().unwrap();
     let _path = camerata_test_env::EnvGuard::set("PATH", empty.path().to_str().unwrap());
     let (_rig, eng) = client_engagement();

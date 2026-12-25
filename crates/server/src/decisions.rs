@@ -31,6 +31,8 @@
 //! [`StoreDecisions`] answers the release gate's [`ReviewerDecisions`] question from the store.
 //! The gate still reads the export request's dispositions; the swap is a later work order.
 
+#[cfg(test)]
+mod all_calls_tests;
 mod apply;
 mod migrate;
 #[cfg(test)]
@@ -50,6 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::stamped::{Stamp, Stamped, StampedGuard};
 
+pub(crate) use apply::made_last;
 pub use apply::{
     apply_decisions, apply_to, effective_dispositions, read_key_links, wire_dispositions,
     AppliedDecisions, DispositionDisagreement, EffectiveDispositions, StoreDecisions,

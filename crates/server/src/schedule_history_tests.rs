@@ -79,6 +79,7 @@ fn record(status: RunStatus) -> RunRecord {
             scan_exclusions: Vec::new(),
             finder_rule_index: false,
             compare_app_and_server: false,
+            compare_app_and_database: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),

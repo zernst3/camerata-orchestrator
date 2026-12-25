@@ -71,13 +71,14 @@ Before a difference is a problem, a reviewer reads the code at both places again
 
 - **Code holds the answer against the run's trace.** The trace must show that the reviewer read the lines of both places. For "no server has this address" it must also show, for every inspected server, one search over all its files that can hold an address, for a word that tells this address apart, with a result that wasn't cut off. What is missing is asked for once more. Then the difference is "not compared", with that reason.
 - **What the reviewer read is compared, not what it concluded.** Its readings take the place of the entry for this one comparison, are held against the code like any entry, and the same pairing runs again. Only when that shows the same difference and the reviewer says `differ` is it confirmed. When its answer and its reading contradict each other, nothing is settled.
-- **A full host in the code** may be somebody else's server with paths like ours. The question then asks whose it is, and without "the inspected server" the difference is not compared.
+- **A full host in the code** may be somebody else's server with paths like ours. The question then asks whose it is, and without "the inspected server" the difference is not confirmed.
 - **Code asks, the reviewer decides.** A false difference is no fault of the pairing as long as this step has what it needs to reject it. What code must never do is stay silent.
 - **An address the list doesn't hold** counts only when the lines show how it ends. One word of an address stands on many lines, so a reviewer could otherwise read a missing address into any of them.
 - **A wrong entry is counted** (`second_look.corrected`: the repository, the place and the keys that were wrong). The list itself stays as it was.
 - **At most medium** for every difference when the server was worked out from the other calls, whatever the reviewer says.
-- **Names that differ only in their spelling** (`dueDate` and `due_date`) are a question of their own, because a setting, an alias, a serializer or a helper around the requests may change them (`review/spelling.rs`). The question says so and lists every line that looks like a conversion. It is a problem only when the reviewer names one line on each side where a conversion would stand, has read both and every line on the list, and found none. Otherwise it is "not compared" with that reason, also when the reviewer answers `agree`.
-- **A step that fails** (an error, a stop, the spending limit) leaves its differences "not compared" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing. When only the turn that asks again fails, the answers that were settled before it count, the rest stays open, and the run is incomplete all the same.
+- **Names that differ only in their spelling** (`dueDate` and `due_date`) are never certain, because a setting, an alias, a serializer or a helper around the requests may change them and code can't prove that none does (`review/spelling.rs`). The question lists the lines that could do it, as help. The difference becomes a row that is held for a person's decision: what was read, which places could convert the names, and the one check that settles it (one real answer in the browser's network view). It stays unconfirmed only when the framework of the server converts the names by itself. A line that the reviewer names as the converter stands in the row, because code can't check it. All such differences of one app, one server and one kind (sent or read) are one row that lists every call: one converter would explain them all (fifth look). A decision about it is kept for exactly these calls. With another call the row is open again, shows the earlier decision and names the new calls (last review).
+- **A difference that nobody confirmed** keeps its kind, its reason and its place on the server, and reads "differs, not confirmed" with why. It is never counted among the calls that could not be compared.
+- **A step that fails** (an error, a stop, the spending limit) leaves its differences "differs, not confirmed" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing. When only the turn that asks again fails, the answers that were settled before it count, the rest stays open, and the run is incomplete all the same.
 - One call of the reviewer takes 20 questions.
 
 ## 4. One finding, two places
@@ -90,13 +91,7 @@ With `compared_with`, decisions, triage and the Fix work as they do now, and `pl
 
 ## 5. Not reported twice
 
-Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. The reviewer is shown such a row, and any other row of the two repositories that is about the same thing, and says when it reports exactly this difference. The row the reviewer names stays and gets `compared_with` and the higher of the two severities, but only when code finds that it is about this difference (`rows/about.rs`):
-
-- the same address: every address the row's text names is this one, or, when it names none, it stands on the lines of this call or route and of no other;
-- the same method, and for a wrong method both sides' methods;
-- the same kind of difference: every name, spelled the same, and nothing that speaks of the other direction.
-
-In doubt the difference gets a row of its own: twice is better than lost. One row takes one difference. Every difference that went to another row is saved with that row (`second_look.already_reported`) and named in the operator's lines, so confirmed = rows of their own + reported by another row. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
+**A difference always keeps its own row** (decided after the fourth review). The reviewer is shown the rows of the inspection that may be about the same thing and may name one (`covered_by`). That only links the two: each says "see also" with the place of the other, and so does a row that stands at the same place. The person at triage sees them together and merges them. Twice is better than lost, and no list of conditions decides that two texts mean the same. Two calls on one line share a row, and the second is saved in `second_look.already_reported`. The agents keep looking for the rule, so nothing is lost when a list is poor.
 
 ## 6. How it plugs in
 

@@ -78,6 +78,11 @@ fn two_runs_with_other_settings_are_no_baseline() {
             json!(true),
             "app and server compared (off and on)",
         ),
+        (
+            "compare_app_and_database",
+            json!(true),
+            "app and database compared (off and on)",
+        ),
     ] {
         refused(&other(key, value), &[named, "runs 1 and 2"]);
     }

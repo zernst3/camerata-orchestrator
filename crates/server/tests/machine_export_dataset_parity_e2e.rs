@@ -294,6 +294,7 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
         system_map: None,
         architecture_review: None,
         app_server: None,
+        app_database: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/portal".to_string()],
         stacks: Vec::new(),

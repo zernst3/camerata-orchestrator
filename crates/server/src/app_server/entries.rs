@@ -16,6 +16,7 @@ use super::address;
 use super::fit::says_nothing;
 use shown::{address_names, address_words, is_route_file, File, Lines};
 
+mod imports;
 mod names;
 mod shown;
 mod sides;
@@ -143,7 +144,7 @@ pub(super) fn words_of(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whether `text` holds a name spelled exactly like this: `dueDate` is not `due_date`.
-pub(super) fn spells_name(text: &str, name: &str) -> bool {
+pub(crate) fn spells_name(text: &str, name: &str) -> bool {
     let name = name.rsplit('.').next().unwrap_or(name);
     words_of(name).all(|part| words_of(text).any(|word| word == part))
 }

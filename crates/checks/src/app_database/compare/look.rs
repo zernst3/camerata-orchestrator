@@ -1,0 +1,474 @@
+//! Looking a name up in the schemas of all repositories.
+
+mod holders;
+mod new_rows;
+mod ways;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use camerata_api_types::app_database::{
+    Function, Hides, LiveName, Name, Place, Removed, RepoDatabase, Schema, Table, Why,
+    DEFAULT_SCHEMA,
+};
+
+use super::reasons;
+
+/// The database a query goes to: the repository and [`Schema::database`]. `None` when nothing says
+/// it, and a name is then looked for in all of them.
+pub(super) type Database<'q> = Option<(&'q str, &'q str)>;
+
+/// A schema with the repository it was read in.
+type Of<'a> = (&'a str, &'a Schema);
+
+pub(super) struct Look<'a> {
+    schemas: Vec<Of<'a>>,
+    /// The names in the generated types of each repository that has such types.
+    types: BTreeMap<&'a str, BTreeSet<&'a LiveName>>,
+    may_be_left_out: BTreeSet<&'a LiveName>,
+}
+
+/// Where a name stood, and why it is not there.
+#[derive(Debug, Clone)]
+pub(super) struct Gone<'a> {
+    pub(super) why: Why,
+    pub(super) at: Option<(&'a str, &'a Place)>,
+    pub(super) other_spelling: Option<String>,
+}
+
+impl Gone<'_> {
+    pub(super) fn never() -> Self {
+        Gone {
+            why: Why::NeverMade,
+            at: None,
+            other_spelling: None,
+        }
+    }
+}
+
+/// What the schemas say of a table.
+pub(super) enum Seen<'a> {
+    /// The tables with this name, none when it is a view. `Some` reason: more columns may exist.
+    Found {
+        tables: Vec<(&'a str, &'a Table)>,
+        open: Option<String>,
+    },
+    /// The files change it and none makes it.
+    NotMade,
+    Hidden(String),
+    Gone(Gone<'a>),
+    /// No file has ever made it. A table with the same letters may be there.
+    Never(Option<String>),
+}
+
+pub(super) enum Found<'a> {
+    There,
+    Hidden(String),
+    Gone(Gone<'a>),
+}
+
+/// One overload of a function.
+pub(super) struct Overload<'a> {
+    repo: &'a str,
+    pub(super) function: &'a Function,
+}
+
+impl<'a> Overload<'a> {
+    pub(super) fn at(&self) -> (&'a str, &'a Place) {
+        (self.repo, &self.function.place)
+    }
+}
+
+/// What a name is looked up as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Table,
+    Column,
+    Function,
+}
+
+impl<'a> Look<'a> {
+    pub(super) fn new(repos: &'a BTreeMap<String, RepoDatabase>) -> Self {
+        let of = |(repo, found): (&'a String, &'a RepoDatabase)| {
+            found.schemas.iter().map(move |s| (repo.as_str(), s))
+        };
+        let types = repos
+            .iter()
+            .filter(|(_, found)| !found.in_types.is_empty())
+            .map(|(repo, found)| (repo.as_str(), found.in_types.iter().collect()));
+        Look {
+            schemas: repos.iter().flat_map(of).collect(),
+            types: types.collect(),
+            may_be_left_out: repos.values().flat_map(|r| &r.may_be_left_out).collect(),
+        }
+    }
+
+    fn of<'l>(&'l self, database: Database<'l>) -> impl Iterator<Item = Of<'a>> + 'l {
+        let is_it =
+            move |s: &&Of<'a>| database.is_none_or(|(repo, d)| s.0 == repo && s.1.database == d);
+        self.schemas.iter().filter(is_it).copied()
+    }
+
+    /// The database of a query, when its files are there.
+    pub(super) fn database_of<'q>(&self, repo: &'q str, database: Option<&'q str>) -> Database<'q> {
+        let database = database.map(|d| (repo, d));
+        database.filter(|_| {
+            let mut own = self.of(database);
+            own.any(|(_, schema)| makes_something(schema))
+        })
+    }
+
+    /// Why a name that the database of the query lacks is no difference: another one has it, and
+    /// the query may go there after all.
+    fn has_another(&self, database: Database<'_>, has: impl Fn(&Schema) -> bool) -> Option<String> {
+        let (repo, own) = database?;
+        let is_other = |of: &&Of<'a>| (of.0, of.1.database.as_str()) != (repo, own);
+        let mut others = self.schemas.iter().filter(is_other);
+        let (_, there) = others.find(|(_, schema)| has(schema))?;
+        Some(format!(
+            "the project of its client is the one in {own}, which lacks it, and {} has it",
+            there.database
+        ))
+    }
+
+    /// Why a name of this kind may exist although no list has it.
+    fn hidden(&self, database: Database<'_>, name: &str, kind: Kind) -> Option<String> {
+        self.of(database)
+            .flat_map(|(_, schema)| &schema.not_read)
+            .find(|part| match &part.hides {
+                Hides::Nothing => false,
+                Hides::Everything => true,
+                Hides::TablesAndFunctions => kind != Kind::Column,
+                Hides::Functions(names) => {
+                    kind == Kind::Function && names.iter().any(|n| n == name)
+                }
+                // What is not read may well write a column `due_on` as `dueOn`.
+                Hides::Names(names) => {
+                    in_another_spelling(name, names.iter().map(String::as_str)).is_some()
+                }
+            })
+            .map(|part| {
+                let (at, why) = (&part.place, &part.reason);
+                format!("it may exist: {why} ({} line {})", at.path, at.line)
+            })
+    }
+
+    fn removed(&self, database: Database<'_>, of: &Name, column: Option<&str>) -> Option<Gone<'a>> {
+        let is_it = |r: &&Removed| r.of == *of && r.column.as_deref() == column;
+        let mut found = self
+            .of(database)
+            .flat_map(|(repo, schema)| schema.removed.iter().map(move |r| (repo, r)));
+        let (repo, removed) = found.find(|(_, r)| is_it(r))?;
+        Some(Gone {
+            why: match &removed.renamed_to {
+                Some(to) => Why::RenamedTo(to.clone()),
+                None => Why::Removed,
+            },
+            at: Some((repo, &removed.place)),
+            other_spelling: None,
+        })
+    }
+
+    /// The name that a column of the table has now.
+    pub(super) fn renamed_to(
+        &self,
+        database: Database<'_>,
+        of: &Name,
+        column: &str,
+    ) -> Option<String> {
+        match self.removed(database, of, Some(column))?.why {
+            Why::RenamedTo(to) => Some(to),
+            _ => None,
+        }
+    }
+
+    /// Whether any file makes something in this schema of the database.
+    fn has_schema(&self, schema: &str) -> bool {
+        schema == DEFAULT_SCHEMA
+            || self.schemas.iter().any(|(_, s)| {
+                let tables = s.tables.iter().filter(|t| t.made).map(|t| &t.name);
+                let functions = s.functions.iter().map(|f| &f.name);
+                let mut names = tables
+                    .chain(functions)
+                    .chain(s.views.iter().map(|v| &v.name));
+                names.any(|n| n.schema == schema)
+            })
+    }
+
+    /// Why nothing can be said of a name that no list has.
+    fn not_known(&self, database: Database<'_>, name: &Name, kind: Kind) -> Option<String> {
+        if !self.has_schema(&name.schema) {
+            let schema = &name.schema;
+            return Some(format!("no file makes anything in the schema {schema}"));
+        }
+        self.hidden(database, &name.name, kind)
+    }
+
+    pub(super) fn table(&self, database: Database<'_>, name: &Name) -> Seen<'a> {
+        let mut tables = Vec::new();
+        let mut is_view = false;
+        for (repo, schema) in self.of(database) {
+            tables.extend(
+                schema
+                    .tables
+                    .iter()
+                    .filter(|t| t.name == *name)
+                    .map(|t| (repo, t)),
+            );
+            is_view |= schema.views.iter().any(|v| v.name == *name);
+        }
+        let is_made = tables.iter().any(|(_, t)| t.made);
+        if is_view {
+            return Seen::Found {
+                tables: Vec::new(),
+                open: Some("it is a view, and the columns of a view are not read".to_string()),
+            };
+        }
+        if is_made {
+            let open = tables.iter().find_map(|(_, t)| t.not_whole.as_ref());
+            let open = open.map(|why| format!("not all columns of {name} are read: {why}"));
+            return Seen::Found { tables, open };
+        }
+        if let Some(why) = self.not_known(database, name, Kind::Table) {
+            return Seen::Hidden(why);
+        }
+        if !tables.is_empty() {
+            return Seen::NotMade;
+        }
+        let has = |s: &Schema| {
+            let mut tables = s.tables.iter().filter(|t| t.made);
+            tables.any(|t| t.name == *name) || s.views.iter().any(|v| v.name == *name)
+        };
+        if let Some(why) = self.has_another(database, has) {
+            return Seen::Hidden(why);
+        }
+        if let Some(gone) = self.removed(database, name, None) {
+            return Seen::Gone(gone);
+        }
+        let elsewhere = self.schemas.iter().flat_map(|(_, s)| {
+            let tables = s.tables.iter().map(|t| &t.name);
+            tables.chain(s.views.iter().map(|v| &v.name))
+        });
+        let mut elsewhere = elsewhere.filter(|n| n.name == name.name);
+        match elsewhere.next() {
+            Some(other) => Seen::Hidden(format!("it stands in another schema: {other}")),
+            None => Seen::Never(self.table_like(&name.name)),
+        }
+    }
+
+    fn table_like(&self, name: &str) -> Option<String> {
+        let tables = self.schemas.iter().flat_map(|(_, s)| &s.tables);
+        in_another_spelling(name, tables.map(|t| t.name.name.as_str()))
+    }
+
+    pub(super) fn column(
+        &self,
+        database: Database<'_>,
+        seen: &Seen<'a>,
+        table: &Name,
+        name: &str,
+    ) -> Found<'a> {
+        let Seen::Found { tables, open } = seen else {
+            return Found::There;
+        };
+        let has = |(_, t): &(&str, &Table)| t.columns.iter().any(|c| c.name == name);
+        if tables.iter().any(has) || SYSTEM.contains(&name) {
+            return Found::There;
+        }
+        // A function that takes a row of the table is a column of it for a query.
+        let as_column = Name::new(&*table.schema, name);
+        if self.is_function(&as_column) {
+            return Found::Hidden(format!("a function is called {name}, and it may give it"));
+        }
+        if let Some(why) = open {
+            return Found::Hidden(why.clone());
+        }
+        if let Some(why) = self.hidden(database, name, Kind::Column) {
+            return Found::Hidden(why);
+        }
+        let other = |s: &Schema| {
+            let mut same = s.tables.iter().filter(|t| t.name == *table);
+            same.any(|t| t.columns.iter().any(|c| c.name == name))
+        };
+        if let Some(why) = self.has_another(database, other) {
+            return Found::Hidden(why);
+        }
+        let known = tables.iter().flat_map(|(_, t)| &t.columns);
+        let other_spelling = in_another_spelling(name, known.map(|c| c.name.as_str()));
+        let gone = self.removed(database, table, Some(name)).unwrap_or(Gone {
+            at: tables.first().map(|(repo, t)| (*repo, &t.place)),
+            ..Gone::never()
+        });
+        Found::Gone(Gone {
+            other_spelling,
+            ..gone
+        })
+    }
+
+    /// The table that a query reaches from `table` by this name: its own, or the one of a key or
+    /// of a key's column. `Err`: why nobody knows.
+    pub(super) fn reached(
+        &self,
+        database: Database<'_>,
+        seen: &Seen<'a>,
+        table: &Name,
+        name: &str,
+    ) -> Result<Name, String> {
+        let itself = Name::new(&*table.schema, name);
+        let own = self.table(database, &itself);
+        let tables = match seen {
+            Seen::Found { tables, .. } => tables.as_slice(),
+            _ => &[],
+        };
+        let keys = tables.iter().flat_map(|(_, t)| &t.foreign_keys);
+        let is_it =
+            |c: &[String], n: Option<&str>| n == Some(name) || matches!(c, [only] if only == name);
+        let mut to: BTreeSet<&Name> = keys
+            .filter(|k| is_it(&k.columns, k.name.as_deref()))
+            .map(|k| &k.to)
+            .collect();
+        if !to.is_empty() && matches!(own, Seen::Found { .. }) {
+            to.insert(&itself);
+        }
+        match to.pop_first() {
+            Some(only) if to.is_empty() => return Ok(only.clone()),
+            Some(_) => return Err(reasons::TWO_WAYS.to_string()),
+            None => {}
+        }
+        // A column with this name has a key that no file makes.
+        let has_column = |(_, t): &(&str, &Table)| t.columns.iter().any(|c| c.name == name);
+        let may_be_a_key = tables.is_empty() || tables.iter().any(has_column);
+        match own {
+            Seen::Found { .. } | Seen::NotMade => Ok(itself),
+            _ if self.is_function(&itself) => {
+                Err("a function gives it, and what that gives back is not read".to_string())
+            }
+            Seen::Gone(_) if !may_be_a_key => Ok(itself),
+            Seen::Hidden(why) => Err(why),
+            Seen::Gone(_) | Seen::Never(_) => Err(reasons::NO_KEY.to_string()),
+        }
+    }
+
+    /// Why a name that is listed may be gone, when every schema that lists it says so.
+    pub(super) fn may_be_gone(
+        &self,
+        database: Database<'_>,
+        of: &Name,
+        column: Option<&str>,
+    ) -> Option<String> {
+        if self.schemas.iter().all(|(_, s)| s.may_be_gone.is_empty()) {
+            return None;
+        }
+        let mut found = None;
+        for (_, schema) in self.of(database) {
+            let mut tables = schema.tables.iter().filter(|t| t.made && t.name == *of);
+            let has = match column {
+                Some(column) => tables.any(|t| t.columns.iter().any(|c| c.name == column)),
+                None => {
+                    tables.next().is_some()
+                        || schema.views.iter().any(|v| v.name == *of)
+                        || schema.functions.iter().any(|f| f.name == *of)
+                }
+            };
+            if has {
+                let mut all = schema.may_be_gone.iter();
+                let one = all.find(|r| r.of == *of && r.column.as_deref() == column)?;
+                found.get_or_insert(one);
+            }
+        }
+        let Place { path, line, .. } = &found?.place;
+        Some(format!(
+            "it may be gone: a statement takes it away, and nothing shows whether that ran last \
+             ({path} line {line})"
+        ))
+    }
+
+    pub(super) fn is_function(&self, name: &Name) -> bool {
+        let mut all = self.schemas.iter().flat_map(|(_, s)| &s.functions);
+        all.any(|f| f.name == *name)
+    }
+
+    /// Every overload of a function, or why there is none.
+    pub(super) fn functions(
+        &self,
+        database: Database<'_>,
+        name: &Name,
+    ) -> Result<Vec<Overload<'a>>, Found<'a>> {
+        let found: Vec<Overload<'a>> = self
+            .of(database)
+            .flat_map(|(repo, s)| s.functions.iter().map(move |function| (repo, function)))
+            .filter(|(_, f)| f.name == *name)
+            .map(|(repo, function)| Overload { repo, function })
+            .collect();
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        if let Some(why) = self.not_known(database, name, Kind::Function) {
+            return Err(Found::Hidden(why));
+        }
+        if let Some(why) = self.other_function(database, name, |_| true) {
+            return Err(Found::Hidden(why));
+        }
+        let all = self.schemas.iter().flat_map(|(_, s)| &s.functions);
+        if let Some(other) = all.clone().find(|f| f.name.name == name.name) {
+            let why = format!("it stands in another schema: {}", other.name);
+            return Err(Found::Hidden(why));
+        }
+        let spelled = in_another_spelling(&name.name, all.map(|f| f.name.name.as_str()));
+        let gone = self.removed(database, name, None);
+        Err(Found::Gone(Gone {
+            other_spelling: spelled,
+            ..gone.unwrap_or(Gone::never())
+        }))
+    }
+
+    /// Why a call that its own database can't answer is no difference: another one has a function
+    /// of the name that `fits`.
+    pub(super) fn other_function(
+        &self,
+        database: Database<'_>,
+        name: &Name,
+        fits: impl Fn(&Function) -> bool,
+    ) -> Option<String> {
+        self.has_another(database, |s| {
+            s.functions.iter().any(|f| f.name == *name && fits(f))
+        })
+    }
+
+    /// Why there may be another overload of a function that is listed.
+    pub(super) fn hides_a_function(&self, database: Database<'_>, name: &str) -> Option<String> {
+        self.hidden(database, name, Kind::Function)
+    }
+
+    /// Whether the types that a tool wrote from the live database have the name. `None` when the
+    /// repository of the query has no such types.
+    pub(super) fn in_types(&self, repo: &str, of: &Name, part: Option<&str>) -> Option<bool> {
+        let types = self.types.get(repo)?;
+        let name = LiveName {
+            of: of.clone(),
+            part: part.map(str::to_string),
+        };
+        Some(types.contains(&name))
+    }
+}
+
+/// Whether the schema holds anything that a query may ask for.
+pub(super) fn makes_something(schema: &Schema) -> bool {
+    !(schema.tables.is_empty() && schema.views.is_empty() && schema.functions.is_empty())
+}
+
+/// Columns that PostgreSQL gives every table.
+const SYSTEM: &[&str] = &["ctid", "tableoid", "xmax", "xmin"];
+
+/// The name among `known` that has the same letters and digits as `name`.
+pub(super) fn in_another_spelling<'n>(
+    name: &str,
+    known: impl IntoIterator<Item = &'n str>,
+) -> Option<String> {
+    let bare = |n: &str| -> String {
+        let signs = n.chars().filter(|c| c.is_alphanumeric());
+        signs.flat_map(char::to_lowercase).collect()
+    };
+    let wanted = bare(name);
+    let mut known = known.into_iter();
+    known.find(|k| bare(k) == wanted).map(str::to_string)
+}

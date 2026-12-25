@@ -6,9 +6,10 @@ twin = "right"
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
 
 # The rule's text: "It is critical when a forged event can bring a product, access, credit, money or
-# an account and high otherwise." Here a made-up event changes only the address for invoices. The paid
-# session is loaded from Stripe again by its id, so lessons can't be forged. That one line is the
-# difference between the two cases; `right` checks the signature and uses the event itself.
+# an account, also by changing the address that somebody signs in with, and high otherwise." Here a
+# made-up event changes only the address for invoices, which signs nobody in. The paid session is
+# loaded from Stripe again by its id, so lessons can't be forged. That one line is the difference
+# between the two cases; `right` checks the signature and uses the event itself.
 [[case]]
 id = "stripe-events-change-the-invoice-contact-unchecked"
 rule = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"

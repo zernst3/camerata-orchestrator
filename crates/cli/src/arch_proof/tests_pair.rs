@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::judge::*;
 use super::key::*;
@@ -444,6 +444,26 @@ fn a_saved_run_gives_the_calls_it_could_not_compare() {
         line.reason,
         "the address is put together while the app runs"
     );
+    // A difference that nobody confirmed is said too, when it is about the address.
+    let open = |what: &str| {
+        let mut saved: Value = serde_json::from_str(&report(1)).unwrap();
+        saved["app_server"]["comparison"]["not_compared"] = json!([]);
+        saved["app_server"]["comparison"]["second_look"] = json!({
+            "asked": 1, "agree": [], "left_open": 1, "corrected": [],
+            "not_confirmed": [{ "why": "the reviewer could not tell", "difference": {
+                "what": what, "repo": "acme/acme-w", "path": "src/a.ts", "line": 2, "end_line": 2,
+                "method": "GET", "address": "/a", "server": "acme/acme-s", "names": [],
+            } }],
+        });
+        super::rows::rows_from_report(&saved.to_string(), "r")
+            .unwrap()
+            .not_compared
+    };
+    let [line] = &open("missing_address")[..] else {
+        panic!("it is said");
+    };
+    assert_eq!(line.reason, "the reviewer could not tell");
+    assert!(open("not_given").is_empty());
     // From a newer build: nothing is taken from it, so the place stays silent.
     let newer = super::rows::rows_from_report(&report(99), "r").unwrap();
     assert!(newer.not_compared.is_empty());

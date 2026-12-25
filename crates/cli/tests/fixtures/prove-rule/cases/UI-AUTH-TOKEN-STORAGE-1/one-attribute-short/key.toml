@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "UI-AUTH-TOKEN-STORAGE-1"
 
-# The rule's text: "A cookie that has HttpOnly and Secure and only lacks an explicit SameSite value is
-# low severity."
+# The rule's text: a cookie "that has HttpOnly and Secure and only lacks an explicit SameSite value is
+# low".
 [[case]]
 id = "session-cookie-without-samesite"
 rule = "UI-AUTH-TOKEN-STORAGE-1"

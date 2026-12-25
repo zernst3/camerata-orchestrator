@@ -161,3 +161,28 @@ fn rotation_off_is_the_supabase_rules_finding_in_either_order() {
     let rows = collapsed(vec![rotation_off(GENERAL)]);
     assert_eq!(at(&rows), vec![(GENERAL, 8)]);
 }
+
+/// A row about all calls of a kind stands at its first call. Another row there says something else,
+/// and a decision about one of them is none about the other.
+#[test]
+fn a_row_about_all_calls_is_never_folded_into_another_one() {
+    let one = row("ARCH-APP-DATABASE-AGREE-1", 12, "high");
+    let calls = |between: &str| Finding {
+        all_calls: Some(camerata_api_types::site_key::AllCalls::new(
+            between.to_string(),
+            vec![camerata_api_types::site_key::OneCall {
+                what: "read in `src/app.ts`".to_string(),
+                line: 12,
+            }],
+        )),
+        ..one.clone()
+    };
+    assert_eq!(collapsed(vec![one.clone(), one.clone()]).len(), 1);
+    let rows = collapsed(vec![
+        calls("the names of columns"),
+        one.clone(),
+        calls("the names of tables"),
+    ]);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.iter().filter(|r| r.all_calls.is_some()).count(), 2);
+}

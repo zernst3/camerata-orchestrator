@@ -136,9 +136,10 @@ impl UnionFind {
 }
 
 /// Whether a row may collapse at all: it cites a real line of real code, and it is not an
-/// informational statement (those are one per rule by construction and are never fused).
+/// informational statement (those are one per rule by construction and are never fused). A row
+/// about all calls of a kind stands at its first one, and says nothing about another row there.
 fn eligible(f: &Finding) -> bool {
-    f.line != 0 && f.located && kind_actionability_rank(f) != 0
+    f.all_calls.is_none() && f.line != 0 && f.located && kind_actionability_rank(f) != 0
 }
 
 /// Condition 3 of 3A.1 (the one the repeatability pass shares): the same resolved line, or lines

@@ -6,19 +6,19 @@ use super::sql_parse::match_kw_seq;
 use super::sql_quotes::{code_chars, quoted_end, strip_sql_comments};
 
 #[derive(Debug, Clone)]
-pub(super) struct DoBlock {
+pub(crate) struct DoBlock {
     /// The code as written, without its comments.
-    pub(super) body: String,
+    pub(crate) body: String,
     /// The same in lower case on one line, with every quoted text.
     pub(super) text: String,
-    pub(super) statements: Vec<DoStatement>,
+    pub(crate) statements: Vec<DoStatement>,
 }
 
 /// One statement of a block.
 #[derive(Debug, Clone)]
-pub(super) struct DoStatement {
+pub(crate) struct DoStatement {
     /// As written, without the `begin`, `if ... then` or `loop` in front of it.
-    pub(super) text: String,
+    pub(crate) text: String,
     /// The line in the block it starts on, from 0.
     pub(super) line: usize,
     /// It stands in an `if`. What that asks is not read.
@@ -32,7 +32,7 @@ pub(super) struct DoStatement {
 
 impl DoBlock {
     /// `None` for a statement that is no `DO` block.
-    pub(super) fn read(statement: &str) -> Option<Self> {
+    pub(crate) fn read(statement: &str) -> Option<Self> {
         let raw: Vec<char> = statement.chars().collect();
         let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
         match_kw_seq(&upper, 0, &["DO"])?;
@@ -58,7 +58,7 @@ impl DoBlock {
 impl DoStatement {
     /// The statements this one runs that start with one of `starts`: itself, or those in the one
     /// fixed text of an `EXECUTE`.
-    pub(super) fn runs(&self, starts: &[&[&str]]) -> Vec<String> {
+    pub(crate) fn runs(&self, starts: &[&[&str]]) -> Vec<String> {
         let begins = |text: &str| {
             let upper: Vec<char> = text.to_ascii_uppercase().chars().collect();
             starts

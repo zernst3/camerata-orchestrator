@@ -260,6 +260,7 @@ async fn a_cut_off_reply_is_not_retried_when_the_switch_is_off() {
         checkpoint: Default::default(),
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
+        compare_app_and_database: false,
     });
     let files = files();
     let (recs, unfinished) = recommend_alternatives(

@@ -1,11 +1,10 @@
 //! What the reviewer wrote: for each question what it read in the code and its answer.
 
-use std::collections::BTreeMap;
-
 use camerata_api_types::app_server::{Fields, Shown};
 use serde::Deserialize;
 
-use crate::ai_audit::agent_finder::AgentRun;
+use crate::two_ends::answers::{problem_number, spelling_read, Numbered};
+pub use crate::two_ends::answers::{ReadAt, SpellingRead, Verdict};
 
 /// The reviewer's answer to one question.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -19,32 +18,12 @@ pub struct Answer {
     pub why: String,
     #[serde(default)]
     pub severity: Option<String>,
-    #[serde(default)]
+    /// The number of the reported problem that may be the same.
+    #[serde(default, deserialize_with = "problem_number")]
     pub covered_by: Option<u32>,
-    /// Whether something in between changes how the names are written, when the question asks.
-    #[serde(default)]
+    /// What changes how the names are written, when the question asks.
+    #[serde(default, deserialize_with = "spelling_read")]
     pub spelling: Option<SpellingRead>,
-}
-
-/// What the reviewer found out about names that differ only in their spelling.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SpellingRead {
-    /// Whether the names go from one side to the other as they are written.
-    pub stays: bool,
-    /// Where the app would change them.
-    #[serde(default)]
-    pub app: Option<ReadAt>,
-    /// Where the server would.
-    #[serde(default)]
-    pub server: Option<ReadAt>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Agree,
-    Differ,
-    CannotTell,
 }
 
 /// The call as the reviewer read it.
@@ -74,13 +53,6 @@ pub enum Host {
     CannotTell,
 }
 
-/// A line in the reviewer's room.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ReadAt {
-    pub path: String,
-    pub line: usize,
-}
-
 /// The server's side as the reviewer read it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ServerRead {
@@ -104,52 +76,11 @@ impl ServerRead {
     }
 }
 
-/// The answers of a conversation. A later answer to a question replaces the earlier one.
-#[derive(Debug, Default)]
-pub struct Answers {
-    pub by_question: BTreeMap<u32, Answer>,
-    /// What could not be read, in words for the reviewer.
-    pub unusable: Vec<String>,
-}
+/// The answers of a conversation.
+pub type Answers = crate::two_ends::answers::Answers<Answer>;
 
-impl Answers {
-    pub fn of(runs: &[AgentRun]) -> Self {
-        let mut out = Answers::default();
-        for run in runs {
-            // What an earlier turn wrote wrongly was asked for again.
-            out.unusable.clear();
-            for (path, text) in &run.outputs {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                if name.starts_with("answers") && name.ends_with(".json") {
-                    out.read(name, text);
-                }
-            }
-        }
-        out
-    }
-
-    fn read(&mut self, name: &str, text: &str) {
-        let value: serde_json::Value = match serde_json::from_str(text) {
-            Ok(value) => value,
-            Err(e) => {
-                self.unusable.push(format!("{name} is not valid JSON: {e}"));
-                return;
-            }
-        };
-        let Some(items) = value.get("answers").unwrap_or(&value).as_array() else {
-            self.unusable
-                .push(format!("{name} must hold a JSON array of answers"));
-            return;
-        };
-        for (at, item) in items.iter().enumerate() {
-            match Answer::deserialize(item) {
-                Ok(answer) => {
-                    self.by_question.insert(answer.n, answer);
-                }
-                Err(e) => self
-                    .unusable
-                    .push(format!("answer {} of {name} cannot be used: {e}", at + 1)),
-            }
-        }
+impl Numbered for Answer {
+    fn n(&self) -> u32 {
+        self.n
     }
 }

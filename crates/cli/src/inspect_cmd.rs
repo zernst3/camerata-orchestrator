@@ -378,6 +378,8 @@ impl InspectArgs {
             batch_highlight_budget: Default::default(),
             compare_app_and_server: camerata_api_types::features::Feature::CompareAppAndServer
                 .on_in_environment(),
+            compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
+                .on_in_environment(),
         })
     }
 }
@@ -1432,6 +1434,9 @@ async fn run_inspect_pipeline_as(
         if let Some(line) = store.hold_compare_app_and_server(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
+        if let Some(line) = store.hold_compare_app_and_database(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
@@ -1611,7 +1616,7 @@ async fn run_inspect_pipeline_as(
             consensus: controls.consensus,
             // `camerata inspect` has no project: every stage at its default effort, as it runs.
             efforts: camerata_api_types::limits::StageEfforts::default(),
-            compares_app_and_server: controls.compares_app_and_server(),
+            compares: controls.compares(),
         };
         // The agent finder is priced by its own formula, never by the engine's scan passes, for
         // the model its finder runs.
@@ -1938,6 +1943,10 @@ async fn run_inspect_pipeline_as(
 
     // What comparing the app with its server left open (#1776), as the app's job does.
     for line in camerata_server::app_server::stage::note_in_scan(&mut report) {
+        eprintln!("{line}");
+    }
+    // The same for the app and its database.
+    for line in camerata_server::app_database::note_in_scan(&mut report) {
         eprintln!("{line}");
     }
 

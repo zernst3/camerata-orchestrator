@@ -43,11 +43,16 @@ pub struct SecondLook {
     pub asked: usize,
     /// The ones where the reviewer read code that agrees.
     pub agree: Vec<Agrees>,
-    /// The ones that stay open. Each stands among the calls that were not compared.
+    /// How many stay open. A report from before `not_confirmed` has only this number.
     pub left_open: usize,
+    /// The ones that stay open, with all that the comparison found out. Both sides were compared,
+    /// so they are never among the calls that could not be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_confirmed: Vec<NotConfirmed>,
     /// The entries of the lists that say something else than the reviewer read.
     pub corrected: Vec<Corrected>,
-    /// The confirmed differences that got no row of their own, because another row says the same.
+    /// The confirmed differences whose row stands on the same line for the same problem: two calls
+    /// written on one line. Nothing else takes the row of a difference away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub already_reported: Vec<AlreadyReported>,
 }
@@ -73,6 +78,14 @@ pub struct ReportRow {
 pub struct Agrees {
     pub difference: Difference,
     /// The reviewer's words.
+    pub why: String,
+}
+
+/// A difference that the comparison shows and no reviewer confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotConfirmed {
+    pub difference: Difference,
+    /// Why nobody confirmed it.
     pub why: String,
 }
 

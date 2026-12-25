@@ -7849,7 +7849,7 @@ The samples are in `crates/server/tests/fixtures/outside_services/`, one test fi
 Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
 started with (`ModelsRecord::compare_app_and_server`). Design:
 `docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
-the saved format in `crates/api-types/src/app_server.rs`.
+what it shares with the app and its database in `crates/server/src/two_ends/`, the saved format in `crates/api-types/src/app_server.rs`.
 
 **The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
@@ -7858,7 +7858,8 @@ the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
 the line it names, over the same redacted files the agent saw (`entries/shown.rs` says what counts as
 showing it; each file is split into words once). `entries/names.rs` looks up every name and method in the
 code the entry can take it from, in the spelling of the code; a list with a name that is not there becomes
-"not shown". What the server's side says is never held against a file of the app (`entries/sides.rs`).
+"not shown". Among that code are the files that the entry's file names by their path (`entries/imports.rs`), so the
+answer of an Express controller (`exports.show = ...`, a class) is found from its route. What the server's side says is never held against a file of the app (`entries/sides.rs`).
 `entries/framework_tests.rs` holds one small list for each common way to write an address. An entry that
 does not fit, a file that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
 not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
@@ -7892,27 +7893,63 @@ show the code and not the lists. `review/evidence.rs` holds each answer against 
 read and, for a missing address, one search over each server for a word that tells the address apart.
 The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What an answer lacks is
 asked for in one repair turn; when that turn fails, what was settled before it stays settled.
-Names that only differ in their spelling (`Difference::other_spelling`) need more
-(`review/spelling.rs`): a line read on each side where a conversion would stand, and every line read
-that looks like one. `review/settle.rs` puts what the reviewer read in place of the entry,
+Names that only differ in their spelling (`Difference::other_spelling`) are never certain, because code
+can't prove that nothing converts them on the way (`two_ends/spelling.rs`). Such a difference is a row that
+is held for a person's decision (`Problem::sure` is `false`, at most `medium`). The row says what was
+read, which lines could change the names and were not read, and the one check that settles it: one real
+answer in the browser's network view (`spelling::check`). `two_ends/spelling/signs.rs` and `review/spelling/start.rs` only
+help to find those lines; the question names up to `MOST_PLACES` of them. A line that the reviewer read and
+names as the one that converts the names stands in the row and takes nothing away, because code can't tell
+whether it does. One thing leaves such a difference unconfirmed: the names differ only in case on a
+server that changes or ignores it by itself (ASP.NET Core, Go).
+
+**All such differences of one app, one server and one kind are one row** (`two_ends/rows.rs`), because one
+converter would explain them all. What the app sends and what it reads are two kinds (`Ends::kind`), and
+two servers never share a row (`Ends::other_end`). The row lists every call on a line of its own with its
+names in both spellings and both places (`spelling::in_one_row`), up to `MOST_LISTED`, takes the highest
+severity of them, and says once which calls have a server that was worked out. Each stays a difference of its
+own in the saved comparison.
+
+**A decision about such a row covers its calls and no other.** `Finding::all_calls` holds the app's other
+end with the kind, every call, and a fingerprint of all calls without their lines. These stand for the path
+and the code in the site key (`Finding::key_parts`), so the rest is the way every decision is kept:
+
+* The same calls give the same key, whichever comes first, and the decision applies.
+* Another call, or one less, gives another key. `match_runs` links the two rows by the other end and the kind
+  (`repeatability::is_same_site`), so the row is open and shows the earlier decision beside it, as for code
+  that moved. Nothing is applied until a person asks for it.
+* `MovedFromView::calls` says which calls are new since then, and the decision line names them.
+
+When a row had a decision under more than one earlier key, the one made last is shown (`decisions/apply.rs::made_last`),
+and where the row was and which calls are new are worked out from the run of that decision
+(`review_view/rows.rs::moved_from`). This holds for every row that moved, not for these alone.
+
+`review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
-confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
-reason (`review::reasons`). The answers are stored under `finder_app-server`, so a resume replays them,
+confirmed only when that shows it and the reviewer says so. Where the reviewer read other code than the
+list says and that code agrees, the list was wrong (`SecondLook::agree`). Everything else is "differs, not
+confirmed": it is kept whole in `SecondLook::not_confirmed`, with its kind, its place on the server and why
+(`review::reasons`: the reviewer can't tell, no usable answer, the call failed), and never counts among the
+calls that could not be compared. The answers are stored under `finder_app-server`, so a resume replays them,
 and a call that fails is a failed part of the run.
 
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
 code that names both places and takes no side. One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
-counts it. A row that already reports the difference gets `compared_with` in place of a second row,
-when the reviewer says so and `rows/about.rs` finds the same address, method and kind of difference in
-it. In doubt there are two rows. What went to another row is in `second_look.already_reported`.
+counts it. A confirmed difference always keeps a row of its own. When the reviewer says that a row of the
+inspection reports the same thing (`covered_by`), or one stands at the same place (`rows/about.rs`), both
+rows name each other, so the person at triage sees them together and merges them. A `covered_by` that
+can't be read is left out and the answer still counts. Only two calls on one line share a row; the second
+is in `second_look.already_reported`.
 
-**What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
+**What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
 never as clean. That is no failed part: it does not make the run incomplete and does not hold the
 release. The operator gets a line with the counts and one for each difference that has no row of its
-own ("agrees", or reported by another row, with place and reason), as notes of the run in the app and
-on the error output of the command line. None of it is in a client's package.
+own ("agrees", reported by another row, or "differs, not confirmed", with place and reason), as notes
+of the run. The message in
+the app shows only the line with the counts (`run_store.rs`, `in_short`); the record of the run and the
+error output of the command line have all of them. None of it is in a client's package.
 
 **For the operator.** The saved comparison counts the entries the reviewer read differently
 (`second_look.corrected`) and holds the lists against the map of `camerata_checks::client_server`
@@ -7926,6 +7963,124 @@ second look (`AgentFinderEstimate::with_comparison`, `AGENT_FINDER_COMPARISON_*`
 `crates/ui-core/src/scan.rs`). The figures are calculated and not measured, and set on the high side.
 The calls of the second look are priced with the joints calls of the plan. Off, no figure and no line
 of the pre-flight changes.
+
+### The app compared with its database (off by default, #1776)
+
+Behind `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE=true`, on either finder and also without the AI
+review. A run keeps the setting it started with (`ModelsRecord::compare_app_and_database`). Design:
+`docs/design/2026-12-23_compare-app-and-database.md`. Reading and comparing call no model. The result
+is saved in the block `app_database` and noted for the operator. With the AI review on, the agent finder
+and every repository read, each difference gets a second look, and a confirmed one is a row under
+`ARCH-APP-DATABASE-AGREE-1`. Without the second look there are no rows, only the notes.
+
+* **One form, many readers.** `camerata_checks::app_database::Reader` fills the form in
+  `crates/api-types/src/app_database.rs`: supabase-js (`supabase_js/`), the SQL files (`sql_files/`),
+  the types written from the live database (`generated_types.rs`) and schema sources that no reader
+  reads yet (`other_sources.rs`). The comparison (`compare.rs`) knows no client. Another client is one
+  more reader, which `compare/tests/another_client.rs` shows.
+* **What the SQL files make.** Each folder of migrations is one database and is run in its order. Any
+  other SQL file, a seed among them, and a `DO` block may add names and never take one away. The same
+  holds when the order of a folder is not clear: `1_`, `2_`, `10_` sorts in one way by text and in
+  another by number, so what is removed or renamed there stays open. A name that such a statement takes away is still listed
+  and stands in `Schema::may_be_gone`, so a query that uses it is not "compared in full". What only
+  undoes a migration never ran. A function gets another name for the overload that is meant alone.
+* **What can't be read is said with the names it may hide** (`Hides`): the words of the statement, the
+  functions of an extension, or everything when a name is put together while the code runs. A name
+  that something may hide is never called missing. The same holds for a file the inspection did not
+  read (`left_out.rs`).
+* **A client counts only when it is traced to a package of Supabase** (`supabase_js/client.rs`). A
+  query that looks like one and is not traced is counted as not read, and so is every other way to the
+  database (`supabase_js/other_places.rs`): a method taken away from its client, a listener on the
+  changes of a table, a request to `rest/v1` or `graphql/v1`, a client that goes into a package
+  (`dataProvider(supabase)`), SQL through another package (`postgres`, `pg`), a client in another
+  language or from a package of the company. Each is said with its line. For a component, `lazy()`,
+  `React.lazy()`, `dynamic()` and `memo()` are looked through to the imports they wrap (`supabase_js/origin.rs`).
+  Every import of a loader and every name it takes counts. When none is found, or some come from a package and
+  some from the repository, the line says that the code does not show where the component comes from.
+* **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
+  these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
+  framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
+  `supabase/config.toml`. Every other address "may be another project", and the queries of its client are
+  not compared. A fixed address beside edge functions alone is such an address.
+* **Two projects in one repository.** Each host belongs to the folder of the `config.toml` that names it, and
+  a client without a host of its own to the project it stands beside. `Query::database` holds that folder. A
+  name that is only in the files of another project is no difference: it stays open and says where it is.
+* **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
+  the callers of a function that gives it back. Where it goes on to a place that is not followed,
+  `Query::open` says why, and it is not "compared in full". When a condition decides on the table and on
+  the columns, the columns are open. A query for all columns names none (`Query::all_columns`) and is
+  compared in full for its table.
+* **A related table may be written as a key.** When no table and no key has the name, the key was not
+  found and the name stays open; it is never a missing table and doesn't count for the measure below.
+* **The way to a related table is compared too** (`compare/look/ways.rs`). A key hint
+  (`customers!orders_customer_fkey`) that is no key, key column or table between in the files, two tables
+  without a key, and two keys without a hint are named as open. They are no difference.
+* **A new row needs its required columns** (`compare/look/new_rows.rs`). An insert or upsert that shows all
+  its names and leaves out a column that is `not null` without a default is a difference
+  (`What::ColumnLeftOut`). A trigger before the write that may fill the column (`sql_files/fills.rs`: also one
+  that a `DO` block puts together, or one that hands the row to another function), a type with a default, a
+  statement that may not have run or live types that let it be left out take that away or leave it open.
+* **A trigger counts as it stands after the last migration** (`sql_files/triggers.rs`). `drop trigger`, `drop
+  function ... cascade`, `drop table`, `disable trigger` (one, `all`, `user`) and `enable replica trigger` end
+  it, and making it or switching it on again brings it back. A statement that may not have run, or a script
+  that names the trigger or the table while it runs, leaves the column open with the line of that statement.
+  A dropped function takes a trigger of a script along only when the script shows the function with its
+  schema. A file outside the folder of the migrations may run before or after every other one, so for
+  triggers alone what it takes away stays open whichever file is read first (`Triggers::taken`), unless the
+  same file makes the trigger again.
+* **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
+  don't describe the database. A name the files never had is then held back and listed by name. One that
+  the files themselves take away or rename is reported whatever the count. `Comparison::second_measure` counts what
+  would happen if a quarter of the used tables were asked for as well (`ONE_IN`). It decides nothing.
+* **The notes** (`crates/server/src/app_database/notes.rs`) list by reason every place and name that was
+  not compared or not read. A list that is cut says how many are left out.
+* **A name that only the live types have** is a note (`in_types_only`). A difference says when the
+  types don't have the name either (`not_in_types`).
+
+**The second look and the rows** run on the frame that the app and its server use: `two_ends::Ends`
+says what a comparison has of its own (the text of a question, what an answer lacks, how it settles,
+the text of a row), and `two_ends/in_scan.rs` does the rest: sheets of `PER_SHEET` questions, one repair
+turn, stored answers (`finder_app-database`), a failed part when a call fails, and rows that name each
+other. `app_server/rows/tests/recorded.txt` holds the prompts, names and rows of the app and its server
+from before the frame, so a change of the frame can't change them unseen.
+
+* **Evidence.** The reviewer must have read the query, and either the place in the SQL files that it
+  names or, for a name that is nowhere, have searched all of the SQL files for it
+  (`app_database/review.rs`).
+* **An answer "they agree" settles nothing.** Code has read both sides itself, so a reviewer who
+  disagrees shows that one of the two is wrong. A name that the files themselves remove or rename
+  (`Why::is_proven`) keeps its row: it is held for a person and shows what the files say, with the place, and
+  what the reviewer said (`SecondLook::disagreed`). Any other difference is not confirmed.
+* **A difference that nobody confirmed** is kept whole in `SecondLook::not_confirmed`, with its kind, its
+  place in the schema and why. The notes say "differs, not confirmed". It never counts among what could not
+  be compared.
+* **A reached limit** stops every sheet after it too and is one failed part (`two_ends/in_scan.rs`).
+* **A file that a tool wrote** (`src/generated/`, `*.gen.ts`) is read, because the types of the live database
+  may be one, but its queries are not compared (`left_out.rs::without_queries_of`). Each is listed as not read,
+  as with a file that says itself that it is generated.
+* **Every row says that the live database may differ** and names the one check that settles it.
+  Differences of spelling alone are held for a person's decision, one row for each kind (tables, columns,
+  functions, function arguments) of an app and one database, as for an app and its server. A database is the
+  folder its files stand in (`app_database/rows.rs::database`), and `Difference::databases` says which one the
+  query goes to. When the code does not show it, it names each one that has the name in the other spelling
+  (`compare/look/holders.rs`), also for a function or a table that was never made. Its row does not say that
+  one place would change all names, because nothing shows that.
+* **What a query does is part of its call** (`Query::does`, `Difference::used`): "read in `src/orders.ts`",
+  "insert in `src/orders.ts`". So a decision about a select covers no insert on the same name in the same file.
+* **What stays open** is written on the record of the rule and in the notes, never as clean.
+* **The estimate** counts the differences of each repository alone (`app_database::differences_of`) and
+  adds one call for each 20 begun (`AgentFinderEstimate::with_database_calls`). When the SQL files stand
+  in another repository than the app, nothing is compared: a query needs the SQL files of its own repository
+  (`compare.rs`), and without them it is "not compared". So its differences are in neither the inspection nor
+  the estimate.
+
+`crates/cli/tests/app_database_pair.rs` plays the whole of it with stored answers on a small app with six
+faults and on its correct twin. `crates/cli/tests/both_comparisons_off.rs` holds an inspection with both
+comparisons off to a record of the code before this one.
+`crates/server/src/app_database/in_scan/tests.rs` holds the single steps.
+
+`crates/checks/tests/app_database_shop.rs` runs it on the proof app with the renamed column, on its
+twin, and on the twin with every used name renamed in turn.
 
 ### The rule index (experimental, off by default, #787)
 
@@ -9677,6 +9832,9 @@ The guard's own tests never touch a real folder: they build a stand-in (a made-u
 folder, with `TMPDIR` pointed at a sibling folder so the home counts as outside the temp folder, as
 a real home does) in `run_store/tests/real_state_guard.rs` and
 `crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+The first file runs each test in a process of its own (`camerata_test_env::own_process`), because
+`TMPDIR` belongs to the whole test program and nearly every other test makes its folders there. A
+test that takes programs off `PATH` does the same.
 
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
@@ -10877,6 +11035,9 @@ then arrival order, so the same rows get the same ordinals whatever order they a
 (`assign_ordinals`). `ScanReport::assign_site_keys` sets the keys wherever a report becomes final (at
 the seal). The workbook prints this id in its Row id column (#614; it was named Place id, but it names
 a row, not a place). Two rules broken on one line therefore have two different keys and one place.
+A row that stands for all calls of one kind between an app and its server or database (`Finding::all_calls`)
+has the other end with the kind in place of the path, and the fingerprint of its calls in place of the
+snippet.
 
 ### Patterns across services
 

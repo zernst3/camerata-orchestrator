@@ -75,7 +75,7 @@ pub(crate) struct Stores {
     pub settings: ReviewSettings,
     pub edits: Vec<Edit>,
     pub verdicts: Vec<EngineCheckVerdict>,
-    pub moved: HashMap<String, MovedFromView>,
+    pub moved: HashMap<String, Vec<MovedFromView>>,
     pub links: Vec<KeyLink>,
     /// The rows the second look has drawn so far (what the store would hold).
     pub second_look: Vec<String>,

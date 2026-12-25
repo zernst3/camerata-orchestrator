@@ -47,7 +47,13 @@
 //! What no tool can check is the READER half: whether a test that merely exercises code
 //! reading a mutated variable carries the key. That remains a review obligation; grep the
 //! production code for `env::var("<NAME>")` and map callers to tests.
-
+//!
+//! # Variables nearly every test reads
+//!
+//! The key cannot protect `TMPDIR` or `PATH`: every test that makes a temporary folder reads the
+//! first, every test that runs `git` by name reads the second, and most of them carry no key. A
+//! test that moves the temporary folder, or takes programs off `PATH`, does it in a process of its
+//! own, with [`own_process`] (and the key, as every [`EnvGuard`] user).
 //!
 //! # A test that starts a run or a Camerata binary (#632, #1134)
 //!
@@ -65,7 +71,7 @@
 //!   (`..`, a relative path, a link or letter case on macOS).
 //! * To test the guard itself, never use a real folder. Build a stand-in: a made-up `HOME` in a
 //!   temp folder, with `TMPDIR` pointed at a sibling folder, so the home counts as outside the temp
-//!   folder as a real home does. See `run_store/tests/real_state_guard.rs` in `camerata-server` and
+//!   folder as a real home does. Do it in a process of its own ([`own_process`]). See `run_store/tests/real_state_guard.rs` in `camerata-server` and
 //!   `crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
 
 use std::ffi::{OsStr, OsString};
@@ -121,6 +127,48 @@ impl Drop for EnvGuard {
             None => std::env::remove_var(&self.key),
         }
     }
+}
+
+/// Marks the process [`own_process`] started, with the name of the one test it runs.
+const OWN_PROCESS_ENV: &str = "CAMERATA_TEST_OWN_PROCESS";
+
+/// Runs `test` again in a process of its own, for a test that changes what the other tests of its
+/// program read all the time (`TMPDIR`, `PATH`). Pass the test itself and return on `true`:
+///
+/// ```ignore
+/// #[test]
+/// #[serial_test::serial(process_env)]
+/// fn a_moved_temp_folder() {
+///     if camerata_test_env::own_process(a_moved_temp_folder) {
+///         return;
+///     }
+///     // ... only the process of its own gets here ...
+/// }
+/// ```
+///
+/// `true` in the test program, once the other process has run this one test and it passed; `false`
+/// in that process. Panics, with the other process's output, when the test failed there or was not
+/// found.
+pub fn own_process<F: Fn()>(test: F) -> bool {
+    let path = std::any::type_name_of_val(&test);
+    // The test program names a test by its path without the crate.
+    let name = path.split_once("::").map_or(path, |(_, name)| name);
+    if std::env::var_os(OWN_PROCESS_ENV).is_some_and(|running| running == name) {
+        return false;
+    }
+    let program = std::env::current_exe().expect("this test program's path");
+    let out = std::process::Command::new(program)
+        .args([name, "--exact", "--test-threads=1", "--nocapture"])
+        .env(OWN_PROCESS_ENV, name)
+        .output()
+        .expect("this test program starts again");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "{name} did not pass in a process of its own\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    true
 }
 
 /// A grandchild planted under a command, to see that stopping the command stops it too (#867).
@@ -372,6 +420,44 @@ mod tests {
             std::env::var_os(K).is_none(),
             "the unwinding guard must restore the variable"
         );
+    }
+
+    // ---- a process of its own: what it changes stays there, and its failure is a failure ----
+
+    #[test]
+    fn a_change_made_in_a_process_of_its_own_stays_there() {
+        const K: &str = "CAMERATA_TEST_ENV_SELF_OWN_PROCESS";
+        let elsewhere = std::env::temp_dir().join(format!("own-process-{}", std::process::id()));
+        if own_process(a_change_made_in_a_process_of_its_own_stays_there) {
+            assert!(std::env::var_os(K).is_none());
+            assert_ne!(std::env::temp_dir(), elsewhere);
+            return;
+        }
+        let _key = EnvGuard::set(K, "changed");
+        let _temp = EnvGuard::set("TMPDIR", &elsewhere);
+        assert_eq!(std::env::var(K).as_deref(), Ok("changed"));
+    }
+
+    #[test]
+    fn a_failure_in_the_process_of_its_own_fails_the_test() {
+        let caught = std::panic::catch_unwind(|| {
+            if !own_process(a_failure_in_the_process_of_its_own_fails_the_test) {
+                std::process::exit(3);
+            }
+        })
+        .expect_err("the other process failed, so this one must");
+        let text = caught.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(
+            text.contains("did not pass in a process of its own"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "0 passed")]
+    fn a_name_the_test_program_does_not_know_fails_the_test() {
+        fn not_a_test() {}
+        own_process(not_a_test);
     }
 
     // ---- the spawn helper: offline, no keychain and marked as started by a test (#632) ----

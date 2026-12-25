@@ -599,6 +599,7 @@ fn the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silen
             let compared = Compared {
                 lists: read("lists/acme-arch-web.json"),
                 second_look: read("second-look/acme-arch-web.json"),
+                ..Compared::default()
             };
             play_compared(&apps_root(), &[&key.app, &pair.app], answers, compared).await
         };
@@ -607,7 +608,7 @@ fn the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silen
             let _guards = rehearsal::zero_token_env(twin_state.path());
             let compared = Compared {
                 lists: read("lists/acme-arch-web-right.json"),
-                second_look: Vec::new(),
+                ..Compared::default()
             };
             let repos = [key.twin.as_str(), pair.twin.as_str()];
             play_compared(&apps_root(), &repos, Vec::new(), compared).await
