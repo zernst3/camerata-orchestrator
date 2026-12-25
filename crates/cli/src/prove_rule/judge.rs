@@ -427,10 +427,12 @@ pub fn judge(
         .filter(|_| accepted.is_stated() && !control)
         .map(|h| Rating {
             accepted,
-            result: if h.shared_with.is_some() {
-                Rated::Unclear
-            } else {
-                rate(accepted, &h.severity)
+            // The engine keeps the highest severity of the rows it joins. So a shared row below the
+            // lowest accepted one is too low, whichever of the rules gave it that severity.
+            result: match rate(accepted, &h.severity) {
+                Rated::TooLow => Rated::TooLow,
+                _ if h.shared_with.is_some() => Rated::Unclear,
+                own => own,
             },
         });
     let rated = rating.map_or(Rated::AsExpected, |r| r.result);

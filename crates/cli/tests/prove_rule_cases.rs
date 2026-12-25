@@ -20,7 +20,7 @@ use camerata_server::feature_flags::LanguageParking;
 const WITHOUT_A_CASE_AT_MOST: usize = 290;
 
 /// Files that hold code: the manifests beside them are not counted.
-const CODE: [&str; 6] = ["py", "ts", "tsx", "js", "jsx", "sql"];
+const CODE: [&str; 7] = ["py", "ts", "tsx", "js", "jsx", "sql", "tf"];
 
 fn cases() -> Vec<Case> {
     let root = case::cases_root();
@@ -63,6 +63,53 @@ fn without_a_case() -> Vec<String> {
         .collect()
 }
 
+/// The lines that a comparison of `a` with `b` shows as taken away and as added. A moved line is
+/// one of each, so an order that decides the fault counts too. Spaces inside a line do not: a
+/// formatter lines up `=` signs again when one name gets longer.
+fn changed_lines(a: &str, b: &str) -> (usize, usize) {
+    let lines = |text: &str| -> Vec<String> {
+        let one = |l: &str| {
+            let words = l.trim_start();
+            let words_apart: Vec<&str> = words.split_whitespace().collect();
+            format!("{}{}", &l[..l.len() - words.len()], words_apart.join(" "))
+        };
+        text.lines().map(one).collect()
+    };
+    let (a, b) = (lines(a), lines(b));
+    let mut row = vec![0usize; b.len() + 1];
+    for x in &a {
+        let mut before = 0;
+        for (n, y) in b.iter().enumerate() {
+            let here = row[n + 1];
+            row[n + 1] = if x == y { before + 1 } else { here.max(row[n]) };
+            before = here;
+        }
+    }
+    let alike = row[b.len()];
+    (a.len() - alike, b.len() - alike)
+}
+
+#[test]
+fn changed_lines_are_counted_in_both_directions() {
+    assert_eq!(changed_lines("a\nb\nc", "a\nb\nc"), (0, 0));
+    assert_eq!(changed_lines("a\nb", "a\nx\nb\nb"), (0, 2));
+    assert_eq!(changed_lines("a\nb\nb", "a\nb"), (1, 0));
+    assert_eq!(changed_lines("a\nb\nc", "b\na\nc"), (1, 1));
+    assert_eq!(changed_lines("", "a"), (0, 1));
+    assert_eq!(changed_lines("to   = 1", "to = 1"), (0, 0));
+    assert_eq!(changed_lines("  a", "    a"), (1, 1));
+}
+
+#[test]
+fn an_ordinary_transaction_gives_nothing_away() {
+    let found = arch_proof_kit::giveaways_in;
+    assert!(found("with transaction.atomic():").is_empty());
+    assert_eq!(
+        found("# not atomic\n    @atomic"),
+        ["1: atomic", "2: atomic"]
+    );
+}
+
 #[test]
 fn every_key_fits_its_files() {
     let cases = cases();
@@ -87,8 +134,7 @@ fn every_key_fits_its_files() {
         assert!(!changed.is_empty(), "{}: nothing is fixed", case.rule);
         for file in changed {
             assert!(named.contains(file.as_str()), "{}: {file}", case.rule);
-            let held: BTreeSet<&str> = right[file].lines().collect();
-            let gone = fault[file].lines().filter(|l| !held.contains(l)).count();
+            let (gone, _) = changed_lines(&fault[file], &right[file]);
             assert!(gone <= 8, "{}: {gone} lines of {file} changed", case.rule);
         }
     }
@@ -216,11 +262,11 @@ fn a_pair_of_cases_is_the_same_code_with_another_severity() {
             let differ: usize = one
                 .iter()
                 .map(|(file, text)| {
-                    let held: BTreeSet<&str> = two[file].lines().collect();
-                    text.lines().filter(|l| !held.contains(l)).count()
+                    let (gone, added) = changed_lines(text, &two[file]);
+                    gone.max(added)
                 })
                 .sum();
-            assert!((1..=8).contains(&differ), "{}: {differ} lines", a.rule);
+            assert!((1..=10).contains(&differ), "{}: {differ} lines", a.rule);
         }
     }
     assert!(pairs > 0);
