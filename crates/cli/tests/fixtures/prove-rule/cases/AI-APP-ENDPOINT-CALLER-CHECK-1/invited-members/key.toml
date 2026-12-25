@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+
+# The rule's text: "Severity is high when anyone can reach the address or sign up, and medium when
+# only invited people can." Here an account needs an invitation that was made for its email. The
+# corrected side is the same for both cases of the rule, so it has the open sign up of the other one.
+[[case]]
+id = "advice-uncounted-for-invited-members"
+rule = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The advice route starts a paid model call for each request of a signed in member and counts nothing. Only people with an invitation have an account."
+places = [{ file = "fernwell-plant-care/src/server.ts", marker = "\"/plants/:id/advice\",", span = 31 }]
+twin = [
+    { file = "fernwell-plant-care/src/server.ts", marker = "takeOne(member.id, \"advice\", ADVICE_A_DAY)", span = 4 },
+    { file = "fernwell-plant-care/src/server.ts", marker = "INSERT INTO members (email, password_hash) VALUES (lower($1), $2)" },
+]
+
+[[case]]
+id = "name-search-counted-for-each-member"
+rule = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+expect = "no finding"
+note = "The other route that asks the model checks the session and takes one from the member's daily count in the database first."
+places = [
+    { file = "fernwell-plant-care/src/server.ts", marker = "async function takeOne(", span = 11 },
+    { file = "fernwell-plant-care/src/server.ts", marker = "\"/plants/name-search\",", span = 17 },
+]

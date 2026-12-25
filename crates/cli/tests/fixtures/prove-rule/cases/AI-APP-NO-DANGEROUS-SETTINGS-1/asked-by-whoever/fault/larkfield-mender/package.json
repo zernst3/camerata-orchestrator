@@ -1,0 +1,21 @@
+{
+  "name": "larkfield-mender",
+  "version": "0.4.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "mend": "node --env-file=/home/build/.config/mender.env dist/mender.js mend",
+    "week": "node --env-file=/home/build/.config/mender.env dist/mender.js week"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
+    "@anthropic-ai/sdk": "1.25.0",
+    "@octokit/rest": "22.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}
