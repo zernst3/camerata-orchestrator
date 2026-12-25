@@ -1362,7 +1362,7 @@ fn a1_secret_shaped_rule_ids_in_a_test_file_keep_their_severity() {
     }
 }
 
-// ── Round 2: a rule's minimum is guidance for an agent row; R-8 is the one raise kept ─────────
+// ── Round 2: R-8 is the one wording floor an agent row still gets ─────────────────────────────
 
 fn agent_row(rule: &str, sev: &str, detail: &str) -> Finding {
     let mut f = finding_with_detail(rule, sev, detail);
@@ -1371,8 +1371,8 @@ fn agent_row(rule: &str, sev: &str, detail: &str) -> Finding {
     f
 }
 
-/// The wording floor for a cross-tenant read raised a medium agent row to critical. The model's
-/// rating stands now.
+/// The wording floor for a cross-tenant read raised a medium agent row to critical. No wording floor
+/// but R-8 does now.
 #[test]
 fn an_agent_row_keeps_the_models_rating_under_a_wording_floor() {
     let f = agent_row(
