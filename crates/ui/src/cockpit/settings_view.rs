@@ -21,14 +21,16 @@ pub(super) async fn fetch_app_chat_model() -> Option<String> {
 }
 
 /// Persist the app-level chat assistant model via `POST /api/settings/chat-model`.
-pub(super) async fn save_app_chat_model(model: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!("{}/api/settings/chat-model", crate::bff_base()))
-        .json(&serde_json::json!({ "model": model }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(super) async fn save_app_chat_model(folder: &AppFolder, model: &str) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/settings/chat-model", crate::bff_base()))
+            .json(&serde_json::json!({ "model": model })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// The value the Chat assistant setting's select shows: `chosen` when it is one of the registry's
@@ -48,6 +50,7 @@ pub(super) fn chat_model_setting_value(ids: Option<&[&str]>, chosen: Option<&str
 /// floor when the setting is blank.
 #[component]
 pub(super) fn ChatModelSetting() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let models = use_resource(|| async move { scan::fetch_audit_models().await });
     let models = models.read().clone().flatten();
@@ -94,7 +97,7 @@ pub(super) fn ChatModelSetting() -> Element {
                                 picked.set(Some(model.clone()));
                                 saving.set(true);
                                 spawn(async move {
-                                    if save_app_chat_model(&model).await {
+                                    if save_app_chat_model(&app_folder(), &model).await {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Chat assistant model saved.");
                                     } else {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the chat assistant model.");
@@ -137,6 +140,7 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
     });
 
     let proj = active.read().clone().flatten();
+    let jobs = try_use_context::<AuditJobs>();
 
     rsx! {
         div { class: "page",
@@ -189,8 +193,8 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                             inspection_settings::InspectionSettingsHost {
                                 key: "{project_id}",
                                 project_id: project_id.clone(),
-                                run_in_flight: try_use_context::<Signal<Option<String>>>()
-                                    .is_some_and(|job| job.read().is_some()),
+                                run_in_flight: jobs
+                                    .is_some_and(|jobs| jobs.of(Some(&project_id)).is_some()),
                             }
                         }
 

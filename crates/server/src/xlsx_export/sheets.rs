@@ -1347,7 +1347,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
     }
     table.empty_note = Some(
         "This inspection derived no conventions. A convention is listed here only when your code \
-         follows one consistently, or when it demonstrably has none."
+         follows one, or when it demonstrably has none."
             .to_string(),
     );
     table

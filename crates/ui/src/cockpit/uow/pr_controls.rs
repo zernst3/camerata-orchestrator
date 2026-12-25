@@ -28,6 +28,7 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
     /// Owner/repo string shown in the heading so the user knows which repo this row targets.
     repo_label: String,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // The mergeable branches, fetched once per UoW (and after a refresh tick).
@@ -128,7 +129,7 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                             update_notice.set(None);
                             spawn(async move {
                                 let _guard = crate::loading::LoadingGuard::new();
-                                match start_update_branch_run(&sid, &branch, &source, &md).await {
+                                match start_update_branch_run(&app_folder(), &sid, &branch, &source, &md).await {
                                     StartRunOutcome::Started(rid) => {
                                         poll_run_to_done(rid, active_run, uow_refresh, None).await;
                                     }
@@ -190,6 +191,7 @@ pub(in crate::cockpit) fn UowPrControl(
     mut uow_refresh: Signal<u32>,
     models: Option<AuditModelsResp>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // Per-action owned clones of the story id: each onclick closure moves its own copy
@@ -300,7 +302,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         opening.set(true);
                         open_notice.set(None);
                         spawn(async move {
-                            match open_uow_pr(&sid, &base).await {
+                            match open_uow_pr(&app_folder(), &sid, &base).await {
                                 OpenPrOutcome::Opened(n, url) => {
                                     crate::toast::push_toast(
                                         toasts,
@@ -410,7 +412,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         resolve_notice.set(None);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
-                            match start_pr_resolve_run(&sid, &md).await {
+                            match start_pr_resolve_run(&app_folder(), &sid, &md).await {
                                 StartRunOutcome::Started(rid) => {
                                     poll_run_to_done(rid, active_run, uow_refresh, None).await;
                                 }
@@ -471,7 +473,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         commenting.set(true);
                         comment_notice.set(None);
                         spawn(async move {
-                            match comment_on_uow_pr(&sid, &body).await {
+                            match comment_on_uow_pr(&app_folder(), &sid, &body).await {
                                 Delivery::Done(_url) => {
                                     pr_comment.set(String::new());
                                     crate::toast::push_toast(

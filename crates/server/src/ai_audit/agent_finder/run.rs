@@ -1428,6 +1428,9 @@ pub async fn find_repo(
     let mut records = conv.records;
     crate::conventions::tag(&mut verified, &mut records);
     extras.conventions = records;
+    let mut observed =
+        crate::ai_audit::conventions_observed_findings(repo, &verified, &recs, &alternatives);
+    crate::conventions::complete_observed_rows(&mut observed, &extras.conventions);
     let mut skipped_rules: Vec<(String, String)> = Vec::new();
     {
         let plan =
@@ -1436,10 +1439,7 @@ pub async fn find_repo(
             crate::ai_audit::routing::runnable_units(&model_files, &plan, None, &mut skipped_rules);
     }
     for (stage, new_rows) in [
-        (
-            "convention-observed-emission",
-            crate::ai_audit::conventions_observed_findings(repo, &verified, &recs, &alternatives),
-        ),
+        ("convention-observed-emission", observed),
         (
             "no-convention-emission",
             crate::ai_audit::no_convention_findings(repo, &recs),

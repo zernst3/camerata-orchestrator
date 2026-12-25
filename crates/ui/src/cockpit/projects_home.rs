@@ -113,12 +113,12 @@ pub(super) fn imported_toast_life(limits: Option<&ImportedLimits>) -> crate::toa
 /// Remove a project from the list by id. This does not delete its data: the server refuses
 /// while the project still holds any, and `Err` carries the server's sentence for that (or a
 /// generic one when the server could not be reached).
-pub(super) async fn delete_project(id: &str) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .delete(format!("{}/api/projects/{}", crate::bff_base(), id))
-        .send()
+pub(super) async fn delete_project(folder: &AppFolder, id: &str) -> Result<(), String> {
+    let request =
+        reqwest::Client::new().delete(format!("{}/api/projects/{}", crate::bff_base(), id));
+    let resp = sent(folder, request)
         .await
-        .map_err(|_| "Could not reach the Camerata server.".to_string())?;
+        .map_err(|why| format!("The project was not removed from the list: {why}"))?;
     if resp.status().is_success() {
         return Ok(());
     }
@@ -131,18 +131,25 @@ pub(super) async fn delete_project(id: &str) -> Result<(), String> {
 }
 
 /// Clear a project's onboarded marker (keeping its repos and ruleset) so it can be
-/// re-scanned from a clean slate. Returns true on success.
-async fn reset_project_onboarding(id: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/reset-onboarding",
-            crate::bff_base(),
-            id
-        ))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+/// re-scanned from a clean slate. It drops the project's saved draft too. `Err` says why nothing
+/// was reset.
+async fn reset_project_onboarding(folder: &AppFolder, id: &str) -> Result<(), String> {
+    let request = reqwest::Client::new().post(format!(
+        "{}/api/projects/{}/reset-onboarding",
+        crate::bff_base(),
+        id
+    ));
+    let refused = match sent(folder, request).await {
+        Ok(resp) if resp.status().is_success() => return Ok(()),
+        Ok(resp) => {
+            let status = resp.status();
+            let answer: serde_json::Value = resp.json().await.unwrap_or_default();
+            let why = answer["message"].as_str().map(str::to_string);
+            why.unwrap_or_else(|| format!("the server answered {status}."))
+        }
+        Err(why) => why,
+    };
+    Err(format!("Onboarding was not reset: {refused}"))
 }
 
 /// Ask the server to create a new app (`POST /api/apps`). A delivery refusal on a client
@@ -151,19 +158,15 @@ async fn reset_project_onboarding(id: &str) -> bool {
 /// answer that says why is `Done(Err(message))` with the server's reason; an answer without one
 /// and a network failure are `Failed`.
 async fn create_app_api(
+    folder: &AppFolder,
     name: &str,
 ) -> crate::delivery_notice::Delivery<Result<serde_json::Value, String>> {
     use crate::delivery_notice::Delivery;
     let answer: Option<serde_json::Value> = async {
-        reqwest::Client::new()
+        let request = reqwest::Client::new()
             .post(format!("{}/api/apps", crate::bff_base()))
-            .json(&serde_json::json!({ "name": name, "description": "" }))
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()
+            .json(&serde_json::json!({ "name": name, "description": "" }));
+        sent(folder, request).await.ok()?.json().await.ok()
     }
     .await;
     let Some(v) = answer else {
@@ -184,7 +187,7 @@ async fn create_app_api(
 /// Open a file picker, read the JSON, and POST it to the import endpoint with
 /// `overwrite: false`. Returns `ImportResult` so the caller can decide whether to
 /// prompt for overwrite confirmation.
-async fn import_project_json() -> ImportResult {
+async fn import_project_json(folder: &AppFolder) -> ImportResult {
     let Some(file) = camerata_ui::platform::current()
         .pick_file("JSON", &["json"])
         .await
@@ -194,12 +197,16 @@ async fn import_project_json() -> ImportResult {
     let Ok(raw) = String::from_utf8(file.bytes) else {
         return ImportResult::Failed;
     };
-    import_project_payload(&raw, false).await
+    import_project_payload(folder, &raw, false).await
 }
 
 /// POST `payload` to /api/projects/import with the given `overwrite` flag. Shared by
 /// the first-pass attempt and the confirmed overwrite.
-pub(super) async fn import_project_payload(payload: &str, overwrite: bool) -> ImportResult {
+pub(super) async fn import_project_payload(
+    folder: &AppFolder,
+    payload: &str,
+    overwrite: bool,
+) -> ImportResult {
     // Merge the `overwrite` flag into the payload without re-parsing the whole doc:
     // parse into a Value, set the flag, then re-serialise.
     let mut body: serde_json::Value = match serde_json::from_str(payload) {
@@ -212,14 +219,13 @@ pub(super) async fn import_project_payload(payload: &str, overwrite: bool) -> Im
     let Ok(body_str) = serde_json::to_string(&body) else {
         return ImportResult::Failed;
     };
-    let Ok(resp) = reqwest::Client::new()
+    let request = reqwest::Client::new()
         .post(format!("{}/api/projects/import", crate::bff_base()))
         .header("content-type", "application/json")
-        .body(body_str)
-        .send()
-        .await
-    else {
-        return ImportResult::Failed;
+        .body(body_str);
+    let resp = match sent(folder, request).await {
+        Ok(resp) => resp,
+        Err(why) => return ImportResult::Refused(format!("Nothing was imported: {why}")),
     };
     let Ok(v) = resp.json::<serde_json::Value>().await else {
         return ImportResult::Failed;
@@ -346,7 +352,10 @@ pub(super) fn ProjectsHome() -> Element {
     // True when the just-opened project has an in-progress onboarding draft: show the
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
-    let mut resume_prompt = use_signal(|| false);
+    let mut resume_prompt = use_signal(|| Option::<String>::None);
+    let folder = use_app_folder();
+    let (folder_create, folder_import) = (folder.clone(), folder.clone());
+    let folder_app = folder.clone();
     // Distinguish "still fetching" (outer None) from "resolved, no projects"
     // (Some(empty)). Without this the home flashes "No projects yet" for ~2.5s
     // on launch while the resource is pending.
@@ -359,6 +368,7 @@ pub(super) fn ProjectsHome() -> Element {
             {
                 let conflict_name = conflict_name.clone();
                 let conflict_payload = conflict_payload.clone();
+                let folder_overwrite = folder.clone();
                 rsx! {
                     div { class: "rule-modal-overlay", onclick: move |_| pending_import_overwrite.set(None),
                         div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -386,13 +396,13 @@ pub(super) fn ProjectsHome() -> Element {
                                     "data-test": overwrite_mark,
                                     onclick: move |_| {
                                         pending_import_overwrite.set(None);
-                                        let payload = conflict_payload.clone();
+                                        let (folder, payload) = (folder_overwrite.clone(), conflict_payload.clone());
                                         spawn(async move {
-                                            match import_project_payload(&payload, true).await {
+                                            match import_project_payload(&folder, &payload, true).await {
                                                 ImportResult::Imported(p, limits) => {
                                                     // Set the imported project active so the
                                                     // cockpit and chat ground on it.
-                                                    let _ = set_active_project(&p.id).await;
+                                                    let _ = set_active_project(&folder, &p.id).await;
                                                     crate::toast::push_toast_with(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()), imported_toast_life(limits.as_ref()));
                                                     refresh += 1;
                                                     screen.set(CockpitScreen::InProject);
@@ -416,10 +426,12 @@ pub(super) fn ProjectsHome() -> Element {
         }
 
         // Resume-onboarding prompt — shown when an opened project has an in-progress draft.
-        if resume_prompt() {
+        if let Some(project) = resume_prompt() {
             {
                 // A variable, not a literal, so the attribute is set at run time (tests find it).
                 let continue_mark = "continue-onboarding";
+                let start_over_mark = "start-over";
+                let folder = folder.clone();
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -434,11 +446,16 @@ pub(super) fn ProjectsHome() -> Element {
                         button {
                             // Secondary button sized to match the primary beside it (danger tint).
                             class: "btn-secondary danger",
+                            "data-test": start_over_mark,
                             onclick: move |_| {
+                                let (folder, project) = (folder.clone(), project.clone());
                                 spawn(async move {
                                     // Discard the saved draft, then enter for a fresh onboarding.
-                                    clear_onboarding_draft().await;
-                                    resume_prompt.set(false);
+                                    if let Err(why) = clear_onboarding_draft(&folder, &project).await {
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                                        return;
+                                    }
+                                    resume_prompt.set(None);
                                     screen.set(CockpitScreen::InProject);
                                 });
                             },
@@ -449,7 +466,7 @@ pub(super) fn ProjectsHome() -> Element {
                             "data-test": continue_mark,
                             onclick: move |_| {
                                 // Keep the draft; OnboardView restores it when opened.
-                                resume_prompt.set(false);
+                                resume_prompt.set(None);
                                 screen.set(CockpitScreen::InProject);
                             },
                             "Continue where you left off"
@@ -485,6 +502,9 @@ pub(super) fn ProjectsHome() -> Element {
                                 let id_del = p.id.clone();
                                 let name_del = p.name.clone();
                                 let id_reset = p.id.clone();
+                                let (folder_reset, folder_del, folder_open) =
+                                    (folder.clone(), folder.clone(), folder.clone());
+                                let reset_mark = "reset-onboarding";
                                 let has_onboarded = !p.onboarded.is_empty();
                                 let is_pending = pending_delete().as_deref() == Some(p.id.as_str());
                                 let remove_mark = "remove-from-list";
@@ -525,17 +545,19 @@ pub(super) fn ProjectsHome() -> Element {
                                             if has_onboarded {
                                                 button {
                                                     class: if is_pending_reset { "pg-btn-secondary confirm" } else { "pg-btn-secondary" },
+                                                    "data-test": reset_mark,
                                                     onclick: move |_| {
-                                                        let id = id_reset.clone();
+                                                        let (folder, id) = (folder_reset.clone(), id_reset.clone());
                                                         if pending_reset().as_deref() == Some(id.as_str()) {
                                                             // Second click — reset.
                                                             pending_reset.set(None);
                                                             spawn(async move {
-                                                                if reset_project_onboarding(&id).await {
-                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding reset. Rescan when ready.");
-                                                                    refresh += 1;
-                                                                } else {
-                                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not reset onboarding.");
+                                                                match reset_project_onboarding(&folder, &id).await {
+                                                                    Ok(()) => {
+                                                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding reset. Rescan when ready.");
+                                                                        refresh += 1;
+                                                                    }
+                                                                    Err(why) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why),
                                                                 }
                                                             });
                                                         } else {
@@ -551,12 +573,12 @@ pub(super) fn ProjectsHome() -> Element {
                                                 class: if is_pending { "pg-btn-danger confirm" } else { "pg-btn-danger" },
                                                 "data-test": remove_mark,
                                                 onclick: move |_| {
-                                                    let id = id_del.clone();
+                                                    let (folder, id) = (folder_del.clone(), id_del.clone());
                                                     if pending_delete().as_deref() == Some(id.as_str()) {
                                                         // Second click — delete.
                                                         pending_delete.set(None);
                                                         spawn(async move {
-                                                            match delete_project(&id).await {
+                                                            match delete_project(&folder, &id).await {
                                                                 Ok(()) => {
                                                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Project removed from the list.");
                                                                     refresh += 1;
@@ -578,15 +600,15 @@ pub(super) fn ProjectsHome() -> Element {
                                                 class: "btn-run",
                                                 "data-test": open_mark,
                                                 onclick: move |_| {
-                                                    let id = id_open.clone();
+                                                    let (folder, id) = (folder_open.clone(), id_open.clone());
                                                     spawn(async move {
-                                                        if set_active_project(&id).await {
+                                                        if set_active_project(&folder, &id).await {
                                                             // If this project has an in-progress onboarding
                                                             // draft (server scopes the draft to the now-active
                                                             // project), ask before entering instead of silently
                                                             // resuming. Otherwise go straight in.
-                                                            match load_onboarding_draft().await {
-                                                                Ok(Some(_)) => resume_prompt.set(true),
+                                                            match load_onboarding_draft(&folder).await {
+                                                                Ok(Some(_)) => resume_prompt.set(Some(id)),
                                                                 Ok(None) => screen.set(CockpitScreen::InProject),
                                                                 Err(message) => {
                                                                     // A draft that cannot be read is said out
@@ -627,12 +649,12 @@ pub(super) fn ProjectsHome() -> Element {
                         button {
                             class: "btn-run",
                             onclick: move |_| {
-                                let name = new_name();
+                                let (folder, name) = (folder_create.clone(), new_name());
                                 if name.trim().is_empty() { return; }
                                 spawn(async move {
-                                    if let Some(p) = create_project(&name, Vec::new()).await {
+                                    if let Some(p) = create_project(&folder, &name, Vec::new()).await {
                                         // Newly-created project: set it active so chat grounds on it.
-                                        let _ = set_active_project(&p.id).await;
+                                        let _ = set_active_project(&folder, &p.id).await;
                                         screen.set(CockpitScreen::InProject);
                                     } else {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not create the project.");
@@ -646,12 +668,13 @@ pub(super) fn ProjectsHome() -> Element {
                         class: "btn-edit-sm pg-import",
                         "data-test": import_mark,
                         onclick: move |_| {
+                            let folder = folder_import.clone();
                             spawn(async move {
-                                match import_project_json().await {
+                                match import_project_json(&folder).await {
                                     ImportResult::Imported(p, limits) => {
                                         // Set the imported project active so the cockpit and
                                         // chat ground on it (mirrors the "Open" button path).
-                                        let _ = set_active_project(&p.id).await;
+                                        let _ = set_active_project(&folder, &p.id).await;
                                         crate::toast::push_toast_with(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()), imported_toast_life(limits.as_ref()));
                                         refresh += 1;
                                         screen.set(CockpitScreen::InProject);
@@ -693,11 +716,12 @@ pub(super) fn ProjectsHome() -> Element {
                                 disabled: creating_app(),
                                 onclick: move |_| {
                                     let name = new_app_name().trim().to_string();
+                                    let folder = folder_app.clone();
                                     if name.is_empty() || creating_app() { return; }
                                     app_notice.set(None);
                                     creating_app.set(true);
                                     spawn(async move {
-                                        let answer = create_app_api(&name).await;
+                                        let answer = create_app_api(&folder, &name).await;
                                         creating_app.set(false);
                                         match answer {
                                             crate::delivery_notice::Delivery::Done(Ok(answer)) => {

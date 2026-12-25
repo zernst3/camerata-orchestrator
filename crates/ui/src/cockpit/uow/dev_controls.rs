@@ -24,6 +24,7 @@ pub(in crate::cockpit) fn UowDevControls(
     /// label update immediately instead of staying stale until a UoW is next added.
     uows_refresh: Signal<u32>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // The UoW id keys every reused governed-dev endpoint (run, sign-off, UoW panel).
     let uow_key = uow.id.clone();
@@ -183,6 +184,7 @@ pub(in crate::cockpit) fn UowDevControls(
             let sid = sid.clone();
             spawn(async move {
                 let _ = save_meta(
+                    &app_folder(),
                     &sid,
                     serde_json::json!({
                         "intake_finished": i,
@@ -225,7 +227,12 @@ pub(in crate::cockpit) fn UowDevControls(
             };
             let sid = sid.clone();
             spawn(async move {
-                let _ = save_meta(&sid, serde_json::json!({ "viewed_phase": wire })).await;
+                let _ = save_meta(
+                    &app_folder(),
+                    &sid,
+                    serde_json::json!({ "viewed_phase": wire }),
+                )
+                .await;
             });
         });
     }
@@ -445,19 +452,17 @@ pub(in crate::cockpit) fn UowDevControls(
                                         let toasts = toasts;
                                         stopping.set(true);
                                         spawn(async move {
-                                            let ok = cancel_run(&rid).await;
-                                            if ok {
-                                                crate::toast::push_toast(
+                                            match cancel_run(&app_folder(), &rid).await {
+                                                Ok(()) => crate::toast::push_toast(
                                                     toasts,
                                                     crate::toast::ToastKind::Info,
                                                     "Stopping the run…".to_string(),
-                                                );
-                                            } else {
-                                                crate::toast::push_toast(
+                                                ),
+                                                Err(why) => crate::toast::push_toast(
                                                     toasts,
                                                     crate::toast::ToastKind::Warning,
-                                                    "Could not stop the run (it may have already finished).".to_string(),
-                                                );
+                                                    format!("The run was not stopped (it may have already finished): {why}"),
+                                                ),
                                             }
                                             uow_refresh += 1;
                                             stopping.set(false);

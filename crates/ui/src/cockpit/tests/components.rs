@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui::app_folder::AppFolder;
 
 // ══════════════════════════════════════════════════════════════════════════
 // Tier 1 — render tests (dioxus-ssr). Render a component headlessly and assert
@@ -492,7 +493,7 @@ async fn set_hierarchy_schema_posts_the_whole_graph() {
         }],
     };
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_hierarchy_schema("p-9", &schema).await;
+    let ok = super::super::set_hierarchy_schema(&AppFolder::default(), "p-9", &schema).await;
     assert!(ok, "the helper POSTs the schema graph and reports success");
 }
 

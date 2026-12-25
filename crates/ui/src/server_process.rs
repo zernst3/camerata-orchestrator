@@ -556,7 +556,7 @@ pub(crate) async fn try_to_start(
     line: &Line,
     when: When,
 ) -> anyhow::Result<Started> {
-    let mut found = make_room(cfg, line, when)
+    let mut found = make_room(cfg, line, when, port_holder::listeners)
         .await
         .map_err(|e| give_up(line, e))?;
     if found == LaunchDecision::SpawnNew {
@@ -676,20 +676,27 @@ fn address_is_taken(addr: &str, by: Option<&Listener>) -> String {
 /// the whole of `cfg.patience` is stopped, and while the app is open only one that an app started
 /// ([`an_app_started`]): a person may hold theirs in a debugger. Another program never is. The error
 /// says which one it is.
+///
+/// `who_listens` is [`port_holder::listeners`]; a test lets the program leave right after it.
 async fn make_room(
     cfg: &ServerLaunchConfig,
     line: &Line,
     when: When,
+    who_listens: impl Fn(&str) -> Vec<Listener>,
 ) -> Result<LaunchDecision, String> {
     let mut found = decide_reuse_or_spawn(&cfg.base_url(), &cfg.expected).await;
     while found == LaunchDecision::SpawnNew && is_held(&cfg.addr) {
-        let listeners = port_holder::listeners(&cfg.addr);
+        let listeners = who_listens(&cfg.addr);
         let holder = listeners.iter().find(|l| l.on_our_address);
         if holder.is_none() && !listeners.is_empty() {
             // It listens on every address of this machine. The server may start beside it.
             break;
         }
         if holder.is_some_and(|l| !l.is_server()) {
+            // A server that ended meanwhile has no program file to know it by, and is in no way.
+            if !is_held(&cfg.addr) {
+                continue;
+            }
             return Err(address_is_taken(&cfg.addr, holder));
         }
         line.say(server_is_silent(holder, when));

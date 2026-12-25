@@ -49,8 +49,10 @@ pub struct JobMeta {
 
 mod end_hold;
 mod provider_wait;
+mod start_claim;
 
 pub use provider_wait::{ProviderWait, ProviderWaitGuard, ProviderWaitReason};
+pub(crate) use start_claim::{AlreadyRunning, StartClaim};
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
@@ -173,6 +175,16 @@ pub struct JobState {
     pub rule_file: Option<crate::RuleFileProblem>,
 }
 
+impl JobState {
+    fn running(project_id: Option<String>) -> Self {
+        Self {
+            status: "running".to_string(),
+            project_id,
+            ..Self::default()
+        }
+    }
+}
+
 /// In-memory job store, shared into handlers + the background worker.
 #[derive(Clone, Default)]
 pub struct JobStore {
@@ -225,17 +237,31 @@ impl JobStore {
     /// scan with no active project). It is recorded on the job so `latest_deep_report`
     /// can return a project's OWN latest deep report (ROUTES-5).
     pub fn create(&self, _label: &str, project_id: Option<String>) -> String {
-        let id = format!("job-{}", self.counter.fetch_add(1, Ordering::Relaxed) + 1);
-        if let Ok(mut g) = self.inner.lock() {
-            g.insert(
-                id.clone(),
-                JobState {
-                    status: "running".to_string(),
-                    project_id,
-                    ..Default::default()
-                },
-            );
+        let job = |_: &HashMap<String, JobState>| {
+            Ok::<_, std::convert::Infallible>(JobState::running(project_id))
+        };
+        match self.insert_job(job) {
+            Ok(id) => id,
+            Err(never) => match never {},
         }
+    }
+
+    fn lock_jobs(&self) -> std::sync::MutexGuard<'_, HashMap<String, JobState>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Add the job `make` gives for the jobs there are, looked at and added under one lock.
+    fn insert_job<E>(
+        &self,
+        make: impl FnOnce(&HashMap<String, JobState>) -> Result<JobState, E>,
+    ) -> Result<String, E> {
+        let mut jobs = self.lock_jobs();
+        let job = make(&jobs)?;
+        let id = format!("job-{}", self.counter.fetch_add(1, Ordering::Relaxed) + 1);
+        jobs.insert(id.clone(), job);
+        drop(jobs);
         let meta = JobMeta {
             // LivenessTracker::new() initialises to current wall clock (not stalled).
             tracker: LivenessTracker::new(),
@@ -248,7 +274,7 @@ impl JobStore {
         if let Ok(mut m) = self.job_meta.lock() {
             m.insert(id.clone(), meta);
         }
-        id
+        Ok(id)
     }
 
     /// Run `f` on the job's metadata, if the job is known.

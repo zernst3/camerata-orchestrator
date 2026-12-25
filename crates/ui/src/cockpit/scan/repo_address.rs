@@ -76,20 +76,18 @@ async fn read(id: &str) -> Reading {
 }
 
 /// Save the workspace folder through the existing setting (only after the operator accepted it).
-async fn save_workspace_folder(folder: &str) -> bool {
-    let client = reqwest::Client::new();
-    send(
-        client
-            .post(format!("{}/api/settings/workspace", crate::bff_base()))
-            .json(&json!({ "path": folder })),
-    )
-    .await
-    .is_some()
+async fn save_workspace_folder(app_folder: &AppFolder, folder: &str) -> bool {
+    let request = reqwest::Client::new()
+        .post(format!("{}/api/settings/workspace", crate::bff_base()))
+        .json(&json!({ "path": folder }));
+    let saved = sent(app_folder, request).await;
+    saved.is_ok_and(|resp| resp.status().is_success())
 }
 
 /// Put a finished clone in the list, under the saved-folder rules. `Some(notice)` when the server
 /// would not take the folder as it is: the repository is then not added.
 async fn adopt_clone(
+    app_folder: AppFolder,
     found: String,
     folder: String,
     confirm: bool,
@@ -98,7 +96,7 @@ async fn adopt_clone(
     toasts: Signal<Vec<crate::toast::Toast>>,
 ) -> Option<PathNotice> {
     if let SaveOutcome::Notice(notice) =
-        save_repo_path(&found, &folder, project.as_deref(), confirm).await
+        save_repo_path(&app_folder, &found, &folder, project.as_deref(), confirm).await
     {
         // A fresh clone is never "inside" another repository's picker pick: say what the server
         // said, without the button that would pick a different folder.
@@ -141,6 +139,7 @@ fn Said(message: String) -> Element {
 /// onboarding list the repository joins; `project` is the open project.
 #[component]
 pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<String>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let nav = try_consume_context::<Signal<CockpitView>>();
     let credential_focus = try_consume_context::<crate::credentials::CredentialFocus>();
@@ -182,7 +181,16 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                             break;
                         }
                         Reading::Done { repo: found, path } => {
-                            let next = adopt_clone(found, path, false, project, repo, toasts).await;
+                            let next = adopt_clone(
+                                app_folder(),
+                                found,
+                                path,
+                                false,
+                                project,
+                                repo,
+                                toasts,
+                            )
+                            .await;
                             if next.is_none() {
                                 address.set(String::new());
                             }
@@ -262,7 +270,7 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                                             let accepted = accepted.clone();
                                             phase.set(Phase::Working("Saving the workspace folder\u{2026}".to_string()));
                                             spawn(async move {
-                                                if save_workspace_folder(&accepted).await {
+                                                if save_workspace_folder(&app_folder(), &accepted).await {
                                                     phase.set(Phase::Idle);
                                                     go(None, true);
                                                 } else {
@@ -308,7 +316,7 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                                 let (found, folder) = (found.clone(), folder.clone());
                                 let project = project.peek().clone();
                                 spawn(async move {
-                                    let next = adopt_clone(found, folder, true, project, repo, toasts).await;
+                                    let next = adopt_clone(app_folder(), found, folder, true, project, repo, toasts).await;
                                     if next.is_none() {
                                         address.set(String::new());
                                     }

@@ -11,6 +11,7 @@ use super::{
     GovDevSel, InvestigationPhaseView, NewAuthoredUowButton, RunView, UowListEntry, UowStage,
     WorkItem,
 };
+use camerata_ui::app_folder::AppFolder;
 use dioxus::prelude::*;
 
 // CiRulesPanel takes plain props (Vec<String> repos + Vec<CiRuleItem> rules) and uses
@@ -346,7 +347,14 @@ async fn phase_chat_turn_names_the_open_project() {
     let server =
         stub_for_phase_chat(serde_json::json!({ "id": "proj-16", "name": "Faktura" })).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::phase_chat_turn("hi", "", "=== STORY ===\nS-1\n", vec![]).await;
+    let out = super::phase_chat_turn(
+        &AppFolder::default(),
+        "hi",
+        "",
+        "=== STORY ===\nS-1\n",
+        vec![],
+    )
+    .await;
     assert_eq!(out.as_deref(), Ok("ok"));
     let bodies = chat_bodies(&server).await;
     assert_eq!(bodies.len(), 1);
@@ -359,7 +367,14 @@ async fn phase_chat_turn_names_the_open_project() {
 async fn phase_chat_turn_with_no_open_project_names_none() {
     let server = stub_for_phase_chat(serde_json::Value::Null).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let _ = super::phase_chat_turn("hi", "", "=== STORY ===\nS-1\n", vec![]).await;
+    let _ = super::phase_chat_turn(
+        &AppFolder::default(),
+        "hi",
+        "",
+        "=== STORY ===\nS-1\n",
+        vec![],
+    )
+    .await;
     let bodies = chat_bodies(&server).await;
     assert!(bodies[0]["project_id"].is_null(), "{}", bodies[0]);
 }

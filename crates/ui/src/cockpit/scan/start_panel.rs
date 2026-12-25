@@ -53,6 +53,7 @@ pub(in crate::cockpit) fn StartPanel(
     /// The rules table's own control in the panel's row (Export CSV), drawn last.
     children: Element,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let chosen = use_context::<Signal<std::collections::HashMap<String, String>>>();
     // Option choices (`chosen`) are keyed per repo: the hint reads the repo in view.
@@ -133,7 +134,7 @@ pub(in crate::cockpit) fn StartPanel(
             arming.set(true);
             apply_notice.set(None);
             spawn(async move {
-                match apply_rules(&arm_reqs, &custom_reqs, &findings).await {
+                match apply_rules(&app_folder(), &arm_reqs, &custom_reqs, &findings).await {
                     // Refused on a client engagement: the notice under Apply, nothing else (#814).
                     crate::delivery_notice::Delivery::Refused(notice) => {
                         apply_notice.set(Some(notice))
@@ -434,7 +435,7 @@ pub(in crate::cockpit) fn StartPanel(
                     opening_pr.set(true);
                     gov_pr_notice.set(None);
                     spawn(async move {
-                        match open_governance_pr(&repos).await {
+                        match open_governance_pr(&app_folder(), &repos).await {
                             // The owner's notice, word for word, under the button: the server
                             // refuses delivery on a client engagement and the button stays
                             // enabled to say so (#785, #814).

@@ -38,21 +38,24 @@ impl EmitAnswer {
 /// place for the architect to review. A refused push or pull request comes back as the notice
 /// (shown under the control); the rest is summarized into one line for a single toast.
 pub(in crate::cockpit) async fn emit_project_local(
+    folder: &AppFolder,
     project_id: &str,
     branch: bool,
     push: bool,
     open_pr: bool,
 ) -> EmitAnswer {
     let body = serde_json::json!({ "branch": branch, "push": push, "open_pr": open_pr });
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/emit-local",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&body)
-        .send()
-        .await;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/emit-local",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&body),
+    )
+    .await;
     let v: serde_json::Value = match resp {
         Ok(r) => r.json().await.unwrap_or_default(),
         Err(e) => return EmitAnswer::summary(false, format!("Network error: {e}")),
@@ -116,22 +119,25 @@ pub(in crate::cockpit) async fn emit_project_local(
 
 /// Add or edit (by name) a custom rule on a project, scoped to `repos` (empty = all repos).
 pub(in crate::cockpit) async fn add_custom_rule(
+    folder: &AppFolder,
     project_id: &str,
     name: &str,
     body: &str,
     repos: &[String],
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/custom",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "name": name, "body": body, "repos": repos }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/custom",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "name": name, "body": body, "repos": repos })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Pop a native save dialog and write `content` to disk. Returns true on success, false if the
@@ -171,18 +177,24 @@ pub(in crate::cockpit) fn apply_repos_to_ruleset(json: &str, repos: &[String]) -
 }
 
 /// Delete a custom rule by name (the only way a custom rule leaves a project).
-pub(in crate::cockpit) async fn delete_custom_rule(project_id: &str, name: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/custom/delete",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "name": name }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(in crate::cockpit) async fn delete_custom_rule(
+    folder: &AppFolder,
+    project_id: &str,
+    name: &str,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/custom/delete",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "name": name })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 pub(in crate::cockpit) fn custom_columns() -> Vec<ColumnDef<CustomRuleView>> {
@@ -228,6 +240,7 @@ pub(in crate::cockpit) fn CustomRulesTable(
     project_id: String,
     refresh: Signal<u32>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // Mint row ids ONCE per mount (see ProposedRulesTable): minting in the render body
     // re-ids every render and desyncs selection. The call site keys this component on the
@@ -256,7 +269,7 @@ pub(in crate::cockpit) fn CustomRulesTable(
                     spawn(async move {
                         let mut n = 0;
                         for name in &names {
-                            if delete_custom_rule(&pid, name).await { n += 1; }
+                            if delete_custom_rule(&app_folder(), &pid, name).await { n += 1; }
                         }
                         if n > 0 {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Deleted {n} custom rule(s)."));

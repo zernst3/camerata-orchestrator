@@ -8,18 +8,24 @@ use super::*;
 /// Persist the Intake free-text context for the investigation agent (3-phase doc §3).
 /// Fire-and-forget: returns `true` on a 2xx, `false` on any failure (the UI keeps the
 /// local value either way).
-pub(in crate::cockpit) async fn save_intake_context(story_id: &str, context: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/intake/context",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "context": context }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(in crate::cockpit) async fn save_intake_context(
+    folder: &AppFolder,
+    story_id: &str,
+    context: &str,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/intake/context",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "context": context })),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// The message a server refusal carries: its `reason` (else its `error`), or `fallback` plus the
@@ -45,19 +51,22 @@ pub(in crate::cockpit) async fn rejection_message(
 /// `Err(message)` when the server refuses (the message is the server's reason, for a toast) or
 /// cannot be reached.
 pub(in crate::cockpit) async fn save_intake_repos(
+    folder: &AppFolder,
     story_id: &str,
     repos: serde_json::Value,
 ) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/intake/repos",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "repos": repos }))
-        .send()
-        .await
-        .map_err(|_| "Could not reach the server to save the repo scope.".to_string())?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/intake/repos",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "repos": repos })),
+    )
+    .await
+    .map_err(|_| "Could not reach the server to save the repo scope.".to_string())?;
     if resp.status().is_success() {
         Ok(())
     } else {
@@ -132,57 +141,70 @@ pub(in crate::cockpit) fn approved_decision_lines(review: &InvestigationReviewVi
 /// Persist the prose interface contract + the boundary flag (R3.g / §4.6). Returns `true`
 /// on a 2xx.
 pub(in crate::cockpit) async fn save_contract(
+    folder: &AppFolder,
     story_id: &str,
     contract: &str,
     crosses_boundary: bool,
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/contract",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "contract": contract, "crosses_boundary": crosses_boundary }))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/contract",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(
+                &serde_json::json!({ "contract": contract, "crosses_boundary": crosses_boundary }),
+            ),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Patch the 3-phase cockpit meta (any subset of viewed phase + finished flags +
 /// done/archived). `body` is the JSON object with only the fields to change. Returns
 /// `true` on a 2xx.
-pub(in crate::cockpit) async fn save_meta(story_id: &str, body: serde_json::Value) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/meta",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&body)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+pub(in crate::cockpit) async fn save_meta(
+    folder: &AppFolder,
+    story_id: &str,
+    body: serde_json::Value,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/meta",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&body),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Post a comment on the UoW's PR. Returns the created comment url on success.
 pub(in crate::cockpit) async fn comment_on_uow_pr(
+    folder: &AppFolder,
     story_id: &str,
     body: &str,
 ) -> crate::delivery_notice::Delivery<String> {
     use crate::delivery_notice::Delivery;
-    let Some(resp) = reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/pr/comment",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "body": body }))
-        .send()
-        .await
-        .ok()
-    else {
+    let Some(resp) = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/pr/comment",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "body": body })),
+    )
+    .await
+    .ok() else {
         return Delivery::Failed;
     };
     let success = resp.status().is_success();

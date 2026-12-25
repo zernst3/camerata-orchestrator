@@ -94,13 +94,20 @@ fn the_context_list_stays_inside_the_panel_with_its_control_and_the_input_on_scr
     stack.assert_no_model_calls();
 }
 
-/// The chat requests since `mark`, as JSON bodies, oldest first.
+/// The chat requests since `mark`, as JSON bodies, oldest first. One that cannot be read fails the
+/// test here: left out, it would look like a call that was never made.
 fn chat_bodies(stack: &Stack, mark: usize) -> Vec<Value> {
     stack
         .requests_since(mark)
         .into_iter()
         .filter(|r| r.method == "POST" && r.path() == "/api/chat")
-        .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
+        .map(|r| {
+            serde_json::from_str(&r.body).unwrap_or_else(|e| {
+                let end: String = r.body.chars().rev().take(80).collect();
+                let end: String = end.chars().rev().collect();
+                panic!("a logged chat request is not whole ({e}); it ends with {end:?}")
+            })
+        })
         .collect()
 }
 

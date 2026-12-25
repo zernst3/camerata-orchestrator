@@ -18,7 +18,10 @@ use std::collections::BTreeMap;
 use camerata_api_types::limits::{
     LimitKey, LimitsView, SaveLimitsReq, RESET_BUDGETS_NOTE, RESET_QUESTION, SAVED_MESSAGE,
 };
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 // The `data-control` marks the click tests find controls by. Named here, not written inline: an
 // attribute written as a literal is part of the static template and never reaches the
@@ -147,15 +150,18 @@ pub(crate) async fn fetch_limits(project_id: &str) -> Option<LimitsView> {
 
 /// `POST /api/projects/:id/limits`. `Err` carries the server's sentence when it gave one.
 pub(crate) async fn save_limits(
+    folder: &AppFolder,
     project_id: &str,
     req: &SaveLimitsReq,
 ) -> Result<LimitsView, Option<String>> {
-    let resp = reqwest::Client::new()
-        .post(limits_url(project_id))
-        .json(req)
-        .send()
-        .await
-        .map_err(|_| None)?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(limits_url(project_id))
+            .json(req),
+    )
+    .await
+    .map_err(|_| None)?;
     if resp.status().is_success() {
         return resp.json().await.map_err(|_| None);
     }
@@ -166,6 +172,7 @@ pub(crate) async fn save_limits(
 /// The Limits section of the project scope in Settings.
 #[component]
 pub(crate) fn LimitsSection(project_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut reload = use_signal(|| 0u32);
     let pid = project_id.clone();
@@ -201,7 +208,7 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
         saving.set(true);
         save_error.set(None);
         spawn(async move {
-            match save_limits(&pid, &req).await {
+            match save_limits(&app_folder(), &pid, &req).await {
                 Ok(saved) => {
                     draft.set(Some(LimitsDraft::from_view(&saved)));
                     view.set(Some(saved));

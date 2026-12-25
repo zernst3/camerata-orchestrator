@@ -953,7 +953,7 @@ fn screen() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(serde_json::json!({
         "repos": ["acme/portal"], "files_scanned": 1, "findings": [],
@@ -1236,7 +1236,7 @@ fn screen_with_a_rule() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(serde_json::json!({
         "repos": ["acme/portal"], "files_scanned": 1, "findings": [], "gated": false,
@@ -1319,7 +1319,7 @@ async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision()
     Mock::given(method("GET"))
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "job": { "status": "done", "done": 1, "total": 1, "findings": [],
+            "job": { "project_id": "p1", "status": "done", "done": 1, "total": 1, "findings": [],
                      "report": report, "message": null },
             "idle_ms": null, "cancel_requested": false
         })))

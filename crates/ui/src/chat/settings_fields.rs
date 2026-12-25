@@ -1,7 +1,9 @@
 //! The two chat router settings (#1136): the "Chat context budget" and the router's model.
 
 use super::*;
+use crate::server_line::sent;
 use crate::toast::{push_toast, ToastKind};
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 
 #[derive(Clone, PartialEq, serde::Deserialize)]
 struct RouterSettingsView {
@@ -41,19 +43,22 @@ async fn fetch_view() -> Option<RouterSettingsView> {
         .ok()
 }
 
-async fn post_setting(route: &str, body: serde_json::Value) -> bool {
-    reqwest::Client::new()
-        .post(format!("{}/api/settings/{route}", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+async fn post_setting(folder: &AppFolder, route: &str, body: serde_json::Value) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/settings/{route}", crate::bff_base()))
+            .json(&body),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// The "Chat context budget" and "Chat router model" fields of the Settings page.
 #[component]
 pub(crate) fn ChatRouterSettings() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut view_res = use_resource(fetch_view);
     let mut budget = use_signal(String::new);
@@ -94,7 +99,7 @@ pub(crate) fn ChatRouterSettings() -> Element {
                             Err(why) => push_toast(toasts, ToastKind::Error, why),
                             Ok(tokens) => {
                                 spawn(async move {
-                                    if post_setting("chat-context-budget", serde_json::json!({ "tokens": tokens })).await {
+                                    if post_setting(&app_folder(), "chat-context-budget", serde_json::json!({ "tokens": tokens })).await {
                                         push_toast(toasts, ToastKind::Info, "Chat context budget saved.".to_string());
                                         budget.set(String::new());
                                         view_res.restart();
@@ -130,7 +135,7 @@ pub(crate) fn ChatRouterSettings() -> Element {
                         let typed = model().trim().to_string();
                         let value = if typed.is_empty() { None } else { Some(typed) };
                         spawn(async move {
-                            if post_setting("chat-router-model", serde_json::json!({ "model": value })).await {
+                            if post_setting(&app_folder(), "chat-router-model", serde_json::json!({ "model": value })).await {
                                 push_toast(toasts, ToastKind::Info, "Chat router model saved.".to_string());
                                 model.set(String::new());
                                 view_res.restart();

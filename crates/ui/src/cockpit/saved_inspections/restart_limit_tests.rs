@@ -8,6 +8,7 @@
 //! the request the scan screen sends ([`super::start_again_on_this_build`]); the field is typed
 //! into and the button clicked with the real events.
 
+use camerata_ui::app_folder::AppFolder;
 use camerata_ui_core::saved_inspections::SavedInspection;
 use dioxus::prelude::*;
 use wiremock::matchers::{method, path};
@@ -39,7 +40,7 @@ fn panel() -> Element {
             saved: vec![saved_under_five()],
             on_restart: EventHandler::new(|again: StartAgain| {
                 spawn(async move {
-                    let _ = start_again_on_this_build(&again.run_id, again.max_cost_usd).await;
+                    let _ = start_again_on_this_build(&AppFolder::default(), &again.run_id, again.max_cost_usd).await;
                 });
             }),
         }

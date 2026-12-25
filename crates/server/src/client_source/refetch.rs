@@ -70,6 +70,7 @@ pub fn refusal_for(error: RefetchError, repo: &str) -> Refusal {
             code: "network",
             message,
             rule_file: None,
+            running_job: None,
         },
     }
 }

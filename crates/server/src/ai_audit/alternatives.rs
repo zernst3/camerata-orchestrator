@@ -196,6 +196,7 @@ pub(super) fn fallback_recommendations(
                 no_convention: false,
                 observed_options: Vec::new(),
                 assessed_sites: None,
+                other_sites: 0,
                 currently_followed: None,
             })
         })
@@ -391,6 +392,7 @@ pub fn parse_alternative_recommendations(
                         no_convention: true,
                         observed_options,
                         assessed_sites,
+                        other_sites: 0,
                         currently_followed,
                     });
                     continue;
@@ -429,6 +431,7 @@ pub fn parse_alternative_recommendations(
                         no_convention: false,
                         observed_options: Vec::new(),
                         assessed_sites: None,
+                        other_sites: 0,
                         currently_followed,
                     }
                 } else if !raw_id.is_empty() && real_ids.contains(raw_id.as_str()) {
@@ -444,6 +447,7 @@ pub fn parse_alternative_recommendations(
                         no_convention: false,
                         observed_options: Vec::new(),
                         assessed_sites,
+                        other_sites: 0,
                         currently_followed,
                     }
                 } else if raw_id.is_empty() {
@@ -461,6 +465,7 @@ pub fn parse_alternative_recommendations(
                         no_convention: false,
                         observed_options: Vec::new(),
                         assessed_sites,
+                        other_sites: 0,
                         currently_followed,
                     }
                 } else {
@@ -480,6 +485,7 @@ pub fn parse_alternative_recommendations(
                         no_convention: false,
                         observed_options: Vec::new(),
                         assessed_sites,
+                        other_sites: 0,
                         currently_followed,
                     }
                 };
@@ -517,6 +523,7 @@ pub fn parse_alternative_recommendations(
                 no_convention: false,
                 observed_options: Vec::new(),
                 assessed_sites: None,
+                other_sites: 0,
                 currently_followed: None,
             },
         };

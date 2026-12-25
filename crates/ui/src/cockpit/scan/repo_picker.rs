@@ -102,6 +102,7 @@ pub(in crate::cockpit) fn notice_of(v: &serde_json::Value, repo: &str, folder: &
 /// Save `path` as `repo`'s local folder. `project` is the project the pick is for (it is not
 /// "another project"); `confirm` is the operator's **Change for all**.
 pub(in crate::cockpit) async fn save_repo_path(
+    folder: &AppFolder,
     repo: &str,
     path: &str,
     project: Option<&str>,
@@ -114,11 +115,13 @@ pub(in crate::cockpit) async fn save_repo_path(
     if confirm {
         body["confirm"] = serde_json::json!(true);
     }
-    let resp = match reqwest::Client::new()
-        .post(format!("{}/api/repo-path", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
+    let resp = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/repo-path", crate::bff_base()))
+            .json(&body),
+    )
+    .await
     {
         Ok(r) => r,
         Err(e) => {
@@ -196,6 +199,7 @@ pub(crate) fn PathNoticeView(
 /// `project` is the open project (it is not "another project" for the confirm). `Some(notice)`
 /// when the server would not take the folder as it is; nothing is added then.
 async fn add_folder(
+    app_folder: AppFolder,
     folder: String,
     confirm: bool,
     project: Option<String>,
@@ -239,7 +243,7 @@ async fn add_folder(
             ..
         } => {
             if let SaveOutcome::Notice(notice) =
-                save_repo_path(&found, &folder, project.as_deref(), confirm).await
+                save_repo_path(&app_folder, &found, &folder, project.as_deref(), confirm).await
             {
                 return Some(notice);
             }
@@ -284,6 +288,7 @@ async fn add_folder(
 /// onboarded into: the confirm names only the other projects that use a repository.
 #[component]
 pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>, project: Option<String>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut notice = use_signal(|| Option::<PathNotice>::None);
     // A pick's detect and save round trip is running: one at a time (a double click sends one).
@@ -304,7 +309,7 @@ pub(in crate::cockpit) fn RepoPicker(repo: Signal<String>, project: Option<Strin
         notice.set(None);
         let project = project.peek().clone();
         spawn(async move {
-            let next = add_folder(folder, confirm, project, repo, toasts).await;
+            let next = add_folder(app_folder(), folder, confirm, project, repo, toasts).await;
             notice.set(next);
             busy.set(false);
         });
