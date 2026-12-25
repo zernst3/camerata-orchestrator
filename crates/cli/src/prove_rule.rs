@@ -4,6 +4,7 @@
 //!
 //! - [`case`] reads a rule's cases, one or more: `fault/`, `right/` and the key beside them.
 //! - [`choose`] refuses the rules that cannot be proven and writes the text of a control run.
+//! - `estimate` says what an inspection of a side is estimated to cost, from kept proofs.
 //! - [`inspect`] runs one side of a case through the stages of `camerata inspect`.
 //! - [`judge`] compares what was reported with the key, through [`crate::arch_proof::judge`].
 //! - [`record`] keeps each result in the state folder and says what they add up to.
@@ -23,6 +24,7 @@
 
 pub mod case;
 pub mod choose;
+mod estimate;
 pub mod inspect;
 pub mod judge;
 pub mod record;
@@ -47,7 +49,7 @@ use serde::Serialize;
 use crate::arch_proof::build::{build_apps, Scratch};
 use crate::arch_proof::counted;
 use crate::arch_proof::key::Accepted;
-use crate::inspect_cmd::{curated_rule_selection, preflight};
+use crate::inspect_cmd::curated_rule_selection;
 use crate::repeatability_cmd::pass_run;
 
 use case::{Case, FAULT, RIGHT};
@@ -235,65 +237,6 @@ async fn prepare(case: &Case, name: &'static str) -> Result<Side, String> {
         estimate_usd: 0.0,
         _folder: folder,
     })
-}
-
-/// What one inspection of `side` is estimated to cost, by the formula of `camerata inspect`.
-async fn estimate(
-    side: &Side,
-    library: &RuleSet,
-    controls: &RunControls,
-    backend: ProjectBackend,
-) -> Result<f64, String> {
-    let facts = camerata_server::preflight::gather_scan_facts(
-        &side.sources,
-        &side.selected,
-        Some(library),
-        &controls.scope,
-    )
-    .await;
-    if let Some(bad) = facts.iter().find(|f| f.read_error.is_some()) {
-        return Err(format!(
-            "could not read {}: {}",
-            bad.repo,
-            bad.read_error.as_deref().unwrap_or("unknown error")
-        ));
-    }
-    let model = camerata_server::ai_audit::resolve_audit_model(None);
-    let ids: Vec<&str> = side.selected.iter().map(|r| r.id.as_str()).collect();
-    let clone_judge =
-        camerata_server::cost_cap::models_the_run_will_use(None, None, false, &ids, controls)
-            .iter()
-            .any(|(roles, _)| roles.contains("the clone judge"));
-    let inputs = preflight::PreflightInputs {
-        backend,
-        batch: false,
-        fix_model: Some(camerata_server::ai_audit::resolve_audit_model(
-            controls.fix_model_for(None, None),
-        )),
-        clone_judge_model: clone_judge.then(|| controls.clone_judge_model_for()),
-        calibration_model: camerata_server::ai_audit::resolve_calibration_model(None, &model),
-        // The group review and the duplicate check are priced although a proof leaves them out:
-        // the figure is then never below what an inspection costs.
-        group_review_model: controls.group_review_model_for(),
-        rule_fit_model: controls.rule_fit_model_for(),
-        duplicate_check_model: controls.dup_check_model_for(),
-        model,
-        repos: &facts,
-        incremental: false,
-        cap_usd: None,
-        exact: None,
-        terse_output: controls.efficiency.terse_output,
-        consensus: false,
-        efforts: camerata_api_types::limits::StageEfforts::default(),
-        compares: controls.compares(),
-    };
-    let finder = camerata_server::ai_audit::agent_finder::finder_model_for(controls);
-    preflight::build_agent_finder(&inputs, None, &finder)
-        .estimate_usd
-        .ok_or_else(|| {
-            "refusing to run: the cost of an inspection cannot be estimated with these models"
-                .to_string()
-        })
 }
 
 /// The controls of `camerata inspect` without a flag, except that no earlier answer is reused.
@@ -487,7 +430,7 @@ pub async fn prove_with(
             if args.control {
                 side.selected = choose::with_unrelated_directive(&side.selected);
             }
-            side.estimate_usd = estimate(&side, &library, &controls, args.backend).await?;
+            side.estimate_usd = estimate::of_side(&side, &library, &controls, args.backend).await?;
             sides.push(side);
         }
         subjects.push(Subject {
@@ -578,6 +521,17 @@ pub async fn prove_with(
                         .is_some_and(|fault| !judge::right_is_needed(&subject.case, fault));
                 if decided {
                     not_started(&store);
+                    continue;
+                }
+                // The repetition was checked as a whole. `fault` can cost more than its estimate,
+                // and `right` is nearly the same code: one the limit stops part way proves nothing.
+                if !reports.is_empty() && counted_usd + side.estimate_usd > limit {
+                    not_started(&store);
+                    broken = Some(format!(
+                        "`{}` was not started: ${counted_usd:.2} of the limit of ${limit:.2} is \
+                         spent, and it is estimated at about ${:.2}",
+                        side.name, side.estimate_usd
+                    ));
                     continue;
                 }
                 (seams.progress)(&format!(
