@@ -7500,8 +7500,18 @@ never loaded. How that holds depends on the transport.
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
-    path outside the room fails the piece too. An internal run keeps each call's stream records in
-    `finder-traces/` beside the rooms folder, outside every room.
+    path outside the room fails the piece too, with one exception (below). An internal run keeps each
+    call's stream records in `finder-traces/` beside the rooms folder, outside every room.
+  * the exception: Claude Code moves a tool result that is too large (a Grep over about 20 KB) to a
+    file in its own state folder and tells the agent to look there. It has no documented setting that
+    turns this off for Grep. `is_own_saved_result` lets a Read of that file and a Grep in it pass,
+    and nothing else. The path must be, letter for letter, one that Claude Code announced in this
+    attempt's stream, and be `projects/<the room's project folder>/<session>/tool-results/<id>.txt`
+    below the state folder, where `<id>` is the id of the call whose result announced it. A symbolic
+    link on the way, a file of another session, room or attempt, the folder itself, a Glob, an LS, a
+    Write or an Edit still fails the piece. Such a Read or Grep leaves no event in the trace, so it
+    covers no file and supports no `clean` place: the lines came from a search, and the search
+    itself is in the trace.
 
 ### Secret redaction before the model sees code
 

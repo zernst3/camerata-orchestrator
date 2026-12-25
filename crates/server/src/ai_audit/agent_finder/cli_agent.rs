@@ -739,30 +739,36 @@ fn result_text(result: &Value) -> String {
     }
 }
 
-/// Whether a tool result is in Claude Code's own saved-output framing. A Read, Grep or Glob
-/// result never starts this way, so file content cannot pose as one.
+/// Whether a tool result is in Claude Code's own saved-output framing. A Read numbers its lines, so
+/// file content cannot pose as one there. A Grep of one file without line numbers returns the
+/// lines bare, so [`saved_result_path`] asks for more than the framing.
 fn is_persisted_output(text: &str) -> bool {
     text.starts_with("<persisted-output>")
 }
 
-/// The path Claude Code says it saved a large tool result to ("Full output saved to: <path>"),
-/// taken only from its own framing.
-fn saved_result_path(text: &str) -> Option<String> {
+/// The path Claude Code says it saved the large result of the call `id` to ("Full output saved to:
+/// <path>"), taken only from its own framing and only when the file is named `<id>.txt`, as Claude
+/// Code names it. Nobody knows the id before the call is made, so text that stood in a file
+/// cannot name it.
+fn saved_result_path(text: &str, id: &str) -> Option<String> {
     if !is_persisted_output(text) {
         return None;
     }
     let rest = text.split("Full output saved to: ").nth(1)?;
     let path = rest.lines().next()?.trim();
-    (!path.is_empty()).then(|| path.to_string())
+    let name = Path::new(path).file_name()?.to_str()?;
+    (name.strip_suffix(".txt") == Some(id)).then(|| path.to_string())
 }
 
-/// Whether a Read names, exactly, a file Claude Code announced in this call's stream as the saved
-/// copy of one of its tool results, and that file is of the shape
+/// Whether a Read or a Grep names, exactly, a file Claude Code announced in this call's stream as
+/// the saved copy of one of its tool results, and that file is of the shape
 /// `<home>/.claude/projects/<this room's project folder>/<session>/tool-results/<file>`. The
 /// project folder is the room's absolute path with every character that is not a letter or digit
 /// replaced by `-`; the part before `.claude` is Claude Code's own state folder (`CLAUDE_CONFIG_DIR`
 /// or the home folder). The stream's own session id is not the folder's name, so the announcement
-/// stands in for the session check.
+/// stands in for the session check: each attempt is parsed alone, so it knows only its own.
+/// A symbolic link at the file or at a folder of this room above it is refused. A file that is
+/// gone by now passes: the agent has no tool that makes or removes a link.
 fn is_own_saved_result(path: &str, saved: &[String], roots: &[PathBuf], claude_dir: &Path) -> bool {
     if !saved.iter().any(|s| s == path) {
         return false;
@@ -784,14 +790,20 @@ fn is_own_saved_result(path: &str, saved: &[String], roots: &[PathBuf], claude_d
     if tail.iter().any(|p| p.is_empty()) {
         return false;
     }
-    roots.iter().any(|root| {
+    let of_this_room = roots.iter().any(|root| {
         let derived: String = root
             .to_string_lossy()
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
         derived == tail[1]
-    })
+    });
+    let mut at = claude_dir.join(tail[0]);
+    let linked = tail[1..].iter().any(|part| {
+        at.push(part);
+        at.is_symlink()
+    });
+    of_this_room && !linked
 }
 
 /// How many lines a tool result returned: the tool's own count when the record carries it, else
@@ -952,8 +964,8 @@ pub(crate) fn parse_session_in(
                 for b in &blocks {
                     if b["type"] == "tool_result" {
                         let body = result_text(b);
-                        saved.extend(saved_result_path(&body));
                         if let Some(id) = b["tool_use_id"].as_str() {
+                            saved.extend(saved_result_path(&body, id));
                             let failed = b["is_error"].as_bool() == Some(true);
                             // A result that came back as a saved preview showed the model only
                             // the start of the output: it covers no lines.
@@ -1048,6 +1060,11 @@ pub(crate) fn parse_session_in(
                 let glob_arg = text_of("glob");
                 if !glob_arg.is_empty() {
                     place(glob_arg.clone(), true);
+                }
+                // A search in the saved copy of an earlier result of this call: not outside, and
+                // not a search of the room. The search that found the lines is in the trace.
+                if is_own_saved_result(&path_arg, &saved, roots, claude_dir) {
+                    continue;
                 }
                 let folder = if path_arg.is_empty() {
                     None
