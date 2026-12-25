@@ -258,6 +258,70 @@ fn a_call_to_each_known_provider_host_arms_ai_app() {
     }
 }
 
+// ── Agent libraries, each as the only sign of AI in the app ──────────────────────────────────
+
+#[test]
+fn an_app_with_only_an_npm_agent_library_arms_ai_app() {
+    for lib in [
+        "@openai/agents",
+        "@anthropic-ai/claude-agent-sdk",
+        "@google/adk",
+        "@mastra/core",
+        "@strands-agents/sdk",
+        // The AI SDK's providers and hooks, without the `ai` package beside them.
+        "@ai-sdk/openai",
+        "@ai-sdk/react",
+    ] {
+        let manifest = format!(r#"{{"dependencies":{{"express":"5","{lib}":"^1.0.0"}}}}"#);
+        assert!(arms(&[("package.json", &manifest)]), "{lib}");
+    }
+}
+
+#[test]
+fn an_app_with_only_a_python_agent_library_arms_ai_app() {
+    for lib in [
+        "openai-agents",
+        "claude-agent-sdk",
+        "google-adk",
+        "langgraph",
+        "pydantic-ai",
+        "pydantic-ai-slim[openai]",
+        "smolagents",
+        "strands-agents",
+        "semantic-kernel",
+        "agent-framework",
+    ] {
+        let content = format!("fastapi==0.110\n{lib}>=0.1\n");
+        assert!(arms(&[("requirements.txt", &content)]), "{lib}");
+    }
+}
+
+#[test]
+fn a_name_that_only_looks_like_an_agent_library_does_not_arm() {
+    for lib in [
+        "@openai/agents-notes",
+        "@acme/agents",
+        "@acme/claude-agent-sdk",
+        "@ai-sdkish/openai",
+        "ai-sdk-notes",
+        "@mastra-notes/core",
+    ] {
+        let manifest = format!(r#"{{"dependencies":{{"{lib}":"1"}}}}"#);
+        assert!(!arms(&[("package.json", &manifest)]), "{lib}");
+    }
+    for lib in [
+        "openai-agents-notes",
+        "my-langgraph",
+        "pydantic",
+        "user-agents",
+    ] {
+        assert!(
+            !arms(&[("requirements.txt", &format!("{lib}==1\n"))]),
+            "{lib}"
+        );
+    }
+}
+
 // ── Negative twins ───────────────────────────────────────────────────────────────────────────
 
 #[test]
