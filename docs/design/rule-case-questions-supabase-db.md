@@ -131,12 +131,12 @@ customer may read a box that is shown as an example.
   `SUPABASE-RLS-PERMISSIVE-TRUE-1` and `SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1`.
 - Every table and function names its rights itself (`revoke`, then `grant`), because old and new
   Supabase projects have different defaults.
-- `WITHOUT_A_CASE_AT_MOST` in `prove_rule_cases.rs` is still 290. It can go down to the new length of
-  the list when the four batches are merged.
+- `WITHOUT_A_CASE_AT_MOST` in `prove_rule_cases.rs` went down to 240 when the four batches were joined.
 
 ## The tool
 
-`a_pair_of_cases_is_the_same_code_with_another_severity` compares two files as sets of lines. When
+Done when the batches were joined: the comparison goes line by line now. Before,
+`a_pair_of_cases_is_the_same_code_with_another_severity` compared two files as sets of lines. When
 the two cases of a pair plant the same line at two places of one file, it counts 0 lines of
 difference and fails, although the files differ. It fails closed, so nothing wrong gets through. In
 `SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1` one variable got another name for that reason. A comparison

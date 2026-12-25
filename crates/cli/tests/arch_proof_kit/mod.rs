@@ -70,8 +70,12 @@ const NO_GIVEAWAYS: [&str; 1] = ["transaction.atomic"];
 pub fn giveaways_in(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (n, line) in text.lines().enumerate() {
+        let comment = ["#", "//", "--", "*"]
+            .iter()
+            .any(|opener| line.trim_start().starts_with(opener));
         let line = NO_GIVEAWAYS
             .iter()
+            .filter(|_| !comment)
             .fold(line.to_string(), |line, call| line.replace(call, ""));
         let words: Vec<String> = line
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))

@@ -96,6 +96,6 @@ the folder names. Proposal: count the lines of a real diff.
   place in both cases.
 - **`JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`** goes from the mildest to the most serious situation of the
   text, so two things change at once: which secret it is and whether the browser reads it.
-- **`WITHOUT_A_CASE_AT_MOST`** in `prove_rule_cases.rs` still says 290. The list has twelve lines fewer
+- **`WITHOUT_A_CASE_AT_MOST`** in `prove_rule_cases.rs` said 290 (240 since the batches were joined). The list has twelve lines fewer
   now. The number can go down when the four branches are together.
 - **The versions** in the manifests are the newest ones on 2026-12-24.

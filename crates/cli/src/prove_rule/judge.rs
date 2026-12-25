@@ -427,8 +427,9 @@ pub fn judge(
         .filter(|_| accepted.is_stated() && !control)
         .map(|h| Rating {
             accepted,
-            // The engine keeps the highest severity of the rows it joins. So a shared row below the
-            // lowest accepted one is too low, whichever of the rules gave it that severity.
+            // The engine joins rows at the highest severity of them. So a shared row below the
+            // lowest accepted one is too low, whichever of the rules gave it that severity. A limit
+            // of the other rule may have lowered it after the join: the result names that rule.
             result: match rate(accepted, &h.severity) {
                 Rated::TooLow => Rated::TooLow,
                 _ if h.shared_with.is_some() => Rated::Unclear,

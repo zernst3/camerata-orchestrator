@@ -145,7 +145,7 @@ deletes one recipe or a cookbook, who may start the agent. The two `fault` sides
 as well as the fault, and the comparison no longer shows the fix alone. Proposal: let the `right` sides
 differ in the same lines in which the `fault` sides differ.
 
-### Differing lines are counted in one direction
+### Differing lines are counted in one direction (done: a real comparison since the batches were joined)
 
 The same test counts the lines of the first case, by name, that don't occur anywhere in the second. A
 pair in which the first case only has fewer lines counts 0 and fails, and so does one whose changed line

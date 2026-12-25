@@ -104,6 +104,7 @@ fn changed_lines_are_counted_in_both_directions() {
 fn an_ordinary_transaction_gives_nothing_away() {
     let found = arch_proof_kit::giveaways_in;
     assert!(found("with transaction.atomic():").is_empty());
+    assert_eq!(found("  # no transaction.atomic here"), ["1: atomic"]);
     assert_eq!(
         found("# not atomic\n    @atomic"),
         ["1: atomic", "2: atomic"]
@@ -134,7 +135,8 @@ fn every_key_fits_its_files() {
         assert!(!changed.is_empty(), "{}: nothing is fixed", case.rule);
         for file in changed {
             assert!(named.contains(file.as_str()), "{}: {file}", case.rule);
-            let (gone, _) = changed_lines(&fault[file], &right[file]);
+            let (gone, added) = changed_lines(&fault[file], &right[file]);
+            assert!(gone + added > 0, "{}: only spaces in {file}", case.rule);
             assert!(gone <= 8, "{}: {gone} lines of {file} changed", case.rule);
         }
     }

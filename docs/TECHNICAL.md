@@ -5782,10 +5782,12 @@ most severe one counts, one that is not held before any that is. `info` is below
 The engine makes one row of the rows of related rules at one place (`collapse_identical`), at the
 highest severity of them, and keeps only the rule and the place of the others. So the severity of
 such a row can be another rule's. It counts only when the row is filed under the rule and nothing it
-took in from another rule or a tool raised it; a row of the rule alone counts before a shared one. A
-shared row below the lowest accepted severity is `rated_too_low` all the same, because it holds the
-highest severity of its rows. Otherwise the result is `severity_unclear` ("found, but its severity cannot be told"), which names
-the other rule (`shared_with`), is no pass (exit 1) and proves nothing. The AI's own
+took in from another rule or a tool raised it; a row of the rule alone counts before a shared one.
+A shared row whose severity can be another rule's is `severity_unclear` ("found, but its severity
+cannot be told"), which names the other rule (`shared_with`), is no pass (exit 1) and proves nothing.
+One below the lowest accepted severity is `rated_too_low` instead and names the other rule too: rows
+are joined at their highest severity, though a limit of the other rule may have lowered it afterwards.
+The AI's own
 rating is kept beside it (`ai_severity`, the row's stage 1 record) and printed when the two differ.
 The group reviewer is left out, as said above. It can still move two kinds of rows in a full
 inspection: a consistency deviation it calls a security flaw takes back the severity its limit took
