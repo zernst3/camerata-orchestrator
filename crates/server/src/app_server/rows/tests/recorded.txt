@@ -445,7 +445,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "could_be_intentional": false,
     "site_key": "acme/web\u0000src/api.ts\u000046ce89baa2d53aad\u00000",
     "group_path": [
-      "cat:arch-conformance",
+      "cat:api-server",
       "rule:ARCH-APP-SERVER-AGREE-1",
       "sub:ARCH-APP-SERVER-AGREE-1/1"
     ]
@@ -492,7 +492,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "could_be_intentional": false,
     "site_key": "acme/web\u0000src/api.ts\u000078e1b614d4a3e28e\u00000",
     "group_path": [
-      "cat:arch-conformance",
+      "cat:api-server",
       "rule:ARCH-APP-SERVER-AGREE-1",
       "sub:ARCH-APP-SERVER-AGREE-1/1"
     ],
@@ -540,7 +540,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "could_be_intentional": false,
     "site_key": "acme/web\u0000src/api.ts\u0000611614990178e74f\u00000",
     "group_path": [
-      "cat:arch-conformance",
+      "cat:api-server",
       "rule:ARCH-APP-SERVER-AGREE-1",
       "sub:ARCH-APP-SERVER-AGREE-1/1"
     ],
@@ -588,7 +588,7 @@ Some answers cannot be used yet. Do what each line says, then write these questi
     "could_be_intentional": false,
     "site_key": "acme/web\u0000src/api.ts\u0000951e499ea1f0a806\u00000",
     "group_path": [
-      "cat:arch-conformance",
+      "cat:api-server",
       "rule:ARCH-APP-SERVER-AGREE-1",
       "sub:ARCH-APP-SERVER-AGREE-1/1"
     ],

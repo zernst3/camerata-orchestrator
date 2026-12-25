@@ -65,7 +65,7 @@
       "could_be_intentional": false,
       "site_key": "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u00008c9d93d007df2507\u00000",
       "group_path": [
-        "cat:rls-policy",
+        "cat:sign-in",
         "rule:SUPABASE-RLS-NO-POLICY-1",
         "sub:SUPABASE-RLS-NO-POLICY-1/1"
       ],
@@ -109,7 +109,7 @@
       "could_be_intentional": false,
       "site_key": "acme/acme-parcels\u0000supabase/migrations/20260105090000_start.sql\u0000248cb5be8f83c6ef\u00000",
       "group_path": [
-        "cat:rls-policy",
+        "cat:sign-in",
         "rule:SUPABASE-RLS-NO-POLICY-1",
         "sub:SUPABASE-RLS-NO-POLICY-1/1"
       ],
@@ -154,7 +154,7 @@
       "could_be_intentional": false,
       "site_key": "acme/acme-parcels\u0000package.json\u000087510adae5b51a3c\u00000",
       "group_path": [
-        "cat:uncategorised",
+        "cat:interface",
         "rule:UI-REACT-HOOKS-LINT-1",
         "sub:UI-REACT-HOOKS-LINT-1/1"
       ],
@@ -195,7 +195,7 @@
       "could_be_intentional": false,
       "site_key": "acme/acme-parcels\u0000\u00009ee989f7884f91ae\u00000",
       "group_path": [
-        "cat:uncategorised",
+        "cat:sign-in",
         "rule:SUPABASE-AUTH-SESSION-LIFETIME-1",
         "sub:SUPABASE-AUTH-SESSION-LIFETIME-1/1"
       ],
@@ -236,7 +236,7 @@
       "could_be_intentional": false,
       "site_key": "acme/acme-parcels\u0000\u0000e9bd1468712a2447\u00000",
       "group_path": [
-        "cat:resource-exposure",
+        "cat:security",
         "rule:SUPABASE-EXPOSURE-SCHEMAS-1",
         "sub:SUPABASE-EXPOSURE-SCHEMAS-1/1"
       ],
@@ -277,7 +277,7 @@
       "could_be_intentional": false,
       "site_key": "acme/acme-parcels\u0000\u000090aec06be8f8ae42\u00000",
       "group_path": [
-        "cat:uncategorised",
+        "cat:interface",
         "rule:JAVASCRIPT-REACT-EFFECT-CLEANUP-1",
         "sub:JAVASCRIPT-REACT-EFFECT-CLEANUP-1/1"
       ],
@@ -411,10 +411,10 @@
     "engine_version": "0.0.0",
     "nodes": [
       {
-        "id": "cat:resource-exposure",
+        "id": "cat:security",
         "level": "category",
         "parent": null,
-        "label": "Resource exposure",
+        "label": "Security",
         "rule_ids": [
           "SUPABASE-EXPOSURE-SCHEMAS-1"
         ],
@@ -426,11 +426,12 @@
         "summary_source": "model"
       },
       {
-        "id": "cat:rls-policy",
+        "id": "cat:sign-in",
         "level": "category",
         "parent": null,
-        "label": "RLS policy",
+        "label": "Sign-in and permissions",
         "rule_ids": [
+          "SUPABASE-AUTH-SESSION-LIFETIME-1",
           "SUPABASE-RLS-NO-POLICY-1"
         ],
         "kind": "escalation",
@@ -441,16 +442,15 @@
         "summary_source": "model"
       },
       {
-        "id": "cat:uncategorised",
+        "id": "cat:interface",
         "level": "category",
         "parent": null,
-        "label": "Uncategorised",
+        "label": "Interface",
         "rule_ids": [
           "JAVASCRIPT-REACT-EFFECT-CLEANUP-1",
-          "SUPABASE-AUTH-SESSION-LIFETIME-1",
           "UI-REACT-HOOKS-LINT-1"
         ],
-        "kind": "escalation",
+        "kind": "bulk",
         "cause": null,
         "members": [],
         "outliers": [],
@@ -460,7 +460,7 @@
       {
         "id": "rule:JAVASCRIPT-REACT-EFFECT-CLEANUP-1",
         "level": "rule",
-        "parent": "cat:uncategorised",
+        "parent": "cat:interface",
         "label": "JAVASCRIPT-REACT-EFFECT-CLEANUP-1",
         "rule_ids": [
           "JAVASCRIPT-REACT-EFFECT-CLEANUP-1"
@@ -475,7 +475,7 @@
       {
         "id": "rule:SUPABASE-AUTH-SESSION-LIFETIME-1",
         "level": "rule",
-        "parent": "cat:uncategorised",
+        "parent": "cat:sign-in",
         "label": "SUPABASE-AUTH-SESSION-LIFETIME-1",
         "rule_ids": [
           "SUPABASE-AUTH-SESSION-LIFETIME-1"
@@ -490,7 +490,7 @@
       {
         "id": "rule:SUPABASE-EXPOSURE-SCHEMAS-1",
         "level": "rule",
-        "parent": "cat:resource-exposure",
+        "parent": "cat:security",
         "label": "SUPABASE-EXPOSURE-SCHEMAS-1",
         "rule_ids": [
           "SUPABASE-EXPOSURE-SCHEMAS-1"
@@ -505,7 +505,7 @@
       {
         "id": "rule:SUPABASE-RLS-NO-POLICY-1",
         "level": "rule",
-        "parent": "cat:rls-policy",
+        "parent": "cat:sign-in",
         "label": "SUPABASE-RLS-NO-POLICY-1",
         "rule_ids": [
           "SUPABASE-RLS-NO-POLICY-1"
@@ -520,7 +520,7 @@
       {
         "id": "rule:UI-REACT-HOOKS-LINT-1",
         "level": "rule",
-        "parent": "cat:uncategorised",
+        "parent": "cat:interface",
         "label": "UI-REACT-HOOKS-LINT-1",
         "rule_ids": [
           "UI-REACT-HOOKS-LINT-1"
@@ -1441,7 +1441,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-web\u0000src/pages/Login.tsx\u0000a9cfeb4561c5b94a\u00000",
       "group_path": [
-        "cat:arch-conformance",
+        "cat:architecture",
         "rule:ARCH-SHARED-CONSTANT-1",
         "sub:ARCH-SHARED-CONSTANT-1/1"
       ],
@@ -1481,7 +1481,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-web\u0000package.json\u000087510adae5b51a3c\u00000",
       "group_path": [
-        "cat:uncategorised",
+        "cat:interface",
         "rule:UI-REACT-HOOKS-LINT-1",
         "sub:UI-REACT-HOOKS-LINT-1/1"
       ],
@@ -1523,7 +1523,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-api\u0000src/passwords.js\u00002262a8398f95e9b4\u00000",
       "group_path": [
-        "cat:secret-exposure",
+        "cat:security",
         "rule:SEC-NO-HARDCODED-SECRETS-1",
         "sub:SEC-NO-HARDCODED-SECRETS-1/1"
       ],
@@ -1562,7 +1562,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-api\u0000src/routes/tickets.js\u0000af47bab58220fb4a\u00000",
       "group_path": [
-        "cat:injection",
+        "cat:security",
         "rule:SEC-NO-RAW-SQL-CONCAT-1",
         "sub:SEC-NO-RAW-SQL-CONCAT-1/2"
       ],
@@ -1602,7 +1602,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-api\u0000src/routes/tickets.js\u000036ea84a72cc76ec2\u00000",
       "group_path": [
-        "cat:injection",
+        "cat:security",
         "rule:SEC-NO-RAW-SQL-CONCAT-1",
         "sub:SEC-NO-RAW-SQL-CONCAT-1/2"
       ],
@@ -1642,7 +1642,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-api\u0000src/auth.js\u0000ba4583f2ce531865\u00000",
       "group_path": [
-        "cat:uncategorised",
+        "cat:security",
         "rule:SEC-NO-WEAK-TOKEN-RANDOMNESS-1",
         "sub:SEC-NO-WEAK-TOKEN-RANDOMNESS-1/2"
       ],
@@ -1681,7 +1681,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       "could_be_intentional": false,
       "site_key": "acme/acme-arch-api\u0000src/auth.js\u0000157fca665108b5da\u00000",
       "group_path": [
-        "cat:uncategorised",
+        "cat:security",
         "rule:SEC-NO-WEAK-TOKEN-RANDOMNESS-1",
         "sub:SEC-NO-WEAK-TOKEN-RANDOMNESS-1/2"
       ],
@@ -1919,7 +1919,24 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
     "engine_version": "0.0.0",
     "nodes": [
       {
-        "id": "cat:arch-conformance",
+        "id": "cat:security",
+        "level": "category",
+        "parent": null,
+        "label": "Security",
+        "rule_ids": [
+          "SEC-NO-HARDCODED-SECRETS-1",
+          "SEC-NO-RAW-SQL-CONCAT-1",
+          "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
+        ],
+        "kind": "escalation",
+        "cause": null,
+        "members": [],
+        "outliers": [],
+        "summary": null,
+        "summary_source": "model"
+      },
+      {
+        "id": "cat:architecture",
         "level": "category",
         "parent": null,
         "label": "Architecture",
@@ -1934,45 +1951,14 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
         "summary_source": "model"
       },
       {
-        "id": "cat:injection",
+        "id": "cat:interface",
         "level": "category",
         "parent": null,
-        "label": "Injection",
+        "label": "Interface",
         "rule_ids": [
-          "SEC-NO-RAW-SQL-CONCAT-1"
-        ],
-        "kind": "escalation",
-        "cause": null,
-        "members": [],
-        "outliers": [],
-        "summary": null,
-        "summary_source": "model"
-      },
-      {
-        "id": "cat:secret-exposure",
-        "level": "category",
-        "parent": null,
-        "label": "Secret exposure",
-        "rule_ids": [
-          "SEC-NO-HARDCODED-SECRETS-1"
-        ],
-        "kind": "escalation",
-        "cause": null,
-        "members": [],
-        "outliers": [],
-        "summary": null,
-        "summary_source": "model"
-      },
-      {
-        "id": "cat:uncategorised",
-        "level": "category",
-        "parent": null,
-        "label": "Uncategorised",
-        "rule_ids": [
-          "SEC-NO-WEAK-TOKEN-RANDOMNESS-1",
           "UI-REACT-HOOKS-LINT-1"
         ],
-        "kind": "escalation",
+        "kind": "bulk",
         "cause": null,
         "members": [],
         "outliers": [],
@@ -1982,7 +1968,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       {
         "id": "rule:ARCH-SHARED-CONSTANT-1",
         "level": "rule",
-        "parent": "cat:arch-conformance",
+        "parent": "cat:architecture",
         "label": "ARCH-SHARED-CONSTANT-1",
         "rule_ids": [
           "ARCH-SHARED-CONSTANT-1"
@@ -1997,7 +1983,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       {
         "id": "rule:SEC-NO-HARDCODED-SECRETS-1",
         "level": "rule",
-        "parent": "cat:secret-exposure",
+        "parent": "cat:security",
         "label": "SEC-NO-HARDCODED-SECRETS-1",
         "rule_ids": [
           "SEC-NO-HARDCODED-SECRETS-1"
@@ -2012,7 +1998,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       {
         "id": "rule:SEC-NO-RAW-SQL-CONCAT-1",
         "level": "rule",
-        "parent": "cat:injection",
+        "parent": "cat:security",
         "label": "SEC-NO-RAW-SQL-CONCAT-1",
         "rule_ids": [
           "SEC-NO-RAW-SQL-CONCAT-1"
@@ -2027,7 +2013,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       {
         "id": "rule:SEC-NO-WEAK-TOKEN-RANDOMNESS-1",
         "level": "rule",
-        "parent": "cat:uncategorised",
+        "parent": "cat:security",
         "label": "SEC-NO-WEAK-TOKEN-RANDOMNESS-1",
         "rule_ids": [
           "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
@@ -2042,7 +2028,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
       {
         "id": "rule:UI-REACT-HOOKS-LINT-1",
         "level": "rule",
-        "parent": "cat:uncategorised",
+        "parent": "cat:interface",
         "label": "UI-REACT-HOOKS-LINT-1",
         "rule_ids": [
           "UI-REACT-HOOKS-LINT-1"
