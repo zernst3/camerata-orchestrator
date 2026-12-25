@@ -6,6 +6,7 @@ use super::*;
 /// feeds agent grounding (the "why / for-whom / quality bar") and travels with the project export.
 #[component]
 pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut brief = use_signal(|| project.product_brief.clone());
     let mut saving = use_signal(|| false);
@@ -34,7 +35,7 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
                     let b = brief();
                     saving.set(true);
                     spawn(async move {
-                        let ok = set_product_brief(&pid, &b).await;
+                        let ok = set_product_brief(&app_folder(), &pid, &b).await;
                         saving.set(false);
                         let mut refresh = refresh;
                         if ok {
@@ -55,6 +56,7 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
 /// ones, Save. The ENABLED principles are woven into every agent's context. Travels with export.
 #[component]
 pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut principles = use_signal(|| project.operating_principles.clone());
     let mut new_text = use_signal(String::new);
@@ -118,7 +120,7 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
                     let list = principles();
                     saving.set(true);
                     spawn(async move {
-                        let ok = set_operating_principles(&pid, &list).await;
+                        let ok = set_operating_principles(&app_folder(), &pid, &list).await;
                         saving.set(false);
                         let mut refresh = refresh;
                         if ok {
@@ -141,6 +143,7 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
 /// portable, relationship-aware alternative to GitHub issue types.
 #[component]
 pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut schema = use_signal(|| project.hierarchy_schema.clone());
     let mut dragged = use_signal(String::new);
@@ -305,7 +308,7 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
                     let s = schema();
                     saving.set(true);
                     spawn(async move {
-                        let ok = set_hierarchy_schema(&pid, &s).await;
+                        let ok = set_hierarchy_schema(&app_folder(), &pid, &s).await;
                         saving.set(false);
                         let mut refresh = refresh;
                         if ok {
@@ -327,6 +330,7 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
 /// everything travels with the project export.
 #[component]
 pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut new_text = use_signal(String::new);
     let mut new_kind = use_signal(|| "decision".to_string());
@@ -395,7 +399,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                         button {
                                             class: "mem-btn",
                                             disabled: busy(),
-                                            onclick: move |_| run_mem_action(id_app.clone(), eid_app.clone(), MemAction::Approve, busy, refresh, toasts),
+                                            onclick: move |_| run_mem_action(app_folder(), id_app.clone(), eid_app.clone(), MemAction::Approve, busy, refresh, toasts),
                                             "Approve"
                                         }
                                     }
@@ -403,14 +407,14 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                         button {
                                             class: "mem-btn",
                                             disabled: busy(),
-                                            onclick: move |_| run_mem_action(id_arc.clone(), eid_arc.clone(), MemAction::Archive, busy, refresh, toasts),
+                                            onclick: move |_| run_mem_action(app_folder(), id_arc.clone(), eid_arc.clone(), MemAction::Archive, busy, refresh, toasts),
                                             "Archive"
                                         }
                                     }
                                     button {
                                         class: "mem-btn mem-del",
                                         disabled: busy(),
-                                        onclick: move |_| run_mem_action(id_del.clone(), eid_del.clone(), MemAction::Delete, busy, refresh, toasts),
+                                        onclick: move |_| run_mem_action(app_folder(), id_del.clone(), eid_del.clone(), MemAction::Delete, busy, refresh, toasts),
                                         "Delete"
                                     }
                                 }
@@ -502,7 +506,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                     let t = edit_text();
                                     let k = edit_kind();
                                     spawn(async move {
-                                        let ok = save_memory_edit(&id, &eid, &k, &t).await;
+                                        let ok = save_memory_edit(&app_folder(), &id, &eid, &k, &t).await;
                                         let mut refresh = refresh;
                                         let mut edit_id = edit_id;
                                         if ok {

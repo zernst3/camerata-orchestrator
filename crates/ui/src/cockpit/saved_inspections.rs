@@ -9,10 +9,12 @@
 //! uses ([`run_what_remains`]); this panel only adds the way in from a screen that has no report.
 //! Zach's rule: any interruption should cost minutes, never the run.
 
-use super::scan::{audit_job_poll, ResumePlanView};
-use camerata_ui::app_folder::AppFolder;
+use super::scan::{AuditJob, PollAnswer, ResumePlanView};
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::saved_inspections::{Offer, SavedInspection, SavedInspections, StateFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 /// The saved inspections of the open project, newest first, with what the move of saved runs out
 /// of the cache folder did (issue 342). Empty when the server cannot be reached or answers
@@ -81,10 +83,17 @@ where
     }
 }
 
-/// [`wait_until_job_ends`] against the server's job, polled every second and a half.
-pub(super) async fn wait_for_audit_job(job_id: &str) {
+/// [`wait_until_job_ends`] against the server's job, polled every second and a half. While no server
+/// says otherwise the job counts as running: a second paid run must not start beside it.
+pub(super) async fn wait_for_audit_job(job: &AuditJob) {
     wait_until_job_ends(
-        || async { audit_job_poll(job_id).await.map(|js| js.job.status) },
+        || async {
+            match job.poll().await {
+                PollAnswer::Status(js) => Some(js.job.status),
+                PollAnswer::NoAnswer => Some("running".to_string()),
+                PollAnswer::Unknown => None,
+            }
+        },
         || tokio::time::sleep(std::time::Duration::from_millis(1500)),
     )
     .await;
@@ -222,15 +231,16 @@ fn StartAgainOnThisBuild(
 /// "Delete source" for the saved run `run_id` no project owns (#889): the server removes the
 /// Claude Code sessions the run's list names (their prompts hold the client's source), then the
 /// list. `Ok` is the sentence to show; `Err` is the plain reason it could not.
-pub(super) async fn delete_run_source(run_id: &str) -> Result<String, String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
+pub(super) async fn delete_run_source(folder: &AppFolder, run_id: &str) -> Result<String, String> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/inspections/{run_id}/delete-source",
             crate::bff_base()
-        ))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+        )),
+    )
+    .await
+    .map_err(|e| format!("could not reach the app's server: {e}"))?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     let message = body["message"].as_str().map(str::to_string);
@@ -253,6 +263,7 @@ pub(super) fn RunDeleteSource(
     run_id: String,
     #[props(default)] on_removed: Option<EventHandler<String>>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut confirming = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut result = use_signal(|| Option::<Result<String, String>>::None);
@@ -261,7 +272,7 @@ pub(super) fn RunDeleteSource(
         let id = id.clone();
         busy.set(true);
         spawn(async move {
-            let outcome = delete_run_source(&id).await;
+            let outcome = delete_run_source(&app_folder(), &id).await;
             // A removed run's confirmation is done; a refused one can be tried again.
             let removed = outcome.as_ref().ok().cloned();
             if removed.is_some() {
@@ -1115,7 +1126,7 @@ mod tests {
     /// with "Run what remains" before anything else, and once a scan has run the offer gives way
     /// to its results.
     mod on_the_scan_screen {
-        use super::super::super::scan::{OnboardView, ScanReportView};
+        use super::super::super::scan::{AuditJobs, OnboardView, ScanReportView};
         use super::*;
         use std::time::Duration;
         use wiremock::matchers::{method, path};
@@ -1123,7 +1134,7 @@ mod tests {
 
         fn screen_without_a_scan() -> Element {
             use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
-            use_context_provider(|| Signal::new(None::<String>));
+            use_context_provider(AuditJobs::default);
             use_context_provider(crate::loading::LoadingCount::default);
             use_context_provider(|| Signal::new(crate::cockpit::CockpitView::Onboard));
             use_context_provider(|| Signal::new(None::<ScanReportView>));

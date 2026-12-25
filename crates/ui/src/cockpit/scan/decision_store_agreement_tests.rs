@@ -309,10 +309,10 @@ async fn resume(State(server): State<Server>) -> Json<Value> {
 }
 
 async fn job(State(server): State<Server>) -> Json<Value> {
-    let report = server.with(|held| held.resumed_report.clone());
+    let (report, project) = server.with(|held| (held.resumed_report.clone(), held.active.clone()));
     let status = if report.is_some() { "done" } else { "running" };
     Json(json!({
-        "job": { "status": status, "done": 0, "total": 1, "findings": [],
+        "job": { "project_id": project, "status": status, "done": 0, "total": 1, "findings": [],
                  "report": report, "message": null },
         "idle_ms": null, "cancel_requested": false
     }))
@@ -336,7 +336,7 @@ fn project() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     use_context_provider(DecisionDesks::default);
     let mut left = use_signal(|| false);

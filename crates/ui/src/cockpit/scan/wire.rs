@@ -110,18 +110,12 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
 /// to the write, because a merge against a default (empty) ruleset would erase the project's
 /// selections.
 pub(in crate::cockpit) async fn fetch_project_ruleset(
+    folder: &AppFolder,
     project_id: &str,
 ) -> Option<(ProjectRulesetView, Vec<String>)> {
-    let v: serde_json::Value = reqwest::get(format!(
-        "{}/api/projects/{}/ruleset",
-        crate::bff_base(),
-        project_id
-    ))
-    .await
-    .ok()?
-    .json()
-    .await
-    .ok()?;
+    let url = format!("{}/api/projects/{project_id}/ruleset", crate::bff_base());
+    let answer = sent(folder, reqwest::Client::new().get(url));
+    let v: serde_json::Value = answer.await.ok()?.json().await.ok()?;
     if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         return None;
     }
@@ -137,18 +131,21 @@ pub(in crate::cockpit) async fn fetch_project_ruleset(
 /// The body carries no `custom` key, so the server's `merge_custom` sees nothing and every
 /// architect-authored custom rule stays exactly where it is. See [`ProjectRulesetView`].
 pub(in crate::cockpit) async fn save_project_ruleset(
+    folder: &AppFolder,
     project_id: &str,
     ruleset: &ProjectRulesetView,
 ) -> bool {
-    let Ok(resp) = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/ruleset",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(ruleset)
-        .send()
-        .await
+    let Ok(resp) = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/ruleset",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(ruleset),
+    )
+    .await
     else {
         return false;
     };
@@ -177,6 +174,7 @@ pub(in crate::cockpit) async fn save_project_ruleset(
 ///
 /// Returns one sentence for the toast.
 pub(in crate::cockpit) async fn commit_adoptions(
+    folder: &AppFolder,
     project_id: &str,
     destination_repo: &str,
     adopted: &[AdoptedRule],
@@ -187,7 +185,7 @@ pub(in crate::cockpit) async fn commit_adoptions(
     if adopted.is_empty() {
         return Err(CompleteRefusal::of("Nothing selected to write."));
     }
-    let Some((current, project_repos)) = fetch_project_ruleset(project_id).await else {
+    let Some((current, project_repos)) = fetch_project_ruleset(folder, project_id).await else {
         return Err(CompleteRefusal::of(
             "Could not read the project's current ruleset, so nothing was written. \
              (Writing without it would have erased the project's other rule selections.)",
@@ -215,7 +213,7 @@ pub(in crate::cockpit) async fn commit_adoptions(
         ));
     }
     let merged = merge_adoptions(&current, destination_repo, adopted);
-    if !save_project_ruleset(project_id, &merged).await {
+    if !save_project_ruleset(folder, project_id, &merged).await {
         return Err(CompleteRefusal::of(
             "Could not save the project's ruleset. Nothing was written to the repository.",
         ));
@@ -226,7 +224,7 @@ pub(in crate::cockpit) async fn commit_adoptions(
             "Saved {n} to this project's rules for {destination_repo}."
         ));
     }
-    let (ok, emit_msg) = super::rules::emit_project_local(project_id, false, false, false)
+    let (ok, emit_msg) = super::rules::emit_project_local(folder, project_id, false, false, false)
         .await
         .into_line();
     if ok {
@@ -275,6 +273,7 @@ impl CommitDialogState {
 /// Durable ignore: record the findings as reasoned baseline suppressions (governed PR).
 /// Returns the PR URL.
 pub(in crate::cockpit) async fn ignore_findings(
+    folder: &AppFolder,
     repo: &str,
     findings: &[FindingView],
     reason: &str,
@@ -282,11 +281,9 @@ pub(in crate::cockpit) async fn ignore_findings(
 ) -> crate::delivery_notice::Delivery<String> {
     use crate::delivery_notice::Delivery;
     let answer: Option<serde_json::Value> = async {
-        reqwest::Client::new()
+        sent(folder, reqwest::Client::new()
             .post(format!("{}/api/onboard/ignore", crate::bff_base()))
-            .json(&serde_json::json!({ "repo": repo, "findings": findings, "reason": reason, "ticket": ticket }))
-            .send()
-            .await
+            .json(&serde_json::json!({ "repo": repo, "findings": findings, "reason": reason, "ticket": ticket }))).await
             .ok()?
             .json()
             .await
@@ -1001,7 +998,7 @@ pub(super) struct HttpDecisions {
 
 impl HttpDecisions {
     /// A server that takes the request and never answers counts as one that is away.
-    fn client() -> reqwest::Client {
+    pub(super) fn client() -> reqwest::Client {
         reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .build()

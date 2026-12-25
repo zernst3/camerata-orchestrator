@@ -1,4 +1,5 @@
 use super::*;
+use crate::server_line::sent;
 use camerata_ui::app_folder::AppFolder;
 
 // ── wire types ────────────────────────────────────────────────────────────────
@@ -141,29 +142,37 @@ pub(super) async fn fetch_app_chat_model() -> Option<String> {
 }
 
 /// Persist the app-level chat assistant model via `POST /api/settings/chat-model`. Best-effort.
-pub(super) async fn save_app_chat_model(model: &str) -> bool {
+pub(super) async fn save_app_chat_model(folder: &AppFolder, model: &str) -> bool {
     let body = serde_json::json!({ "model": model });
-    reqwest::Client::new()
-        .post(format!("{}/api/settings/chat-model", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/settings/chat-model", crate::bff_base()))
+            .json(&body),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Persist a project's Chat model role (#454) via the step-models route the project's other model
 /// roles use (`step: "chat"`). Best-effort.
-pub(super) async fn save_project_chat_model(project_id: &str, model: &str) -> bool {
+pub(super) async fn save_project_chat_model(
+    folder: &AppFolder,
+    project_id: &str,
+    model: &str,
+) -> bool {
     let body = serde_json::json!({ "step": "chat", "model": model });
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{project_id}/step-models",
-            crate::bff_base()
-        ))
-        .json(&body)
-        .send()
-        .await;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{project_id}/step-models",
+                crate::bff_base()
+            ))
+            .json(&body),
+    )
+    .await;
     match resp {
         Ok(r) if r.status().is_success() => r
             .json::<serde_json::Value>()
@@ -178,6 +187,7 @@ pub(super) async fn save_project_chat_model(project_id: &str, model: &str) -> bo
 /// registry model is saved; the loading placeholder, "default" and ids the registry does not
 /// know are refused (returns false and posts nothing).
 pub(super) async fn persist_chat_choice(
+    folder: &AppFolder,
     models: &Option<ModelsResp>,
     chosen: &str,
     project: Option<&str>,
@@ -189,9 +199,11 @@ pub(super) async fn persist_chat_choice(
     }
     match project.filter(|id| !id.trim().is_empty()) {
         // A project keeps the word "router": a blank role would let the app-level model back in.
-        Some(id) => save_project_chat_model(id, if router { ROUTER_CHOICE } else { chosen }).await,
+        Some(id) => {
+            save_project_chat_model(folder, id, if router { ROUTER_CHOICE } else { chosen }).await
+        }
         // Outside a project the router is the default, so choosing it clears the saved model.
-        None => save_app_chat_model(if router { "" } else { chosen }).await,
+        None => save_app_chat_model(folder, if router { "" } else { chosen }).await,
     }
 }
 
@@ -342,7 +354,7 @@ impl TurnRun {
 }
 
 pub(super) async fn send_chat(
-    folder: &camerata_ui::app_folder::AppFolder,
+    folder: &AppFolder,
     prompt: &str,
     model: &str,
     system: &str,

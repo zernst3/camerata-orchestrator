@@ -493,7 +493,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                                     let toasts = toasts_inv;
                                     spawn(async move {
                                         // Persist the prose contract + boundary flag (#105 / R3.g).
-                                        let ok = save_contract(&sid, &contract, crosses).await;
+                                        let ok = save_contract(&app_folder(), &sid, &contract, crosses).await;
                                         crate::toast::push_toast(
                                             toasts,
                                             if ok { crate::toast::ToastKind::Info } else { crate::toast::ToastKind::Warning },

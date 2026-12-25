@@ -25,7 +25,7 @@ pub(super) struct Screen {
     listeners: Vec<(String, ElementId)>,
     /// Elements by their hover text, newest last.
     titles: Vec<(String, ElementId)>,
-    /// Elements by their `data-control` or `data-kind` mark, newest last.
+    /// Elements by their `data-control`, `data-kind` or `data-test` mark, newest last.
     controls: Vec<(String, ElementId)>,
     /// Elements by the value they show (a select, an option, a field), newest last.
     values: Vec<(String, ElementId)>,
@@ -79,7 +79,7 @@ impl Screen {
                     ..
                 } => self.titles.push((text.clone(), *id)),
                 Mutation::SetAttribute {
-                    name: "data-control" | "data-kind",
+                    name: "data-control" | "data-kind" | "data-test",
                     value: AttributeValue::Text(text),
                     id,
                     ..
@@ -207,7 +207,7 @@ impl Screen {
         self.click_id(newest(&self.titles, title));
     }
 
-    /// Click the newest element marked `data-control="control"` (or `data-kind`).
+    /// Click the newest element marked `data-control="control"` (or `data-kind`, or `data-test`).
     pub(super) fn click_control(&self, control: &str) {
         self.click_id(newest(&self.controls, control));
     }
@@ -430,6 +430,11 @@ pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, Shar
 }
 
 pub(super) async fn mount_job(server: &MockServer, status: &str) {
+    mount_job_of(server, "p-1", status).await;
+}
+
+/// The job of `project`; blank when it was started with no project open.
+pub(super) async fn mount_job_of(server: &MockServer, project: &str, status: &str) {
     Mock::given(method("POST"))
         .and(path("/api/onboard/audit/start"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "job_id": "job-9" })))
@@ -439,7 +444,7 @@ pub(super) async fn mount_job(server: &MockServer, status: &str) {
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "job": {
-                "status": status, "done": 0, "total": 1, "findings": [],
+                "project_id": project, "status": status, "done": 0, "total": 1, "findings": [],
                 "report": null, "message": null
             },
             "idle_ms": null, "cancel_requested": false
@@ -465,7 +470,7 @@ pub(super) fn providers(scan: Option<ScanReportView>) {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(move || Signal::new(scan));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
 }
 

@@ -57,7 +57,7 @@ fn project() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Onboard));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let picked = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked));

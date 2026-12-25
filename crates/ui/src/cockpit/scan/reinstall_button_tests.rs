@@ -189,7 +189,7 @@ fn results_with_osv_note() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView =
         serde_json::from_value(REPORT.with(|r| r.borrow().clone())).expect("the scan");

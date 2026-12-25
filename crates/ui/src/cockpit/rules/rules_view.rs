@@ -2,6 +2,7 @@ use super::*;
 
 #[component]
 pub(in crate::cockpit) fn RulesView() -> Element {
+    let app_folder = use_app_folder_copy();
     let folder = use_app_folder();
     let mut refresh = use_signal(|| 0u32);
     let active = use_resource(move || {
@@ -122,7 +123,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                 "Removed rule from"
             };
             spawn(async move {
-                if save_ruleset(&pid, body).await {
+                if save_ruleset(&app_folder(), &pid, body).await {
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Info,
@@ -181,6 +182,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         rsx! {
                             button {
                                 class: "{cls}",
+                                "data-control": "open-{p.id}",
                                 onclick: move |_| {
                                     let (folder, id) = (folder.clone(), id.clone());
                                     spawn(async move { if set_active_project(&folder, &id).await { refresh += 1; } });
@@ -348,7 +350,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 let id = pid_rec.clone();
                                 reconciling.set(true);
                                 spawn(async move {
-                                    let res = fetch_reconcile(&id).await;
+                                    let res = fetch_reconcile(&app_folder(), &id).await;
                                     let n = res.as_ref().map(|v| v.len()).unwrap_or(0);
                                     applied.set(res);
                                     // Reconcile adopts the repos' rules into the project; refresh
@@ -474,7 +476,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                                 // Clear the inputs only after a confirmed save so a
                                                 // failed request doesn't silently discard the typed rule.
                                                 spawn(async move {
-                                                    if add_custom_rule(&pid, &name, &body, &repos).await {
+                                                    if add_custom_rule(&app_folder(), &pid, &name, &body, &repos).await {
                                                         refresh += 1;
                                                         cr_name.set(String::new());
                                                         cr_body.set(String::new());
@@ -572,7 +574,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 // Re-scope to the chosen repos client-side (no-op when none chosen).
                                 let json = if repos.is_empty() { raw } else { apply_repos_to_ruleset(&raw, &repos) };
                                 spawn(async move {
-                                    if import_ruleset(&id, json).await {
+                                    if import_ruleset(&app_folder(), &id, json).await {
                                         let message = if emit_rules {
                                             "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them."
                                         } else {

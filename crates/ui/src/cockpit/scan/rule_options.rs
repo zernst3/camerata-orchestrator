@@ -251,7 +251,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             if let Some(saves) = saves {
                 draft_is_saved(&saves, accept_waits).await;
             }
-            match accept_alternatives(&pid, None, &choices).await {
+            match accept_alternatives(&app_folder(), &pid, None, &choices).await {
                 Some(resp) if resp.ok => {
                     answers.write().clear();
                     // The option the server accepted for each rule on this screen.

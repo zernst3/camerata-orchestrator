@@ -171,7 +171,7 @@ async fn set_project_tier_map_posts_all_bands() {
         vision: vec![],
     };
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_project_tier_map("p-1", &tm).await;
+    let ok = super::super::set_project_tier_map(&AppFolder::default(), "p-1", &tm).await;
 
     assert!(ok);
 }
@@ -193,7 +193,7 @@ async fn set_project_vision_enabled_posts_flag() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_project_vision_enabled("p-1", true).await;
+    let ok = super::super::set_project_vision_enabled(&AppFolder::default(), "p-1", true).await;
 
     assert!(ok);
 }
@@ -221,7 +221,8 @@ async fn set_project_backend_posts_backend_and_returns_echoed_value() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let result = super::super::set_project_backend("p-1", ProjectBackend::Api).await;
+    let result =
+        super::super::set_project_backend(&AppFolder::default(), "p-1", ProjectBackend::Api).await;
 
     assert_eq!(result, Some(ProjectBackend::Api));
 }
@@ -255,7 +256,8 @@ async fn set_project_client_engagement_posts_both_flags_and_returns_echoed_value
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let result = super::super::set_project_client_engagement("p-1", true, true).await;
+    let result =
+        super::super::set_project_client_engagement(&AppFolder::default(), "p-1", true, true).await;
 
     assert_eq!(result, Some((true, false)));
 }
@@ -281,7 +283,12 @@ async fn set_project_backend_returns_none_on_ok_false() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let result = super::super::set_project_backend("does-not-exist", ProjectBackend::Api).await;
+    let result = super::super::set_project_backend(
+        &AppFolder::default(),
+        "does-not-exist",
+        ProjectBackend::Api,
+    )
+    .await;
 
     assert_eq!(result, None);
 }
@@ -294,7 +301,8 @@ async fn set_project_backend_returns_none_on_network_failure() {
     // Port 9 is the discard service; nothing answers HTTP there, so the request fails
     // at the transport layer without needing a mock server at all.
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
-    let result = super::super::set_project_backend("p-1", ProjectBackend::Api).await;
+    let result =
+        super::super::set_project_backend(&AppFolder::default(), "p-1", ProjectBackend::Api).await;
 
     assert_eq!(result, None);
 }
@@ -318,7 +326,13 @@ async fn set_project_step_model_posts_step_and_model() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_project_step_model("p-1", "audit", "claude-opus-5").await;
+    let ok = super::super::set_project_step_model(
+        &AppFolder::default(),
+        "p-1",
+        "audit",
+        "claude-opus-5",
+    )
+    .await;
 
     assert!(ok);
 }
@@ -346,7 +360,13 @@ async fn set_project_step_model_passes_step_name_through_for_each_variant() {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::super::set_project_step_model("p-9", step, "claude-sonnet-5").await;
+        let ok = super::super::set_project_step_model(
+            &AppFolder::default(),
+            "p-9",
+            step,
+            "claude-sonnet-5",
+        )
+        .await;
 
         assert!(
             ok,
@@ -408,7 +428,8 @@ async fn set_product_brief_posts_text() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_product_brief("p-1", "We build X for Y.").await;
+    let ok =
+        super::super::set_product_brief(&AppFolder::default(), "p-1", "We build X for Y.").await;
 
     assert!(ok);
 }
@@ -454,7 +475,8 @@ async fn patch_memory_status_posts_status() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::patch_memory_status("p-1", "e-9", "approved").await;
+    let ok =
+        super::super::patch_memory_status(&AppFolder::default(), "p-1", "e-9", "approved").await;
 
     assert!(ok);
 }
@@ -478,7 +500,9 @@ async fn save_memory_edit_posts_kind_and_text() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::save_memory_edit("p-1", "e-9", "decision", "Edited.").await;
+    let ok =
+        super::super::save_memory_edit(&AppFolder::default(), "p-1", "e-9", "decision", "Edited.")
+            .await;
 
     assert!(ok);
 }
@@ -499,7 +523,7 @@ async fn delete_memory_entry_sends_delete() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::delete_memory_entry("p-1", "e-9").await;
+    let ok = super::super::delete_memory_entry(&AppFolder::default(), "p-1", "e-9").await;
 
     assert!(ok);
 }
@@ -528,7 +552,8 @@ async fn set_operating_principles_posts_full_list() {
         enabled: true,
     }];
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_operating_principles("p-1", &principles).await;
+    let ok =
+        super::super::set_operating_principles(&AppFolder::default(), "p-1", &principles).await;
 
     assert!(ok);
 }
@@ -564,7 +589,7 @@ async fn set_project_l3_review_posts_enabled_model_and_reviewer_policy() {
         fix_rounds: 1,
         tier: ReviewTier::Strongest,
     };
-    let ok = super::super::set_project_l3_review("p-1", &config).await;
+    let ok = super::super::set_project_l3_review(&AppFolder::default(), "p-1", &config).await;
 
     assert!(ok);
 }
@@ -588,7 +613,8 @@ async fn set_project_stall_thresholds_posts_both_secs() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::set_project_stall_thresholds("p-1", 90, 450).await;
+    let ok =
+        super::super::set_project_stall_thresholds(&AppFolder::default(), "p-1", 90, 450).await;
 
     assert!(ok);
 }
@@ -861,7 +887,7 @@ async fn save_app_chat_model_posts_model() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::super::save_app_chat_model("claude-sonnet-5").await;
+    let ok = super::super::save_app_chat_model(&AppFolder::default(), "claude-sonnet-5").await;
 
     assert!(ok);
 }
@@ -886,7 +912,7 @@ async fn fetch_reconcile_reads_applied_when_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let applied = super::super::fetch_reconcile("p-1").await;
+    let applied = super::super::fetch_reconcile(&AppFolder::default(), "p-1").await;
 
     let applied = applied.expect("applied list parses");
     assert_eq!(applied.len(), 1);
@@ -909,7 +935,7 @@ async fn fetch_reconcile_none_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let applied = super::super::fetch_reconcile("p-1").await;
+    let applied = super::super::fetch_reconcile(&AppFolder::default(), "p-1").await;
 
     assert!(applied.is_none(), "ok:false yields None");
 }
@@ -931,7 +957,7 @@ async fn apply_model_profile_posts_profile() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let v = super::super::apply_model_profile("p-1", "max_quality").await;
+    let v = super::super::apply_model_profile(&AppFolder::default(), "p-1", "max_quality").await;
 
     let v = v.expect("apply returns a JSON body");
     assert_eq!(v.get("ok").and_then(|b| b.as_bool()), Some(true));

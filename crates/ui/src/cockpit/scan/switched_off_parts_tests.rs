@@ -98,6 +98,7 @@ async fn adopting_a_convention_saves_the_rule_and_calls_no_refused_route() {
         opened: true,
     };
     let done = commit_adoptions(
+        &AppFolder::default(),
         "proj-1",
         "me/api",
         &[adopted],
@@ -114,6 +115,8 @@ async fn adopting_a_convention_saves_the_rule_and_calls_no_refused_route() {
         .unwrap_or_default()
         .iter()
         .map(|r| format!("{} {}", r.method, r.url.path()))
+        // Which data folder the server is on is asked before each request.
+        .filter(|call| call != "GET /api/health")
         .collect();
     assert_eq!(calls, [format!("GET {ruleset}"), format!("POST {ruleset}")]);
 }

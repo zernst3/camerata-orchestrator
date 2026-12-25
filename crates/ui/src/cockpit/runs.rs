@@ -124,7 +124,7 @@ pub(super) async fn start_dev_run(
 ) -> StartRunOutcome {
     // The architect starting development confirms the unit's Intake repo: record its branch
     // so the run works in that repository (the server refuses a unit with none, with why).
-    if let Err(message) = uow::ensure_run_branch(story_id).await {
+    if let Err(message) = uow::ensure_run_branch(folder, story_id).await {
         return StartRunOutcome::Blocked(message);
     }
     let body = dev_run_body(tier_map, skip_layer2);

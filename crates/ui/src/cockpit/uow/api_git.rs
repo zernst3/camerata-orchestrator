@@ -176,16 +176,22 @@ pub(in crate::cockpit) enum OpenPrOutcome {
 }
 
 /// Push the UoW branch + open a PR into `base_branch` (empty → server default branch).
-pub(in crate::cockpit) async fn open_uow_pr(story_id: &str, base_branch: &str) -> OpenPrOutcome {
-    let resp = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/pr/open",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "base_branch": base_branch }))
-        .send()
-        .await
+pub(in crate::cockpit) async fn open_uow_pr(
+    folder: &AppFolder,
+    story_id: &str,
+    base_branch: &str,
+) -> OpenPrOutcome {
+    let resp = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/pr/open",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "base_branch": base_branch })),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return OpenPrOutcome::Failed,

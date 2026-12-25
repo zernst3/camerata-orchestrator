@@ -69,7 +69,9 @@ fn running_inspection() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(Some(super::inspection_screen_tests::the_report())));
     use_context_provider(|| Signal::new(crate::cockpit::CockpitView::Stories));
-    use_context_provider(|| Signal::new(Some("job-9".to_string())));
+    let jobs = use_context_provider(super::AuditJobs::default);
+    let folder = super::use_app_folder();
+    use_hook(|| jobs.keep(super::AuditJob::new(&folder, "", "job-9")));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     rsx! { super::OnboardView { connection: None } }
 }
@@ -81,7 +83,7 @@ fn running_inspection() -> Element {
 async fn the_stop_button_of_a_running_inspection_reads_stop_inspection() {
     let server = MockServer::start().await;
     no_draft_saved(&server).await;
-    super::inspection_screen_tests::mount_job(&server, "running").await;
+    super::inspection_screen_tests::mount_job_of(&server, "", "running").await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(running_inspection);
     screen.pump(1_500).await;
@@ -206,7 +208,7 @@ async fn a_run_that_lists_as_live_is_offered_once_it_lists_as_interrupted() {
 async fn a_server_that_came_back_without_the_job_brings_the_offer_to_the_open_screen() {
     let server = MockServer::start().await;
     no_draft_saved(&server).await;
-    super::inspection_screen_tests::mount_job(&server, "running").await;
+    super::inspection_screen_tests::mount_job_of(&server, "", "running").await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(running_inspection);
     screen.pump(2_000).await;

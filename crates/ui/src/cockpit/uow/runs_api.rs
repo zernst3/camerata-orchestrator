@@ -132,32 +132,27 @@ pub(in crate::cockpit) async fn fetch_governance_events(run_id: &str) -> Vec<Gov
         .unwrap_or_default()
 }
 
-/// Send a stop/cancel request for ANY active run (investigation / dev / update-branch /
-/// resolve). Fire-and-forget: 204 = success; any other status or a network error is
-/// treated as benign (the run may already be done). The server aborts the driving task,
-/// reaping any live agent subprocess, and marks the run `cancelled` (a terminal state the
-/// poller ends on).
-pub(in crate::cockpit) async fn cancel_run(run_id: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!("{}/api/runs/{}/cancel", crate::bff_base(), run_id))
-        .send()
-        .await
-        .map(|r| r.status() == reqwest::StatusCode::NO_CONTENT)
-        .unwrap_or(false)
+/// Stop the run `run_id` of any kind (investigation, dev, update of the branch, resolve). The server
+/// ends the agent and marks the run `cancelled`, which the poller ends on. `Err` says why no server
+/// did.
+pub(in crate::cockpit) async fn cancel_run(folder: &AppFolder, run_id: &str) -> Result<(), String> {
+    stopped(
+        folder,
+        format!("{}/api/runs/{run_id}/cancel", crate::bff_base()),
+    )
+    .await
 }
 
-/// Send a cancel request for an audit job. Fire-and-forget; 204 = success.
-pub(in crate::cockpit) async fn cancel_audit_job(job_id: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/onboard/audit/job/{}/cancel",
-            crate::bff_base(),
-            job_id
-        ))
-        .send()
-        .await
-        .map(|r| r.status() == reqwest::StatusCode::NO_CONTENT)
-        .unwrap_or(false)
+/// Ask the cancel route `url` to stop what runs. It answers 204 once it does.
+pub(in crate::cockpit) async fn stopped(folder: &AppFolder, url: String) -> Result<(), String> {
+    let resp = sent(folder, reqwest::Client::new().post(url)).await?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NO_CONTENT {
+        return Ok(());
+    }
+    let answer: serde_json::Value = resp.json().await.unwrap_or_default();
+    Err(crate::server_line::refusal(&answer)
+        .map_or_else(|| format!("the server answered {status}."), str::to_string))
 }
 
 /// The outcome of a sign-off attempt. `Blocked` carries the server's reason for a
@@ -182,20 +177,23 @@ pub(in crate::cockpit) enum SignOffOutcome {
 /// Maps the response: 2xx → the updated UoW; 409 → `Blocked(reason)` (the architect must
 /// supply a waive reason); anything else → `Failed`.
 pub(in crate::cockpit) async fn sign_off_run(
+    folder: &AppFolder,
     run_id: &str,
     by: &str,
     note: Option<&str>,
     waive_reason: Option<&str>,
 ) -> SignOffOutcome {
-    let resp = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/runs/{}/sign-off",
-            crate::bff_base(),
-            run_id
-        ))
-        .json(&serde_json::json!({ "by": by, "note": note, "waive_reason": waive_reason }))
-        .send()
-        .await
+    let resp = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/runs/{}/sign-off",
+                crate::bff_base(),
+                run_id
+            ))
+            .json(&serde_json::json!({ "by": by, "note": note, "waive_reason": waive_reason })),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return SignOffOutcome::Failed,

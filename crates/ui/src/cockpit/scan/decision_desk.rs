@@ -93,20 +93,18 @@ impl DecisionDesk {
         }
     }
 
-    /// The desk of the open project, with `screen` on it. A screen keeps the desk it opened with:
-    /// another window may open another project on the same server meanwhile.
+    /// The desk of the project `project_id` (blank when it is not known), with `screen` on it. A
+    /// screen keeps the desk it opened with: another window may open another project on the same
+    /// server meanwhile.
     pub(super) async fn open(
         desks: Option<DecisionDesks>,
         folder: &AppFolder,
+        project_id: &str,
         mut screen: DeskScreen,
     ) -> Self {
-        let project_id = fetch_active_project()
-            .await
-            .map(|p| p.id)
-            .unwrap_or_default();
         let desk = match desks {
-            Some(desks) if !project_id.is_empty() => desks.of(folder, &project_id),
-            _ => Self::new(folder, &project_id),
+            Some(desks) if !project_id.is_empty() => desks.of(folder, project_id),
+            _ => Self::new(folder, project_id),
         };
         desk.shows.set(false);
         desk.screen.set(Some(screen));
@@ -150,7 +148,7 @@ impl DecisionDesk {
     /// The project the decisions and the draft belong to. Blank when none is open.
     pub(super) async fn project_id(&self) -> String {
         if self.project_id.borrow().is_empty() {
-            let open = fetch_active_project().await.map(|p| p.id);
+            let open = open_project_id(&self.folder).await;
             self.project_id.replace(open.unwrap_or_default());
         }
         self.project_id.borrow().clone()

@@ -137,7 +137,7 @@ impl Line {
 }
 
 /// Why nothing is sent while [`Line::holds`].
-const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
+pub const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
 
 /// Send `request`, which changes or reads what belongs to `folder`, or starts paid work in it, and
 /// name the folder in it. Nothing goes to a server that is not known to be this app's: it may be one
@@ -147,16 +147,36 @@ pub async fn sent(
     folder: &AppFolder,
     request: reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, String> {
+    let answer = try_sent(&crate::bff_base(), folder, request).await;
+    answer.map_err(|why| match why {
+        NotSent::Held => format!("{NOT_KNOWN}."),
+        NotSent::Lost(e) => format!("the server could not be reached ({e})."),
+    })
+}
+
+/// Why a request had no answer.
+pub enum NotSent {
+    /// Nothing was sent: [`Line::holds`].
+    Held,
+    Lost(reqwest::Error),
+}
+
+/// [`sent`] to the server on `base`, for a caller that tells the failures apart.
+pub async fn try_sent(
+    base: &str,
+    folder: &AppFolder,
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, NotSent> {
     if LINE.holds() {
-        return Err(format!("{NOT_KNOWN}."));
+        return Err(NotSent::Held);
     }
     let answer = async {
-        folder.learn(&crate::bff_base()).await?;
+        folder.learn(base).await?;
         folder.named(request).send().await
     };
     answer.await.map_err(|e| {
         LINE.lost_a_request();
-        format!("the server could not be reached ({e}).")
+        NotSent::Lost(e)
     })
 }
 

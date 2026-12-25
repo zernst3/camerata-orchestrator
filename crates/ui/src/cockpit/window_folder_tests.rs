@@ -282,7 +282,7 @@ fn results() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(stored_draft()["scan"].take()).unwrap();
     rsx! { ScanResults { report } }
@@ -393,7 +393,9 @@ fn inspection_with_a_run() -> Element {
         Signal::new(shown.map(|scan| serde_json::from_value::<ScanReportView>(scan).unwrap()))
     });
     use_context_provider(|| Signal::new(CockpitView::Onboard));
-    use_context_provider(|| Signal::new(Some("job-1".to_string())));
+    let jobs = use_context_provider(AuditJobs::default);
+    let folder = use_app_folder();
+    use_hook(|| jobs.keep(AuditJob::new(&folder, "p1", "job-1")));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     rsx! { OnboardView { connection: None } }
 }
@@ -401,7 +403,7 @@ fn inspection_with_a_run() -> Element {
 /// `server` answers for `job-1` with `status` and `report`, ahead of what it answered before.
 async fn mount_run(server: &MockServer, status: &str, report: serde_json::Value, before: u8) {
     let job = json!({
-        "status": status, "done": 2, "total": 7, "findings": [], "report": report, "message": null
+        "project_id": "p1", "status": status, "done": 2, "total": 7, "findings": [], "report": report, "message": null
     });
     let answer = json!({ "job": job, "idle_ms": null, "cancel_requested": false });
     Mock::given(path("/api/onboard/audit/job/job-1"))
@@ -482,6 +484,7 @@ async fn nothing_that_costs_money_starts_in_another_folder() {
     let repos = ["me/api".to_string()];
     let started = audit_job_start(
         ours,
+        "proj-1",
         &repos,
         &[],
         "auto",
@@ -520,8 +523,16 @@ async fn nothing_that_costs_money_starts_in_another_folder() {
     );
     assert!(!live_run::answer_clarification(ours, "c1", Vec::new(), None).await);
 
+    let rescans = [
+        crate::source_ui::rescan_changes(ours, "proj-1", "me/api").await,
+        crate::source_ui::rescan_changes_with(ours, "proj-1", "me/api", true).await,
+    ];
+    for rescan in rescans {
+        assert!(rescan.is_err_and(|why| why.message.contains(REFUSAL)));
+    }
+
     let asked = changes(&other).await;
-    assert_eq!(asked.len(), 11);
+    assert_eq!(asked.len(), 13);
     for (what, named) in asked {
         assert_eq!(named.as_deref(), Some("ours"), "{what}");
     }

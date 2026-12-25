@@ -19,7 +19,7 @@
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
 use camerata_api_types::rescan::{RescanRules, CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
-use camerata_ui::app_folder::{use_app_folder, AppFolder};
+use camerata_ui::app_folder::{use_app_folder, use_app_folder_copy, AppFolder};
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
 use camerata_ui_core::source::{
     confirm_enabled, delta_header_with_importers, refetch_options, RefetchChoice, SourceView,
@@ -28,7 +28,7 @@ use camerata_ui_core::source::{
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::cockpit::CockpitView;
+use crate::cockpit::{to_its_end, AuditJob, AuditJobs, CockpitView};
 use crate::readiness_gate::enc_repo;
 use crate::toast::{push_toast, Toast, ToastKind};
 
@@ -179,14 +179,15 @@ async fn call(request: reqwest::RequestBuilder) -> Result<serde_json::Value, Api
     resp.json().await.map_err(|_| ApiError::unreadable())
 }
 
-/// The same for a deletion: it names the data folder of the window and waits for its own server.
+/// The same for what deletes, replaces or starts something: it names the data folder of the window
+/// and waits for its own server.
 async fn sent(
     folder: &AppFolder,
     request: reqwest::RequestBuilder,
 ) -> Result<serde_json::Value, ApiError> {
     let answer = crate::server_line::sent(folder, request).await;
     let resp = answer.map_err(|why| ApiError {
-        message: format!("No answer to the deletion: {why}"),
+        message: format!("No answer to this request: {why}"),
         ..ApiError::network()
     })?;
     resp.json().await.map_err(|_| ApiError::unreadable())
@@ -309,6 +310,7 @@ pub async fn probe_remote(project_id: &str, repo: &str) -> Result<RemoteProbe, A
 
 /// Clone the repo back. `inspected_sha` is only read for [`RefetchChoice::Inspected`].
 pub async fn refetch_source(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     choice: RefetchChoice,
@@ -320,7 +322,8 @@ pub async fn refetch_source(
         }
         _ => serde_json::json!({ "kind": "latest" }),
     };
-    let body = call(
+    let body = sent(
+        folder,
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "source/refetch"))
             .json(&serde_json::json!({ "target": target })),
@@ -365,18 +368,24 @@ pub const CTRL_READ_IMPORTERS: &str = "read-importers";
 
 /// Start the delta retest of everything that changed since the inspection, reading the changed
 /// files only. A Fix verification (the unit's retest) calls this: it never widens its scope.
-pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarted, ApiError> {
-    rescan_request(project_id, repo, serde_json::json!({})).await
+pub async fn rescan_changes(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+) -> Result<RescanStarted, ApiError> {
+    rescan_request(folder, project_id, repo, serde_json::json!({})).await
 }
 
 /// The Workspace card's **Rescan changes**, with its **Also read files that import a changed
 /// file** setting (#791).
 pub async fn rescan_changes_with(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     read_importers: bool,
 ) -> Result<RescanStarted, ApiError> {
     rescan_request(
+        folder,
         project_id,
         repo,
         serde_json::json!({ "read_importers": read_importers }),
@@ -385,11 +394,13 @@ pub async fn rescan_changes_with(
 }
 
 async fn rescan_request(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     request: serde_json::Value,
 ) -> Result<RescanStarted, ApiError> {
-    let body = call(
+    let body = sent(
+        folder,
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "rescan-changes"))
             .json(&request),
@@ -888,6 +899,7 @@ pub fn RefetchFlow(
     inspected_at: Option<String>,
     on_done: EventHandler<RefetchDone>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let nav = try_consume_context::<Signal<CockpitView>>();
     let mut open = use_signal(|| false);
     let mut probe = use_signal(|| ProbeState::Loading);
@@ -926,7 +938,7 @@ pub fn RefetchFlow(
             busy.set(true);
             error.set(None);
             spawn(async move {
-                match refetch_source(&pid, &rp, picked, sha.as_deref()).await {
+                match refetch_source(&app_folder(), &pid, &rp, picked, sha.as_deref()).await {
                     Ok(done) => {
                         open.set(false);
                         on_done.call(done);
@@ -1133,7 +1145,8 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
 pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let toasts = use_toasts();
     let nav = try_consume_context::<Signal<CockpitView>>();
-    let job = try_consume_context::<Signal<Option<String>>>();
+    let jobs = try_consume_context::<AuditJobs>();
+    let app_folder = use_app_folder_copy();
     let mut busy = use_signal(|| false);
     let mut read_importers = use_signal(|| false);
     // The refusal of the last press when the rule library did not load in full (#816): the same
@@ -1161,17 +1174,23 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
                     let _guard = crate::loading::LoadingGuard::new();
-                    match rescan_changes_with(&pid, &rp, read_importers()).await {
+                    let (folder, read_importers) = (app_folder(), read_importers());
+                    // The job is kept even when this screen is left before the answer.
+                    let started = to_its_end(async move {
+                        let started = rescan_changes_with(&folder, &pid, &rp, read_importers).await;
+                        if let (Some(jobs), Ok(RescanStarted::Job { job_id, .. })) = (jobs, &started) {
+                            jobs.keep(AuditJob::new(&folder, &pid, job_id));
+                        }
+                        started
+                    });
+                    match started.await {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
                             NOTHING_CHANGED,
                         ),
                         Ok(RescanStarted::RulesDiffer(rules)) => rules_answer.set(Some(rules)),
-                        Ok(RescanStarted::Job { job_id, header, rules }) => {
-                            if let Some(mut job) = job {
-                                job.set(Some(job_id));
-                            }
+                        Ok(RescanStarted::Job { header, rules, .. }) => {
                             push_toast(toasts, ToastKind::Info, header);
                             if let Some(rules) = rules {
                                 push_toast(toasts, ToastKind::Info, rules);
@@ -1964,9 +1983,15 @@ mod tests {
         )
         .await;
         let sha = "3f2a9c14e0b7aaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let done = refetch_source("p1", "acme/app", RefetchChoice::Inspected, Some(sha))
-            .await
-            .expect("fetched");
+        let done = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Inspected,
+            Some(sha),
+        )
+        .await
+        .expect("fetched");
         assert_eq!(done.renamed_to.as_deref(), Some("acme/app2"));
         let sent: serde_json::Value =
             serde_json::from_slice(&posts(&server).await[0].body).unwrap();
@@ -1976,9 +2001,16 @@ mod tests {
         );
 
         // Latest never sends a sha, even when one is known.
-        let _ = refetch_source("p1", "acme/app", RefetchChoice::Latest, Some(sha)).await;
+        let _ = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Latest,
+            Some(sha),
+        )
+        .await;
         let sent: serde_json::Value =
-            serde_json::from_slice(&server.received_requests().await.unwrap()[1].body).unwrap();
+            serde_json::from_slice(&posts(&server).await[1].body).unwrap();
         assert_eq!(sent["target"], serde_json::json!({ "kind": "latest" }));
 
         // The latest clone is in place; only the requested commit was unavailable.
@@ -1990,9 +2022,15 @@ mod tests {
                 "message": "The inspected commit is not reachable.", "status": {} }),
         )
         .await;
-        let notice = refetch_source("p1", "acme/app", RefetchChoice::Inspected, Some(sha))
-            .await
-            .expect("latest was fetched");
+        let notice = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Inspected,
+            Some(sha),
+        )
+        .await
+        .expect("latest was fetched");
         assert!(notice.notice.unwrap().contains("not reachable"));
 
         let (_server, _env) = mounted(
@@ -2002,9 +2040,15 @@ mod tests {
             serde_json::json!({ "ok": false, "code": "auth_failed", "message": "GitHub refused the token." }),
         )
         .await;
-        let err = refetch_source("p1", "acme/app", RefetchChoice::Latest, None)
-            .await
-            .expect_err("refused");
+        let err = refetch_source(
+            &AppFolder::default(),
+            "p1",
+            "acme/app",
+            RefetchChoice::Latest,
+            None,
+        )
+        .await
+        .expect_err("refused");
         assert_eq!(err.code, "auth_failed");
     }
 
@@ -2021,7 +2065,9 @@ mod tests {
         )
         .await;
         assert_eq!(
-            rescan_changes("p1", "acme/app").await.expect("started"),
+            rescan_changes(&AppFolder::default(), "p1", "acme/app")
+                .await
+                .expect("started"),
             RescanStarted::Job {
                 job_id: "job-9".to_string(),
                 header: "Delta retest of changes since 3f2a9c1 (14 commits, 6 files changed)"
@@ -2038,7 +2084,9 @@ mod tests {
         )
         .await;
         assert_eq!(
-            rescan_changes("p1", "acme/app").await.expect("ok"),
+            rescan_changes(&AppFolder::default(), "p1", "acme/app")
+                .await
+                .expect("ok"),
             RescanStarted::NothingChanged
         );
     }

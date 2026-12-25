@@ -19,6 +19,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use camerata_api_types::project::{ProjectBackend, ProjectFinder};
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::inspection_settings::{
     conflict_line, each_run_lines, engagement_model_conflicts, finder_moved_note, model_groups,
     rows, save_failure_line, unused_rows_button, InspectionValues, RowSpec, SaveFailure, Stage,
@@ -28,6 +29,7 @@ use camerata_ui_core::models::ModelsResp;
 use dioxus::prelude::*;
 
 use super::ProjectView;
+use crate::server_line::sent;
 
 /// The html id of the "Show the N rows" button.
 pub(crate) const REVEAL_ID: &str = "is-reveal-unused";
@@ -43,6 +45,7 @@ pub(crate) trait InspectionIo {
     /// did not come back as a confirmed save.
     fn set_step<'a>(
         &'a self,
+        folder: &'a AppFolder,
         id: &'a str,
         step: &'a str,
         model: &'a str,
@@ -82,19 +85,20 @@ impl InspectionIo for HttpInspectionIo {
 
     fn set_step<'a>(
         &'a self,
+        folder: &'a AppFolder,
         id: &'a str,
         step: &'a str,
         model: &'a str,
     ) -> IoFuture<'a, Result<ProjectView, SaveFailure>> {
         Box::pin(async move {
-            let resp = reqwest::Client::new()
+            let request = reqwest::Client::new()
                 .post(format!(
                     "{}/api/projects/{}/step-models",
                     crate::bff_base(),
                     id
                 ))
-                .json(&serde_json::json!({ "step": step, "model": model }))
-                .send()
+                .json(&serde_json::json!({ "step": step, "model": model }));
+            let resp = sent(folder, request)
                 .await
                 .map_err(|_| SaveFailure::Unconfirmed)?;
             let body: serde_json::Value =
@@ -397,6 +401,7 @@ pub(crate) fn InspectionSettingsHost(
     #[props(default)] on_changed: Option<EventHandler<ProjectView>>,
     #[props(default)] api: InspectionApi,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut project = use_signal(|| None::<ProjectView>);
     let mut load_failed = use_signal(|| false);
     let mut saving = use_signal(|| false);
@@ -459,7 +464,11 @@ pub(crate) fn InspectionSettingsHost(
                 saving.set(true);
                 save_error.set(None);
                 saved.set(None);
-                match api.0.set_step(&id, stage.step_key(), value.trim()).await {
+                match api
+                    .0
+                    .set_step(&app_folder(), &id, stage.step_key(), value.trim())
+                    .await
+                {
                     Ok(updated) => {
                         project.set(Some(updated.clone()));
                         saved.set(Some(stage));

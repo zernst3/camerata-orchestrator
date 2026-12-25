@@ -486,7 +486,7 @@ mod tests {
     fn the_source_screen_rescan_holds_the_bombe() {
         assert!(spawn_body_starts_with_guard(
             include_str!("source_ui.rs"),
-            "match rescan_changes_with(&pid, &rp, read_importers()).await"
+            "rescan_changes_with(&folder, &pid, &rp, read_importers).await"
         ));
     }
 
@@ -494,7 +494,7 @@ mod tests {
     fn the_remediation_unit_rescan_holds_the_bombe_through_its_poll() {
         assert!(spawn_body_starts_with_guard(
             include_str!("cockpit/remediation.rs"),
-            "match crate::source_ui::rescan_changes(&project_id, &repo).await"
+            "match crate::source_ui::rescan_changes(&app_folder(), &project_id, &repo).await"
         ));
     }
 }

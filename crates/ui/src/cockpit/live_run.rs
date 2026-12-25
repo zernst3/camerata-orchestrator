@@ -580,6 +580,32 @@ pub(super) fn NeedsYouQueue() -> Element {
     }
 }
 
+/// The button that stops the run `run_id`, and beside it why the last press did not. The poll loop
+/// picks up the cancelled state.
+#[component]
+fn StopRun(run_id: String, #[props(default)] stalled: bool) -> Element {
+    let app_folder = use_app_folder_copy();
+    let mut failed = use_signal(|| Option::<String>::None);
+    rsx! {
+        button {
+            class: if stalled { "btn-stop btn-stop-stall" } else { "btn-stop" },
+            "data-control": CTRL_STOP_RUN,
+            onclick: move |_| {
+                let run_id = run_id.clone();
+                failed.set(None);
+                spawn(async move { failed.set(cancel_run(&app_folder(), &run_id).await.err()) });
+            },
+            if stalled { "\u{25a0} Stop run" } else { "\u{25a0} Stop" }
+        }
+        if let Some(why) = failed() {
+            span { class: "batch-error", role: "alert", "The run was not stopped: {why}" }
+        }
+    }
+}
+
+/// The `data-control` mark of the button that stops a governed run.
+const CTRL_STOP_RUN: &str = "stop-run";
+
 /// The live governed run: the real gate verdicts from the BFF run engine, streamed
 /// in as the run walks to completion.
 #[component]
@@ -613,17 +639,7 @@ pub(super) fn LiveRunPanel(run: RunView, uow_refresh: Signal<u32>) -> Element {
                 // via the poll_run_to_done loading guard — no inline spinner needed.
                 // Stop button: always available while the run is in a running/non-terminal state.
                 if cancellable {
-                    button {
-                        class: "btn-stop",
-                        onclick: move |_| {
-                            let rid = run_id.clone();
-                            spawn(async move {
-                                cancel_run(&rid).await;
-                                // The poll loop will pick up the cancelled state on the next tick.
-                            });
-                        },
-                        "\u{25a0} Stop"
-                    }
+                    StopRun { run_id }
                 }
             }
             p { class: "panel-sub", "{sub}" }
@@ -652,17 +668,7 @@ pub(super) fn LiveRunPanel(run: RunView, uow_refresh: Signal<u32>) -> Element {
                         span { class: "run-stall-title", "No progress for {idle_label} — possible stall" }
                         // Prominent Stop button inside the warning banner for quick action.
                         if cancellable {
-                            button {
-                                class: "btn-stop btn-stop-stall",
-                                onclick: {
-                                    let rid = run.id.clone();
-                                    move |_| {
-                                        let rid = rid.clone();
-                                        spawn(async move { cancel_run(&rid).await; });
-                                    }
-                                },
-                                "\u{25a0} Stop run"
-                            }
+                            StopRun { run_id: run.id.clone(), stalled: true }
                         }
                     }
                 }
@@ -806,6 +812,7 @@ pub(super) fn RunClarificationPrompt(story_id: String, uow_refresh: Signal<u32>)
 /// `POST /api/runs/:id/sign-off` and bumps `uow_refresh` so the UoW panel reflects it.
 #[component]
 pub(super) fn RunProvenancePanel(run_id: String, uow_refresh: Signal<u32>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let rid = run_id.clone();
     let prov_res = use_resource(move || {
@@ -882,7 +889,7 @@ pub(super) fn RunProvenancePanel(run_id: String, uow_refresh: Signal<u32>) -> El
                             let waive_opt = if waive.is_empty() { None } else { Some(waive) };
                             signing.set(true);
                             spawn(async move {
-                                match sign_off_run(&rid, "architect", None, waive_opt.as_deref()).await {
+                                match sign_off_run(&app_folder(), &rid, "architect", None, waive_opt.as_deref()).await {
                                     SignOffOutcome::Ok(_) => {
                                         signing.set(false);
                                         signed.set(true);
@@ -1211,6 +1218,28 @@ mod tests {
     // tests on parallel threads, so every Tier-2 test below that sets it carries
     // `#[serial_test::serial(process_env)]`, which serializes them crate-wide (and, unlike a std mutex
     // guard, is safe to hold across the test's `.await`s).
+
+    /// A Stop that failed says so beside the button, and the button stays for the next press.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_run_that_was_not_stopped_says_why() {
+        use dioxus::prelude::*;
+        fn stop() -> Element {
+            rsx! { super::StopRun { run_id: "run-1" } }
+        }
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/runs/run-1/cancel"))
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut screen = crate::click_harness::Mounted::mount_app(stop);
+        screen.click(super::CTRL_STOP_RUN);
+        let html = screen
+            .until("why", |html| html.contains("The run was not stopped: "))
+            .await;
+        assert!(html.contains(super::CTRL_STOP_RUN), "{html}");
+    }
 
     // ── Tier-2: fetch_clarifications_for_story — GET the story's clarifications ──
     #[tokio::test]

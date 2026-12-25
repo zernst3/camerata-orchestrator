@@ -302,7 +302,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         opening.set(true);
                         open_notice.set(None);
                         spawn(async move {
-                            match open_uow_pr(&sid, &base).await {
+                            match open_uow_pr(&app_folder(), &sid, &base).await {
                                 OpenPrOutcome::Opened(n, url) => {
                                     crate::toast::push_toast(
                                         toasts,
@@ -473,7 +473,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         commenting.set(true);
                         comment_notice.set(None);
                         spawn(async move {
-                            match comment_on_uow_pr(&sid, &body).await {
+                            match comment_on_uow_pr(&app_folder(), &sid, &body).await {
                                 Delivery::Done(_url) => {
                                     pr_comment.set(String::new());
                                     crate::toast::push_toast(

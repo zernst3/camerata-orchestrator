@@ -15,6 +15,13 @@ use dioxus::prelude::*;
 #[derive(Clone, Default)]
 pub struct AppFolder(Rc<RefCell<Option<String>>>);
 
+/// Two are the same when they are one window's.
+impl PartialEq for AppFolder {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl AppFolder {
     /// Learn the folder from the server on `base`, unless it is known. `Err` when nothing answers.
     /// A server that gives no id is remembered as that: the next one may be on another folder, and

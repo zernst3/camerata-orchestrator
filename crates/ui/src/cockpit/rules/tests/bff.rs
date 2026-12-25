@@ -1,4 +1,5 @@
 use super::{ArmRuleReq, RuleEditScope};
+use camerata_ui::app_folder::AppFolder;
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -24,7 +25,8 @@ async fn emit_project_local_posts_cascade_flags_and_summarizes_results() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let answer = super::emit_project_local("proj-1", true, false, false).await;
+    let answer =
+        super::emit_project_local(&AppFolder::default(), "proj-1", true, false, false).await;
     assert_eq!(answer.notice, None);
     let (ok, summary) = answer.summary.expect("a summary line");
 
@@ -56,7 +58,8 @@ async fn emit_project_local_returns_top_level_message_on_early_return() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let answer = super::emit_project_local("proj-9", false, false, false).await;
+    let answer =
+        super::emit_project_local(&AppFolder::default(), "proj-9", false, false, false).await;
     assert_eq!(answer.notice, None);
     let (ok, summary) = answer.summary.expect("a summary line");
 
@@ -81,7 +84,8 @@ async fn emit_project_local_empty_results_reports_nothing_emitted() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let answer = super::emit_project_local("proj-2", false, false, false).await;
+    let answer =
+        super::emit_project_local(&AppFolder::default(), "proj-2", false, false, false).await;
     assert_eq!(answer.notice, None);
     let (ok, summary) = answer.summary.expect("a summary line");
 
@@ -108,7 +112,8 @@ async fn emit_project_local_reads_a_refused_push_as_the_notice() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let answer = super::emit_project_local("proj-3", true, true, false).await;
+    let answer =
+        super::emit_project_local(&AppFolder::default(), "proj-3", true, true, false).await;
     assert_eq!(
         answer.notice.as_deref(),
         Some(crate::delivery_notice::NOTICE)
@@ -139,7 +144,8 @@ async fn emit_project_local_reads_one_refused_repo_as_the_notice_and_summarizes_
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let answer = super::emit_project_local("proj-4", true, true, false).await;
+    let answer =
+        super::emit_project_local(&AppFolder::default(), "proj-4", true, true, false).await;
     assert_eq!(
         answer.notice.as_deref(),
         Some(crate::delivery_notice::NOTICE)
@@ -171,6 +177,7 @@ async fn add_custom_rule_posts_name_body_and_repos() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let ok = super::add_custom_rule(
+        &AppFolder::default(),
         "proj-1",
         "house-style",
         "Prefer explicit error types.",
@@ -197,7 +204,7 @@ async fn delete_custom_rule_posts_name() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::delete_custom_rule("proj-1", "house-style").await;
+    let ok = super::delete_custom_rule(&AppFolder::default(), "proj-1", "house-style").await;
 
     assert!(ok);
 }
@@ -220,7 +227,12 @@ async fn import_ruleset_posts_raw_json_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::import_ruleset("proj-1", r#"{"selections":[],"custom":[]}"#.to_string()).await;
+    let ok = super::import_ruleset(
+        &AppFolder::default(),
+        "proj-1",
+        r#"{"selections":[],"custom":[]}"#.to_string(),
+    )
+    .await;
 
     assert!(ok);
 }
@@ -245,7 +257,7 @@ async fn save_ruleset_posts_json_value() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::save_ruleset("proj-1", ruleset).await;
+    let ok = super::save_ruleset(&AppFolder::default(), "proj-1", ruleset).await;
 
     assert!(ok);
 }
@@ -359,7 +371,7 @@ async fn apply_rules_posts_rules_custom_findings_and_parses_results() {
     }];
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::apply_rules(&rules, &[], &[]).await;
+    let res = super::apply_rules(&AppFolder::default(), &rules, &[], &[]).await;
 
     let (ok, message, results) = res.done().expect("Done on 2xx");
     assert!(ok);
@@ -439,7 +451,7 @@ async fn open_governance_pr_posts_repos_and_parses_results() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::open_governance_pr(&["me/api".to_string()])
+    let res = super::open_governance_pr(&AppFolder::default(), &["me/api".to_string()])
         .await
         .done();
 
@@ -474,9 +486,14 @@ async fn create_ticket_posts_repo_findings_title_and_returns_url() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::create_ticket("me/api", &[], Some("Tech debt: resolve later"))
-        .await
-        .done();
+    let url = super::create_ticket(
+        &AppFolder::default(),
+        "me/api",
+        &[],
+        Some("Tech debt: resolve later"),
+    )
+    .await
+    .done();
 
     assert_eq!(url.as_deref(), Some("https://github.com/me/api/issues/7"));
 }
@@ -495,7 +512,9 @@ async fn create_ticket_returns_none_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::create_ticket("me/api", &[], None).await.done();
+    let url = super::create_ticket(&AppFolder::default(), "me/api", &[], None)
+        .await
+        .done();
 
     assert!(url.is_none());
 }
@@ -570,7 +589,8 @@ async fn apply_rule_drift_update_posts_to_accept_endpoint() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::apply_rule_drift_update("proj-1", "RUST-DIOXUS-12").await;
+    let ok =
+        super::apply_rule_drift_update(&AppFolder::default(), "proj-1", "RUST-DIOXUS-12").await;
 
     assert!(ok);
 }
@@ -614,9 +634,15 @@ async fn save_single_rule_edit_project_scope_posts_null_repo() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok =
-        super::save_single_rule_edit("proj-1", "RUST-FMT-1", "a", RuleEditScope::Project, None)
-            .await;
+    let ok = super::save_single_rule_edit(
+        &AppFolder::default(),
+        "proj-1",
+        "RUST-FMT-1",
+        "a",
+        RuleEditScope::Project,
+        None,
+    )
+    .await;
 
     assert!(ok);
 }
@@ -643,6 +669,7 @@ async fn save_single_rule_edit_repo_scope_posts_repo() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let ok = super::save_single_rule_edit(
+        &AppFolder::default(),
         "proj-1",
         "RUST-FMT-1",
         "b",

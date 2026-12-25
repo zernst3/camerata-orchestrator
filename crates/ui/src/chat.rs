@@ -418,7 +418,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                 None
                             };
                             spawn(async move {
-                                persist_chat_choice(&registry, &chosen, project.as_deref()).await;
+                                persist_chat_choice(&app_folder(), &registry, &chosen, project.as_deref()).await;
                             });
                         },
                         // Resilient: chat_model_groups ALWAYS yields at least the current

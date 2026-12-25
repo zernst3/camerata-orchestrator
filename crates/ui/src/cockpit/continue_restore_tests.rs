@@ -23,7 +23,7 @@ fn gate() -> Element {
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     match screen() {
         CockpitScreen::Projects => rsx! { ProjectsHome {} },
         CockpitScreen::InProject => rsx! { OnboardView { connection: None } },

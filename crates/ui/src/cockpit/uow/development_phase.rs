@@ -747,7 +747,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     spawn(async move {
                                                         // Push is implicit in open_uow_pr (server pushes before opening).
                                                         // TODO(#105): expose a separate push-only endpoint per repo.
-                                                        match open_uow_pr(&sid, &base).await {
+                                                        match open_uow_pr(&app_folder(), &sid, &base).await {
                                                             OpenPrOutcome::Opened(n, url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
@@ -796,7 +796,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     ship_running.set(true);
                                                     open_notice.set(None);
                                                     spawn(async move {
-                                                        match open_uow_pr(&sid, &base).await {
+                                                        match open_uow_pr(&app_folder(), &sid, &base).await {
                                                             OpenPrOutcome::Opened(n, url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
@@ -849,7 +849,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                         let body = "Development complete — see the pull request for the changes.".to_string();
                                                         // We post the comment on the PR itself (the work item comment
                                                         // path is analogous; both go through the tracker adapter).
-                                                        match comment_on_uow_pr(&sid, &body).await {
+                                                        match comment_on_uow_pr(&app_folder(), &sid, &body).await {
                                                             Delivery::Done(_url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
@@ -915,7 +915,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                     spawn(async move {
                                         // TODO(#105): true multi-repo fan_out(); today we run the
                                         // single-repo path sequentially as a placeholder.
-                                        let push_result = open_uow_pr(&sid, &base).await;
+                                        let push_result = open_uow_pr(&app_folder(), &sid, &base).await;
                                         match push_result {
                                             OpenPrOutcome::Opened(n, url) => {
                                                 ship_pushed.set(true);
@@ -923,7 +923,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                 uow_refresh += 1;
                                                 // Post the link comment.
                                                 let body = format!("Development complete — PR #{n}: {url}");
-                                                match comment_on_uow_pr(&sid, &body).await {
+                                                match comment_on_uow_pr(&app_folder(), &sid, &body).await {
                                                     Delivery::Done(_) => {
                                                         ship_commented.set(true);
                                                         crate::toast::push_toast(

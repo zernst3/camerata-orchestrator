@@ -98,12 +98,14 @@ impl ArmResultView {
 /// notice to show under Apply (#814); every other answer is `Done((ok, message, results))`, and a
 /// transport or parse failure is `Failed`.
 pub(in crate::cockpit) async fn apply_rules(
+    folder: &AppFolder,
     rules: &[ArmRuleReq],
     custom: &[CustomRuleView],
     findings: &[FindingView],
 ) -> crate::delivery_notice::Delivery<(bool, String, Vec<ArmResultView>)> {
     use crate::delivery_notice::Delivery;
     let Some(v) = post_json(
+        folder,
         "/api/onboard/apply",
         &serde_json::json!({ "rules": rules, "custom": custom, "findings": findings }),
     )
@@ -164,10 +166,12 @@ pub(in crate::cockpit) async fn preflight_apply(
 
 /// Open the governance PR for each repo from the already-applied branch (separate step).
 pub(in crate::cockpit) async fn open_governance_pr(
+    folder: &AppFolder,
     repos: &[String],
 ) -> crate::delivery_notice::Delivery<Vec<ArmResultView>> {
     use crate::delivery_notice::Delivery;
     let Some(v) = post_json(
+        folder,
         "/api/onboard/open-pr",
         &serde_json::json!({ "repos": repos }),
     )
@@ -185,27 +189,35 @@ pub(in crate::cockpit) async fn open_governance_pr(
 
 /// POST `body` to `route` on the server and read the JSON answer whatever the status (a delivery
 /// refusal is a 409 with a body the screen shows).
-async fn post_json(route: &str, body: &serde_json::Value) -> Option<serde_json::Value> {
-    reqwest::Client::new()
-        .post(format!("{}{route}", crate::bff_base()))
-        .json(body)
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()
+async fn post_json(
+    folder: &AppFolder,
+    route: &str,
+    body: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}{route}", crate::bff_base()))
+            .json(body),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()
 }
 
 /// Accept selected findings as tech debt: open a GitHub issue (the story). `title` lets the
 /// caller distinguish resolve-later from resolve-now; `None` uses the server default.
 pub(in crate::cockpit) async fn create_ticket(
+    folder: &AppFolder,
     repo: &str,
     findings: &[FindingView],
     title: Option<&str>,
 ) -> crate::delivery_notice::Delivery<String> {
     use crate::delivery_notice::Delivery;
     let Some(v) = post_json(
+        folder,
         "/api/onboard/ticket",
         &serde_json::json!({ "repo": repo, "findings": findings, "title": title }),
     )

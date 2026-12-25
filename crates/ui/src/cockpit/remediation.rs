@@ -166,21 +166,24 @@ pub(super) fn request_body(
 }
 
 async fn post_remediation<T: serde::de::DeserializeOwned>(
+    folder: &AppFolder,
     project_id: &str,
     action: &str,
     dispositions: &HashMap<String, Disposition>,
     include_tech_debt: bool,
 ) -> Result<T, String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/remediation/{action}",
-            crate::bff_base(),
-            enc_seg(project_id)
-        ))
-        .json(&request_body(dispositions, include_tech_debt))
-        .send()
-        .await
-        .map_err(|_| "Could not reach the server to plan the remediation work.".to_string())?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/remediation/{action}",
+                crate::bff_base(),
+                enc_seg(project_id)
+            ))
+            .json(&request_body(dispositions, include_tech_debt)),
+    )
+    .await
+    .map_err(|_| "Could not reach the server to plan the remediation work.".to_string())?;
     if !resp.status().is_success() {
         return Err(
             super::uow::rejection_message(resp, "The remediation work was not planned").await,
@@ -193,20 +196,29 @@ async fn post_remediation<T: serde::de::DeserializeOwned>(
 
 /// `POST /api/projects/:id/remediation/plan`: the preview. Creates nothing.
 pub(super) async fn fetch_plan(
+    folder: &AppFolder,
     project_id: &str,
     dispositions: &HashMap<String, Disposition>,
     include_tech_debt: bool,
 ) -> Result<PlanView, String> {
-    post_remediation(project_id, "plan", dispositions, include_tech_debt).await
+    post_remediation(folder, project_id, "plan", dispositions, include_tech_debt).await
 }
 
 /// `POST /api/projects/:id/remediation/create`: one native unit per planned group.
 pub(super) async fn create_units(
+    folder: &AppFolder,
     project_id: &str,
     dispositions: &HashMap<String, Disposition>,
     include_tech_debt: bool,
 ) -> Result<CreatedView, String> {
-    post_remediation(project_id, "create", dispositions, include_tech_debt).await
+    post_remediation(
+        folder,
+        project_id,
+        "create",
+        dispositions,
+        include_tech_debt,
+    )
+    .await
 }
 
 /// The remediation panel under the export panel on the inspection results.
@@ -227,6 +239,7 @@ fn RemediationPlanPanelBody(
     dispositions: Signal<HashMap<String, Disposition>>,
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let app_folder = use_app_folder_copy();
     let mut include_tech_debt = use_signal(|| false);
     let mut plan = use_signal(|| None::<PlanView>);
     let mut busy = use_signal(|| false);
@@ -261,7 +274,7 @@ fn RemediationPlanPanelBody(
                     let tech_debt = include_tech_debt();
                     busy.set(true);
                     spawn(async move {
-                        match fetch_plan(&pid, &triage, tech_debt).await {
+                        match fetch_plan(&app_folder(), &pid, &triage, tech_debt).await {
                             Ok(p) => plan.set(Some(p)),
                             Err(message) => {
                                 plan.set(None);
@@ -327,7 +340,7 @@ fn RemediationPlanPanelBody(
                             let tech_debt = include_tech_debt();
                             busy.set(true);
                             spawn(async move {
-                                match create_units(&pid, &triage, tech_debt).await {
+                                match create_units(&app_folder(), &pid, &triage, tech_debt).await {
                                     Ok(done) => {
                                         crate::toast::push_toast(
                                             toasts,
@@ -432,6 +445,7 @@ pub(super) fn FindingsSourceSection(
     mut uow_refresh: Signal<u32>,
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    let app_folder = use_app_folder_copy();
     let project = use_resource(super::fetch_active_project);
     let mut busy = use_signal(|| false);
     // The last press's refusal on a rule library that did not load in full (#816), with its Show.
@@ -502,7 +516,7 @@ pub(super) fn FindingsSourceSection(
                                 // The rescan is an audit job and this task polls it to its verdict
                                 // (up to five minutes): hold the Bombe for all of it.
                                 let _guard = crate::loading::LoadingGuard::new();
-                                match crate::source_ui::rescan_changes(&project_id, &repo).await {
+                                match crate::source_ui::rescan_changes(&app_folder(), &project_id, &repo).await {
                                     Ok(crate::source_ui::RescanStarted::NothingChanged) => {
                                         crate::toast::push_toast(
                                             toasts,
@@ -803,7 +817,9 @@ mod tests {
                 ..Disposition::default()
             },
         );
-        let plan = fetch_plan("p1", &triage, true).await.expect("a plan");
+        let plan = fetch_plan(&AppFolder::default(), "p1", &triage, true)
+            .await
+            .expect("a plan");
         assert_eq!(plan.units.len(), 2);
         assert_eq!(plan.new_units(), 1, "the covered unit is not created");
         assert_eq!(status_text(&plan.units[1]), "already uow-7");
@@ -836,7 +852,7 @@ mod tests {
             .mount(&server)
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let done = create_units("p1", &HashMap::new(), false)
+        let done = create_units(&AppFolder::default(), "p1", &HashMap::new(), false)
             .await
             .expect("created");
         assert_eq!(done.created.len(), 2);
@@ -861,7 +877,9 @@ mod tests {
             .mount(&server)
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let err = fetch_plan("p1", &HashMap::new(), false).await.unwrap_err();
+        let err = fetch_plan(&AppFolder::default(), "p1", &HashMap::new(), false)
+            .await
+            .unwrap_err();
         assert_eq!(
             err,
             "This project has no recorded inspection. Run an audit first."

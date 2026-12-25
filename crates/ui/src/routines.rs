@@ -8,6 +8,7 @@ use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
 use crate::md::md_to_html;
+use crate::server_line::sent;
 
 // The schedule string <-> picker-state conversion and the weekday labels now live in the
 // framework-agnostic core (RUST-HEADLESS-CORE-1); this crate is the Dioxus adapter that calls them.
@@ -478,19 +479,20 @@ async fn set_enabled(folder: &AppFolder, id: &str, enabled: bool) -> Option<Rout
 
 /// Provision an imported routine on this backend (the "Set up" action). Returns the
 /// updated routine (now `provisioned`, still stopped).
-async fn provision(id: &str) -> Option<RoutineView> {
-    reqwest::Client::new()
-        .post(format!(
+async fn provision(folder: &AppFolder, id: &str) -> Option<RoutineView> {
+    sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/routines/{}/provision",
             crate::bff_base(),
             id
-        ))
-        .send()
-        .await
-        .ok()?
-        .json::<RoutineView>()
-        .await
-        .ok()
+        )),
+    )
+    .await
+    .ok()?
+    .json::<RoutineView>()
+    .await
+    .ok()
 }
 
 async fn run_now(folder: &AppFolder, id: &str) -> Option<RoutineView> {
@@ -560,13 +562,14 @@ async fn update_routine(
     .ok()
 }
 
-async fn delete_routine(id: &str) -> bool {
-    reqwest::Client::new()
-        .delete(format!("{}/api/routines/{}", crate::bff_base(), id))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+async fn delete_routine(folder: &AppFolder, id: &str) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new().delete(format!("{}/api/routines/{}", crate::bff_base(), id)),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Draft the operational prompt from the user's intent. Returns (prompt, authored_by).
@@ -930,7 +933,7 @@ pub fn RoutineDashboard() -> Element {
                                             onclick: move |_| {
                                                 let id = id_provision.clone();
                                                 spawn(async move {
-                                                    if provision(&id).await.is_some() {
+                                                    if provision(&app_folder(), &id).await.is_some() {
                                                         refresh += 1;
                                                     }
                                                 });
@@ -985,7 +988,7 @@ pub fn RoutineDashboard() -> Element {
                                                 // Second click — actually delete.
                                                 pending_delete.set(None);
                                                 spawn(async move {
-                                                    if delete_routine(&id).await {
+                                                    if delete_routine(&app_folder(), &id).await {
                                                         refresh += 1;
                                                     }
                                                 });
@@ -1907,7 +1910,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let r = super::provision("r1").await;
+        let r = super::provision(&AppFolder::default(), "r1").await;
 
         let r = r.expect("returns the provisioned routine");
         assert!(r.provisioned);
@@ -1955,7 +1958,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::delete_routine("r1").await;
+        let ok = super::delete_routine(&AppFolder::default(), "r1").await;
 
         assert!(ok, "a 2xx delete reports success");
     }
@@ -1974,7 +1977,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::delete_routine("missing").await;
+        let ok = super::delete_routine(&AppFolder::default(), "missing").await;
 
         assert!(!ok, "a non-2xx delete reports failure");
     }
