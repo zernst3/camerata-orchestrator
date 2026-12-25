@@ -10679,6 +10679,16 @@ model at one line. Two rows collapse only when all of these hold:
 5. Both are eligible: a real line (not 0), `located` (the quoted code is in the file,
    `mark_located`) and not informational.
 
+A check's row and a reviewer's row of the same rule are also joined by the lines the reviewer names
+(`review_tree/check_and_reviewer.rs`), because a reviewer often quotes several lines or leaves parts
+out, and such a row is not `located`. They become one when the check's line is the reviewer's own line, or
+the only place of that check inside the lines the reviewer's row covers (`finder-end-line`, which stays on
+the row through the step that holds bookkeeping aside). Condition 4 holds here too. Two secrets off the
+same line need the same credential, and two quotes that show different credentials are not joined by this step on the same line either. Off the
+same line, rows whose detectors named different objects stay apart. A check's row takes in one
+reviewer's row this way, so two statements of the reviewer stay two. Lines that are only near each other,
+and not covered, are not enough.
+
 Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most
 `MAX_FOLLOWERS` (64) later rows inside the line window, so a hostile pile of rows stays linear. A miss
 of that cap can only leave two rows apart, never fuse two that should not be. Matching rows are joined
@@ -10688,7 +10698,9 @@ the comparisons.
 The survivor of a component is the row with the highest `survivor_rank`: kind actionability, asserted
 rank, a real secret over a placeholder, class, tier (deterministic floor, then the model, then an
 outside tool), severity, confidence, then the earliest row. The survivor takes the highest severity of
-the component (recorded as a severity adjustment), a fix from a folded source when it has none, and the
+the component (recorded as a severity adjustment), a fix from a folded source when it has none, the
+reviewer's explanation behind a check's own text when both report the same rule (with its reason, its
+business sentence and its last line, where the check's row has none), and the
 evidence-unverified and stage 1 marks of its sources (a collapse never launders a held row). Every
 folded source stays on the survivor in `flagged_by` with its own rule, tool, path, line and site key,
 so a decision on the survivor covers the source by key. The source row leaves the row list: the stage's

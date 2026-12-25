@@ -12,6 +12,7 @@
 //! disk.
 
 mod build;
+mod check_and_reviewer;
 mod collapse;
 mod fixes;
 mod grouping;
@@ -26,6 +27,7 @@ pub use build::{
     build_tree, engine_outlier_reasons, is_thrown_out_id, kind_of, resolve_rule_areas,
     unplaced_summary, THROWN_OUT_SUFFIX, UNPLACED_SEGMENT,
 };
+pub(crate) use check_and_reviewer::REVIEWER_WORDS_CAPTURES;
 pub use collapse::{collapse_identical, mark_located, same_place, CollapseOutcome, CollapsedRow};
 pub use fixes::{
     fix_id_of, merge_fixes, FixIndex, FixMergeBlock, FixNode, FixPlace, FixShare, FIX_MERGE_STAGE,
@@ -621,6 +623,8 @@ fn keyed_in_line_order(findings: &[Finding]) -> Vec<Finding> {
     rows
 }
 
+#[cfg(test)]
+mod check_and_reviewer_tests;
 #[cfg(test)]
 mod fix_per_repo_tests;
 #[cfg(test)]

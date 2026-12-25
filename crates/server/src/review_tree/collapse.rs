@@ -10,6 +10,9 @@
 //!    [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] where the snippets share a captured object or
 //!    one contains the other.
 //!
+//! A check's row and the reviewer's row of the same rule are joined by the lines the reviewer names
+//! as well ([`super::check_and_reviewer`]).
+//!
 //! The rules of one [`crate::one_speaker`] group count as one family here and nowhere else: they
 //! judge the same code from another side. A place gets at most one row of a group, the earliest of
 //! its order, and between two of its rules a row's whole line range counts as its place. Reading
@@ -27,6 +30,7 @@
 
 use std::collections::HashMap;
 
+use super::check_and_reviewer::join_checks_and_reviewers;
 use super::mapping::{family_of, is_external_tool_row, ToolMap};
 use super::types::FlaggedBy;
 use crate::ai_audit::{
@@ -342,6 +346,8 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
         }
     }
 
+    join_checks_and_reviewers(&findings, &mut uf);
+
     // Components with more than one member, by root.
     let mut components: HashMap<usize, Vec<usize>> = HashMap::new();
     for i in 0..n {
@@ -411,6 +417,7 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
                     folded_rows.push(src.clone());
                 }
                 carry_stage1_record(&mut row, &src);
+                super::check_and_reviewer::carry_words(&mut row, &src);
                 // A source nobody doubted folded into a doubted survivor, or a survivor nobody
                 // doubted that took a doubted source's record, makes the row undoubted for
                 // severity (the raise below stands) and holds it (R-7).

@@ -1358,7 +1358,7 @@ pub(crate) fn is_secret_exposure(f: &Finding) -> bool {
 /// short to show a tail the prefix and the length (`…|12`). A raw value is redacted first, so a
 /// floor row that kept the raw line and an AI row that quoted the redacted line give the same
 /// fingerprint. Empty when the snippet holds no credential value.
-pub(super) fn credential_fingerprints(f: &Finding) -> std::collections::BTreeSet<String> {
+pub(crate) fn credential_fingerprints(f: &Finding) -> std::collections::BTreeSet<String> {
     const ELLIPSIS: char = '\u{2026}';
     let redacted = camerata_secrets::redact_str(&f.snippet);
     let chars: Vec<char> = redacted.chars().collect();

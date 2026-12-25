@@ -2097,6 +2097,9 @@ server refuses a blank reason either way.
    rule. In the exported report that rule's standard fix
    text stays beside the written fix, so a run made before the fix stage did this still shows a fix
    for every merged rule.
+   When a check and the reviewer report the same rule at the same place, or the check found it once
+   inside the lines the reviewer names, they are one row: the check's line, the higher severity and
+   the reviewer's explanation behind the rule's own text.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
    for instance).
 10. **Decision.** The row's decision in words with its reason; `inherited from its group` when it came

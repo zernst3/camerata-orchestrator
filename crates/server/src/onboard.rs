@@ -210,6 +210,13 @@ impl BookkeepingCaptures {
                     continue;
                 }
 
+                // The lines a reviewer's row covers and what it says beside its text stay too: the
+                // collapse reads the lines to find the check's row about the same thing, and
+                // moves both to the row that is left.
+                if crate::review_tree::REVIEWER_WORDS_CAPTURES.contains(key) {
+                    continue;
+                }
+
                 // The birth mark of a model-written row stays: the evidence check reads it after
                 // this step, and held aside it would restore by row identity onto a floor row that
                 // shares the identity (#546).
@@ -5997,6 +6004,42 @@ mod tests {
                 .contains_key(crate::ai_audit::agent_finder::reply::FINDER_FIX_CAPTURE),
             "the others are still held aside"
         );
+    }
+
+    /// The lines a reviewer's row covers reach the collapse of a scan: held aside before it, they
+    /// were gone when it looked for the check's row about the same thing.
+    #[test]
+    fn a_reviewers_row_that_covers_the_checks_line_is_joined_after_the_held_aside_step() {
+        use crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE;
+        let check = Finding {
+            repo: "acme/api".to_string(),
+            path: "src/report.py".to_string(),
+            line: 17,
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            severity: "critical".to_string(),
+            snippet: "cursor.execute(sql + city)".to_string(),
+            ..Finding::default()
+        };
+        let mut reviewers = check.clone();
+        reviewers.line = 10;
+        reviewers.snippet = "def report(city):".to_string();
+        reviewers.confidence = Some("high".to_string());
+        for (key, value) in [
+            (evidence_check::MODEL_WRITTEN_CAPTURE, "1"),
+            (FINDER_END_LINE_CAPTURE, "19"),
+        ] {
+            reviewers
+                .captures
+                .insert(key.to_string(), value.to_string());
+        }
+        let mut rows = vec![check, reviewers];
+        let mut held = BookkeepingCaptures::default();
+        held.take(&mut rows);
+        let tools = crate::review_tree::ToolMap::builtin();
+        let mut rows = crate::review_tree::collapse_identical(rows, &tools).rows;
+        held.restore(&mut rows);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!((rows[0].line, rows[0].flagged_by[0].line), (17, 10));
     }
 
     /// #546: the birth mark of a model-written row survives the held-aside step, so the evidence
