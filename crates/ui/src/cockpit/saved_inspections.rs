@@ -9,7 +9,10 @@
 //! uses ([`run_what_remains`]); this panel only adds the way in from a screen that has no report.
 //! Zach's rule: any interruption should cost minutes, never the run.
 
-use super::scan::{AuditJob, PollAnswer, ResumePlanView};
+use super::scan::{
+    AuditJob, NotStarted, PollAnswer, ResumePlanView, RESUME_CONFIRM_CONTROL,
+    RUN_WHAT_REMAINS_CONTROL,
+};
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::saved_inspections::{Offer, SavedInspection, SavedInspections, StateFolder};
 use dioxus::prelude::*;
@@ -114,7 +117,7 @@ pub(super) async fn start_again_on_this_build(
     folder: &AppFolder,
     run_id: &str,
     max_cost_usd: Option<f64>,
-) -> Result<String, String> {
+) -> Result<String, NotStarted> {
     // The limit always goes with the restart: empty is no limit (#927).
     let limit = max_cost_usd.map(|usd| usd.to_string()).unwrap_or_default();
     let resp = crate::server_line::sent(
@@ -132,11 +135,10 @@ pub(super) async fn start_again_on_this_build(
         body["job_id"]
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| "the server did not return a job".to_string())
+            .ok_or_else(|| "the server did not return a job".to_string().into())
     } else {
-        Err(crate::server_line::refusal(&body)
-            .unwrap_or("the inspection could not be started again")
-            .to_string())
+        let otherwise = "the inspection could not be started again";
+        Err(NotStarted::answered(&body, otherwise))
     }
 }
 
@@ -373,6 +375,7 @@ pub(super) fn SavedInspectionsPanel(
                         {super::scan::refused_resume(id, &why)}
                     } else {
                         button {
+                            "data-control": RESUME_CONFIRM_CONTROL,
                             class: "scan-resume-confirm",
                             r#type: "button",
                             disabled: busy,
@@ -415,6 +418,7 @@ pub(super) fn SavedInspectionsPanel(
                             {other_build_block(&offered, busy, on_restart)}
                         } else {
                             button {
+                                "data-control": RUN_WHAT_REMAINS_CONTROL,
                                 class: "scan-run-what-remains",
                                 r#type: "button",
                                 disabled: busy,

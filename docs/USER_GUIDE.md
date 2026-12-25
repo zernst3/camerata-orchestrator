@@ -1643,6 +1643,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    inspection**. The result is never shown or saved in the project you opened: open the first project
    again, and the running inspection or its result is there.
 
+   **A project has one inspection at a time.** On a large repository it can take a while from the press of
+   Start until the inspection shows. The screen then says "Camerata is starting the inspection…", and Start
+   is off on every screen until the inspection ends. When another window started one, or a rescan runs, a
+   start here is refused with "An inspection of this project is already running", and the screen shows that
+   inspection with its **Stop inspection**. Another project can be inspected at the same time.
+
    **When an inspection makes no progress.** If the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.

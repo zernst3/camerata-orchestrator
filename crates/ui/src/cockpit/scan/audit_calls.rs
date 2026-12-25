@@ -1082,7 +1082,7 @@ pub(in crate::cockpit) async fn audit_job_start(
     run_ai_review: bool,
     run_deterministic: bool,
     max_cost_usd: Option<f64>,
-) -> Result<String, String> {
+) -> Result<String, NotStarted> {
     let body = audit_request_json(
         repos,
         rules,
@@ -1101,9 +1101,10 @@ pub(in crate::cockpit) async fn audit_job_start(
     let answer: serde_json::Value = resp.json().await.unwrap_or_default();
     match answer["job_id"].as_str() {
         Some(id) => Ok(id.to_string()),
-        None => Err(crate::server_line::refusal(&answer)
-            .unwrap_or("the request to submit it failed.")
-            .to_string()),
+        None => Err(NotStarted::answered(
+            &answer,
+            "the request to submit it failed.",
+        )),
     }
 }
 
@@ -1169,7 +1170,7 @@ pub(in crate::cockpit) fn resume_url(base: &str, run_id: &str, limit: Option<f64
 pub(in crate::cockpit) async fn resume_start(
     folder: &AppFolder,
     run_id: &str,
-) -> Result<String, String> {
+) -> Result<String, NotStarted> {
     resume_start_at(folder, run_id, None).await
 }
 
@@ -1178,7 +1179,7 @@ pub(in crate::cockpit) async fn resume_start_at(
     folder: &AppFolder,
     run_id: &str,
     limit: Option<f64>,
-) -> Result<String, String> {
+) -> Result<String, NotStarted> {
     let resp = crate::server_line::sent(
         folder,
         reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit)),
@@ -1191,11 +1192,9 @@ pub(in crate::cockpit) async fn resume_start_at(
         body["job_id"]
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| "the server did not return a job".to_string())
+            .ok_or_else(|| "the server did not return a job".to_string().into())
     } else {
-        Err(crate::server_line::refusal(&body)
-            .unwrap_or("the run could not be resumed")
-            .to_string())
+        Err(NotStarted::answered(&body, "the run could not be resumed"))
     }
 }
 

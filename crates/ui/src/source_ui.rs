@@ -81,6 +81,8 @@ pub struct ApiError {
     /// The rule file a refusal on a rule library that did not load in full (#816) stopped on, for
     /// **Show**.
     pub rule_file: Option<crate::cockpit::RuleFileProblemView>,
+    /// The inspection because of which another one was not started.
+    pub running_job: Option<String>,
 }
 
 impl ApiError {
@@ -89,6 +91,7 @@ impl ApiError {
             code: "network".to_string(),
             message: "Could not reach the Camerata server.".to_string(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -97,6 +100,7 @@ impl ApiError {
             code: "unreadable".to_string(),
             message: "The server returned an unreadable response.".to_string(),
             rule_file: None,
+            running_job: None,
         }
     }
 
@@ -117,6 +121,7 @@ impl ApiError {
             rule_file: body
                 .get("rule_file")
                 .and_then(|f| serde_json::from_value(f.clone()).ok()),
+            running_job: body["running_job"].as_str().map(str::to_string),
         }
     }
 }
@@ -1154,16 +1159,20 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let mut refused = use_signal(|| Option::<ApiError>::None);
     // The last press's answer when only the rules changed (#1635), inline for the same reason.
     let mut rules_answer = use_signal(|| Option::<RescanRules>::None);
+    let starting = {
+        let project_id = project_id.clone();
+        move || busy() || jobs.is_some_and(|jobs| jobs.is_starting(Some(&project_id)))
+    };
     rsx! {
         RescanControls {
-            busy: busy(),
+            busy: starting(),
             read_importers: read_importers(),
             refused: refused(),
             rules: rules_answer(),
             on_read_importers: move |_| read_importers.toggle(),
             on_rescan: move |_| {
                 // A second press that lands before the button is drawn as busy starts nothing.
-                if busy() {
+                if starting() {
                     return;
                 }
                 let (pid, rp) = (project_id.clone(), repo.clone());
@@ -1175,15 +1184,26 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     // The job itself is polled by the scan screen, which holds its own guard.
                     let _guard = crate::loading::LoadingGuard::new();
                     let (folder, read_importers) = (app_folder(), read_importers());
-                    // The job is kept even when this screen is left before the answer.
-                    let started = to_its_end(async move {
+                    // The job is kept even when this screen is left before the answer, and so is
+                    // the one because of which the rescan is refused.
+                    let of = pid.clone();
+                    let start = async move {
                         let started = rescan_changes_with(&folder, &pid, &rp, read_importers).await;
-                        if let (Some(jobs), Ok(RescanStarted::Job { job_id, .. })) = (jobs, &started) {
-                            jobs.keep(AuditJob::new(&folder, &pid, job_id));
+                        let id = match &started {
+                            Ok(RescanStarted::Job { job_id, .. }) => Some(job_id),
+                            Ok(_) => None,
+                            Err(refused) => refused.running_job.as_ref(),
+                        };
+                        if let (Some(jobs), Some(id)) = (jobs, id) {
+                            jobs.keep(AuditJob::new(&folder, &pid, id));
                         }
                         started
-                    });
-                    match started.await {
+                    };
+                    let started = match jobs {
+                        Some(jobs) => jobs.starting(of, start).await,
+                        None => to_its_end(start).await,
+                    };
+                    match started {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
@@ -1198,7 +1218,13 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                             go_to(nav, CockpitView::Onboard);
                         }
                         Err(e) if e.code == RULE_LIBRARY_REFUSAL_CODE => refused.set(Some(e)),
-                        Err(e) => push_toast(toasts, ToastKind::Error, e.message),
+                        Err(e) => {
+                            push_toast(toasts, ToastKind::Error, e.message);
+                            // It is on the Inspection screen, with its Stop.
+                            if e.running_job.is_some() {
+                                go_to(nav, CockpitView::Onboard);
+                            }
+                        }
                     }
                     busy.set(false);
                 });
@@ -1838,6 +1864,7 @@ mod tests {
                 code: "no_token".to_string(),
                 message: "No GitHub token is set. Add one under Credentials.".to_string(),
                 rule_file: None,
+                running_job: None,
             }),
             None,
         );
@@ -1850,6 +1877,7 @@ mod tests {
                 code: "network".to_string(),
                 message: "could not resolve host".to_string(),
                 rule_file: None,
+                running_job: None,
             }),
             None,
         );

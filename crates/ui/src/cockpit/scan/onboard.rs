@@ -578,7 +578,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut live_project = use_signal(|| None::<ProjectView>);
     use_context_provider(|| LiveProject(live_project));
     use_context_provider(|| InspectionPanelOnScreen);
-    let run_in_flight = job_here().is_some();
+    let run_in_flight = jobs.busy(project.read().as_deref());
     // Read the saved inspections again when a run ends (#1188). A run the operator stopped, or one
     // that failed, is listed as unfinished from then on; the list read when the screen opened
     // does not know it, so without this the offer would wait for a restart. A Stop's worker may
@@ -712,6 +712,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         }
                     }
                 }
+                if !results_shown && jobs.is_starting(project.read().as_deref()) {
+                    StartingInspection {}
+                }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
                 if crate::features::on(crate::features::Feature::ScheduledInspections) {
@@ -787,7 +790,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     super::saved_inspections::SavedInspectionsPanel {
                         saved: saved.clone(),
                         plan: saved_plan(),
-                        busy: saved_busy(),
+                        busy: saved_busy() || run_in_flight,
                         error: saved_error(),
                         on_plan: Some(on_saved_plan),
                         on_resume: Some(on_saved_resume),

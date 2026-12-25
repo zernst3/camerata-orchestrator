@@ -1457,7 +1457,7 @@ async fn audit_job_start_returns_job_id() {
     )
     .await;
 
-    assert_eq!(jid.as_deref(), Ok("job-123"));
+    assert_eq!(jid.unwrap(), "job-123");
 }
 
 /// What a poll of the job `id` of no project says about it.

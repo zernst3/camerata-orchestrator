@@ -495,12 +495,12 @@ async fn nothing_that_costs_money_starts_in_another_folder() {
         Some(5.0),
     )
     .await;
-    assert_eq!(started.unwrap_err(), REFUSAL);
-    assert_eq!(resume_start(ours, "r1").await.unwrap_err(), REFUSAL);
+    assert_eq!(started.unwrap_err().why, REFUSAL);
+    assert_eq!(resume_start(ours, "r1").await.unwrap_err().why, REFUSAL);
     let raised = resume_start_at(ours, "r1", Some(9.0)).await;
-    assert_eq!(raised.unwrap_err(), REFUSAL);
+    assert_eq!(raised.unwrap_err().why, REFUSAL);
     let again = saved_inspections::start_again_on_this_build(ours, "r1", None).await;
-    assert_eq!(again.unwrap_err(), REFUSAL);
+    assert_eq!(again.unwrap_err().why, REFUSAL);
     assert!(rescan_alternatives(ours, "proj-1", &[])
         .await
         .is_none_or(|answer| !answer.ok));

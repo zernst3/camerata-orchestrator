@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use super::inspection_screen_tests::Screen;
+use super::inspection_screen_tests::{tag_of, Screen};
+use super::{RESUME_CONFIRM_CONTROL, RUN_WHAT_REMAINS_CONTROL};
 use crate::cockpit::{CockpitScreen, CockpitShell};
 
 /// What the servers of a test answer from, and what they were asked for.
@@ -31,6 +32,10 @@ struct State {
     stopped: usize,
     /// Why a stop is refused.
     no_stop: Option<&'static str>,
+    /// How long the answer to a start takes. The job is there at once, as on the real server.
+    slow_start: Duration,
+    /// An inspection of `p1` can be finished with **Run what remains**.
+    unfinished: bool,
 }
 
 /// A server on the data folder `folder` with the projects `p1` and `p2`.
@@ -137,11 +142,28 @@ impl Camerata {
                 "decisions": [], "standings": [], "migrated_from_draft": true,
                 "latest_run_id": "insp-1",
             })),
-            ("POST", "/api/onboard/audit/start") => {
+            ("POST", "/api/onboard/audit/start" | "/api/inspections/r1/resume") => {
                 state.started += 1;
-                state.job = Some((of.unwrap_or(state.open.clone()), "running", json!(null)));
-                ok(json!({ "job_id": "job-1" }))
+                let of = of.unwrap_or(state.open.clone());
+                let there = |job: &(String, &str, Value)| job.0 == of && job.1 == "running";
+                let answer = if state.job.as_ref().is_some_and(there) {
+                    ResponseTemplate::new(409)
+                        .set_body_json(json!({ "error": ONE_IS_THERE, "running_job": "job-1" }))
+                } else {
+                    state.job = Some((of, "running", json!(null)));
+                    ok(json!({ "job_id": "job-1" }))
+                };
+                answer.set_delay(state.slow_start)
             }
+            ("GET", "/api/inspections") if state.unfinished => ok(json!({
+                "project_id": "p1",
+                "inspections": [{
+                    "id": "r1", "started": "2026-12-15T10:00:00Z", "repos": ["me/a"],
+                    "status": "interrupted", "origin": "cockpit", "remaining_parts": 6,
+                    "estimate_usd": 0.4, "resumable_here": true, "reasons": [],
+                }],
+            })),
+            ("GET", "/api/inspections/r1/plan") => ok(json!({ "text": "One part would run." })),
             ("GET", "/api/onboard/audit/job/job-1") => {
                 ok(state
                     .job
@@ -161,10 +183,13 @@ impl Camerata {
                 if let Some(why) = state.no_stop {
                     return ResponseTemplate::new(500).set_body_json(json!({ "message": why }));
                 }
-                if let Some(job) = &mut state.job {
-                    job.1 = "cancelled";
+                match &mut state.job {
+                    Some(job) if of.is_none_or(|of| of == job.0) => {
+                        job.1 = "cancelled";
+                        ResponseTemplate::new(204)
+                    }
+                    _ => ResponseTemplate::new(409).set_body_json(json!({ "message": NOT_YOURS })),
                 }
-                ResponseTemplate::new(204)
             }
             _ => ResponseTemplate::new(404),
         }
@@ -176,6 +201,9 @@ impl Camerata {
 const OF_P2: &[&str] = &["src/b.rs"];
 const REPORT: &[&str] = &["src/a.rs", "src/a2.rs"];
 const THEIRS: &[&str] = &["src/x.rs", "src/x2.rs", "src/x3.rs"];
+
+const ONE_IS_THERE: &str = "An inspection of this project is already running.";
+const NOT_YOURS: &str = "This inspection is not running any more.";
 
 /// Whether the page shows `found`.
 fn shows(html: &str, found: &[&str]) -> bool {
@@ -225,8 +253,8 @@ async fn until(screen: &mut Screen, what: &str, ready: impl Fn(&str) -> bool) ->
 const START: &str = "Inspect code against selected rules";
 const STOP: &str = "Stop inspection";
 
-/// The Inspection screen of `p1`, with an inspection started and running.
-async fn started_in_p1() -> Screen {
+/// The Inspection screen of `p1`, with the pre-flight open.
+async fn pre_flight_of_p1() -> Screen {
     let mut screen = Screen::mount(cockpit);
     until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(300).await;
@@ -237,6 +265,12 @@ async fn started_in_p1() -> Screen {
         html.contains("Projected cost")
     })
     .await;
+    screen
+}
+
+/// The Inspection screen of `p1`, with an inspection started and running.
+async fn started_in_p1() -> Screen {
+    let mut screen = pre_flight_of_p1().await;
     screen.click("preflight-start");
     until(&mut screen, "the run", |html| {
         html.contains(STOP) && html.contains("2/7 passes")
@@ -301,7 +335,7 @@ async fn a_report_stays_with_the_project_that_started_the_inspection() {
 
     open(&mut screen, "p2").await;
     let html = until(&mut screen, "the review of p2", |html| {
-        shows(html, OF_P2) && html.contains("2/7 passes")
+        shows(html, OF_P2) && html.contains("2/7 passes") && html.contains("the code of Acme")
     })
     .await;
     assert_eq!(html.matches(STOP).count(), 1, "{html}");
@@ -350,7 +384,7 @@ async fn a_running_inspection_is_in_reach_again_after_the_list_of_projects() {
     })
     .await;
     assert_eq!(html.matches(STOP).count(), 1, "{html}");
-    let start = super::inspection_screen_tests::tag_of(&html, "run-inspection");
+    let start = tag_of(&html, "run-inspection");
     assert!(start.contains("disabled"), "{start}");
     screen.click_control("stop-inspection");
     until(&mut screen, "its end", |html| !html.contains(STOP)).await;
@@ -401,4 +435,168 @@ async fn a_stop_that_fails_says_so() {
     let html = until(&mut screen, "why", |html| html.contains("No permission.")).await;
     assert!(html.contains("The inspection was not stopped"), "{html}");
     assert!(html.contains(STOP), "{html}");
+}
+
+/// The answer to a start can take a while. Until it is there the inspection counts as running, on
+/// every screen, and no second one can be started.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_start_that_waits_for_its_answer_counts_as_running_after_a_change_of_screen() {
+    let own = Camerata::on("ours");
+    own.state().slow_start = Duration::from_secs(4);
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = pre_flight_of_p1().await;
+    screen.click("preflight-start");
+    screen.pump(300).await;
+    screen.click_control("nav-rules");
+    screen.pump(300).await;
+    screen.click_tour("nav-onboard");
+    let html = until(&mut screen, "the rules of p1", |html| {
+        html.contains("run-inspection")
+    })
+    .await;
+    assert!(!html.contains(STOP), "the answer is not there yet: {html}");
+    let start = tag_of(&html, "run-inspection");
+    assert!(start.contains("disabled"), "{start}");
+    assert!(html.contains("is starting the inspection"), "{html}");
+
+    let html = until(&mut screen, "the run", |html| html.contains("2/7 passes")).await;
+    assert_eq!(html.matches(STOP).count(), 1, "{html}");
+    let start = tag_of(&html, "run-inspection");
+    assert!(start.contains("disabled"), "{start}");
+    assert_eq!(own.state().started, 1);
+}
+
+/// The pre-flight is open while an earlier inspection is finished with **Run what remains**.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_start_in_the_pre_flight_is_off_while_another_start_waits_for_its_answer() {
+    let own = Camerata::on("ours");
+    own.state().slow_start = Duration::from_secs(4);
+    own.state().unfinished = true;
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = pre_flight_of_p1().await;
+    let start = tag_of(&screen.html(), "preflight-start");
+    assert!(!start.contains("disabled"), "{start}");
+    screen.click_control(RUN_WHAT_REMAINS_CONTROL);
+    until(&mut screen, "the plan", |html| {
+        html.contains("One part would run.")
+    })
+    .await;
+    screen.click_control(RESUME_CONFIRM_CONTROL);
+    let html = until(&mut screen, "the pre-flight's Start to go off", |html| {
+        tag_of(html, "preflight-start").contains("disabled")
+    })
+    .await;
+    assert!(html.contains("Start is off until it ends"), "{html}");
+    screen.click("preflight-start");
+    until(&mut screen, "the run", |html| html.contains("2/7 passes")).await;
+    assert_eq!(own.state().started, 1);
+}
+
+/// Another window started an inspection of the project. A start here is refused, says so, and this
+/// window shows the run that is there, up to its report.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_start_shows_the_inspection_that_is_there() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = pre_flight_of_p1().await;
+    own.state().job = Some(("p1".into(), "running", json!(null)));
+    screen.click("preflight-start");
+    let html = until(&mut screen, "the run", |html| {
+        html.contains(STOP) && html.contains("2/7 passes")
+    })
+    .await;
+    assert!(html.contains(ONE_IS_THERE), "{html}");
+    let start = tag_of(&html, "run-inspection");
+    assert!(start.contains("disabled"), "{start}");
+    own.end_the_job();
+    let html = until(&mut screen, "the report", |html| shows(html, REPORT)).await;
+    assert!(!html.contains(ONE_IS_THERE), "{html}");
+}
+
+/// The server was started again and its `job-1` is the inspection of `p2`. The screen of `p1` still
+/// shows its own as running until it asks again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_stop_does_not_reach_the_inspection_of_another_project() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = started_in_p1().await;
+    own.state().job = Some(("p2".into(), "running", json!(null)));
+    screen.click_control("stop-inspection");
+    until(&mut screen, "the end of the inspection of p1", |html| {
+        !html.contains(STOP)
+    })
+    .await;
+    assert_eq!(own.state().stopped, 1, "the stop was asked for");
+    assert_eq!(own.state().job.as_ref().unwrap().1, "running");
+}
+
+/// The same, and the other project's inspection is over: its report is not the one of `p1`.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_report_of_another_project_under_the_same_id_is_neither_shown_nor_saved() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = started_in_p1().await;
+    own.state().job = Some(("p2".into(), "done", scan("me/b", THEIRS)));
+    let html = until(&mut screen, "the end", |html| !html.contains(STOP)).await;
+    assert!(html.contains("The scan is no longer running"), "{html}");
+    screen.pump(1_000).await;
+    assert!(!shows(&screen.html(), THEIRS));
+    let saved = own.saved_for("p1");
+    assert!(!saved.contains(&Some(THEIRS[0].into())), "{saved:?}");
+}
+
+/// **Rescan changes** starts an inspection too. The window keeps it although the card with the
+/// button is gone before the answer is there, and counts it as running from the press on.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn rescan_changes_keeps_its_inspection_when_its_card_is_left() {
+    fn card() -> Element {
+        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+        let jobs = use_context_provider(super::AuditJobs::default);
+        let (mut here, leave) = (use_signal(|| true), "leave".to_string());
+        let kept = jobs.all().into_iter();
+        let kept = kept.map(|job| format!("{} of {}", job.id, job.project));
+        let kept = Vec::from_iter(kept).join(", ");
+        rsx! {
+            button { "data-control": "{leave}", onclick: move |_| here.set(false) }
+            if here() {
+                crate::source_ui::RescanChangesButton { project_id: "p1", repo: "me/a" }
+            }
+            p { "Kept: {kept}. Starting: {jobs.is_starting(Some(\"p1\"))}." }
+        }
+    }
+    let server = MockServer::start().await;
+    let started = json!({
+        "ok": true, "job_id": "job-4", "notes": [], "changed_files": 1, "from_sha": "3f2a9c1",
+        "to_sha": "9b7e21c", "commits_newer": 1, "importers": null,
+    });
+    let answer = ResponseTemplate::new(200).set_body_json(started);
+    Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(answer.set_delay(Duration::from_secs(1)))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(card);
+    screen.pump(200).await;
+    screen.click_control(crate::source_ui::CTRL_RESCAN_CHANGES);
+    until(&mut screen, "the start", |html| {
+        html.contains("Starting: true")
+    })
+    .await;
+    screen.click_control("leave");
+    until(&mut screen, "the job", |html| {
+        html.contains("Kept: job-4 of p1. Starting: false")
+    })
+    .await;
 }

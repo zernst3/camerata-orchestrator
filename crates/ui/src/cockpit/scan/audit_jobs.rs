@@ -58,50 +58,117 @@ impl AuditJob {
         }
     }
 
-    /// Stop the job. `Err` says why no server did.
+    /// Stop the job, and never the one another project has under its id by now. `Err` says why no
+    /// server did.
     pub(in crate::cockpit) async fn stop(&self) -> Result<(), String> {
-        stopped(&self.folder, format!("{}/cancel", self.url())).await
+        let of = [("project_id", &self.project)];
+        let url = reqwest::Url::parse_with_params(&format!("{}/cancel", self.url()), of);
+        stopped(&self.folder, url.map_err(|e| e.to_string())?.into()).await
+    }
+}
+
+/// Why an inspection was not started.
+#[derive(Debug)]
+pub(in crate::cockpit) struct NotStarted {
+    pub(in crate::cockpit) why: String,
+    /// The project's inspection that is there already.
+    there: Option<String>,
+}
+
+impl NotStarted {
+    /// The reason in the server's `answer`, or `otherwise`.
+    pub(in crate::cockpit) fn answered(answer: &serde_json::Value, otherwise: &str) -> Self {
+        let why = crate::server_line::refusal(answer).unwrap_or(otherwise);
+        Self {
+            why: why.to_string(),
+            there: answer["running_job"].as_str().map(str::to_string),
+        }
+    }
+}
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self {
+        Self { why, there: None }
     }
 }
 
 /// The jobs of this window, oldest first. One for the whole window, so that a job is still known
 /// after its project was closed and opened again.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct AuditJobs(Signal<Vec<AuditJob>>);
+pub(crate) struct AuditJobs {
+    kept: Signal<Vec<AuditJob>>,
+    /// The projects with a start that waits for its answer: such an inspection costs money as well,
+    /// and it has no id yet.
+    starting: Signal<Vec<String>>,
+}
 
 impl Default for AuditJobs {
     fn default() -> Self {
-        Self(Signal::new(Vec::new()))
+        Self {
+            kept: Signal::new(Vec::new()),
+            starting: Signal::new(Vec::new()),
+        }
     }
 }
 
 impl AuditJobs {
     pub(crate) fn all(&self) -> Vec<AuditJob> {
-        self.0.read().clone()
+        self.kept.read().clone()
     }
 
     /// The newest job of `project`; of any project while it is not known which one is open.
     pub(crate) fn of(&self, project: Option<&str>) -> Option<AuditJob> {
         let of = |job: &&AuditJob| project.is_none_or(|project| project == job.project);
-        self.0.read().iter().rev().find(of).cloned()
+        self.kept.read().iter().rev().find(of).cloned()
+    }
+
+    /// Whether a start for `project` waits for its answer; for any project while it is not known
+    /// which one is open.
+    pub(crate) fn is_starting(&self, project: Option<&str>) -> bool {
+        let of = |starting: &String| project.is_none_or(|project| project == starting);
+        self.starting.read().iter().any(of)
+    }
+
+    /// Whether `project` has an inspection that runs or is being started: no other one may start.
+    pub(crate) fn busy(&self, project: Option<&str>) -> bool {
+        self.is_starting(project) || self.of(project).is_some()
+    }
+
+    /// Run `start`, the start of an inspection of `project`, to its end, whichever screen is open
+    /// by then. Until it has its answer the project is [`Self::busy`].
+    pub(crate) async fn starting<T: 'static>(
+        mut self,
+        project: String,
+        start: impl std::future::Future<Output = T> + 'static,
+    ) -> T {
+        self.starting.write().push(project.clone());
+        to_its_end(async move {
+            let answer = start.await;
+            let at = self.starting.peek().iter().position(|p| *p == project);
+            if let Some(at) = at {
+                self.starting.write().remove(at);
+            }
+            answer
+        })
+        .await
     }
 
     pub(crate) fn keep(mut self, job: AuditJob) {
-        if !self.0.peek().contains(&job) {
-            self.0.write().push(job);
+        if !self.kept.peek().contains(&job) {
+            self.kept.write().push(job);
         }
     }
 
     /// `job` has ended and its report was taken.
     pub(crate) fn let_go(mut self, job: &AuditJob) {
-        if self.0.peek().contains(job) {
-            self.0.write().retain(|kept| kept != job);
+        if self.kept.peek().contains(job) {
+            self.kept.write().retain(|kept| kept != job);
         }
     }
 
     /// Start an inspection of `project` with the request `start` makes, which answers with the job's
     /// id. A screen that shows why nothing started must still be there for it; the job is kept
-    /// either way.
+    /// either way, and so is the inspection because of which the server refused.
     pub(in crate::cockpit) async fn begin<F>(
         self,
         folder: AppFolder,
@@ -109,13 +176,25 @@ impl AuditJobs {
         start: impl FnOnce(AppFolder, String) -> F + 'static,
     ) -> Result<AuditJob, String>
     where
-        F: std::future::Future<Output = Result<String, String>> + 'static,
+        F: std::future::Future<Output = Result<String, NotStarted>> + 'static,
     {
-        to_its_end(async move {
-            let id = start(folder.clone(), project.clone()).await?;
-            let job = AuditJob::new(&folder, &project, &id);
-            self.keep(job.clone());
-            Ok(job)
+        if self.is_starting(Some(&project)) {
+            return Err("an inspection of this project is being started.".to_string());
+        }
+        self.starting(project.clone(), async move {
+            let job = |id: &str| AuditJob::new(&folder, &project, id);
+            match start(folder.clone(), project.clone()).await {
+                Ok(id) => {
+                    self.keep(job(&id));
+                    Ok(job(&id))
+                }
+                Err(refused) => {
+                    if let Some(id) = &refused.there {
+                        self.keep(job(id));
+                    }
+                    Err(refused.why)
+                }
+            }
         })
         .await
     }

@@ -193,7 +193,8 @@ When you run `cargo run -p camerata-ui`:
    path. The window learns it once, from the server it opens on (`AppFolder`), and sends it
    (`server_line::sent`) with every read, save and clearing of the draft, every read and write of the
    review, every write of a decision or a ruling, **Complete onboarding**, **Reset onboarding**,
-   opening, importing and removing a project, whatever deletes or replaces something (rules, settings,
+   creating (an app and its GitHub repository too), opening, importing and removing a project, an entry
+   of a project's memory, whatever deletes or replaces something (rules, settings,
    keys, a unit, a branch, a copy of the source), whatever stops a run, and whatever starts paid work
    now or on a schedule (an inspection, a rescan of the changes, a resume, a run, a chat, a routine,
    the scheduler entry). The server answers 409
@@ -217,7 +218,8 @@ When you run `cargo run -p camerata-ui`:
    on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
    `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
    folder and waits while the hold is set, and a job of another project under the same id counts as
-   unknown, like one the server lost. `AuditJobs` is the window's list of the inspections it started.
+   unknown, like one the server lost. `AuditJob::stop` names the project (`cancel?project_id=`), and the
+   server answers 409 and stops nothing when the id is another project's by now. `AuditJobs` is the window's list of the inspections it started.
    It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
    `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
    (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
@@ -226,6 +228,20 @@ When you run `cargo run -p camerata-ui`:
    project is open again and takes its report. Nothing of the last visit is shown before the server has
    said which project is open (`open_project_id`). `POST /api/onboard/audit/start?project_id=` names
    the project, and the server answers 409 and starts nothing when it does not have it.
+   **A project has one inspection at a time.** A start works its plan out before it answers, which
+   takes a while on a large repository, so its job is there from the first moment:
+   `JobStore::claim_start` (`jobs/start_claim.rs`) looks for a job of the project that is not over and
+   adds the new one under one lock. Start, **Run what remains**, **Start again on this build** and
+   **Rescan changes** (a Fix verification is one) all take the project this way, and `start_audit_job`
+   takes it for a caller that did not. The refusal is a 409 with a sentence and `running_job`, the id of
+   the inspection that is there. The `StartClaim` goes along into the task that does the work, and when
+   it is dropped while the job is not over (a refusal, an error, a request the app gave up on, a panic)
+   the job ends as failed and the project is free. Other projects are not affected. An inspection the
+   command line runs is a process of its own and does not count.
+   In the window `AuditJobs::busy` is true from the press on, also while the answer is awaited and
+   another screen is open, and switches off the scan screen's button, the Start in the pre-flight and
+   **Run what remains**. After a refusal the window keeps and shows the inspection that is there.
+   Tests: `one_inspection_tests.rs`, `job_of_project_tests.rs` and `clickthrough_one_inspection.rs`.
    The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
    server has said what is saved, the results are not shown, nothing is saved, and **Propose rules**,
    which clears the draft, waits. A running inspection, its cost and **Stop inspection** stay on the

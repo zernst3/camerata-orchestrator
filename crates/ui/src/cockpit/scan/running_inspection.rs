@@ -47,7 +47,8 @@ pub(super) fn RunningInspection(
         }
     });
     let of_project = job.project.clone();
-    let its_name = use_resource(move || {
+    // Which project is open may be known only later: ask again then.
+    let its_name = use_resource(use_reactive!(|elsewhere| {
         let project = of_project.clone();
         async move {
             let projects = if elsewhere {
@@ -58,7 +59,7 @@ pub(super) fn RunningInspection(
             let named = projects?.into_iter().find(|p| p.id == project)?;
             Some(named.name)
         }
-    });
+    }));
     if over() {
         return rsx! {};
     }
@@ -75,6 +76,16 @@ pub(super) fn RunningInspection(
             StopInspection { job }
         }
         p { class: "job-progress-label", "{progress}" }
+    }
+}
+
+/// What shows while the start of an inspection waits for its answer. There is no job to stop yet.
+#[component]
+pub(super) fn StartingInspection() -> Element {
+    rsx! {
+        div { class: "audit-thinking",
+            span { class: "audit-thinking-label", "Camerata is starting the inspection\u{2026}" }
+        }
     }
 }
 

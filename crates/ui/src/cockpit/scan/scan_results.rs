@@ -181,8 +181,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // approving a pause. The run resumes only from the confirming click (`resume_on_approval`).
     let mut cost_checkpoint = use_signal(|| Option::<CostCheckpoint>::None);
     let mut approve_step = use_signal(ApproveStep::default);
+    // Whether an inspection of this project runs, here or as far as the window knows, or waits for
+    // the answer to its start.
+    let is_running = move || auditing() || jobs.busy(project_here.read().as_deref());
+    let is_starting = move || !auditing() && jobs.is_starting(project_here.read().as_deref());
     // Follow a job of this project to its end and take its report.
     let follow = move |job: AuditJob| async move {
+        // Why another one was not started stays only for as long as this one is there.
+        let mut said = job_failed_message;
+        let before = said.peek().clone();
         following.set(Some(job.clone()));
         poll_job(
             job,
@@ -200,6 +207,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         )
         .await;
         following.set(None);
+        if before.is_some() && *said.peek() == before {
+            said.set(None);
+        }
     };
     let resume = move |run_id: String, limit: Option<f64>| async move {
         let project = project_of(project_here, &app_folder())
@@ -259,9 +269,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             }
         });
     });
-    // Also a job whose start was answered only now, after the results that asked for it were left.
+    // Also a job whose start was answered only now, after the results that asked for it were left,
+    // and the one because of which a start from here was refused.
     use_effect(move || {
-        if jobs.all().is_empty() || *auditing.peek() {
+        if jobs.all().is_empty() || auditing() {
             return;
         }
         spawn(async move {
@@ -986,6 +997,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 }
             }
         }
+        if is_starting() {
+            StartingInspection {}
+        }
         // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
         // overload, which is not a stall; say so and when it retries, in place of the
         // stall warning. Otherwise the stall warning: shown when the job has been idle
@@ -1027,7 +1041,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             checkpoint: cost_checkpoint(),
             run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
             step: approve_step(),
-            busy: auditing(),
+            busy: is_running(),
             on_ask: Some(EventHandler::new(move |()| { let next = approve_step.peek().ask(); approve_step.set(next); })),
             on_back: Some(EventHandler::new(move |()| { let next = approve_step.peek().back(); approve_step.set(next); })),
             on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
@@ -1729,7 +1743,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
-                        auditing: auditing(),
+                        auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
                         floor_on: checks().flags().1,
@@ -1871,16 +1885,20 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    busy: auditing(),
+                    busy: is_running(),
                 }
                 if let Some(state) = preflight() {
                     PreflightPanel {
                         state,
+                        busy: is_running(),
                         on_back: move |()| {
                             preflight.set(None);
                             pending_start.set(None);
                         },
                         on_start: move |()| {
+                            if is_running() {
+                                return;
+                            }
                             let Some(p) = pending_start.take() else {
                                 return;
                             };
@@ -2082,7 +2100,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     compact: false,
                     run_id: audited.as_ref().and_then(|a| a.run_id.clone()),
                     plan: resume_plan_shown(),
-                    busy: auditing(),
+                    busy: is_running(),
                     on_plan: Some(on_plan),
                     on_resume: Some(on_resume),
                 }
