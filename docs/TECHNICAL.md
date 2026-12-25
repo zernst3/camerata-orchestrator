@@ -193,12 +193,13 @@ When you run `cargo run -p camerata-ui`:
    path. The window learns it once, from the server it opens on (`AppFolder`), and sends it
    (`server_line::sent`) with every read, save and clearing of the draft, every read and write of the
    review, every write of a decision or a ruling, **Complete onboarding**, **Reset onboarding**,
-   opening, importing and removing a project, the two deletions, and whatever starts paid work now or
-   on a schedule (an inspection, a resume, a run, a chat, a routine, the scheduler entry). The server
-   answers 409
-   `other_data_folder` to any request that names another folder, before its handler runs. The other
-   changes the window sends name no folder yet: `crates/ui/tests/requests_without_a_folder.txt` lists
-   them, and a new one fails `requests_name_the_folder`. A request that names none is served, so
+   opening, importing and removing a project, whatever deletes or replaces something (rules, settings,
+   keys, a unit, a branch, a copy of the source), whatever stops a run, and whatever starts paid work
+   now or on a schedule (an inspection, a rescan of the changes, a resume, a run, a chat, a routine,
+   the scheduler entry). The server answers 409
+   `other_data_folder` to any request that names another folder, before its handler runs. What is left
+   in `crates/ui/tests/requests_without_a_folder.txt` only reads or adds and names no folder; a new
+   request that is not in the list fails `requests_name_the_folder`. A request that names none is served, so
    scripts and the command line are as before. A copy of a data folder has the same id as the
    original. A folder that cannot keep the file (a full or read-only disk) goes by a hash of its path,
    and answers to that hash later too, so a window opened meanwhile can still save. A server with no
@@ -211,7 +212,21 @@ When you run `cargo run -p camerata-ui`:
    it. At launch any silent and idle Camerata server is stopped, as above.
    A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
-   (`poll_job`). The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
+   (`poll_job`).
+   **An inspection is known by its data folder, its project and its id.** Job ids count from `job-1`
+   on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
+   `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
+   folder and waits while the hold is set, and a job of another project under the same id counts as
+   unknown, like one the server lost. `AuditJobs` is the window's list of the inspections it started.
+   It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
+   `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
+   (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
+   save only an inspection of that project, and the draft is saved under it. Every other inspection is
+   shown over them with **Stop inspection** (`RunningInspection`) and stays in the list until its
+   project is open again and takes its report. Nothing of the last visit is shown before the server has
+   said which project is open (`open_project_id`). `POST /api/onboard/audit/start?project_id=` names
+   the project, and the server answers 409 and starts nothing when it does not have it.
+   The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
    server has said what is saved, the results are not shown, nothing is saved, and **Propose rules**,
    which clears the draft, waits. A running inspection, its cost and **Stop inspection** stay on the
    screen, and a report that arrives meanwhile is kept over the older one in the draft.
@@ -16542,7 +16557,7 @@ hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardVie
 `ScanResults` sets from an effect, cleared when the results go) says whether the results hold a
 report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
 stays away, so one screen never has two. The panel is also kept away while a job runs
-(`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
+(`AuditJobs`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
 `propose::show_resumed_report` (the same fetch as `propose_rules`, with a partial report's note), not
 `scan_repos(..).ok()`: a failure is kept with its repositories in
 `resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,

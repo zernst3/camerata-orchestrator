@@ -199,9 +199,10 @@ going on:
 server has not stored is only kept there, and it is sent when a server answers again. While no
 server of this app is there, the screen sends nothing, and **Start over** clears nothing and says so.
 Drafts, decisions and the review name the data folder of the window. So do **Reset onboarding**,
-**Remove from list**, **Complete onboarding**, opening and importing a project, the two deletions and
-everything that starts paid work. A server on another folder refuses them, so they never land in
-another data folder and nothing paid starts there.
+**Remove from list**, **Complete onboarding**, opening and importing a project, and everything that
+deletes or replaces something, stops a run or starts paid work, **Rescan changes** included. A server
+on another folder refuses them, so they never land in another data folder and nothing paid starts
+there.
 When the refusal stays although only your own server runs, the file `folder-id` in the data folder
 was replaced: close the window and open it again. What the screen shows as not saved is lost then,
 so write it down first.
@@ -1633,7 +1634,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
    visible while the inspection is running; the operator does not have to wait for a stall to stop
-   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. Separately, if the scan makes no progress for approximately 2 minutes, an
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. When
+   it could not be stopped, the reason is beside the button and the inspection goes on: press it again.
+
+   **An inspection stays with its project.** You can open another project while an inspection runs. The
+   Inspection screen then says which project is being inspected, how far it is, and has its own **Stop
+   inspection**. The result is never shown or saved in the project you opened: open the first project
+   again, and the running inspection or its result is there.
+
+   **When an inspection makes no progress.** If the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
    Progress is any model call that starts or comes back, a model writing its answer (each part of
