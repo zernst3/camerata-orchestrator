@@ -71,7 +71,7 @@ pub(super) fn held_problem_place_row(
         repo: repo.to_string(),
         path: place.path.trim_start_matches("./").to_string(),
         line: place.line,
-        rule_id: "AI-OPEN-QUESTION".to_string(),
+        rule_id: crate::ai_audit::OPEN_QUESTION_RULE.to_string(),
         severity: "low".to_string(),
         // The title is in the snippet so the later same-place merge, which compares snippets,
         // keeps one held row for each problem that listed the place.
