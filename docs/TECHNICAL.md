@@ -8394,7 +8394,8 @@ problems never reads as one cause. Then:
   a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
   because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays,
   but not for a row that only asks: an open question (`AI-OPEN-QUESTION`) or an `unsure` problem keeps
-  the severity it was given, and never less than its rule's minimum.
+  the severity it was given, and never less than its rule's minimum. A further place of a problem
+  that can't be found in the file is such an open question, with the severity of its problem.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
 * **The injection backstop.** After the pieces and the joints, the finder runs the deterministic

@@ -60,10 +60,11 @@ pub(super) fn checked_place(
 }
 
 /// The problem needing a decision for a further place of a problem that could not be checked
-/// against the file (no such line, or a blank one).
+/// against the file (no such line, or a blank one). It has the severity of its problem.
 pub(super) fn held_problem_place_row(
     repo: &str,
     title: &str,
+    severity: &str,
     place: &super::super::reply::ProblemPlace,
 ) -> Finding {
     let title = crate::client_text::plain(title.trim());
@@ -72,7 +73,7 @@ pub(super) fn held_problem_place_row(
         path: place.path.trim_start_matches("./").to_string(),
         line: place.line,
         rule_id: crate::ai_audit::OPEN_QUESTION_RULE.to_string(),
-        severity: "low".to_string(),
+        severity: severity.to_string(),
         // The title is in the snippet so the later same-place merge, which compares snippets,
         // keeps one held row for each problem that listed the place.
         snippet: format!("The place listed for \"{title}\" could not be checked"),

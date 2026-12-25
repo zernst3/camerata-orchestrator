@@ -41,6 +41,7 @@ use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
 use camerata_api_types::audit::RuleConvention;
+use camerata_rules::severity_bounds::severity_rank;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
@@ -844,14 +845,20 @@ fn places_as_rows(
                     add_sibling(out, &findings[i], repo, &path, line, snippet);
                 }
                 None => {
-                    let held = conventions::held_problem_place_row(repo, &p.title, place);
-                    let held_already = out.iter().any(|f| {
+                    let held =
+                        conventions::held_problem_place_row(repo, &p.title, &p.severity, place);
+                    let listed = out.iter_mut().find(|f| {
                         f.rule_id == held.rule_id
                             && (&f.path, f.line) == (&held.path, held.line)
                             && f.detail == held.detail
                     });
-                    if !held_already {
-                        out.push(held);
+                    match listed {
+                        // 0 is critical: the more severe problem of the same title counts.
+                        Some(f) if severity_rank(&held.severity) < severity_rank(&f.severity) => {
+                            f.severity = held.severity;
+                        }
+                        Some(_) => {}
+                        None => out.push(held),
                     }
                 }
             }

@@ -538,6 +538,7 @@ async fn a_model_place_on_a_line_that_does_not_exist_is_a_held_row_not_an_empty_
     assert!(held.needs_review && !held.located, "{held:?}");
     assert_eq!(held.rule_id, "AI-OPEN-QUESTION");
     assert!(held.detail.contains("needs a decision"));
+    assert_eq!(held.severity, "medium", "the severity of its problem");
     assert!(
         rows.iter().all(|f| !f.snippet.is_empty()),
         "no row with an empty snippet: {rows:?}"
@@ -545,6 +546,31 @@ async fn a_model_place_on_a_line_that_does_not_exist_is_a_held_row_not_an_empty_
     assert!(rows
         .iter()
         .all(|f| f.rule_id != "ARCH-ONE-1" || f.line == 4));
+}
+
+/// Two problems of one title that name the same unreadable place are one held row, with the
+/// severity of the more severe problem, in either order.
+#[test]
+fn a_held_place_named_by_two_problems_has_the_higher_severity() {
+    for (first, second) in [("medium", "critical"), ("critical", "medium")] {
+        let problems: Vec<_> = [first, second]
+            .iter()
+            .map(|severity| {
+                let mut p = crate::ai_audit::agent_finder::reply_tests::problem_for(1, "one title");
+                p.severity = severity.to_string();
+                p.places = vec![crate::ai_audit::agent_finder::reply::ProblemPlace {
+                    path: "src/b.rs".to_string(),
+                    line: 9999,
+                    end_line: None,
+                }];
+                p
+            })
+            .collect();
+        let mut rows = Vec::new();
+        super::super::places_as_rows("acme/app", &[], &problems, &repo_files(), &mut rows);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].severity, "critical", "{first} then {second}");
+    }
 }
 
 #[tokio::test]
