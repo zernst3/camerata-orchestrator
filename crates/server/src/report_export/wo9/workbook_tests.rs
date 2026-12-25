@@ -978,6 +978,7 @@ fn the_fix_plan_lists_only_fixes_and_rules_checked_never_calls_a_convention_a_pr
         convention_label: "Cursor pagination".to_string(),
         standard_source: None,
         differs_from_default: None,
+        other_places: 0,
     }));
     report.findings.push(convention);
     report
@@ -1116,6 +1117,18 @@ mod convention_wording {
                     convention_label: "Option A".into(),
                     standard_source: Some(StandardSource::Reviewer),
                     differs_from_default: None,
+                    other_places: 0,
+                }),
+            ),
+            rule_row(
+                "ARCH-MOSTLY-1",
+                "src/m.rs",
+                FindingKind::ConventionObserved(ConventionObservedKind {
+                    convention_option_id: "a".into(),
+                    convention_label: "Option A".into(),
+                    standard_source: None,
+                    differs_from_default: None,
+                    other_places: 2,
                 }),
             ),
             rule_row(
@@ -1168,6 +1181,11 @@ mod convention_wording {
         assert_eq!(
             status,
             crate::xlsx_export::CONVENTION_STATUS_SET_BY_REVIEWER
+        );
+        let (status, _) = conventions_row(&xlsx, "ARCH-MOSTLY-1");
+        assert_eq!(
+            status,
+            crate::xlsx_export::CONVENTION_STATUS_FOLLOWED_MOSTLY
         );
         let (status, what) = conventions_row(&xlsx, "ARCH-OPEN-1");
         assert_eq!(status, crate::xlsx_export::CONVENTION_STATUS_OPEN_QUESTION);

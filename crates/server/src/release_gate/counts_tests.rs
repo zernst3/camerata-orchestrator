@@ -367,6 +367,7 @@ fn mixed_report() -> crate::onboard::ScanReport {
         convention_label: "A convention".to_string(),
         standard_source: None,
         differs_from_default: None,
+        other_places: 0,
     }));
     let mut unchecked = row("SYN-D-1", "src/u.rs", 0, "info");
     unchecked.kind = Some(FindingKind::NotAssessed(NotAssessedKind {
@@ -1100,6 +1101,7 @@ fn convention() -> camerata_api_types::audit::FindingKind {
             convention_label: "the usual way".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         },
     )
 }
@@ -1600,6 +1602,17 @@ fn convention_model_package() -> (ProductPackage, Vec<u8>) {
     let mut report = scan_report();
     report.findings = vec![
         row(
+            "SYN-MOSTLY-1",
+            "src/m.rs",
+            FindingKind::ConventionObserved(ConventionObservedKind {
+                convention_option_id: "a".to_string(),
+                convention_label: "Option A".to_string(),
+                standard_source: None,
+                differs_from_default: None,
+                other_places: 2,
+            }),
+        ),
+        row(
             "SYN-REV-1",
             "src/r.rs",
             FindingKind::ConventionObserved(ConventionObservedKind {
@@ -1607,6 +1620,7 @@ fn convention_model_package() -> (ProductPackage, Vec<u8>) {
                 convention_label: "Option A".to_string(),
                 standard_source: Some(StandardSource::Reviewer),
                 differs_from_default: None,
+                other_places: 0,
             }),
         ),
         row(

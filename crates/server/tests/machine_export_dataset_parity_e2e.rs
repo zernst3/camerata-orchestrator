@@ -159,6 +159,7 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
             convention_label: "Cursor pagination".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         }),
     );
     let no_convention = kinded(

@@ -247,6 +247,15 @@ pub struct ConventionObservedKind {
     /// The rule's default option label when the standard is a different option.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub differs_from_default: Option<String>,
+    /// How many of the places checked follow another option. Nothing may say "consistently" or
+    /// "no exceptions" about the convention unless this is 0. Places of the rule's own default
+    /// count here although they are no departure.
+    #[serde(default, skip_serializing_if = "no_places")]
+    pub other_places: usize,
+}
+
+fn no_places(n: &usize) -> bool {
+    *n == 0
 }
 
 /// One authored option's observed usage inside a [`NoConventionKind`] row — which options
@@ -660,6 +669,7 @@ mod tests {
             convention_label: "A".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
         })
         .is_informational());
         assert!(FindingKind::NoConvention(NoConventionKind {
@@ -804,6 +814,7 @@ mod tests {
                 convention_label: "X".to_string(),
                 standard_source: None,
                 differs_from_default: None,
+                other_places: 0,
             }),
             FindingKind::NoConvention(NoConventionKind {
                 observed_options: vec![ObservedOptionUsage {
