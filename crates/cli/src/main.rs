@@ -443,8 +443,9 @@ enum Command {
         internal: bool,
     },
 
-    /// The operator's own test, by hand only and paid: inspect a small case that has one planted
-    /// fault with one rule selected, and say whether the AI finds the fault and nothing else.
+    /// The operator's own test, by hand only and paid: inspect the small cases of a rule, each with
+    /// one planted fault, with that rule selected, and say whether the AI finds the fault, rates it
+    /// as severe as the case says and reports nothing else.
     /// Prints the estimate for everything first and refuses without `--max-cost-usd`. Never an
     /// inspection: nothing it does is listed, exported or resumed as one. Exit 0 every repetition
     /// passed, 1 one failed, 2 refused or not judged. See `docs/TECHNICAL.md`, "Proving one rule".
@@ -459,7 +460,8 @@ enum Command {
         /// nothing is filed under the rule. A fault seen under another name is only mentioned.
         #[arg(long)]
         control: bool,
-        /// Print what the kept results say, without any call, and exit.
+        /// Print what the kept results say, without any call, and exit: for each rule whether it is
+        /// proven and whether its severity is.
         #[arg(long, conflicts_with_all = ["runs", "control", "max_cost_usd", "finder_model"])]
         status: bool,
         /// The folder of the cases (default: this repository's).

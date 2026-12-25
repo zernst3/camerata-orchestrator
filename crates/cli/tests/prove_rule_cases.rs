@@ -9,7 +9,7 @@ mod rehearsal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use camerata::arch_proof::key::{Expect, Lines};
+use camerata::arch_proof::key::{Expect, Lines, Severity};
 use camerata::arch_proof::DEFAULT_SLACK;
 use camerata::prove_rule::case::{self, Case, FAULT, RIGHT};
 use camerata::prove_rule::choose;
@@ -17,7 +17,7 @@ use camerata_rules::RuleSet;
 use camerata_server::feature_flags::LanguageParking;
 
 /// Rules without a case. This number may only go down.
-const WITHOUT_A_CASE_AT_MOST: usize = 291;
+const WITHOUT_A_CASE_AT_MOST: usize = 290;
 
 /// Files that hold code: the manifests beside them are not counted.
 const CODE: [&str; 6] = ["py", "ts", "tsx", "js", "jsx", "sql"];
@@ -27,7 +27,7 @@ fn cases() -> Vec<Case> {
     case::rules_with_a_case(&root)
         .unwrap()
         .iter()
-        .map(|rule| case::load(&root, rule).unwrap_or_else(|e| panic!("{rule}: {e}")))
+        .flat_map(|rule| case::load(&root, rule).unwrap_or_else(|e| panic!("{rule}: {e}")))
         .collect()
 }
 
@@ -155,6 +155,7 @@ fn no_case_gives_its_fault_away() {
             toml::from_str(&std::fs::read_to_string(case.folder.join(case::KEY_FILE)).unwrap())
                 .unwrap();
         let mut key_texts = vec![case.rule.clone()];
+        key_texts.extend(Some(case.name.clone()).filter(|name| !name.is_empty()));
         for c in raw["case"].as_array().unwrap() {
             key_texts.push(c["id"].as_str().unwrap().to_string());
             key_texts.push(c["note"].as_str().unwrap().to_string());
@@ -173,6 +174,56 @@ fn no_case_gives_its_fault_away() {
         }
     }
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// A lowest severity above the rule's own highest could never be reached, and a paid run would show
+/// that as a fault of the model.
+#[tokio::test]
+async fn every_expected_severity_can_be_reached() {
+    let library = library().await;
+    let mut stated = 0;
+    for case in cases() {
+        let Some(lowest) = case.accepted().lowest else {
+            continue;
+        };
+        stated += 1;
+        let rule = library.get_by_id(&case.rule).expect("the rule");
+        let highest = rule.max_severity.as_deref().and_then(Severity::parse);
+        assert!(
+            highest.is_none_or(|most| lowest <= most),
+            "{}: at least {} expected, and the rule is at most {:?}",
+            case.label(),
+            lowest.word(),
+            rule.max_severity
+        );
+    }
+    assert!(stated > 0);
+}
+
+/// Two cases of one rule are the same fault, once harmless and once serious: they accept other
+/// severities, and only the lines that make the difference differ.
+#[test]
+fn a_pair_of_cases_is_the_same_code_with_another_severity() {
+    let cases = cases();
+    let mut pairs = 0;
+    for (n, a) in cases.iter().enumerate() {
+        for b in cases[n + 1..].iter().filter(|b| b.rule == a.rule) {
+            pairs += 1;
+            assert_ne!(a.accepted(), b.accepted(), "{}", a.rule);
+            assert_eq!(texts(a, RIGHT), texts(b, RIGHT), "{}: fixed alike", a.rule);
+            let (one, two) = (texts(a, FAULT), texts(b, FAULT));
+            assert!(one.keys().eq(two.keys()), "{}: the same files", a.rule);
+            let differ: usize = one
+                .iter()
+                .map(|(file, text)| {
+                    let held: BTreeSet<&str> = two[file].lines().collect();
+                    text.lines().filter(|l| !held.contains(l)).count()
+                })
+                .sum();
+            assert!((1..=8).contains(&differ), "{}: {differ} lines", a.rule);
+        }
+    }
+    assert!(pairs > 0);
 }
 
 /// The selection a paid run would make, for free: a case whose code would not select its rule is

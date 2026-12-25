@@ -35,17 +35,19 @@
 //!
 //! The case of one rule (`crate::prove_rule`) is written the same way, with one difference: its
 //! rule may leave out `story` and `severity`, because the rule is in the library already
-//! ([`parse_case_key`]).
+//! ([`parse_case_key`]). Its planted case may say which severities are right for it
+//! (`lowest_severity`, `highest_severity`, each may be left out: [`Accepted`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::ProofError;
 
 /// A severity, in the order of the report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Severity {
     Low,
     Medium,
@@ -93,6 +95,32 @@ impl SeverityRange {
     /// The range as words, `medium to high`.
     pub fn words(&self) -> String {
         format!("{} to {}", self.min.word(), self.max.word())
+    }
+}
+
+/// The severities that are right for one planted fault, both ends included, each only when the key
+/// states it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accepted {
+    pub lowest: Option<Severity>,
+    pub highest: Option<Severity>,
+}
+
+impl Accepted {
+    /// Whether the key says anything about the severity.
+    pub fn is_stated(&self) -> bool {
+        self.lowest.is_some() || self.highest.is_some()
+    }
+
+    /// The accepted severities as words: `high`, `at least high`, `medium to high`.
+    pub fn words(&self) -> String {
+        match (self.lowest, self.highest) {
+            (Some(l), Some(h)) if l == h => l.word().to_string(),
+            (Some(l), Some(h)) => format!("{} to {}", l.word(), h.word()),
+            (Some(l), None) => format!("at least {}", l.word()),
+            (None, Some(h)) => format!("at most {}", h.word()),
+            (None, None) => "any severity".to_string(),
+        }
     }
 }
 
@@ -223,6 +251,8 @@ pub struct KeyCase {
     /// The planted fault's own severity, when it is lower than its rule's highest (a case is as
     /// severe as its rule's highest severity otherwise). A trap has none.
     pub severity: Option<Severity>,
+    /// The severities it may be reported at. Only the case of one rule states any.
+    pub accepted: Accepted,
     /// How the planted fault is hidden. Every planted case has one; a trap has none.
     pub shape: Option<Shape>,
     /// The part of the app it is in, for the parts held to twelve cases.
@@ -333,6 +363,10 @@ struct RawCase {
     #[serde(default)]
     severity: Option<String>,
     #[serde(default)]
+    lowest_severity: Option<String>,
+    #[serde(default)]
+    highest_severity: Option<String>,
+    #[serde(default)]
     shape: Option<String>,
     #[serde(default)]
     area: Option<String>,
@@ -368,12 +402,13 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
 }
 
 /// Read the key of one rule's case. It is [`parse_key`], but a rule may leave out its story and
-/// its severity: the library has the rule, so the key does not repeat what the library says.
+/// its severity: the library has the rule, so the key does not repeat what the library says. Its
+/// planted case may state the accepted severities instead.
 pub fn parse_case_key(text: &str, source: &str) -> Result<Key, ProofError> {
     read_key(text, source, false)
 }
 
-fn read_key(text: &str, source: &str, story_needed: bool) -> Result<Key, ProofError> {
+fn read_key(text: &str, source: &str, of_an_app: bool) -> Result<Key, ProofError> {
     let fail = |problem: String| ProofError::Key {
         source: source.to_string(),
         problem,
@@ -420,7 +455,7 @@ fn read_key(text: &str, source: &str, story_needed: bool) -> Result<Key, ProofEr
         if rules.iter().any(|k: &KeyRule| k.id == r.id) {
             return Err(fail(format!("rule {} is listed twice", r.id)));
         }
-        if story_needed && (r.story.is_none() || r.severity.is_none()) {
+        if of_an_app && (r.story.is_none() || r.severity.is_none()) {
             return Err(fail(format!(
                 "rule {} needs its story and its severity",
                 r.id
@@ -479,8 +514,15 @@ fn read_key(text: &str, source: &str, story_needed: bool) -> Result<Key, ProofEr
         if expect == Expect::Finding && c.twin.is_empty() {
             return Err(problem("is planted and has no twin place"));
         }
+        let states_severities = c.lowest_severity.is_some() || c.highest_severity.is_some();
+        if of_an_app && states_severities {
+            return Err(problem(
+                "a lowest or highest severity stands only in the case of one rule; the rule of an \
+                 app's key has its range",
+            ));
+        }
         if expect != Expect::Finding
-            && (c.shape.is_some() || c.severity.is_some() || c.area.is_some())
+            && (c.shape.is_some() || c.severity.is_some() || c.area.is_some() || states_severities)
         {
             return Err(problem(
                 "is a trap or a place not followed: it has no shape, severity or area",
@@ -524,6 +566,21 @@ fn read_key(text: &str, source: &str, story_needed: bool) -> Result<Key, ProofEr
             }
             None => None,
         };
+        let stated = |word: &Option<String>| -> Result<Option<Severity>, ProofError> {
+            let read = |w: &String| {
+                Severity::parse(w).ok_or_else(|| problem(&format!("{w} is not a severity")))
+            };
+            word.as_ref().map(read).transpose()
+        };
+        let accepted = Accepted {
+            lowest: stated(&c.lowest_severity)?,
+            highest: stated(&c.highest_severity)?,
+        };
+        if let (Some(lowest), Some(highest)) = (accepted.lowest, accepted.highest) {
+            if lowest > highest {
+                return Err(problem("its lowest severity is above its highest"));
+            }
+        }
         let place = |p: RawPlace| -> Result<Place, ProofError> {
             if p.marker.trim().is_empty() || p.file.trim().is_empty() {
                 return Err(problem("a place needs a file and a marker"));
@@ -563,6 +620,7 @@ fn read_key(text: &str, source: &str, story_needed: bool) -> Result<Key, ProofEr
             places,
             twin,
             severity,
+            accepted,
             shape,
             area,
         });

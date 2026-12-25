@@ -1,8 +1,8 @@
-//! `camerata prove-rule`: inspect one small case with one rule selected and say whether the AI
-//! finds the planted fault and nothing else. A test tool of the operator, never a product feature,
+//! `camerata prove-rule`: inspect the small cases of one rule with that rule selected and say
+//! whether the AI finds the planted fault, rates it rightly and reports nothing else. A test tool of the operator, never a product feature,
 //! never started by CI: a real run costs money.
 //!
-//! - [`case`] reads a rule's case: `fault/`, `right/` and the key beside them.
+//! - [`case`] reads a rule's cases, one or more: `fault/`, `right/` and the key beside them.
 //! - [`choose`] refuses the rules that cannot be proven and writes the text of a control run.
 //! - [`inspect`] runs one side of a case through the stages of `camerata inspect`.
 //! - [`judge`] compares what was reported with the key, through [`crate::arch_proof::judge`].
@@ -17,8 +17,8 @@
 //! origin [`RunOrigin::RuleProof`], which no command takes for an inspection.
 //!
 //! Exit codes: `0` every repetition of every rule passed (with `--control`: the fault was not
-//! found under it), `1` one failed or its fault was held for review, `2` refused, or a repetition
-//! could not be judged or kept. `--status`: `0` every
+//! found under it), `1` one failed, rated its fault wrongly, had it held for review or shares its row
+//! with another rule, `2` refused, or a repetition could not be judged or kept. `--status`: `0` every
 //! rule it lists is proven, `1` one is not, `2` the kept results could not be read.
 
 pub mod case;
@@ -28,6 +28,7 @@ pub mod judge;
 pub mod record;
 pub mod report;
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,12 +46,13 @@ use serde::Serialize;
 
 use crate::arch_proof::build::{build_apps, Scratch};
 use crate::arch_proof::counted;
+use crate::arch_proof::key::Accepted;
 use crate::inspect_cmd::{curated_rule_selection, preflight};
 use crate::repeatability_cmd::pass_run;
 
 use case::{Case, FAULT, RIGHT};
 use judge::Verdict;
-use record::{Entry, Standing, Usage};
+use record::{CaseResult, Entry, SeverityProof, Standing, Usage};
 
 /// Exit code: everything asked for passed.
 pub const EXIT_PASSED: i32 = 0;
@@ -89,12 +91,16 @@ pub struct Seams<'a> {
 #[derive(Debug, Clone, Serialize)]
 pub struct RuleOutcome {
     pub rule: String,
-    /// The repetitions of this command.
+    /// The repetitions of this command, case by case.
     pub runs: Vec<Entry>,
     /// Tokens and cost of all of them.
     pub usage: Usage,
-    /// What every kept result adds up to, this command's included.
+    /// What every kept result adds up to, this command's included, over all cases of the rule.
     pub standing: Standing,
+    /// Whether they show that a serious case is rated so.
+    pub severity: SeverityProof,
+    /// The same for each case.
+    pub cases: Vec<CaseResult>,
 }
 
 /// The result of the command.
@@ -146,7 +152,7 @@ struct Side {
     _folder: Scratch,
 }
 
-/// A rule with everything its inspections need.
+/// A case with everything its inspections need.
 struct Subject {
     case: Case,
     rule_hash: String,
@@ -178,7 +184,7 @@ pub async fn prove(args: ProveArgs) -> Result<Outcome, String> {
     .await
 }
 
-/// Everything that can be refused without reading a key: the machine and each rule with its case.
+/// Everything that can be refused without reading a key: the machine and each rule with its cases.
 /// All refusals at once, so a list of rules is corrected in one go.
 async fn chosen(args: &ProveArgs) -> Result<(RuleSet, Vec<Case>), String> {
     let library = library().await?;
@@ -195,7 +201,7 @@ async fn chosen(args: &ProveArgs) -> Result<(RuleSet, Vec<Case>), String> {
             ));
         } else {
             match case::load(&root, &id) {
-                Ok(case) => cases.push(case),
+                Ok(of_rule) => cases.extend(of_rule),
                 Err(e) => refused.push(format!("The case of {id} cannot be used: {e}")),
             }
         }
@@ -219,7 +225,7 @@ async fn prepare(case: &Case, name: &'static str) -> Result<Side, String> {
             format!(
                 "an inspection of the case of {} would not select the rule: {name} holds none of \
                  the languages or frameworks it is for",
-                case.rule
+                case.label()
             )
         })?;
     Ok(Side {
@@ -302,6 +308,17 @@ fn controls_for(args: &ProveArgs) -> Result<RunControls, String> {
     })
 }
 
+/// The models that decide a result, one `stage: model` each.
+fn models_of(controls: &RunControls) -> Vec<String> {
+    vec![
+        format!(
+            "finder: {}",
+            camerata_server::ai_audit::agent_finder::finder_model_for(controls)
+        ),
+        format!("rule fit: {}", controls.rule_fit_model_for()),
+    ]
+}
+
 fn build_name() -> String {
     let build = BuildId::current();
     match build.short_commit() {
@@ -320,10 +337,12 @@ fn plan_text(subjects: &[Subject], args: &ProveArgs, models: &[String], total: f
     } else {
         "proof"
     };
+    let rules: BTreeSet<&str> = subjects.iter().map(|s| s.case.rule.as_str()).collect();
     writeln!(
         out,
-        "{what}: {}, {} each, {} in all",
-        counted(subjects.len(), "rule", "rules"),
+        "{what}: {}, {}, {} each, {} in all",
+        counted(rules.len(), "rule", "rules"),
+        counted(subjects.len(), "case", "cases"),
         counted(args.runs, "repetition", "repetitions"),
         counted(inspections, "inspection", "inspections"),
     )
@@ -333,7 +352,7 @@ fn plan_text(subjects: &[Subject], args: &ProveArgs, models: &[String], total: f
         writeln!(
             out,
             "  {}: about ${:.2}",
-            s.case.rule,
+            s.case.label(),
             one * args.runs as f64
         )
         .ok();
@@ -378,6 +397,7 @@ fn session_runs(
                     serde_json::json!({
                         "command": "prove-rule",
                         "rule": subject.case.rule,
+                        "case": subject.case.name,
                         "side": side.name,
                         "repetition": repetition,
                         "control": args.control,
@@ -479,13 +499,7 @@ pub async fn prove_with(
     }
 
     // ── The estimate, printed first, then the spend guards ───────────────────────────────
-    let models = vec![
-        format!(
-            "finder: {}",
-            camerata_server::ai_audit::agent_finder::finder_model_for(&controls)
-        ),
-        format!("rule fit: {}", controls.rule_fit_model_for()),
-    ];
+    let models = models_of(&controls);
     let one_round: f64 = subjects
         .iter()
         .flat_map(|s| &s.sides)
@@ -547,7 +561,7 @@ pub async fn prove_with(
                 stopped = Some(format!(
                     "stopped before repetition {repetition} of {}: ${counted_usd:.2} of the limit \
                      of ${limit:.2} is spent, and this repetition is estimated at about ${round:.2}",
-                    subject.case.rule
+                    subject.case.label()
                 ));
                 break 'all;
             }
@@ -559,16 +573,18 @@ pub async fn prove_with(
                 let store = stores.pop_front();
                 // `right` is paid for only while it can still change the result.
                 let decided = broken.is_some()
-                    || reports.first().is_some_and(|fault| {
-                        !judge::right_is_needed(&subject.case.resolved, &subject.case.rule, fault)
-                    });
+                    || reports
+                        .first()
+                        .is_some_and(|fault| !judge::right_is_needed(&subject.case, fault));
                 if decided {
                     not_started(&store);
                     continue;
                 }
                 (seams.progress)(&format!(
                     "{}, repetition {repetition} of {}: inspecting `{}`",
-                    subject.case.rule, args.runs, side.name
+                    subject.case.label(),
+                    args.runs,
+                    side.name
                 ));
                 let left = (limit - counted_usd).max(0.01);
                 let report = Box::pin(inspect::inspect(
@@ -624,18 +640,13 @@ pub async fn prove_with(
                 stopped = broken;
                 break 'all;
             };
-            let mut judgement = judge::judge(
-                &subject.case.resolved,
-                &subject.case.rule,
-                fault,
-                reports.get(1),
-                args.control,
-            );
+            let mut judgement = judge::judge(&subject.case, fault, reports.get(1), args.control);
             judgement.not_judged.extend(broken.clone());
             spent.add(&usage);
             let entry = Entry {
                 at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                 rule: subject.case.rule.clone(),
+                case: subject.case.name.clone(),
                 rule_hash: subject.rule_hash.clone(),
                 case_hash: subject.case.hash.clone(),
                 control: args.control,
@@ -665,7 +676,7 @@ pub async fn prove_with(
                 stopped = Some(format!(
                     "stopped after repetition {repetition} of {}, because its result could not be \
                      kept",
-                    subject.case.rule
+                    subject.case.label()
                 ));
                 break 'all;
             }
@@ -673,19 +684,34 @@ pub async fn prove_with(
     }
     not_started(&stores);
 
-    let mut rules = Vec::new();
+    let mut rules: Vec<RuleOutcome> = Vec::new();
     for ((subject, mut kept), older) in subjects.iter().zip(kept).zip(older) {
+        let case = &subject.case;
         // From memory, so that a file that cannot be read now loses nothing that was paid for.
-        let standing = record::standing(&kept, &subject.rule_hash, &subject.case.hash);
+        let result = record::of_case(
+            &kept,
+            &subject.rule_hash,
+            &case.hash,
+            &case.name,
+            case.accepted(),
+        );
         let runs = kept.split_off(older);
-        let mut usage = Usage::none();
-        runs.iter().for_each(|e| usage.add(&e.usage));
-        rules.push(RuleOutcome {
-            rule: subject.case.rule.clone(),
-            standing,
-            runs,
-            usage,
-        });
+        if rules.last().is_none_or(|r| r.rule != case.rule) {
+            rules.push(RuleOutcome {
+                rule: case.rule.clone(),
+                runs: Vec::new(),
+                usage: Usage::none(),
+                standing: Standing::NoResult,
+                severity: SeverityProof::NoCase,
+                cases: Vec::new(),
+            });
+        }
+        if let Some(rule) = rules.last_mut() {
+            runs.iter().for_each(|e| rule.usage.add(&e.usage));
+            rule.runs.extend(runs);
+            rule.cases.push(result);
+            (rule.standing, rule.severity) = record::of_rule(&rule.cases);
+        }
     }
     let verdicts = || {
         rules
@@ -696,7 +722,12 @@ pub async fn prove_with(
     let failed = |v| {
         matches!(
             v,
-            Verdict::Failed | Verdict::FoundButHeld | Verdict::PulledToTheRule
+            Verdict::Failed
+                | Verdict::RatedTooLow
+                | Verdict::RatedTooSevere
+                | Verdict::SeverityUnclear
+                | Verdict::FoundButHeld
+                | Verdict::PulledToTheRule
         )
     };
     let exit_code = if verdicts().any(failed) {
@@ -722,13 +753,26 @@ pub async fn prove_with(
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusLine {
     pub rule: String,
+    /// Over all cases of the rule.
     pub standing: Standing,
+    /// Whether the results show that a serious case is rated so.
+    pub severity: SeverityProof,
+    pub cases: Vec<CaseStatus>,
+    /// The models a run without a model flag would use now. A proof says nothing about another one.
+    pub models_now: Vec<String>,
+    /// Tokens and cost of everything kept for the rule.
+    pub usage: Usage,
+}
+
+/// One case of a rule as `--status` lists it.
+#[derive(Debug, Clone, Serialize)]
+pub struct CaseStatus {
+    #[serde(flatten)]
+    pub result: CaseResult,
     /// The newest judged repetition that is no control run.
     pub newest: Option<Entry>,
     /// The newest judged control run.
     pub control: Option<Entry>,
-    /// Tokens and cost of everything kept for the rule.
-    pub usage: Usage,
 }
 
 /// What the kept results say about `rules`, or about every rule with a case or a result. No call.
@@ -755,33 +799,59 @@ pub async fn status(rules: &[String], cases: Option<PathBuf>) -> Result<Vec<Stat
         }
         ids
     };
+    let models_now = models_of(&RunControls::default());
     let mut out = Vec::new();
     for id in ids {
         let entries = record::read(&id)?;
-        // A rule or a case that is gone has no hash, so every result of it is out of date.
+        // A rule or a case folder that is gone has no hash, so every result of it is out of date.
         let rule_hash = library
             .get_by_id(&id)
             .map(camerata_rules::Rule::content_hash)
             .unwrap_or_default();
-        let case_hash = if root.join(&id).is_dir() {
-            case::load(&root, &id).map_err(|e| e.to_string())?.hash
+        let cases: Vec<(String, String, Accepted)> = if root.join(&id).is_dir() {
+            case::load(&root, &id)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(|c| (c.name.clone(), c.hash.clone(), c.accepted()))
+                .collect()
         } else {
-            String::new()
+            let names: BTreeSet<&String> = entries.iter().map(|e| &e.case).collect();
+            let gone = |name: &String| (name.clone(), String::new(), Accepted::default());
+            names.into_iter().map(gone).collect()
         };
-        let newest = |control: bool| {
+        let newest = |case: &str, control: bool| {
             entries
                 .iter()
                 .rev()
-                .find(|e| e.control == control && e.judgement.verdict != Verdict::NotJudged)
+                .find(|e| {
+                    e.case == case
+                        && e.control == control
+                        && e.judgement.verdict != Verdict::NotJudged
+                })
                 .cloned()
         };
+        let results: Vec<CaseResult> = cases
+            .iter()
+            .map(|(name, hash, accepted)| {
+                record::of_case(&entries, &rule_hash, hash, name, *accepted)
+            })
+            .collect();
+        let (standing, severity) = record::of_rule(&results);
         let mut usage = Usage::none();
         entries.iter().for_each(|e| usage.add(&e.usage));
         out.push(StatusLine {
-            standing: record::standing(&entries, &rule_hash, &case_hash),
-            newest: newest(false),
-            control: newest(true),
+            standing,
+            severity,
+            cases: results
+                .into_iter()
+                .map(|result| CaseStatus {
+                    newest: newest(&result.case, false),
+                    control: newest(&result.case, true),
+                    result,
+                })
+                .collect(),
             rule: id,
+            models_now: models_now.clone(),
             usage,
         });
     }
