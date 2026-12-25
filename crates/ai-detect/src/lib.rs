@@ -28,8 +28,9 @@
 //! 3. **Code calls a known model provider host** (#723): a string literal in source holds the host
 //!    of an API in the reviewed provider table. Comments and documentation never count.
 //!
-//! The AI call map (`camerata_checks::model_calls`, #723) reads the same tables, so what arms the
-//! domain is what the map lists: [`provider_host_of`] gives a literal's host with the provider
+//! The AI call map (`camerata_checks::model_calls`, #723) reads the same host and JSR tables, but it
+//! has its own table of SDK calls. A library named here that the map's table lacks, such as an agent
+//! library, arms the domain while the map can stay empty. What they share: [`provider_host_of`] gives a literal's host with the provider
 //! that runs it, [`may_name_provider_host`] is the quick filter before a file is parsed and
 //! [`jsr_npm_name`] gives the npm name of the SDK a `jsr:` import binds.
 //!
@@ -155,10 +156,21 @@ pub(crate) const NPM_EXACT: &[&str] = &[
     "langchain",
     "llamaindex",
     "@openai/agents",
+    "@openai/agents-core",
+    "@openai/agents-realtime",
     "@anthropic-ai/claude-agent-sdk",
     "@google/adk",
     "@mastra/core",
     "@strands-agents/sdk",
+    "@livekit/agents",
+    "@earendil-works/pi-agent-core",
+    "agents", // the Cloudflare Agents SDK
+    "deepagents",
+    "genkit",
+    // SDKs that drive a coding agent.
+    "@openai/codex-sdk",
+    "@github/copilot-sdk",
+    "@cursor/sdk",
     // Vector stores.
     "@pinecone-database/pinecone",
     "chromadb",
@@ -170,6 +182,8 @@ pub(crate) const NPM_EXACT: &[&str] = &[
     "@xenova/transformers",
     // Model Context Protocol.
     "@modelcontextprotocol/sdk",
+    "@modelcontextprotocol/server",
+    "@modelcontextprotocol/client",
 ];
 
 /// npm scopes whose every package counts. `@ai-sdk/` holds the Vercel AI SDK's providers and hooks,
@@ -211,6 +225,13 @@ pub(crate) const PYTHON_EXACT: &[&str] = &[
     "claude-agent-sdk",
     "google-adk",
     "langgraph",
+    "langgraph-sdk",
+    "deepagents",
+    "dspy",
+    "agno",
+    "livekit-agents",
+    "pipecat-ai",
+    "openai-codex", // drives a coding agent
     "pydantic-ai",
     "pydantic-ai-slim",
     "smolagents",
@@ -227,8 +248,10 @@ pub(crate) const PYTHON_EXACT: &[&str] = &[
     "mcp",
 ];
 
-/// Python name prefixes: `langchain-openai`, `llama-index-core`, `autogen-ext` and the like.
-pub(crate) const PYTHON_PREFIXES: &[&str] = &["langchain-", "llama-index-", "autogen-"];
+/// Python name prefixes: `langchain-openai`, `llama-index-core`, `autogen-ext`,
+/// `agent-framework-openai` and the like.
+pub(crate) const PYTHON_PREFIXES: &[&str] =
+    &["langchain-", "llama-index-", "autogen-", "agent-framework-"];
 
 /// Go module paths. A require line arms when its path equals one of these or sits below it.
 pub(crate) const GO_MODULES: &[&str] = &[
