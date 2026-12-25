@@ -268,6 +268,18 @@ fn an_app_with_only_an_npm_agent_library_arms_ai_app() {
         "@google/adk",
         "@mastra/core",
         "@strands-agents/sdk",
+        "@openai/agents-core",
+        "@openai/agents-realtime",
+        "@livekit/agents",
+        "@earendil-works/pi-agent-core",
+        "agents",
+        "deepagents",
+        "genkit",
+        "@openai/codex-sdk",
+        "@github/copilot-sdk",
+        "@cursor/sdk",
+        "@modelcontextprotocol/server",
+        "@modelcontextprotocol/client",
         // The AI SDK's providers and hooks, without the `ai` package beside them.
         "@ai-sdk/openai",
         "@ai-sdk/react",
@@ -290,6 +302,14 @@ fn an_app_with_only_a_python_agent_library_arms_ai_app() {
         "strands-agents",
         "semantic-kernel",
         "agent-framework",
+        "agent-framework-openai",
+        "langgraph-sdk",
+        "deepagents",
+        "dspy",
+        "agno",
+        "livekit-agents",
+        "pipecat-ai",
+        "openai-codex",
     ] {
         let content = format!("fastapi==0.110\n{lib}>=0.1\n");
         assert!(arms(&[("requirements.txt", &content)]), "{lib}");
@@ -305,6 +325,8 @@ fn a_name_that_only_looks_like_an_agent_library_does_not_arm() {
         "@ai-sdkish/openai",
         "ai-sdk-notes",
         "@mastra-notes/core",
+        "user-agents",
+        "agents-notes",
     ] {
         let manifest = format!(r#"{{"dependencies":{{"{lib}":"1"}}}}"#);
         assert!(!arms(&[("package.json", &manifest)]), "{lib}");
