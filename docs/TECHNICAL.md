@@ -5763,9 +5763,27 @@ default, a rule only an automatic check answers (free tests cover it), a rule ab
 working, a rule without a case or with a key that does not fit it. Every refused rule is named at
 once. Then the client lock, the key and the build check of `camerata repeatability`, `--internal`
 included. The estimate for all inspections of all rules together is printed first; the command
-refuses without `--max-cost-usd` and when the estimate is above it. Each inspection may spend what
-is left of the one limit. A repetition whose estimate no longer fits is not started. Last, the kept
+refuses without `--max-cost-usd` and when the estimate is above it. Last, the kept
 results of each rule are read and their file is opened for writing: a damaged file refuses as well.
+
+**The estimate** (`prove_rule::estimate`) is not the one of `camerata inspect`. That one has a fixed
+part for each piece, fitted on whole inspections with their full list of rules, and on a case of a few
+hundred lines this part alone is three quarters of it. It was 5 to 7 times what the first proofs of four
+inspections cost, and more for those that stopped after `fault`. A proof is priced from kept proofs:
+the most tokens of each kind that one inspection used, for each piece, all at the dearest model of
+the finder, the rule fit judge and the fix stage. Lines beyond the largest measured case are added at
+the rate of `camerata inspect`. The result is about 1.45 times the dearest kept inspection, and
+`tests_estimate` holds it to at least 1.3. The kept proofs all used the default models on the API
+backend. For another finder model the same tokens are priced at its prices, which is less certain. On
+the `cli` backend and for a rule the clone judge answers, the estimate of `camerata inspect` stays.
+When a stage of a proof is given more to read or write, compare the constants with new results.
+
+**The real cost and the limit.** Each inspection gets what is left of the one limit as its own, so it
+stops when the real cost reaches it: before the next turn of the finder and before each later call. A
+call that was sent is finished, so the sum can pass the limit by about one call. An inspection that was
+stopped is "not judged". A repetition whose estimate no longer fits is not started, and neither is
+`right` when `fault` cost so much that the estimate of `right` no longer fits; that repetition is not
+judged (exit 2).
 
 **Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
 the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere

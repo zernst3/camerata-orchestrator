@@ -81,7 +81,9 @@ tests cover it. A rule without a case. No `--max-cost-usd`, or an estimate above
 the key and the build check are those of `camerata repeatability`, `--internal` included.
 
 The estimate covers all inspections of all rules together and is printed first. One limit holds for
-all of them: each inspection may spend what is left.
+all of them: each inspection may spend what is left. Since 2026-12-25 the estimate is measured on kept
+proofs, because the one of `camerata inspect` is made for a full list of rules (docs/TECHNICAL.md,
+"Proving one rule"). `right` is not started when its estimate no longer fits under the limit.
 
 ## Judging
 
