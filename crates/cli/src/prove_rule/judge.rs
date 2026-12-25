@@ -91,6 +91,10 @@ fn rate(accepted: Accepted, severity: &str) -> Rated {
 /// What the AI wrote in a finding, whole, so that a person can see later why it reported the place.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
+    /// The rule the words were written for, when it is another than the tested one: the engine made
+    /// one row of the two and kept that rule's text, and of the tested rule's row only the place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_for: Option<String>,
     pub title: String,
     pub explanation: String,
     /// The AI's own rating, before any limit. This and the fields below are only kept for a
@@ -279,14 +283,20 @@ fn own_rating(f: &Finding, filed_by: FiledBy) -> Option<String> {
         .and_then(|s| s.severity)
 }
 
-/// What the AI wrote in `f`, a row of the tested rule.
+/// What the AI wrote in `f`, a row that counts under the tested rule.
 fn all_words(f: &Finding, filed_by: FiledBy) -> Words {
     Words {
+        written_for: (filed_by == FiledBy::AMergedRow).then(|| kept_rule(f)),
         ai_severity: own_rating(f, filed_by),
         code: Some(f.snippet.clone()).filter(|code| !code.trim().is_empty()),
         held: hold_of(f),
         ..told(f)
     }
+}
+
+/// The rule of the row the engine kept, when it joined several.
+fn kept_rule(f: &Finding) -> String {
+    unmarked_rule_id(grouping_rule_id(f)).to_string()
 }
 
 /// The title and the explanation alone.
@@ -308,9 +318,8 @@ const RAISED_BY_A_ROW_IT_TOOK_IN: &str = "a row collapsed into this one";
 /// place of the others. So the rule's own is known only when the row that was kept is the rule's
 /// and nothing it took in raised it, or when everything it took in is the rule's too.
 fn shared_with(f: &Finding, rule: &str, filed_by: FiledBy) -> Option<String> {
-    let kept = grouping_rule_id(f);
     if filed_by == FiledBy::AMergedRow {
-        return Some(unmarked_rule_id(kept).to_string());
+        return Some(kept_rule(f));
     }
     let raised = f
         .captures

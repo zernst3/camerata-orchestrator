@@ -241,6 +241,12 @@ fn word_lines<'a>(out: &mut String, p: &'a Place, said: &mut Vec<&'a Words>, rea
         return;
     }
     said.push(words);
+    if let Some(rule) = &words.written_for {
+        let whose = format!(
+            "these are the words of {rule}; the engine kept only the place of this rule's row"
+        );
+        wrapped(out, &whose);
+    }
     let parts = [
         ("title", words.title.as_str(), TITLE_CHARS),
         ("explanation", &words.explanation, EXPLANATION_CHARS),
