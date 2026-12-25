@@ -125,6 +125,8 @@ fn observations_whole_file_rows_and_rows_in_no_fix_never_pair() {
             convention_label: "x".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
+            checked_places: None,
         },
     ));
     let whole_file = row("a.rs", 0, "sub:z/1");

@@ -610,6 +610,8 @@ fn convention_row(path: &str) -> Finding {
         convention_label: "Monolith first".to_string(),
         standard_source: None,
         differs_from_default: None,
+        other_places: 0,
+        checked_places: None,
     }));
     f
 }

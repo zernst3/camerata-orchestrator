@@ -1196,7 +1196,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    |---|---|---|
    | **Defect** | An objective fault at this place. Act on it. | All problems |
    | **Deviation** (the workbook says a departure) | A consistency violation against the convention the codebase itself predominantly follows: "2 of 47 assessed endpoints do not use URI versioning". The numerator, the denominator (when it could be counted honestly) and the convention's own name come as separate fields, not prose to read. | All problems (per place) and Departures (one row per rule) |
-   | **Convention observed** | The codebase consistently follows this convention and there are zero violations. This is not filler: it is the decision set the inspection derived from the code, and it is what governance will later enforce. | Your conventions |
+   | **Convention observed** | The codebase follows this convention and nothing departs from it. When some of the places checked follow another accepted way, such as the rule's own default, the row says how many. This is not filler: it is the decision set the inspection derived from the code, and it is what governance will later enforce. | Your conventions |
    | **No convention** | No convention has been adopted here; the codebase is inconsistent with no clear majority. Exactly one row per rule, never one per place. | Your conventions |
    | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched, the model declined or a file the rule needed could not be read (for example it took longer to read than the **Batch highlight budget per file**, and the row names that budget and its value). An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
 
@@ -6251,7 +6251,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   count. It is not the group reviewer, which is the model step that makes rule groups.
 - **Kind**: what a row says. **Defect** (an objective fault), **Deviation** (a place that departs from
   a convention the codebase mostly follows; it caps at medium by default), **Convention observed** (the
-  codebase follows it everywhere; zero violations), **No convention** (the codebase is split with no
+  codebase follows it and nothing departs from it; the row says when some places do it another way), **No convention** (the codebase is split with no
   clear majority; one row per rule), **Not assessed** (the rule was armed but could not be evaluated;
   an honesty row), and **Unspecified** (a row that reached the screen with no kind: a gap in Camerata,
   shown in the Queue with an alarm chip).
