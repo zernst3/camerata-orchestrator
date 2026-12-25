@@ -2135,21 +2135,43 @@ pub(crate) async fn run_restart_start(
         .into_response()
 }
 
+/// The project an inspection is started for, blank for none. The app names it, because another window
+/// can open another project on this server between the screen and the press.
+#[derive(serde::Deserialize)]
+pub(crate) struct StartOf {
+    project_id: Option<String>,
+}
+
 pub(crate) async fn onboard_audit_start(
     State(state): State<AppState>,
+    axum::extract::Query(StartOf { project_id }): axum::extract::Query<StartOf>,
     Json(req): Json<AuditReq>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    let known = match project_id.as_deref() {
+        None => true,
+        Some("") => state.projects.active().is_none(),
+        Some(id) => state.projects.get(id).is_some(),
+    };
+    if !known {
+        let why = "the project this inspection is for is not open here. Open it again, then start";
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": why })),
+        )
+            .into_response();
+    }
     // A fresh start from the scan screen makes the spend checks (#564).
     let job_id = start_audit_job(
         &state,
         req,
         AuditJobOptions {
+            project_id: project_id.filter(|id| !id.is_empty()),
             spend_checks: true,
             ..AuditJobOptions::default()
         },
     )
     .await;
-    Json(serde_json::json!({ "job_id": job_id }))
+    Json(serde_json::json!({ "job_id": job_id })).into_response()
 }
 
 impl AuditReq {
