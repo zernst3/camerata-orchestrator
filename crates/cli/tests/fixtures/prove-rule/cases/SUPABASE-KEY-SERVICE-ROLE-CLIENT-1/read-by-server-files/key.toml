@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
 
-# The rule's text: "When the code shows that only server files read it, nothing has leaked yet: the name
-# is still a fault, less severe and the finding says so." The file's note on the severity floor: "so the
-# floor is high and not critical." `server-only` keeps lib/admin.ts out of the browser here.
+# The rule's text: "When the code shows that only server files read the variable, nothing has leaked
+# yet: the name is still a fault with severity high and the finding says so." `server-only` keeps
+# lib/admin.ts out of the browser here.
 [[case]]
 id = "public-name-read-on-the-server"
 rule = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"

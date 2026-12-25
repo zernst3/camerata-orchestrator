@@ -5,6 +5,11 @@ what came up while writing them: places where a rule's text leaves a severity or
 places where the tool got in the way, and the defaults that were taken instead of asking. No rule was
 changed. No model has read a case yet, so none of this comes from a run.
 
+**State after PR 1823:** the owner has answered the questions about severities, and the rule files hold
+the answers. The keys quote the new sentences. The points below are kept as they were asked. Still
+open: `mode=ro` stops one statement and not every write, so the example in
+`AI-APP-MODEL-OUTPUT-CHECKED-1` is not fully right.
+
 The three that matter most:
 
 1. `SEC-SIGNIN-RETURN-ADDRESS-EXACT-1` gives the same situation two severities, low and high.

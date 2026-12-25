@@ -15,6 +15,7 @@ rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
+highest_severity = "high"
 note = "The app sets the life of an owner's token to 180 days, and no request looks anything up. Blocking an owner doesn't end it."
 places = [
     { file = "pawline-portal/lib/auth.ts", marker = "session: { strategy: \"jwt\", maxAge: 180 * 24 * 60 * 60 }," },
