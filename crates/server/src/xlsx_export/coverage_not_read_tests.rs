@@ -217,7 +217,7 @@ fn rules_applied_is_a_row_of_rules_checked_not_a_gap() {
     let applied = rows_starting(&bytes, v::RULES_CHECKED, v::RULES_APPLIED_AREA);
     assert_eq!(applied.len(), 1, "{applied:?}");
     assert_eq!(applied[0][1], REPO, "{applied:?}");
-    assert_eq!(applied[0][2], "Javascript, Universal.", "{applied:?}");
+    assert_eq!(applied[0][2], "Security.", "{applied:?}");
     assert!(rows_starting(&bytes, v::NOT_CHECKED, v::RULES_APPLIED_AREA).is_empty());
 }
 

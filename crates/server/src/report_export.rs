@@ -852,8 +852,8 @@ pub use marking::*;
 /// - `Finding.status == "suppressed-baseline"` with NO client disposition this session ->
 ///   pre-existing accepted debt (not a new finding), same matrix treatment as `Ignored`.
 ///
-/// `DEP-AUDIT-1` findings are carved out of the scorecard/matrix/curated-findings
-/// entirely — they get their OWN table (§7 `dependency_snapshot`); mixing "your code has a
+/// `DEP-AUDIT-1` findings are carved out of the matrix and the curated findings
+/// entirely (the scorecard counts them in the Security row, #1789) — they get their OWN table (§7 `dependency_snapshot`); mixing "your code has a
 /// SQL-concat bug" and "your lockfile pins a CVE'd package" into one table would blur two
 /// very different remediation types (edit code vs. bump a version).
 pub fn build_report_json(
@@ -1401,89 +1401,12 @@ pub fn build_report_json_with_counts(
     curated_findings.sort_by_key(curated_group_sort_key);
     held_for_review_findings.sort_by_key(curated_group_sort_key);
 
-    // Scorecard: group by category, over code_findings (all of them, so an accepted
-    // high-severity item still shows up in the severity counts — only the STATUS chip
-    // ignores accepted/baseline risk, so "Action-needed" means genuinely open exposure).
-    #[allow(clippy::type_complexity)]
-    let mut by_category: std::collections::BTreeMap<
-        String,
-        Vec<&(&Finding, Disposition, String, String)>,
-    > = std::collections::BTreeMap::new();
-    for entry in &code_findings {
-        // C4-P2: `category_for_finding` (not the bare rule-id `category_for`) so an AI-tier
-        // finding with no corpus entry groups under its real semantic category (e.g.
-        // "Rls Policy") instead of a mangled rule-id-derived key — see that function's doc
-        // comment for the "0 rules checked" bug this closes.
-        by_category
-            .entry(category_for_finding(entry.0, corpus))
-            .or_default()
-            .push(entry);
-    }
-    // A category audited this run but with ZERO real findings must still get a scorecard
-    // row (status "Clean", audited_rules > 0, clean_rules == audited_rules) — otherwise a
-    // fully clean category is silently invisible in the scorecard instead of visibly
-    // reading "Clean", and the nice-to-have Action-needed -> Attention -> Clean ordering has
-    // no Clean rows to place.
-    for rid in &report.provenance.audited_rule_ids {
-        by_category.entry(category_for(rid, corpus)).or_default();
-    }
-    // C5-1 (coverage accounting): a rule counts as "matched this run" if it fired as a PRIMARY
-    // (`f.rule_id`) OR survived only as a merged `also_matches` member — a rule demoted into
-    // `also_matches` by `ai_audit::merge_location_group`/`merge_semantic_group` genuinely fired;
-    // it just lost the primary slot to another finding describing the same defect. Before this,
-    // `rule_ids_with_findings`/`rule_ids_with_any_finding` below only ever looked at the
-    // PRIMARY's own `rule_id`, so an absorbed rule — most commonly the deterministic rule a
-    // pre-fix merge used to demote behind an inflated AI primary (see `merge_semantic_group`'s
-    // `primary_rank` doc comment) — showed 0 findings in the Coverage sheet and was listed as
-    // "verified clean" even though it fired and was merged into a visible row. Keyed by each
-    // absorbed id's OWN category (via `category_for`, the same join `audited_rule_ids` uses just
-    // above) since an absorbed AI/adopted id can belong to a different category than the
-    // primary's — a member matched under ITS category, not necessarily the row's displayed one.
-    let mut matched_rule_ids_by_category: std::collections::BTreeMap<
-        String,
-        std::collections::HashSet<String>,
-    > = std::collections::BTreeMap::new();
     // A made-up id merged into another row counts under the library rule it was fitted to
     // (#742), as its own rows do.
     let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
     let counted = |id: &str| -> String { fits.get(id).map_or(id, |lib| *lib).to_string() };
-    for (f, _, _, _) in &code_findings {
-        let rule = crate::rule_fit::grouping_rule_id(f);
-        matched_rule_ids_by_category
-            .entry(category_for_finding(f, corpus))
-            .or_default()
-            .insert(rule.to_string());
-        // A library rule with a finding is counted in the rule's OWN area too, so its clean count
-        // there never says clean while Rules checked says it found a place. A fitted row already
-        // lives in that area (#742); a row whose category a reviewer edited lives in the edited
-        // area, and its rule is still found in its own (#742).
-        if corpus.is_some_and(|c| c.get_by_id(rule).is_some()) {
-            matched_rule_ids_by_category
-                .entry(category_for(rule, corpus))
-                .or_default()
-                .insert(rule.to_string());
-        }
-        for also_id in &f.also_matches {
-            let also_id = counted(also_id);
-            matched_rule_ids_by_category
-                .entry(category_for(&also_id, corpus))
-                .or_default()
-                .insert(also_id);
-        }
-        // H6: a rule that survived only as an absorbed site (`also_locations`) fired just as
-        // genuinely as one demoted into `also_matches`; counting it clean in its own category
-        // was the same false statement one channel over.
-        for site in &f.also_locations {
-            let site_rule = counted(&site.rule_id);
-            matched_rule_ids_by_category
-                .entry(category_for(&site_rule, corpus))
-                .or_default()
-                .insert(site_rule);
-        }
-    }
-    // The Fixes, the escalated places, the conventions and the problems by area of the reviewed
-    // report, worked out once from one partition of its rows. The scorecard and the cover count
-    // problems (one for each place) from it, the way the workbook's scorecard does.
+    // The Fixes, the escalated places, the conventions and the scorecard of the reviewed report,
+    // worked out once from one partition of its rows, as the workbook's are.
     let crate::xlsx_export::PdfSections {
         escalated: escalated_items,
         patterns: sub_group_patterns,
@@ -1491,143 +1414,9 @@ pub fn build_report_json_with_counts(
         dependency_upgrades,
         fixes: fix_facts,
         conventions,
-        problem_counts,
+        scorecard: scorecard_rows,
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
-    // What the ledger says of each selected rule: selection alone is never "checked".
-    use rule_results::RuleResult;
     let outcomes = reviewed.rule_outcomes();
-    // The area of a rule the engine always runs is listed too when that rule was not checked.
-    for (rid, _) in outcomes.unselected_gaps() {
-        by_category.entry(category_for(rid, corpus)).or_default();
-    }
-    let mut scorecard_rows: Vec<CategoryRowJson> = Vec::new();
-    for (category, entries) in &by_category {
-        let [critical, high, medium, low] = problem_counts.get(category).copied().unwrap_or([0; 4]);
-        let mut open_high_or_critical = false;
-        let mut open_lesser = false;
-        let mut rule_ids_with_findings: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
-        for entry in entries.iter() {
-            let f = entry.0;
-            let disposition = entry.1;
-            let severity = entry.3.as_str();
-            rule_ids_with_findings.insert(crate::rule_fit::grouping_rule_id(f).to_string());
-            // `Confirmed` is still open: the auditor has established that the finding is real,
-            // which is the opposite of it having been dealt with. Omitting it here would let a
-            // fully-reviewed scan of real criticals report its category as "Clean".
-            let still_open = matches!(
-                disposition,
-                Disposition::Unresolved
-                    | Disposition::Confirmed
-                    | Disposition::TechDebtNow
-                    | Disposition::TechDebtLater
-            );
-            if still_open {
-                match severity {
-                    "critical" | "high" => open_high_or_critical = true,
-                    _ => open_lesser = true,
-                }
-            }
-        }
-        // C5-1: fold in every rule id absorbed into THIS category via `also_matches` (see the
-        // doc comment on `matched_rule_ids_by_category` above) — a rule that only survived as a
-        // merged member still genuinely matched and must count toward `audited_rules`/never
-        // toward `clean_rules`.
-        if let Some(absorbed) = matched_rule_ids_by_category.get(category) {
-            rule_ids_with_findings.extend(absorbed.iter().cloned());
-        }
-        let audited_in_category: Vec<&str> = report
-            .provenance
-            .audited_rule_ids
-            .iter()
-            .map(String::as_str)
-            .filter(|rid| category_for(rid, corpus) == *category)
-            .collect();
-        // Each selected rule counts by what the ledger says of it. A row under the rule (a
-        // convention, or a problem a reviewer moved to another area) keeps it from reading clean
-        // here. A report with no ledger has only its findings to go by.
-        let tally = rule_results::ResultTally::of(audited_in_category.iter().map(|rid| {
-            let has_row = rule_ids_with_findings.contains(*rid);
-            match outcomes.get(rid).map(|o| (o.result, o.gap)) {
-                Some((RuleResult::Clean, gap)) if has_row => (RuleResult::NotShownClean, gap),
-                None if has_row => (RuleResult::NotShownClean, false),
-                Some(outcome) => outcome,
-                None => (RuleResult::Clean, false),
-            }
-        }))
-        .with_unselected_gaps(
-            outcomes
-                .unselected_gaps()
-                .filter(|(rid, _)| category_for(rid, corpus) == *category)
-                .map(|(_, result)| result),
-        );
-        let nothing_found = critical + high + medium + low == 0;
-        // C4-P2: "rules checked" for this category is the selected rules the ledger shows as
-        // checked, plus every DISTINCT other rule id that fired a finding here. An AI-tier
-        // finding's invented rule id is never in `provenance.audited_rule_ids` (the AI tier
-        // doesn't pre-declare which ids it might invent), so without this a category whose
-        // only findings are AI-tier reads "0 rules checked" next to a nonzero finding count:
-        // you cannot find a violation of a rule you never checked. "Clean" is said of a
-        // selected rule only, which an ad hoc id can never be.
-        let audited_rules = tally.checked
-            + rule_ids_with_findings
-                .iter()
-                .filter(|rid| !audited_in_category.contains(&rid.as_str()))
-                .count();
-        let clean_rules = tally.clean;
-        let status = if nothing_found && audited_rules == 0 {
-            // Not one rule of the area was checked in full, so nothing is known to be clean.
-            if tally.partly > 0 {
-                "Partly checked"
-            } else if tally.with_gap > 0 {
-                "Not checked"
-            } else {
-                "Nothing to check"
-            }
-        } else if nothing_found && tally.with_gap > 0 {
-            "Partly checked"
-        } else if nothing_found {
-            // No problem in this area: it is never marked for action.
-            "Clean"
-        } else if open_high_or_critical {
-            "Action-needed"
-        } else if open_lesser {
-            // Medium or low: an area with a problem still open is never clean.
-            "Attention"
-        } else if tally.with_gap > 0 {
-            // Every problem in it is accepted and there may be more.
-            "Partly checked"
-        } else {
-            // Every problem in it is accepted.
-            "Clean"
-        };
-        scorecard_rows.push(CategoryRowJson {
-            category: category.clone(),
-            critical,
-            high,
-            medium,
-            low,
-            status: status.to_string(),
-            audited_rules,
-            clean_rules,
-            rules_with_gap: tally.with_gap,
-            rules_nothing_to_check: tally.nothing_to_check,
-            rules_line: rule_results::scorecard_rules_line(audited_rules, clean_rules, tally),
-        });
-    }
-    // Nice-to-have: Action-needed -> Attention -> Clean, not BTreeMap-alphabetical — the
-    // categories that most need a reader's attention lead the table.
-    scorecard_rows.sort_by(|a, b| {
-        fn rank(status: &str) -> u8 {
-            match status {
-                "Action-needed" => 0,
-                "Attention" => 1,
-                "Not checked" | "Partly checked" => 2,
-                _ => 3,
-            }
-        }
-        (rank(&a.status), &a.category).cmp(&(rank(&b.status), &b.category))
-    });
 
     // ── What's healthy: audited rules with ZERO real (non-FP) findings ───────────
     // Capped (S6) at grounded-citation rules first, then whatever else fits, so a large
@@ -1635,7 +1424,7 @@ pub fn build_report_json_with_counts(
     // remainder is summarized in one honest count line instead of silently dropped.
     const WHATS_HEALTHY_CAP: usize = PDF_MAX_HEALTHY_RULES;
     // C5-1: a rule that only survived a merge as an absorbed `also_matches` member (never its
-    // own primary row) still genuinely fired this run — see `matched_rule_ids_by_category`'s doc
+    // own primary row) still genuinely fired this run — see `xlsx_export/scorecard.rs` and its
     // comment above for the full "0 in Coverage, listed as verified clean" bug this closes.
     // "Healthy" is global (not per-category, unlike the scorecard above), so this folds every
     // `also_matches` id in directly rather than going through the per-category map.
@@ -1692,9 +1481,9 @@ pub fn build_report_json_with_counts(
         // (nothing in its scope here, a row that carries it) is not healthy either. With several
         // services the per-service cells below decide.
         .filter(|rid| {
-            outcomes
-                .get(rid)
-                .is_none_or(|o| !o.gap && (several_services || o.result == RuleResult::Clean))
+            outcomes.get(rid).is_none_or(|o| {
+                !o.gap && (several_services || o.result == rule_results::RuleResult::Clean)
+            })
         })
         .filter_map(|rid| {
             let services = |holds: fn(&crate::scan_ledger::CellState) -> bool| -> Vec<String> {

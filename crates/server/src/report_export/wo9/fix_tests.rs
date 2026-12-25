@@ -23,16 +23,17 @@ const RULES_AT_LINE: [&str; 6] = [
     "AI-SECRET-EXPOSURE-2",
 ];
 const FILE_RULE: &str = "SEC-NO-SECRET-FILE-1";
-const AREAS: [&str; 6] = [
-    "Universal",
-    "Javascript",
-    "Supabase Secrets",
-    "Secret Exposure",
-    "Secret Exposure",
-    "Secret Exposure",
+/// The problem category each of them was found with.
+const CATEGORIES: [&str; 6] = [
+    "secret-exposure",
+    "secret-exposure",
+    "authorization",
+    "secret-exposure",
+    "secret-exposure",
+    "secret-exposure",
 ];
 
-fn secret_row(rule: &str, area: &str, severity: &str, line: usize) -> Finding {
+fn secret_row(rule: &str, category: &str, severity: &str, line: usize) -> Finding {
     Finding {
         repo: "acme/portal".to_string(),
         path: ".env.production".to_string(),
@@ -42,22 +43,22 @@ fn secret_row(rule: &str, area: &str, severity: &str, line: usize) -> Finding {
         snippet: format!("KEY_{rule}=redacted"),
         detail: format!("A real credential is committed to the repository, flagged by {rule}."),
         effort: Some("low".to_string()),
-        category: Some(area.to_string()),
+        category: Some(category.to_string()),
         fix_specific: Some(format!("Rotate the credential and remove it ({rule}).")),
         located: true,
         ..Finding::default()
     }
 }
 
-/// Six rules at `.env.production:6` in four areas, and the file itself (line 0), all escalated.
+/// Six rules at `.env.production:6` in two areas, and the file itself (line 0), all escalated.
 fn secret_report() -> SealedReport {
     let mut report = crate::release_gate::test_scan_report();
     let mut rows: Vec<Finding> = RULES_AT_LINE
         .iter()
-        .zip(AREAS)
-        .map(|(rule, area)| secret_row(rule, area, "critical", 6))
+        .zip(CATEGORIES)
+        .map(|(rule, category)| secret_row(rule, category, "critical", 6))
         .collect();
-    rows.push(secret_row(FILE_RULE, "Universal", "critical", 0));
+    rows.push(secret_row(FILE_RULE, "secret-exposure", "critical", 0));
     for r in &mut rows {
         r.review.escalation_state = EscalationState::Escalated;
     }
@@ -213,9 +214,9 @@ fn a_whole_file_place_prints_the_file_alone() {
 #[test]
 fn effort_is_the_largest_band_counted_once_and_the_order_is_never_later_than_a_member() {
     let mut report = crate::release_gate::test_scan_report();
-    let mut a = secret_row("SEC-A-1", "Universal", "high", 6);
+    let mut a = secret_row("SEC-A-1", "secret-exposure", "high", 6);
     a.effort = Some("low".to_string());
-    let mut b = secret_row("SEC-B-1", "Javascript", "high", 6);
+    let mut b = secret_row("SEC-B-1", "secret-exposure", "high", 6);
     b.effort = Some("high".to_string());
     report.findings = vec![a, b];
     let reviewed = reviewed_of(&report.seal(), &[]);
@@ -548,7 +549,7 @@ fn the_top_three_never_names_one_place_twice_even_when_two_fixes_share_it() {
     // Fixes that share a.ts:6. The box names a.ts:6 once.
     let mut report = crate::release_gate::test_scan_report();
     let row = |rule: &str, path: &str| {
-        let mut f = secret_row(rule, "Universal", "critical", 6);
+        let mut f = secret_row(rule, "secret-exposure", "critical", 6);
         f.path = path.to_string();
         f
     };
@@ -576,53 +577,71 @@ fn a_secret_file_its_line_and_the_rules_around_it_take_one_entry_of_the_top_thre
     // The supabase shape: the file (whole file), line 6 flagged by a group that also holds the
     // example file's line 6, and line 6 flagged by a group of its own; then two unrelated criticals.
     let mut report = crate::release_gate::test_scan_report();
-    let at = |rule: &str, area: &str, severity: &str, path: &str, line: usize| {
-        let mut f = secret_row(rule, area, severity, line);
+    let at = |rule: &str, category: &str, severity: &str, path: &str, line: usize| {
+        let mut f = secret_row(rule, category, severity, line);
         f.path = path.to_string();
         f
     };
     report.findings = vec![
-        at(FILE_RULE, "Universal", "critical", ".env.production", 0),
+        at(
+            FILE_RULE,
+            "secret-exposure",
+            "critical",
+            ".env.production",
+            0,
+        ),
         at(
             RULES_AT_LINE[0],
-            "Universal",
+            "secret-exposure",
             "critical",
             ".env.production",
             6,
         ),
-        at(RULES_AT_LINE[0], "Universal", "low", ".env.example", 6),
+        at(
+            RULES_AT_LINE[0],
+            "secret-exposure",
+            "low",
+            ".env.example",
+            6,
+        ),
         at(
             RULES_AT_LINE[1],
-            "Javascript",
+            "secret-exposure",
             "critical",
             ".env.production",
             6,
         ),
-        at(RULES_AT_LINE[1], "Javascript", "low", ".env.example", 6),
+        at(
+            RULES_AT_LINE[1],
+            "secret-exposure",
+            "low",
+            ".env.example",
+            6,
+        ),
         at(
             RULES_AT_LINE[2],
-            "Supabase Secrets",
+            "secret-exposure",
             "critical",
             ".env.production",
             6,
         ),
         at(
             RULES_AT_LINE[3],
-            "Secret Exposure",
+            "secret-exposure",
             "critical",
             ".env.production",
             6,
         ),
         at(
             "SEC-NO-UNAUTH-CHARGE-1",
-            "Authorization",
+            "authorization",
             "critical",
             "supabase/functions/charge/index.ts",
             14,
         ),
         at(
             "SEC-VERIFY-JWT-1",
-            "Authorization",
+            "authorization",
             "critical",
             "supabase/config.toml",
             30,
@@ -665,7 +684,7 @@ fn an_ai_row_in_a_fix_is_named_by_its_own_rule_never_by_the_rule_that_grounds_it
     let mut report = crate::release_gate::test_scan_report();
     let mut ai = secret_row(
         "AI-SERVICE-ROLE-KEY-EXPOSED-TO-CLIENT",
-        "Secret Exposure",
+        "secret-exposure",
         "critical",
         6,
     );
@@ -677,8 +696,8 @@ fn an_ai_row_in_a_fix_is_named_by_its_own_rule_never_by_the_rule_that_grounds_it
     // AI rule among the rules of the Fix.
     report.findings = vec![
         ai,
-        secret_row(RULES_AT_LINE[0], "Universal", "critical", 6),
-        secret_row(RULES_AT_LINE[0], "Universal", "critical", 9),
+        secret_row(RULES_AT_LINE[0], "secret-exposure", "critical", 6),
+        secret_row(RULES_AT_LINE[0], "secret-exposure", "critical", 9),
     ];
     let reviewed = reviewed_of(&report.seal(), &[]);
 
@@ -707,7 +726,7 @@ fn top_three_places(rows: Vec<(&str, &str, &str, usize)>) -> Vec<(String, usize)
     report.findings = rows
         .into_iter()
         .map(|(rule, severity, path, line)| {
-            let mut f = secret_row(rule, "Universal", severity, line);
+            let mut f = secret_row(rule, "secret-exposure", severity, line);
             f.path = path.to_string();
             f
         })

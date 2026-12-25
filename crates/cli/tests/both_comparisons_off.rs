@@ -1,7 +1,9 @@
 //! An inspection with both comparisons switched off gives what it gave before they were there
 //! (#1776): `fixtures/both-comparisons-off.txt` was written by the code without the comparison of an
 //! app with its database, from the two projects that hold the faults of both comparisons. It holds
-//! the saved report and what the reviewer is told, byte for byte.
+//! the saved report and what the reviewer is told, byte for byte. The comparison of an app with its
+//! server was already in that code, switched off, so for it the record shows only that nothing of it
+//! comes in, not that the inspection is the same as before it was written.
 //!
 //! Times, random values and what the rule library alone decides are taken out first ([`steady`]), so
 //! a new rule does not change the file. When another change does, write it again with

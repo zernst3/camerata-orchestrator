@@ -1,4 +1,4 @@
-//! The review table's state tabs, chips and search (#1137): which rows the table shows.
+//! The review table's state tabs, areas, chips and search (#1137, #1789): which rows the table shows.
 //!
 //! One pure judgment, [`visible_in`], answers "does this view show this row". A jump to another
 //! finding asks [`reveal`] for the view that does, so the reviewer lands on the row and not on a
@@ -6,8 +6,11 @@
 
 use std::collections::BTreeSet;
 
+use camerata_api_types::areas;
 use camerata_api_types::decisions::DecisionState;
 use camerata_api_types::review_view::{Marker, SiteRow};
+
+use super::state::TreeIndex;
 
 /// One tab: a decision state, or Held, or every row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -140,7 +143,8 @@ impl Chip {
     }
 }
 
-/// What the table shows: a tab, the chips on, and the words typed in the search box.
+/// What the table shows: a tab, one area or all, the chips on, and the words typed in the search
+/// box. A row must pass every one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ViewState {
     pub tab: StateTab,
@@ -148,6 +152,8 @@ pub struct ViewState {
     /// Empty shows every row. Otherwise every word must appear, in any order, in the row's rule
     /// id, file, headline or detail (case ignored).
     pub query: String,
+    /// The node id of the one area shown (`cat:ai`), or every area.
+    pub area: Option<String>,
 }
 
 impl ViewState {
@@ -155,6 +161,39 @@ impl ViewState {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// One area of the tree, as the table's area filter shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaChoice {
+    /// The area's node id, what [`ViewState::area`] holds.
+    pub node: String,
+    pub label: String,
+    /// The findings that still need a decision. A row the engine ruled out is not one of them,
+    /// though the Unresolved tab lists it.
+    pub open: usize,
+    pub sites: usize,
+}
+
+/// The areas of the tree in the order of the one list, each with how many findings are open. The
+/// counts are the server's for the whole inspection, also while rows are still being read.
+pub fn area_choices(index: &TreeIndex) -> Vec<AreaChoice> {
+    let mut nodes: Vec<_> = index.roots().collect();
+    nodes.sort_by_key(|n| areas::rank_of_node_id(&n.id));
+    nodes
+        .into_iter()
+        .map(|n| AreaChoice {
+            node: n.id.clone(),
+            label: n.label.clone(),
+            open: n.counts.open,
+            sites: n.counts.sites,
+        })
+        .collect()
+}
+
+/// Whether `row` is in the area with the node id `area`.
+fn in_area(row: &SiteRow, area: &str) -> bool {
+    row.group_path.first().is_some_and(|node| node == area)
 }
 
 /// Whether the search words all appear in the row.
@@ -176,11 +215,12 @@ pub fn visible_in(view: &ViewState, row: &SiteRow) -> bool {
     view.tab.holds(row)
         && view.chips.iter().all(|c| c.holds(row))
         && matches_query(row, &view.query)
+        && view.area.as_deref().is_none_or(|area| in_area(row, area))
 }
 
 /// The view a jump to `row` should land on: `view` itself when it already shows the row, else the
 /// least change that does. A tab that hides the row becomes the row's own tab; a chip the row
-/// does not carry and a search that does not match it are cleared. Returns the new view and
+/// does not carry, a search that does not match it and another area are cleared. Returns the new view and
 /// whether anything changed.
 pub fn reveal(view: &ViewState, row: &SiteRow) -> (ViewState, bool) {
     if visible_in(view, row) {
@@ -198,6 +238,7 @@ pub fn reveal(view: &ViewState, row: &SiteRow) -> (ViewState, bool) {
     if !matches_query(row, &next.query) {
         next.query.clear();
     }
+    next.area = next.area.filter(|area| in_area(row, area));
     (next, true)
 }
 
@@ -292,6 +333,7 @@ mod tests {
             tab: StateTab::Unresolved,
             chips: [Chip::Escalated].into(),
             query: "zzzz-not-here".into(),
+            area: Some("cat:not-its-area".into()),
         };
         assert!(!visible_in(&hiding, &decided));
         let (next, changed) = reveal(&hiding, &decided);
@@ -299,6 +341,77 @@ mod tests {
         assert!(visible_in(&next, &decided), "the row shows after the jump");
         assert_eq!(next.tab, tab_of(&decided), "the tab became the row's own");
         assert!(next.query.is_empty(), "the search that hid it is cleared");
+        assert_eq!(next.area, None, "the area that hid it is cleared");
+    }
+
+    #[test]
+    fn an_area_shows_only_its_own_rows_together_with_the_tab_the_chips_and_the_search() {
+        let all = rows();
+        let area = row_where(|r| r.markers.contains(&Marker::Outlier) && r.decision.is_none())
+            .group_path[0]
+            .clone();
+        let in_view = |view: &ViewState| -> Vec<SiteRow> {
+            let shown = all.iter().filter(|r| visible_in(view, r));
+            shown.cloned().collect()
+        };
+        let only = ViewState {
+            area: Some(area.clone()),
+            ..ViewState::default()
+        };
+        assert!(!only.is_default());
+        let of_area = in_view(&only);
+        assert!(!of_area.is_empty() && of_area.len() < all.len());
+        assert!(of_area.iter().all(|r| r.group_path[0] == area));
+
+        let narrow = ViewState {
+            tab: StateTab::Unresolved,
+            chips: [Chip::Outlier].into(),
+            ..only
+        };
+        let narrowed = in_view(&narrow);
+        assert!(!narrowed.is_empty() && narrowed.len() < of_area.len());
+        assert!(narrowed.iter().all(|r| r.group_path[0] == area
+            && r.decision.is_none()
+            && r.markers.contains(&Marker::Outlier)));
+        let search = ViewState {
+            query: narrowed[0].path.clone(),
+            ..narrow
+        };
+        assert!(in_view(&search).contains(&narrowed[0]));
+        assert!(in_view(&search).len() <= narrowed.len());
+    }
+
+    /// The number on each area is the number of rows the Unresolved tab shows in it.
+    #[test]
+    fn every_area_says_how_many_findings_are_open_in_it() {
+        let data = dataset_base();
+        let index = TreeIndex::new(&data.tree);
+        let choices = area_choices(&index);
+        let roots: BTreeSet<&str> = index.roots().map(|n| n.id.as_str()).collect();
+        assert_eq!(choices.len(), roots.len());
+        for choice in &choices {
+            let view = ViewState {
+                tab: StateTab::Unresolved,
+                area: Some(choice.node.clone()),
+                ..ViewState::default()
+            };
+            let shown = data.rows.iter().filter(|r| visible_in(&view, r)).count();
+            assert_eq!(choice.open, shown, "{}", choice.label);
+        }
+        assert!(choices.iter().any(|c| c.open > 0 && c.open < c.sites));
+    }
+
+    #[test]
+    fn a_jump_inside_the_area_keeps_it() {
+        let row = row_where(|r| r.decision.is_some());
+        let view = ViewState {
+            tab: StateTab::Unresolved,
+            area: Some(row.group_path[0].clone()),
+            ..ViewState::default()
+        };
+        let (next, changed) = reveal(&view, &row);
+        assert!(changed);
+        assert_eq!(next.area, view.area);
     }
 
     #[test]

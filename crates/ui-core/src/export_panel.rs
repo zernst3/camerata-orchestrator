@@ -13,6 +13,10 @@ pub const HELP_TITLE: &str = "Export product";
 /// The panel's heading.
 pub const HEADING: &str = "Export product (ZIP: PDF + Excel + JSON)";
 
+/// The line beside the package button while a filter narrows the table (#1789).
+pub const PACKAGE_HOLDS_ALL: &str =
+    "A filter is on. The package holds all findings, not only the ones shown.";
+
 /// The PDF sections the panel names, spelled as the PDF names them.
 pub const NAMED_PDF_SECTIONS: [&str; 8] = [
     "Executive summary",

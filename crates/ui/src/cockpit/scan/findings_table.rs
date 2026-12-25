@@ -845,6 +845,8 @@ pub(in crate::cockpit) fn FindingsTable(
         }
         state
     });
+    let narrowed = use_memo(move || !handle.signal().read().filters.is_empty());
+    crate::cockpit::export_gate::use_narrowed_table("queue", narrowed);
     // The site keys this table holds NOW, so the export panel can say how many held rows are here
     // and how many are only in Review. Read off the table's own rows each time they change (a row
     // decided and removed leaves the set, even if its write was never stored), not once at mount.
@@ -2631,6 +2633,7 @@ fn HeldGalleryPage(props: HeldGalleryProps) -> Element {
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
             read: Signal::new(crate::cockpit::export_gate::GateRead::Read),
+            narrowed: Signal::new(Default::default()),
         }
     });
     rsx! {

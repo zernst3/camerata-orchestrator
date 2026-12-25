@@ -1,0 +1,5502 @@
+{
+ "cards": [
+  [
+   "acme/app\u0000src/a12.rs\u00004958969bd0c42ada\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a13.rs\u0000fe47ca5150cab3f0\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a11.rs\u00003f57bdc7446b5abe\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a7.rs\u000065d87b635e0164f7\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a6.rs\u0000e90b12e981d11da0\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a19.rs\u00000a883b4a420b3e44\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a8.rs\u00004f5b1ee54cceda89\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/a27.rs\u0000ee6df07d84ad244b\u00000",
+   "kept",
+   true
+  ],
+  [
+   "acme/app\u0000src/invented.rs\u000058824d53479d6d50\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a9.rs\u000054e861da728d60e0\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/db.rs\u00003715d7b42f580e56\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/db.rs\u000049428db439e142ac\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/tools.py\u00008604ab65b2a8f27b\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/db.rs\u0000269c61b42640db40\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a6.rs\u000067e0ab84ef57bfbb\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a11.rs\u00008519b6b070bc8dc0\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/invented.rs\u0000d54bc856b04eb0c6\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/tools.py\u000098560327c0a11214\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a5.rs\u00008b2114ce70fae3e4\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/invented.rs\u00009ac1cfec8de62022\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a23.rs\u000070673fff312ac446\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a39.rs\u00004df7bbca9d05b536\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a22.rs\u00005d44bc6184baae44\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a29.rs\u00004fbfb8a267b03cfc\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a30.rs\u0000a362434f7c67975c\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a19.rs\u0000f94ab5e0ca64df90\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a34.rs\u00005287d19702e5889a\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a33.rs\u000007958567cce99a48\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a20.rs\u000008dc8323f0da1b24\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a39.rs\u00006e76e54d2f65fbb4\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a5.rs\u00007015b5b140f678c3\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a17.rs\u0000312a26105ecf6ef0\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a23.rs\u0000cce6ce53ec747e38\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a34.rs\u0000259ff2848120903d\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a10.rs\u0000a853377a902f1c56\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a18.rs\u0000f636edea0936fcdf\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a26.rs\u0000f8985fd71a762718\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a22.rs\u0000d84a81bf8480e7b8\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a1.rs\u00007acd9079a850f30c\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a31.rs\u00003fa67e5f08dd0480\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a1.rs\u0000981a2f2b6ac43bd2\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a36.rs\u0000f8081536cbd4a3ee\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a38.rs\u00006a4397afdd892aac\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a28.rs\u00004cdb147fea84118f\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a21.rs\u000075534a960b2c3f06\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a0.rs\u000094287e0f64009aa6\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a28.rs\u0000443d9f8094b8817e\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/a1.rs\u000096e6285923d6858a\u00000",
+   "kept",
+   null
+  ],
+  [
+   "acme/app\u0000src/thrown1.rs\u00000a9afb2ccc30255e\u00000",
+   "thrown_out",
+   null
+  ],
+  [
+   "acme/app\u0000src/thrown0.rs\u00008185facc13c08a78\u00000",
+   "thrown_out",
+   null
+  ]
+ ],
+ "counts": {
+  "below_the_line": 0,
+  "decided": 64,
+  "escalated": 0,
+  "held": 50,
+  "new_since_decision": 0,
+  "outliers": 0,
+  "sites": 126,
+  "stale": 0,
+  "unplaced": 0
+ },
+ "decisions": [
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000001",
+   "inherited_from": null,
+   "kept_own": [],
+   "key": "acme/app\u0000src/invented.rs\u000058824d53479d6d50\u00000",
+   "needed_me": null,
+   "reason": "",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000002",
+   "inherited_from": null,
+   "kept_own": [],
+   "key": "acme/app\u0000src/z.rs\u00000aca7f2ccc58766c\u00000",
+   "needed_me": null,
+   "reason": "It is a test file.",
+   "replaces": null,
+   "revoked_at": null,
+   "ruling_scope": "this_rule",
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "false_positive"
+  },
+  {
+   "applies_to": [
+    "acme/app\u0000src/db.rs\u0000269c61b42640db40\u00000",
+    "acme/app\u0000src/db.rs\u00003715d7b42f580e56\u00000",
+    "acme/app\u0000src/db.rs\u000049428db439e142ac\u00000",
+    "acme/app\u0000src/invented.rs\u000038d86848a227ed17\u00000",
+    "acme/app\u0000src/tools.py\u00008604ab65b2a8f27b\u00000"
+   ],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [
+    "acme/app\u0000src/a25.rs\u0000939721206a2d8b3c\u00000"
+   ],
+   "id": "dec-000003",
+   "inherited_from": null,
+   "kept_own": [],
+   "key": "cat:injection",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": {
+    "node": "cat:injection"
+   },
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000003.00000",
+   "inherited_from": "dec-000003",
+   "kept_own": [],
+   "key": "acme/app\u0000src/db.rs\u0000269c61b42640db40\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000003.00001",
+   "inherited_from": "dec-000003",
+   "kept_own": [],
+   "key": "acme/app\u0000src/db.rs\u00003715d7b42f580e56\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000003.00002",
+   "inherited_from": "dec-000003",
+   "kept_own": [],
+   "key": "acme/app\u0000src/db.rs\u000049428db439e142ac\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000003.00003",
+   "inherited_from": "dec-000003",
+   "kept_own": [],
+   "key": "acme/app\u0000src/invented.rs\u000038d86848a227ed17\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000003.00004",
+   "inherited_from": "dec-000003",
+   "kept_own": [],
+   "key": "acme/app\u0000src/tools.py\u00008604ab65b2a8f27b\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [
+    "acme/app\u0000src/a11.rs\u00003f57bdc7446b5abe\u00000",
+    "acme/app\u0000src/a12.rs\u00004958969bd0c42ada\u00000",
+    "acme/app\u0000src/a13.rs\u0000fe47ca5150cab3f0\u00000",
+    "acme/app\u0000src/a16.rs\u000065d3193d117e7212\u00000",
+    "acme/app\u0000src/a17.rs\u0000895280eb3f644a25\u00000",
+    "acme/app\u0000src/a3.rs\u000079d59d12eec09b72\u00000",
+    "acme/app\u0000src/a6.rs\u0000e90b12e981d11da0\u00000",
+    "acme/app\u0000src/a7.rs\u000065d87b635e0164f7\u00000"
+   ],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [
+    "acme/app\u0000src/a10.rs\u00007aad340cb8296b0a\u00000",
+    "acme/app\u0000src/a14.rs\u0000bd60b913fc95ffd2\u00000",
+    "acme/app\u0000src/a15.rs\u0000ac3da5c19d223c40\u00000",
+    "acme/app\u0000src/a4.rs\u0000a5ff8974ade84abe\u00000",
+    "acme/app\u0000src/a9.rs\u0000faa96e0863e13aa4\u00000"
+   ],
+   "id": "dec-000004",
+   "inherited_from": null,
+   "kept_own": [],
+   "key": "cat:arch-conformance",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": {
+    "node": "cat:arch-conformance"
+   },
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00000",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a11.rs\u00003f57bdc7446b5abe\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00001",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a12.rs\u00004958969bd0c42ada\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00002",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a13.rs\u0000fe47ca5150cab3f0\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00003",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a16.rs\u000065d3193d117e7212\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00004",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a17.rs\u0000895280eb3f644a25\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00005",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a3.rs\u000079d59d12eec09b72\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00006",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a6.rs\u0000e90b12e981d11da0\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000004.00007",
+   "inherited_from": "dec-000004",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a7.rs\u000065d87b635e0164f7\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [
+    "acme/app\u0000package-lock.json\u0000864b33b5bcae1f76\u00000",
+    "acme/app\u0000src/a1.rs\u00007acd9079a850f30c\u00000",
+    "acme/app\u0000src/a1.rs\u000096e6285923d6858a\u00000",
+    "acme/app\u0000src/a1.rs\u0000981a2f2b6ac43bd2\u00000",
+    "acme/app\u0000src/a11.rs\u0000f90472cac941e89a\u00000",
+    "acme/app\u0000src/a12.rs\u0000b5ba6e6acd24dc84\u00000",
+    "acme/app\u0000src/a12.rs\u0000bd2d962f3e664ab8\u00000",
+    "acme/app\u0000src/a13.rs\u0000062a085e90c51208\u00000",
+    "acme/app\u0000src/a13.rs\u0000356db796557acc58\u00000",
+    "acme/app\u0000src/a16.rs\u00000c02dfbcd6ebe1cb\u00000",
+    "acme/app\u0000src/a17.rs\u0000312a26105ecf6ef0\u00000",
+    "acme/app\u0000src/a18.rs\u0000630960af70691c88\u00000",
+    "acme/app\u0000src/a18.rs\u0000ca3339bbb960189c\u00000",
+    "acme/app\u0000src/a18.rs\u0000f636edea0936fcdf\u00000",
+    "acme/app\u0000src/a2.rs\u0000158ae511a98a1907\u00000",
+    "acme/app\u0000src/a2.rs\u00004a7dea8dbc7f03b0\u00000",
+    "acme/app\u0000src/a2.rs\u0000dde2e88fa933c290\u00000",
+    "acme/app\u0000src/a21.rs\u000015a2529bac689364\u00000",
+    "acme/app\u0000src/a21.rs\u000017557e6d43608fd4\u00000",
+    "acme/app\u0000src/a21.rs\u000075534a960b2c3f06\u00000",
+    "acme/app\u0000src/a22.rs\u000034e627a6fb66bb30\u00000",
+    "acme/app\u0000src/a22.rs\u0000d84a81bf8480e7b8\u00000",
+    "acme/app\u0000src/a23.rs\u000030ab0cdb2fb4ce84\u00000",
+    "acme/app\u0000src/a23.rs\u0000cce6ce53ec747e38\u00000",
+    "acme/app\u0000src/a26.rs\u0000016d052b1d4bbf31\u00000",
+    "acme/app\u0000src/a27.rs\u00003a59b4189eae36a8\u00000",
+    "acme/app\u0000src/a28.rs\u0000443d9f8094b8817e\u00000",
+    "acme/app\u0000src/a28.rs\u00004cdb147fea84118f\u00000",
+    "acme/app\u0000src/a28.rs\u0000c347e6c8e20d994c\u00000",
+    "acme/app\u0000src/a3.rs\u00002d92971b02ae5c6b\u00000",
+    "acme/app\u0000src/a3.rs\u00003bd541ba3686cd74\u00000",
+    "acme/app\u0000src/a31.rs\u000025fcbba5d28b9c12\u00000",
+    "acme/app\u0000src/a31.rs\u000065a6a31c67b78980\u00000",
+    "acme/app\u0000src/a32.rs\u00008bdf5fc44ad3b778\u00000",
+    "acme/app\u0000src/a32.rs\u00009625d959a29438c6\u00000",
+    "acme/app\u0000src/a32.rs\u0000e6f3642191affbc4\u00000",
+    "acme/app\u0000src/a33.rs\u0000234673ae4e1570ac\u00000",
+    "acme/app\u0000src/a33.rs\u0000fbcea9d02dab4d4d\u00000",
+    "acme/app\u0000src/a36.rs\u0000c4f675ca5d9a4c8b\u00000",
+    "acme/app\u0000src/a36.rs\u0000f8081536cbd4a3ee\u00000",
+    "acme/app\u0000src/a37.rs\u0000b8ca124012ae3b24\u00000",
+    "acme/app\u0000src/a37.rs\u0000cb2a9cdeeecb14ec\u00000",
+    "acme/app\u0000src/a38.rs\u00006a4397afdd892aac\u00000",
+    "acme/app\u0000src/a6.rs\u0000398a25464b2b77f7\u00000",
+    "acme/app\u0000src/a7.rs\u000046f2dbb8932e57f4\u00000",
+    "acme/app\u0000src/a7.rs\u0000ff5db77f8c75bb04\u00000",
+    "acme/app\u0000src/a8.rs\u0000225d40862e95eada\u00000",
+    "acme/app\u0000src/a8.rs\u00009a50d776888e8d96\u00000",
+    "acme/app\u0000src/invented.rs\u0000d54bc856b04eb0c6\u00000"
+   ],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [
+    "acme/app\u0000src/a0.rs\u000094287e0f64009aa6\u00000",
+    "acme/app\u0000src/a0.rs\u0000a800a56911a1aea8\u00000",
+    "acme/app\u0000src/a10.rs\u00006cab7ed089bd3c38\u00000",
+    "acme/app\u0000src/a10.rs\u0000a853377a902f1c56\u00000",
+    "acme/app\u0000src/a14.rs\u00006cc8d7396539d47c\u00000",
+    "acme/app\u0000src/a15.rs\u0000750b44376bd15584\u00000",
+    "acme/app\u0000src/a15.rs\u00009265df73d6a02267\u00000",
+    "acme/app\u0000src/a19.rs\u0000d2bcbbf76e036251\u00000",
+    "acme/app\u0000src/a20.rs\u0000cdd001f24a113306\u00000",
+    "acme/app\u0000src/a20.rs\u0000f46be3ba9b15bc72\u00000",
+    "acme/app\u0000src/a24.rs\u00009930d4ecb0d46740\u00000",
+    "acme/app\u0000src/a24.rs\u0000b1b33b109b2690fb\u00000",
+    "acme/app\u0000src/a25.rs\u00001c9ca68490427d37\u00000",
+    "acme/app\u0000src/a26.rs\u0000f8985fd71a762718\u00000",
+    "acme/app\u0000src/a27.rs\u000078427b09278352ce\u00000",
+    "acme/app\u0000src/a29.rs\u0000d613f7f751c1cc88\u00000",
+    "acme/app\u0000src/a29.rs\u0000e108fb54e1f85330\u00000",
+    "acme/app\u0000src/a30.rs\u00005272263fcf6272a8\u00000",
+    "acme/app\u0000src/a30.rs\u00006b1dd436cb761746\u00000",
+    "acme/app\u0000src/a31.rs\u00003fa67e5f08dd0480\u00000",
+    "acme/app\u0000src/a34.rs\u0000259ff2848120903d\u00000",
+    "acme/app\u0000src/a35.rs\u000039d18a0a5b54cd89\u00000",
+    "acme/app\u0000src/a9.rs\u0000da76a364e122952c\u00000",
+    "acme/app\u0000src/z.rs\u00000aca7f2ccc58766c\u00000"
+   ],
+   "id": "dec-000005",
+   "inherited_from": null,
+   "kept_own": [
+    "acme/app\u0000src/z.rs\u00000aca7f2ccc58766c\u00000"
+   ],
+   "key": "cat:uncategorised",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": {
+    "node": "cat:uncategorised"
+   },
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00000",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000package-lock.json\u0000864b33b5bcae1f76\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00001",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a1.rs\u00007acd9079a850f30c\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00002",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a1.rs\u000096e6285923d6858a\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00003",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a1.rs\u0000981a2f2b6ac43bd2\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00004",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a11.rs\u0000f90472cac941e89a\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00005",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a12.rs\u0000b5ba6e6acd24dc84\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00006",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a12.rs\u0000bd2d962f3e664ab8\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00007",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a13.rs\u0000062a085e90c51208\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00008",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a13.rs\u0000356db796557acc58\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00009",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a16.rs\u00000c02dfbcd6ebe1cb\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00010",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a17.rs\u0000312a26105ecf6ef0\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00011",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a18.rs\u0000630960af70691c88\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00012",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a18.rs\u0000ca3339bbb960189c\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00013",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a18.rs\u0000f636edea0936fcdf\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00014",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a2.rs\u0000158ae511a98a1907\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00015",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a2.rs\u00004a7dea8dbc7f03b0\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00016",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a2.rs\u0000dde2e88fa933c290\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00017",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a21.rs\u000015a2529bac689364\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00018",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a21.rs\u000017557e6d43608fd4\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00019",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a21.rs\u000075534a960b2c3f06\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00020",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a22.rs\u000034e627a6fb66bb30\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00021",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a22.rs\u0000d84a81bf8480e7b8\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00022",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a23.rs\u000030ab0cdb2fb4ce84\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00023",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a23.rs\u0000cce6ce53ec747e38\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00024",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a26.rs\u0000016d052b1d4bbf31\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00025",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a27.rs\u00003a59b4189eae36a8\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00026",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a28.rs\u0000443d9f8094b8817e\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00027",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a28.rs\u00004cdb147fea84118f\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00028",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a28.rs\u0000c347e6c8e20d994c\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00029",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a3.rs\u00002d92971b02ae5c6b\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00030",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a3.rs\u00003bd541ba3686cd74\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00031",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a31.rs\u000025fcbba5d28b9c12\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00032",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a31.rs\u000065a6a31c67b78980\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00033",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a32.rs\u00008bdf5fc44ad3b778\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00034",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a32.rs\u00009625d959a29438c6\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00035",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a32.rs\u0000e6f3642191affbc4\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00036",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a33.rs\u0000234673ae4e1570ac\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00037",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a33.rs\u0000fbcea9d02dab4d4d\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00038",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a36.rs\u0000c4f675ca5d9a4c8b\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00039",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a36.rs\u0000f8081536cbd4a3ee\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00040",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a37.rs\u0000b8ca124012ae3b24\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00041",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a37.rs\u0000cb2a9cdeeecb14ec\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00042",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a38.rs\u00006a4397afdd892aac\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00043",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a6.rs\u0000398a25464b2b77f7\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00044",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a7.rs\u000046f2dbb8932e57f4\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00045",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a7.rs\u0000ff5db77f8c75bb04\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00046",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a8.rs\u0000225d40862e95eada\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00047",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/a8.rs\u00009a50d776888e8d96\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000005.00048",
+   "inherited_from": "dec-000005",
+   "kept_own": [],
+   "key": "acme/app\u0000src/invented.rs\u0000d54bc856b04eb0c6\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [
+    "acme/app\u0000package-lock.json\u0000864b33b5bcae1f76\u00000"
+   ],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000006",
+   "inherited_from": null,
+   "kept_own": [],
+   "key": "fix:4a30c8052a2d",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": {
+    "node": "fix:4a30c8052a2d"
+   },
+   "state": "confirmed"
+  },
+  {
+   "applies_to": [],
+   "confirmed_by_client": null,
+   "decided_at": "2026-12-24T02:08:12Z",
+   "decided_by": "reviewer",
+   "engine_version": "0.0.0",
+   "except": [],
+   "id": "dec-000006.00000",
+   "inherited_from": "dec-000006",
+   "kept_own": [],
+   "key": "acme/app\u0000package-lock.json\u0000864b33b5bcae1f76\u00000",
+   "needed_me": null,
+   "reason": "Every one of them is real.",
+   "replaces": null,
+   "revoked_at": null,
+   "run_id": "insp-proj-1-20261102100000-3d19",
+   "sample_verdict": null,
+   "scope": "site",
+   "state": "confirmed"
+  }
+ ],
+ "gate": {
+  "corpus_problem": null,
+  "fix_homes": {
+   "fix:04e839f825c1": "cat:performance",
+   "fix:06a06d0942ed": "cat:error-handling",
+   "fix:094c3405ee9f": "cat:uncategorised",
+   "fix:0e05cb01e101": "cat:uncategorised",
+   "fix:0fb7873dec2b": "cat:testing-style",
+   "fix:1462bdb8643d": "cat:authorization",
+   "fix:164fdf090258": "cat:arch-conformance",
+   "fix:2001da9b2dc4": "cat:rls-policy",
+   "fix:21569da73b3f": "cat:uncategorised",
+   "fix:282b6c227c5c": "cat:rls-policy",
+   "fix:2b61acac4e3f": "cat:uncategorised",
+   "fix:2df431f0a69b": "cat:authorization",
+   "fix:33b9d5914a34": "cat:uncategorised",
+   "fix:3ea3dfabccbf": "cat:uncategorised",
+   "fix:4352f0f54e18": "cat:testing-style",
+   "fix:479db76ac211": "cat:uncategorised",
+   "fix:4a431ae04fc9": "cat:uncategorised",
+   "fix:4ca12fc411a8": "cat:testing-style",
+   "fix:542b958e52ec": "cat:testing-style",
+   "fix:68742853afc6": "cat:testing-style",
+   "fix:70ac3195d7c8": "cat:uncategorised",
+   "fix:7606af377be4": "cat:testing-style",
+   "fix:761b40100bd1": "cat:uncategorised",
+   "fix:77dda1918c27": "cat:uncategorised",
+   "fix:7c54db2c38e8": "cat:testing-style",
+   "fix:7ccf71be1359": "cat:uncategorised",
+   "fix:7d6fbaf4f557": "cat:testing-style",
+   "fix:87df3fdf05d8": "cat:testing-style",
+   "fix:89b31ed68e80": "cat:arch-conformance",
+   "fix:8a36d6d3ee03": "cat:uncategorised",
+   "fix:8c387484c8f6": "cat:uncategorised",
+   "fix:90cf680c2d8e": "cat:uncategorised",
+   "fix:94416f84f965": "cat:uncategorised",
+   "fix:9bc17650a544": "cat:arch-conformance",
+   "fix:a5231603f378": "cat:arch-conformance",
+   "fix:aebfd28fd249": "cat:uncategorised",
+   "fix:b4f2fb1faa33": "cat:resource-exposure",
+   "fix:b5a216199ee8": "cat:testing-style",
+   "fix:be6542dd2ac9": "cat:uncategorised",
+   "fix:bf640f90b332": "cat:uncategorised",
+   "fix:c05c23aa72f3": "cat:uncategorised",
+   "fix:c63a6d563335": "cat:uncategorised",
+   "fix:cd982ee430fc": "cat:uncategorised",
+   "fix:cefb25d6f054": "cat:authorization",
+   "fix:d1dd25cf1655": "cat:uncategorised",
+   "fix:d757c4cbfb3d": "cat:injection",
+   "fix:e5bebf742c90": "cat:testing-style",
+   "fix:f4f329f5b9c0": "cat:testing-style",
+   "fix:f803ada04c06": "cat:arch-conformance",
+   "fix:fe6d626dccf3": "cat:testing-style"
+  },
+  "fixes": {
+   "acme/app\u0000src/a0.rs\u000094287e0f64009aa6\u00000": "fix:479db76ac211",
+   "acme/app\u0000src/a0.rs\u0000a800a56911a1aea8\u00000": "fix:8c387484c8f6",
+   "acme/app\u0000src/a0.rs\u0000d8958e3d83b4c648\u00000": "fix:e5bebf742c90",
+   "acme/app\u0000src/a10.rs\u00006cab7ed089bd3c38\u00000": "fix:7ccf71be1359",
+   "acme/app\u0000src/a10.rs\u00007aad340cb8296b0a\u00000": "fix:164fdf090258",
+   "acme/app\u0000src/a10.rs\u0000a853377a902f1c56\u00000": "fix:094c3405ee9f",
+   "acme/app\u0000src/a14.rs\u00001f2d763fa600c426\u00000": "fix:2df431f0a69b",
+   "acme/app\u0000src/a14.rs\u00006cc8d7396539d47c\u00000": "fix:94416f84f965",
+   "acme/app\u0000src/a14.rs\u0000bd60b913fc95ffd2\u00000": "fix:9bc17650a544",
+   "acme/app\u0000src/a15.rs\u0000750b44376bd15584\u00000": "fix:0e05cb01e101",
+   "acme/app\u0000src/a15.rs\u00009265df73d6a02267\u00000": "fix:bf640f90b332",
+   "acme/app\u0000src/a15.rs\u0000ac3da5c19d223c40\u00000": "fix:f803ada04c06",
+   "acme/app\u0000src/a19.rs\u00000a883b4a420b3e44\u00000": "fix:1462bdb8643d",
+   "acme/app\u0000src/a19.rs\u0000d2bcbbf76e036251\u00000": "fix:33b9d5914a34",
+   "acme/app\u0000src/a19.rs\u0000f94ab5e0ca64df90\u00000": "fix:4ca12fc411a8",
+   "acme/app\u0000src/a20.rs\u000008dc8323f0da1b24\u00000": "fix:0fb7873dec2b",
+   "acme/app\u0000src/a20.rs\u0000cdd001f24a113306\u00000": "fix:70ac3195d7c8",
+   "acme/app\u0000src/a20.rs\u0000f46be3ba9b15bc72\u00000": "fix:aebfd28fd249",
+   "acme/app\u0000src/a24.rs\u00009930d4ecb0d46740\u00000": "fix:d1dd25cf1655",
+   "acme/app\u0000src/a24.rs\u0000b1b33b109b2690fb\u00000": "fix:c63a6d563335",
+   "acme/app\u0000src/a24.rs\u0000e84d926afd1ab190\u00000": "fix:68742853afc6",
+   "acme/app\u0000src/a25.rs\u00001c9ca68490427d37\u00000": "fix:77dda1918c27",
+   "acme/app\u0000src/a25.rs\u00005d625ee68811ae00\u00000": "fix:542b958e52ec",
+   "acme/app\u0000src/a25.rs\u0000939721206a2d8b3c\u00000": "fix:d757c4cbfb3d",
+   "acme/app\u0000src/a26.rs\u00004fae9c68acd69496\u00000": "fix:cefb25d6f054",
+   "acme/app\u0000src/a26.rs\u0000f8985fd71a762718\u00000": "fix:3ea3dfabccbf",
+   "acme/app\u0000src/a27.rs\u000078427b09278352ce\u00000": "fix:21569da73b3f",
+   "acme/app\u0000src/a29.rs\u00004fbfb8a267b03cfc\u00000": "fix:2001da9b2dc4",
+   "acme/app\u0000src/a29.rs\u0000d613f7f751c1cc88\u00000": "fix:8a36d6d3ee03",
+   "acme/app\u0000src/a29.rs\u0000e108fb54e1f85330\u00000": "fix:2b61acac4e3f",
+   "acme/app\u0000src/a30.rs\u00005272263fcf6272a8\u00000": "fix:90cf680c2d8e",
+   "acme/app\u0000src/a30.rs\u00006b1dd436cb761746\u00000": "fix:cd982ee430fc",
+   "acme/app\u0000src/a30.rs\u0000a362434f7c67975c\u00000": "fix:282b6c227c5c",
+   "acme/app\u0000src/a31.rs\u00003fa67e5f08dd0480\u00000": "fix:c05c23aa72f3",
+   "acme/app\u0000src/a34.rs\u0000259ff2848120903d\u00000": "fix:761b40100bd1",
+   "acme/app\u0000src/a34.rs\u00005287d19702e5889a\u00000": "fix:87df3fdf05d8",
+   "acme/app\u0000src/a34.rs\u0000990c7c67f0b1224a\u00000": "fix:7606af377be4",
+   "acme/app\u0000src/a35.rs\u000039d18a0a5b54cd89\u00000": "fix:4a431ae04fc9",
+   "acme/app\u0000src/a35.rs\u0000f1cd6035fe04f658\u00000": "fix:fe6d626dccf3",
+   "acme/app\u0000src/a39.rs\u00004df7bbca9d05b536\u00000": "fix:b4f2fb1faa33",
+   "acme/app\u0000src/a39.rs\u00006e76e54d2f65fbb4\u00000": "fix:f4f329f5b9c0",
+   "acme/app\u0000src/a4.rs\u000005d629a06c2bc588\u00000": "fix:b5a216199ee8",
+   "acme/app\u0000src/a4.rs\u0000a2c9fc4333dd98f7\u00000": "fix:7d6fbaf4f557",
+   "acme/app\u0000src/a4.rs\u0000a5ff8974ade84abe\u00000": "fix:89b31ed68e80",
+   "acme/app\u0000src/a5.rs\u000031b894577e56afe6\u00000": "fix:4352f0f54e18",
+   "acme/app\u0000src/a5.rs\u00007015b5b140f678c3\u00000": "fix:7c54db2c38e8",
+   "acme/app\u0000src/a5.rs\u00008b2114ce70fae3e4\u00000": "fix:04e839f825c1",
+   "acme/app\u0000src/a9.rs\u000054e861da728d60e0\u00000": "fix:06a06d0942ed",
+   "acme/app\u0000src/a9.rs\u0000da76a364e122952c\u00000": "fix:be6542dd2ac9",
+   "acme/app\u0000src/a9.rs\u0000faa96e0863e13aa4\u00000": "fix:a5231603f378"
+  },
+  "held": [
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a0.rs\u0000d8958e3d83b4c648\u00000",
+    "line": 3,
+    "node_id": "sub:AGENTIC-NO-TEST-TAMPER-1/0",
+    "path": "src/a0.rs",
+    "reason": "high_without_decision",
+    "rule_id": "AGENTIC-NO-TEST-TAMPER-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a4.rs\u0000a5ff8974ade84abe\u00000",
+    "line": 47,
+    "node_id": "sub:ARCH-API-VERSIONING-1/0",
+    "path": "src/a4.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "ARCH-API-VERSIONING-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a5.rs\u00008b2114ce70fae3e4\u00000",
+    "line": 58,
+    "node_id": "sub:ARCH-CACHE-REFRESH-1/0",
+    "path": "src/a5.rs",
+    "reason": "high_without_decision",
+    "rule_id": "ARCH-CACHE-REFRESH-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a9.rs\u0000faa96e0863e13aa4\u00000",
+    "line": 102,
+    "node_id": "sub:ARCH-IAC-1/0",
+    "path": "src/a9.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "ARCH-IAC-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a10.rs\u00007aad340cb8296b0a\u00000",
+    "line": 113,
+    "node_id": "sub:ARCH-LOAD-IN-STEPS-1/0",
+    "path": "src/a10.rs",
+    "reason": "high_without_decision",
+    "rule_id": "ARCH-LOAD-IN-STEPS-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a14.rs\u0000bd60b913fc95ffd2\u00000",
+    "line": 157,
+    "node_id": "sub:ARCH-PARALLEL-INDEPENDENT-1/0",
+    "path": "src/a14.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "ARCH-PARALLEL-INDEPENDENT-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a15.rs\u0000ac3da5c19d223c40\u00000",
+    "line": 168,
+    "node_id": "sub:ARCH-PRIVILEGED-FIELD-WRITE-1/0",
+    "path": "src/a15.rs",
+    "reason": "high_without_decision",
+    "rule_id": "ARCH-PRIVILEGED-FIELD-WRITE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a19.rs\u00000a883b4a420b3e44\u00000",
+    "line": 212,
+    "node_id": "sub:CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1/0",
+    "path": "src/a19.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a20.rs\u0000cdd001f24a113306\u00000",
+    "line": 223,
+    "node_id": "sub:CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1/0",
+    "path": "src/a20.rs",
+    "reason": "high_without_decision",
+    "rule_id": "CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a24.rs\u0000e84d926afd1ab190\u00000",
+    "line": 267,
+    "node_id": "sub:CSHARP-TESTING-AAA-STRUCTURE-1/0",
+    "path": "src/a24.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "CSHARP-TESTING-AAA-STRUCTURE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a25.rs\u00005d625ee68811ae00\u00000",
+    "line": 278,
+    "node_id": "sub:CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1/0",
+    "path": "src/a25.rs",
+    "reason": "high_without_decision",
+    "rule_id": "CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a26.rs\u0000f8985fd71a762718\u00000",
+    "line": 289,
+    "node_id": "sub:FIREBASE-ADMIN-CLAIMS-1/0",
+    "path": "src/a26.rs",
+    "reason": "high_without_decision",
+    "rule_id": "FIREBASE-ADMIN-CLAIMS-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a27.rs\u000078427b09278352ce\u00000",
+    "line": 300,
+    "node_id": "sub:FIREBASE-ADMIN-SDK-CLIENT-1/0",
+    "path": "src/a27.rs",
+    "reason": "high_without_decision",
+    "rule_id": "FIREBASE-ADMIN-SDK-CLIENT-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a29.rs\u0000d613f7f751c1cc88\u00000",
+    "line": 322,
+    "node_id": "sub:GO-CONTEXT-PROPAGATION-1/0",
+    "path": "src/a29.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "GO-CONTEXT-PROPAGATION-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a30.rs\u00006b1dd436cb761746\u00000",
+    "line": 333,
+    "node_id": "sub:GO-GORM-CONTEXT-QUERIES-1/0",
+    "path": "src/a30.rs",
+    "reason": "high_without_decision",
+    "rule_id": "GO-GORM-CONTEXT-QUERIES-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a34.rs\u0000990c7c67f0b1224a\u00000",
+    "line": 377,
+    "node_id": "sub:GO-TESTING-BLACK-BOX-PKG-TEST-1/0",
+    "path": "src/a34.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "GO-TESTING-BLACK-BOX-PKG-TEST-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a35.rs\u0000f1cd6035fe04f658\u00000",
+    "line": 388,
+    "node_id": "sub:GO-TESTING-COLOCATED-TEST-FILES-1/0",
+    "path": "src/a35.rs",
+    "reason": "high_without_decision",
+    "rule_id": "GO-TESTING-COLOCATED-TEST-FILES-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a39.rs\u00004df7bbca9d05b536\u00000",
+    "line": 432,
+    "node_id": "sub:IAC-TERRAFORM-DATABASE-EXPOSURE-1/0",
+    "path": "src/a39.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a0.rs\u000094287e0f64009aa6\u00000",
+    "line": 443,
+    "node_id": "sub:JAVA-EXCEPTION-HANDLING-1/0",
+    "path": "src/a0.rs",
+    "reason": "high_without_decision",
+    "rule_id": "JAVA-EXCEPTION-HANDLING-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a4.rs\u000005d629a06c2bc588\u00000",
+    "line": 487,
+    "node_id": "sub:JAVA-TESTING-AAA-STRUCTURE-1/0",
+    "path": "src/a4.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "JAVA-TESTING-AAA-STRUCTURE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a5.rs\u000031b894577e56afe6\u00000",
+    "line": 498,
+    "node_id": "sub:JAVA-TESTING-ASSERTIONS-ASSERTJ-1/0",
+    "path": "src/a5.rs",
+    "reason": "high_without_decision",
+    "rule_id": "JAVA-TESTING-ASSERTIONS-ASSERTJ-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a9.rs\u000054e861da728d60e0\u00000",
+    "line": 542,
+    "node_id": "sub:JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1/0",
+    "path": "src/a9.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a10.rs\u00006cab7ed089bd3c38\u00000",
+    "line": 553,
+    "node_id": "sub:JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1/0",
+    "path": "src/a10.rs",
+    "reason": "high_without_decision",
+    "rule_id": "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a14.rs\u00001f2d763fa600c426\u00000",
+    "line": 597,
+    "node_id": "sub:JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1/0",
+    "path": "src/a14.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a15.rs\u00009265df73d6a02267\u00000",
+    "line": 608,
+    "node_id": "sub:JAVASCRIPT-REACT-EFFECT-CLEANUP-1/0",
+    "path": "src/a15.rs",
+    "reason": "high_without_decision",
+    "rule_id": "JAVASCRIPT-REACT-EFFECT-CLEANUP-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a19.rs\u0000f94ab5e0ca64df90\u00000",
+    "line": 652,
+    "node_id": "sub:JAVASCRIPT-TESTING-AAA-STRUCTURE-1/0",
+    "path": "src/a19.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "JAVASCRIPT-TESTING-AAA-STRUCTURE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a20.rs\u000008dc8323f0da1b24\u00000",
+    "line": 663,
+    "node_id": "sub:JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1/0",
+    "path": "src/a20.rs",
+    "reason": "high_without_decision",
+    "rule_id": "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a24.rs\u0000b1b33b109b2690fb\u00000",
+    "line": 707,
+    "node_id": "sub:JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1/0",
+    "path": "src/a24.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a25.rs\u00001c9ca68490427d37\u00000",
+    "line": 718,
+    "node_id": "sub:ORCH-AUTOCALLS-LEDGER-1/0",
+    "path": "src/a25.rs",
+    "reason": "high_without_decision",
+    "rule_id": "ORCH-AUTOCALLS-LEDGER-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a29.rs\u0000e108fb54e1f85330\u00000",
+    "line": 762,
+    "node_id": "sub:PROCESS-BRANCH-NAMING-1/0",
+    "path": "src/a29.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "PROCESS-BRANCH-NAMING-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a30.rs\u00005272263fcf6272a8\u00000",
+    "line": 773,
+    "node_id": "sub:PYTHON-DJANGO-CSRF-AUTH-1/0",
+    "path": "src/a30.rs",
+    "reason": "high_without_decision",
+    "rule_id": "PYTHON-DJANGO-CSRF-AUTH-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a34.rs\u0000259ff2848120903d\u00000",
+    "line": 817,
+    "node_id": "sub:PYTHON-FASTAPI-DI-SESSION-1/0",
+    "path": "src/a34.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "PYTHON-FASTAPI-DI-SESSION-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a35.rs\u000039d18a0a5b54cd89\u00000",
+    "line": 828,
+    "node_id": "sub:PYTHON-FLASK-APP-FACTORY-1/0",
+    "path": "src/a35.rs",
+    "reason": "high_without_decision",
+    "rule_id": "PYTHON-FLASK-APP-FACTORY-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a39.rs\u00006e76e54d2f65fbb4\u00000",
+    "line": 872,
+    "node_id": "sub:PYTHON-TESTING-FIXTURES-CONFTEST-1/0",
+    "path": "src/a39.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "PYTHON-TESTING-FIXTURES-CONFTEST-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a0.rs\u0000a800a56911a1aea8\u00000",
+    "line": 883,
+    "node_id": "sub:RUBY-AVOID-EVAL-SEND-1/0",
+    "path": "src/a0.rs",
+    "reason": "high_without_decision",
+    "rule_id": "RUBY-AVOID-EVAL-SEND-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a4.rs\u0000a2c9fc4333dd98f7\u00000",
+    "line": 927,
+    "node_id": "sub:RUBY-TESTING-AAA-STRUCTURE-1/0",
+    "path": "src/a4.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "RUBY-TESTING-AAA-STRUCTURE-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a5.rs\u00007015b5b140f678c3\u00000",
+    "line": 938,
+    "node_id": "sub:RUBY-TESTING-DESCRIBE-NAMING-1/0",
+    "path": "src/a5.rs",
+    "reason": "high_without_decision",
+    "rule_id": "RUBY-TESTING-DESCRIBE-NAMING-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a9.rs\u0000da76a364e122952c\u00000",
+    "line": 982,
+    "node_id": "sub:RUST-DIOXUS-11/0",
+    "path": "src/a9.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "RUST-DIOXUS-11"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a10.rs\u0000a853377a902f1c56\u00000",
+    "line": 993,
+    "node_id": "sub:RUST-DOMAIN-1/0",
+    "path": "src/a10.rs",
+    "reason": "high_without_decision",
+    "rule_id": "RUST-DOMAIN-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a14.rs\u00006cc8d7396539d47c\u00000",
+    "line": 1037,
+    "node_id": "sub:RUST-SQLX-COMPILE-CHECKED-QUERIES-1/0",
+    "path": "src/a14.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "RUST-SQLX-COMPILE-CHECKED-QUERIES-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a15.rs\u0000750b44376bd15584\u00000",
+    "line": 1048,
+    "node_id": "sub:RUST-SQLX-CONNECTION-POOL-SIZED-1/0",
+    "path": "src/a15.rs",
+    "reason": "high_without_decision",
+    "rule_id": "RUST-SQLX-CONNECTION-POOL-SIZED-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a19.rs\u0000d2bcbbf76e036251\u00000",
+    "line": 1092,
+    "node_id": "sub:RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1/0",
+    "path": "src/a19.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a20.rs\u0000f46be3ba9b15bc72\u00000",
+    "line": 1103,
+    "node_id": "sub:SUPABASE-AUTH-ANON-SIGNIN-1/0",
+    "path": "src/a20.rs",
+    "reason": "high_without_decision",
+    "rule_id": "SUPABASE-AUTH-ANON-SIGNIN-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a24.rs\u00009930d4ecb0d46740\u00000",
+    "line": 1147,
+    "node_id": "sub:SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1/0",
+    "path": "src/a24.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a25.rs\u0000939721206a2d8b3c\u00000",
+    "line": 1158,
+    "node_id": "sub:SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1/0",
+    "path": "src/a25.rs",
+    "reason": "high_without_decision",
+    "rule_id": "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a26.rs\u00004fae9c68acd69496\u00000",
+    "line": 1169,
+    "node_id": "sub:SUPABASE-KEY-SERVICE-ROLE-CLIENT-1/0",
+    "path": "src/a26.rs",
+    "reason": "high_without_decision",
+    "rule_id": "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a29.rs\u00004fbfb8a267b03cfc\u00000",
+    "line": 1202,
+    "node_id": "sub:SUPABASE-RLS-ENABLED-1/0",
+    "path": "src/a29.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "SUPABASE-RLS-ENABLED-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a30.rs\u0000a362434f7c67975c\u00000",
+    "line": 1213,
+    "node_id": "sub:SUPABASE-RLS-INITPLAN-1/0",
+    "path": "src/a30.rs",
+    "reason": "high_without_decision",
+    "rule_id": "SUPABASE-RLS-INITPLAN-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a31.rs\u00003fa67e5f08dd0480\u00000",
+    "line": 1224,
+    "node_id": "sub:SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1/0",
+    "path": "src/a31.rs",
+    "reason": "high_without_decision",
+    "rule_id": "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+   },
+   {
+    "detail": "",
+    "key": "acme/app\u0000src/a34.rs\u00005287d19702e5889a\u00000",
+    "line": 1257,
+    "node_id": "sub:TESTING-AS-DOCUMENTATION-1/0",
+    "path": "src/a34.rs",
+    "reason": "critical_without_decision",
+    "rule_id": "TESTING-AS-DOCUMENTATION-1"
+   }
+  ],
+  "incomplete_run": [
+   "4 problem names the finder made up were not compared with the rule library, so the findings under them may belong to a library rule; for an inspection the app ran, resume this inspection from the app (Run what remains), which asks the judge again for them and shows its estimate before it runs; for one the command line ran, run `camerata inspect --recheck-saved <RUN> --judge-rule-fits`"
+  ],
+  "merged_without_decision": [],
+  "needs_own_decision": [
+   "acme/app\u0000src/a0.rs\u000094287e0f64009aa6\u00000",
+   "acme/app\u0000src/a0.rs\u0000a800a56911a1aea8\u00000",
+   "acme/app\u0000src/a0.rs\u0000d8958e3d83b4c648\u00000",
+   "acme/app\u0000src/a10.rs\u00006cab7ed089bd3c38\u00000",
+   "acme/app\u0000src/a10.rs\u00007aad340cb8296b0a\u00000",
+   "acme/app\u0000src/a10.rs\u0000a853377a902f1c56\u00000",
+   "acme/app\u0000src/a14.rs\u00001f2d763fa600c426\u00000",
+   "acme/app\u0000src/a14.rs\u00006cc8d7396539d47c\u00000",
+   "acme/app\u0000src/a14.rs\u0000bd60b913fc95ffd2\u00000",
+   "acme/app\u0000src/a15.rs\u0000750b44376bd15584\u00000",
+   "acme/app\u0000src/a15.rs\u00009265df73d6a02267\u00000",
+   "acme/app\u0000src/a15.rs\u0000ac3da5c19d223c40\u00000",
+   "acme/app\u0000src/a19.rs\u00000a883b4a420b3e44\u00000",
+   "acme/app\u0000src/a19.rs\u0000d2bcbbf76e036251\u00000",
+   "acme/app\u0000src/a19.rs\u0000f94ab5e0ca64df90\u00000",
+   "acme/app\u0000src/a20.rs\u000008dc8323f0da1b24\u00000",
+   "acme/app\u0000src/a20.rs\u0000cdd001f24a113306\u00000",
+   "acme/app\u0000src/a20.rs\u0000f46be3ba9b15bc72\u00000",
+   "acme/app\u0000src/a24.rs\u00009930d4ecb0d46740\u00000",
+   "acme/app\u0000src/a24.rs\u0000b1b33b109b2690fb\u00000",
+   "acme/app\u0000src/a24.rs\u0000e84d926afd1ab190\u00000",
+   "acme/app\u0000src/a25.rs\u00001c9ca68490427d37\u00000",
+   "acme/app\u0000src/a25.rs\u00005d625ee68811ae00\u00000",
+   "acme/app\u0000src/a25.rs\u0000939721206a2d8b3c\u00000",
+   "acme/app\u0000src/a26.rs\u00004fae9c68acd69496\u00000",
+   "acme/app\u0000src/a26.rs\u0000f8985fd71a762718\u00000",
+   "acme/app\u0000src/a27.rs\u000078427b09278352ce\u00000",
+   "acme/app\u0000src/a29.rs\u00004fbfb8a267b03cfc\u00000",
+   "acme/app\u0000src/a29.rs\u0000d613f7f751c1cc88\u00000",
+   "acme/app\u0000src/a29.rs\u0000e108fb54e1f85330\u00000",
+   "acme/app\u0000src/a30.rs\u00005272263fcf6272a8\u00000",
+   "acme/app\u0000src/a30.rs\u00006b1dd436cb761746\u00000",
+   "acme/app\u0000src/a30.rs\u0000a362434f7c67975c\u00000",
+   "acme/app\u0000src/a31.rs\u00003fa67e5f08dd0480\u00000",
+   "acme/app\u0000src/a34.rs\u0000259ff2848120903d\u00000",
+   "acme/app\u0000src/a34.rs\u00005287d19702e5889a\u00000",
+   "acme/app\u0000src/a34.rs\u0000990c7c67f0b1224a\u00000",
+   "acme/app\u0000src/a35.rs\u000039d18a0a5b54cd89\u00000",
+   "acme/app\u0000src/a35.rs\u0000f1cd6035fe04f658\u00000",
+   "acme/app\u0000src/a39.rs\u00004df7bbca9d05b536\u00000",
+   "acme/app\u0000src/a39.rs\u00006e76e54d2f65fbb4\u00000",
+   "acme/app\u0000src/a4.rs\u000005d629a06c2bc588\u00000",
+   "acme/app\u0000src/a4.rs\u0000a2c9fc4333dd98f7\u00000",
+   "acme/app\u0000src/a4.rs\u0000a5ff8974ade84abe\u00000",
+   "acme/app\u0000src/a5.rs\u000031b894577e56afe6\u00000",
+   "acme/app\u0000src/a5.rs\u00007015b5b140f678c3\u00000",
+   "acme/app\u0000src/a5.rs\u00008b2114ce70fae3e4\u00000",
+   "acme/app\u0000src/a9.rs\u000054e861da728d60e0\u00000",
+   "acme/app\u0000src/a9.rs\u0000da76a364e122952c\u00000",
+   "acme/app\u0000src/a9.rs\u0000faa96e0863e13aa4\u00000",
+   "acme/app\u0000src/invented.rs\u00009ac1cfec8de62022\u00000"
+  ],
+  "node_decisions_missing_members": [],
+  "split_rules": []
+ },
+ "rows": {
+  "acme/app\u0000package-lock.json\u0000864b33b5bcae1f76\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000006.00000",
+    "inherited_from": "dec-000006",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "4a30c8052a2d",
+   "groups": [
+    "rule:DEP-AUDIT-1",
+    "sub:DEP-AUDIT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "package-lock.json",
+    1
+   ],
+   "rule": "DEP-AUDIT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a0.rs\u000094287e0f64009aa6\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "479db76ac211",
+   "groups": [
+    "rule:JAVA-EXCEPTION-HANDLING-1",
+    "sub:JAVA-EXCEPTION-HANDLING-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a0.rs",
+    443
+   ],
+   "rule": "JAVA-EXCEPTION-HANDLING-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a0.rs\u0000a800a56911a1aea8\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "8c387484c8f6",
+   "groups": [
+    "rule:RUBY-AVOID-EVAL-SEND-1",
+    "sub:RUBY-AVOID-EVAL-SEND-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a0.rs",
+    883
+   ],
+   "rule": "RUBY-AVOID-EVAL-SEND-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a0.rs\u0000d8958e3d83b4c648\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "e5bebf742c90",
+   "groups": [
+    "rule:AGENTIC-NO-TEST-TAMPER-1",
+    "sub:AGENTIC-NO-TEST-TAMPER-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a0.rs",
+    3
+   ],
+   "rule": "AGENTIC-NO-TEST-TAMPER-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a1.rs\u00007acd9079a850f30c\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00001",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "0b578ac0324b",
+   "groups": [
+    "rule:RUBY-CONCERNS-JUDICIOUSLY-1",
+    "sub:RUBY-CONCERNS-JUDICIOUSLY-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a1.rs",
+    894
+   ],
+   "rule": "RUBY-CONCERNS-JUDICIOUSLY-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a1.rs\u000096e6285923d6858a\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00002",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "3547b6011069",
+   "groups": [
+    "rule:JAVA-IMMUTABILITY-FINAL-1",
+    "sub:JAVA-IMMUTABILITY-FINAL-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a1.rs",
+    454
+   ],
+   "rule": "JAVA-IMMUTABILITY-FINAL-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a1.rs\u0000981a2f2b6ac43bd2\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00003",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "e9648e33575b",
+   "groups": [
+    "rule:AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+    "sub:AI-APP-DELETED-CONTENT-LEAVES-INDEX-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a1.rs",
+    14
+   ],
+   "rule": "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a10.rs\u00006cab7ed089bd3c38\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "7ccf71be1359",
+   "groups": [
+    "rule:JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
+    "sub:JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a10.rs",
+    553
+   ],
+   "rule": "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a10.rs\u00007aad340cb8296b0a\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": null,
+   "edits": [],
+   "fix": "164fdf090258",
+   "groups": [
+    "rule:ARCH-LOAD-IN-STEPS-1",
+    "sub:ARCH-LOAD-IN-STEPS-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a10.rs",
+    113
+   ],
+   "rule": "ARCH-LOAD-IN-STEPS-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a10.rs\u0000a853377a902f1c56\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "094c3405ee9f",
+   "groups": [
+    "rule:RUST-DOMAIN-1",
+    "sub:RUST-DOMAIN-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a10.rs",
+    993
+   ],
+   "rule": "RUST-DOMAIN-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a11.rs\u00003f57bdc7446b5abe\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00000",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "27ec4544eccb",
+   "groups": [
+    "rule:ARCH-MONOLITH-FIRST-1",
+    "sub:ARCH-MONOLITH-FIRST-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a11.rs",
+    124
+   ],
+   "rule": "ARCH-MONOLITH-FIRST-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a11.rs\u00008519b6b070bc8dc0\u00000": {
+   "carried_by": null,
+   "category": "input-validation",
+   "decision": null,
+   "edits": [],
+   "fix": "d2ff5bb6be3b",
+   "groups": [
+    "rule:JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1",
+    "sub:JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a11.rs",
+    564
+   ],
+   "rule": "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a11.rs\u0000f90472cac941e89a\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00004",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "225dd3fbbb9a",
+   "groups": [
+    "rule:RUST-DOMAIN-2",
+    "sub:RUST-DOMAIN-2/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a11.rs",
+    1004
+   ],
+   "rule": "RUST-DOMAIN-2",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a12.rs\u00004958969bd0c42ada\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00001",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "26de793433a3",
+   "groups": [
+    "rule:ARCH-NAMING-ONE-CONCEPT-1",
+    "sub:ARCH-NAMING-ONE-CONCEPT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a12.rs",
+    135
+   ],
+   "rule": "ARCH-NAMING-ONE-CONCEPT-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a12.rs\u0000b5ba6e6acd24dc84\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00005",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "91f4332e74e3",
+   "groups": [
+    "rule:JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
+    "sub:JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a12.rs",
+    575
+   ],
+   "rule": "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a12.rs\u0000bd2d962f3e664ab8\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00006",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "91eff0d14849",
+   "groups": [
+    "rule:RUST-ENTITIES-1",
+    "sub:RUST-ENTITIES-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a12.rs",
+    1015
+   ],
+   "rule": "RUST-ENTITIES-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a13.rs\u0000062a085e90c51208\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00007",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "637ae76b8d1a",
+   "groups": [
+    "rule:RUST-ENTITIES-10",
+    "sub:RUST-ENTITIES-10/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a13.rs",
+    1026
+   ],
+   "rule": "RUST-ENTITIES-10",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a13.rs\u0000356db796557acc58\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00008",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "53fd331b8b56",
+   "groups": [
+    "rule:JAVASCRIPT-NEXT-DUAL-API-1",
+    "sub:JAVASCRIPT-NEXT-DUAL-API-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a13.rs",
+    586
+   ],
+   "rule": "JAVASCRIPT-NEXT-DUAL-API-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a13.rs\u0000fe47ca5150cab3f0\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00002",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "350e6bc208f2",
+   "groups": [
+    "rule:ARCH-ONE-IMPORT-PATH-1",
+    "sub:ARCH-ONE-IMPORT-PATH-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a13.rs",
+    146
+   ],
+   "rule": "ARCH-ONE-IMPORT-PATH-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a14.rs\u00001f2d763fa600c426\u00000": {
+   "carried_by": null,
+   "category": "authorization",
+   "decision": null,
+   "edits": [],
+   "fix": "2df431f0a69b",
+   "groups": [
+    "rule:JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
+    "sub:JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a14.rs",
+    597
+   ],
+   "rule": "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a14.rs\u00006cc8d7396539d47c\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "94416f84f965",
+   "groups": [
+    "rule:RUST-SQLX-COMPILE-CHECKED-QUERIES-1",
+    "sub:RUST-SQLX-COMPILE-CHECKED-QUERIES-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a14.rs",
+    1037
+   ],
+   "rule": "RUST-SQLX-COMPILE-CHECKED-QUERIES-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a14.rs\u0000bd60b913fc95ffd2\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": null,
+   "edits": [],
+   "fix": "9bc17650a544",
+   "groups": [
+    "rule:ARCH-PARALLEL-INDEPENDENT-1",
+    "sub:ARCH-PARALLEL-INDEPENDENT-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a14.rs",
+    157
+   ],
+   "rule": "ARCH-PARALLEL-INDEPENDENT-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a15.rs\u0000750b44376bd15584\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "0e05cb01e101",
+   "groups": [
+    "rule:RUST-SQLX-CONNECTION-POOL-SIZED-1",
+    "sub:RUST-SQLX-CONNECTION-POOL-SIZED-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a15.rs",
+    1048
+   ],
+   "rule": "RUST-SQLX-CONNECTION-POOL-SIZED-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a15.rs\u00009265df73d6a02267\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "bf640f90b332",
+   "groups": [
+    "rule:JAVASCRIPT-REACT-EFFECT-CLEANUP-1",
+    "sub:JAVASCRIPT-REACT-EFFECT-CLEANUP-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a15.rs",
+    608
+   ],
+   "rule": "JAVASCRIPT-REACT-EFFECT-CLEANUP-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a15.rs\u0000ac3da5c19d223c40\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": null,
+   "edits": [],
+   "fix": "f803ada04c06",
+   "groups": [
+    "rule:ARCH-PRIVILEGED-FIELD-WRITE-1",
+    "sub:ARCH-PRIVILEGED-FIELD-WRITE-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a15.rs",
+    168
+   ],
+   "rule": "ARCH-PRIVILEGED-FIELD-WRITE-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a16.rs\u00000c02dfbcd6ebe1cb\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00009",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "52362e66e1ad",
+   "groups": [
+    "rule:JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1",
+    "sub:JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a16.rs",
+    619
+   ],
+   "rule": "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a16.rs\u00005d95794cb5379a8e\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "c390e03cce4f",
+   "groups": [
+    "rule:RUST-TESTING-1",
+    "sub:RUST-TESTING-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a16.rs",
+    1059
+   ],
+   "rule": "RUST-TESTING-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a16.rs\u000065d3193d117e7212\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00003",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "4e47661cdd0e",
+   "groups": [
+    "rule:ARCH-TRIGGER-ENV-1",
+    "sub:ARCH-TRIGGER-ENV-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a16.rs",
+    179
+   ],
+   "rule": "ARCH-TRIGGER-ENV-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a17.rs\u00001e9af2638b5162b5\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "340c85c4b177",
+   "groups": [
+    "rule:RUST-TESTING-2",
+    "sub:RUST-TESTING-2/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a17.rs",
+    1070
+   ],
+   "rule": "RUST-TESTING-2",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a17.rs\u0000312a26105ecf6ef0\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00010",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "3bedecd5dffc",
+   "groups": [
+    "rule:JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1",
+    "sub:JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a17.rs",
+    630
+   ],
+   "rule": "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a17.rs\u0000895280eb3f644a25\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00004",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "11d66fc7eefb",
+   "groups": [
+    "rule:ARCH-TRUNK-SYNC-1",
+    "sub:ARCH-TRUNK-SYNC-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a17.rs",
+    190
+   ],
+   "rule": "ARCH-TRUNK-SYNC-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a18.rs\u0000630960af70691c88\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00011",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "0e9331b0bbe0",
+   "groups": [
+    "rule:CSHARP-ASPNETCORE-ASYNC-ACTIONS-1",
+    "sub:CSHARP-ASPNETCORE-ASYNC-ACTIONS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a18.rs",
+    201
+   ],
+   "rule": "CSHARP-ASPNETCORE-ASYNC-ACTIONS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a18.rs\u0000ca3339bbb960189c\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00012",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "b5900186f404",
+   "groups": [
+    "rule:JAVASCRIPT-REDUX-NO-STATE-MUTATION-1",
+    "sub:JAVASCRIPT-REDUX-NO-STATE-MUTATION-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a18.rs",
+    641
+   ],
+   "rule": "JAVASCRIPT-REDUX-NO-STATE-MUTATION-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a18.rs\u0000f636edea0936fcdf\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00013",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "85ae5082c289",
+   "groups": [
+    "rule:RUST-TOKIO-BOUNDED-CHANNELS-1",
+    "sub:RUST-TOKIO-BOUNDED-CHANNELS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a18.rs",
+    1081
+   ],
+   "rule": "RUST-TOKIO-BOUNDED-CHANNELS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a19.rs\u00000a883b4a420b3e44\u00000": {
+   "carried_by": null,
+   "category": "authorization",
+   "decision": null,
+   "edits": [],
+   "fix": "1462bdb8643d",
+   "groups": [
+    "rule:CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1",
+    "sub:CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a19.rs",
+    212
+   ],
+   "rule": "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a19.rs\u0000d2bcbbf76e036251\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "33b9d5914a34",
+   "groups": [
+    "rule:RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1",
+    "sub:RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a19.rs",
+    1092
+   ],
+   "rule": "RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a19.rs\u0000f94ab5e0ca64df90\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "4ca12fc411a8",
+   "groups": [
+    "rule:JAVASCRIPT-TESTING-AAA-STRUCTURE-1",
+    "sub:JAVASCRIPT-TESTING-AAA-STRUCTURE-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a19.rs",
+    652
+   ],
+   "rule": "JAVASCRIPT-TESTING-AAA-STRUCTURE-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a2.rs\u0000158ae511a98a1907\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00014",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "63dc7e7b5ae0",
+   "groups": [
+    "rule:RUBY-FROZEN-STRING-LITERAL-1",
+    "sub:RUBY-FROZEN-STRING-LITERAL-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a2.rs",
+    905
+   ],
+   "rule": "RUBY-FROZEN-STRING-LITERAL-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a2.rs\u00004a7dea8dbc7f03b0\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00015",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "a76300cc76e9",
+   "groups": [
+    "rule:AI-APP-ENDPOINT-CALLER-CHECK-1",
+    "sub:AI-APP-ENDPOINT-CALLER-CHECK-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a2.rs",
+    25
+   ],
+   "rule": "AI-APP-ENDPOINT-CALLER-CHECK-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a2.rs\u0000dde2e88fa933c290\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00016",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "05e0a6583e53",
+   "groups": [
+    "rule:JAVA-SPRING-CONFIGURATION-PROPERTIES-1",
+    "sub:JAVA-SPRING-CONFIGURATION-PROPERTIES-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a2.rs",
+    465
+   ],
+   "rule": "JAVA-SPRING-CONFIGURATION-PROPERTIES-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a20.rs\u000008dc8323f0da1b24\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "0fb7873dec2b",
+   "groups": [
+    "rule:JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1",
+    "sub:JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a20.rs",
+    663
+   ],
+   "rule": "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a20.rs\u0000cdd001f24a113306\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "70ac3195d7c8",
+   "groups": [
+    "rule:CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1",
+    "sub:CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a20.rs",
+    223
+   ],
+   "rule": "CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a20.rs\u0000f46be3ba9b15bc72\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "aebfd28fd249",
+   "groups": [
+    "rule:SUPABASE-AUTH-ANON-SIGNIN-1",
+    "sub:SUPABASE-AUTH-ANON-SIGNIN-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a20.rs",
+    1103
+   ],
+   "rule": "SUPABASE-AUTH-ANON-SIGNIN-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a21.rs\u000015a2529bac689364\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00017",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "20b4385bc264",
+   "groups": [
+    "rule:CSHARP-EFCORE-ASNOTRACKING-1",
+    "sub:CSHARP-EFCORE-ASNOTRACKING-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a21.rs",
+    234
+   ],
+   "rule": "CSHARP-EFCORE-ASNOTRACKING-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a21.rs\u000017557e6d43608fd4\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00018",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "6e0e12c0af81",
+   "groups": [
+    "rule:JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1",
+    "sub:JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a21.rs",
+    674
+   ],
+   "rule": "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a21.rs\u000075534a960b2c3f06\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00019",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "56d10e19c4eb",
+   "groups": [
+    "rule:SUPABASE-AUTH-EDGE-JWT-1",
+    "sub:SUPABASE-AUTH-EDGE-JWT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a21.rs",
+    1114
+   ],
+   "rule": "SUPABASE-AUTH-EDGE-JWT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a22.rs\u000034e627a6fb66bb30\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00020",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "0157b140b6e2",
+   "groups": [
+    "rule:CSHARP-EFCORE-DBCONTEXT-SCOPED-1",
+    "sub:CSHARP-EFCORE-DBCONTEXT-SCOPED-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a22.rs",
+    245
+   ],
+   "rule": "CSHARP-EFCORE-DBCONTEXT-SCOPED-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a22.rs\u00005d44bc6184baae44\u00000": {
+   "carried_by": null,
+   "category": "resource-exposure",
+   "decision": null,
+   "edits": [],
+   "fix": "efcb49cf89b4",
+   "groups": [
+    "rule:SUPABASE-EXPOSURE-MATVIEW-1",
+    "sub:SUPABASE-EXPOSURE-MATVIEW-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a22.rs",
+    1125
+   ],
+   "rule": "SUPABASE-EXPOSURE-MATVIEW-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a22.rs\u0000d84a81bf8480e7b8\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00021",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "3cd1b59adc0a",
+   "groups": [
+    "rule:JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1",
+    "sub:JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a22.rs",
+    685
+   ],
+   "rule": "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a23.rs\u000030ab0cdb2fb4ce84\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00022",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "fbf25fe59c9b",
+   "groups": [
+    "rule:JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1",
+    "sub:JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a23.rs",
+    696
+   ],
+   "rule": "JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a23.rs\u000070673fff312ac446\u00000": {
+   "carried_by": null,
+   "category": "resource-exposure",
+   "decision": null,
+   "edits": [],
+   "fix": "bdee97ac3f1d",
+   "groups": [
+    "rule:SUPABASE-EXPOSURE-SCHEMAS-1",
+    "sub:SUPABASE-EXPOSURE-SCHEMAS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a23.rs",
+    1136
+   ],
+   "rule": "SUPABASE-EXPOSURE-SCHEMAS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a23.rs\u0000cce6ce53ec747e38\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00023",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "cbb93443018f",
+   "groups": [
+    "rule:CSHARP-IDISPOSABLE-USING-1",
+    "sub:CSHARP-IDISPOSABLE-USING-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a23.rs",
+    256
+   ],
+   "rule": "CSHARP-IDISPOSABLE-USING-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a24.rs\u00009930d4ecb0d46740\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "d1dd25cf1655",
+   "groups": [
+    "rule:SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
+    "sub:SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a24.rs",
+    1147
+   ],
+   "rule": "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a24.rs\u0000b1b33b109b2690fb\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "c63a6d563335",
+   "groups": [
+    "rule:JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1",
+    "sub:JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a24.rs",
+    707
+   ],
+   "rule": "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a24.rs\u0000e84d926afd1ab190\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "68742853afc6",
+   "groups": [
+    "rule:CSHARP-TESTING-AAA-STRUCTURE-1",
+    "sub:CSHARP-TESTING-AAA-STRUCTURE-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a24.rs",
+    267
+   ],
+   "rule": "CSHARP-TESTING-AAA-STRUCTURE-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a25.rs\u00001c9ca68490427d37\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "77dda1918c27",
+   "groups": [
+    "rule:ORCH-AUTOCALLS-LEDGER-1",
+    "sub:ORCH-AUTOCALLS-LEDGER-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a25.rs",
+    718
+   ],
+   "rule": "ORCH-AUTOCALLS-LEDGER-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a25.rs\u00005d625ee68811ae00\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "542b958e52ec",
+   "groups": [
+    "rule:CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1",
+    "sub:CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a25.rs",
+    278
+   ],
+   "rule": "CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a25.rs\u0000939721206a2d8b3c\u00000": {
+   "carried_by": null,
+   "category": "injection",
+   "decision": null,
+   "edits": [],
+   "fix": "d757c4cbfb3d",
+   "groups": [
+    "rule:SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
+    "sub:SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a25.rs",
+    1158
+   ],
+   "rule": "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a26.rs\u0000016d052b1d4bbf31\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00024",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "d3076415e575",
+   "groups": [
+    "rule:PROC-CI-MIGRATION-HYGIENE-1",
+    "sub:PROC-CI-MIGRATION-HYGIENE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a26.rs",
+    729
+   ],
+   "rule": "PROC-CI-MIGRATION-HYGIENE-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a26.rs\u00004fae9c68acd69496\u00000": {
+   "carried_by": null,
+   "category": "authorization",
+   "decision": null,
+   "edits": [],
+   "fix": "cefb25d6f054",
+   "groups": [
+    "rule:SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
+    "sub:SUPABASE-KEY-SERVICE-ROLE-CLIENT-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a26.rs",
+    1169
+   ],
+   "rule": "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a26.rs\u0000f8985fd71a762718\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "3ea3dfabccbf",
+   "groups": [
+    "rule:FIREBASE-ADMIN-CLAIMS-1",
+    "sub:FIREBASE-ADMIN-CLAIMS-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a26.rs",
+    289
+   ],
+   "rule": "FIREBASE-ADMIN-CLAIMS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a27.rs\u00003a59b4189eae36a8\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00025",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "ac786f7533d3",
+   "groups": [
+    "rule:PROC-PR-CONCURRENCY-1",
+    "sub:PROC-PR-CONCURRENCY-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a27.rs",
+    740
+   ],
+   "rule": "PROC-PR-CONCURRENCY-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a27.rs\u000078427b09278352ce\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "21569da73b3f",
+   "groups": [
+    "rule:FIREBASE-ADMIN-SDK-CLIENT-1",
+    "sub:FIREBASE-ADMIN-SDK-CLIENT-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a27.rs",
+    300
+   ],
+   "rule": "FIREBASE-ADMIN-SDK-CLIENT-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a27.rs\u0000ee6df07d84ad244b\u00000": {
+   "carried_by": null,
+   "category": "authorization",
+   "decision": null,
+   "edits": [],
+   "fix": "eee50c5b39f7",
+   "groups": [
+    "rule:SUPABASE-REALTIME-AUTHORIZATION-1",
+    "sub:SUPABASE-REALTIME-AUTHORIZATION-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a27.rs",
+    1180
+   ],
+   "rule": "SUPABASE-REALTIME-AUTHORIZATION-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a28.rs\u0000443d9f8094b8817e\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00026",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "98dffd663a0f",
+   "groups": [
+    "rule:PROCESS-ADO-LINK-1",
+    "sub:PROCESS-ADO-LINK-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a28.rs",
+    751
+   ],
+   "rule": "PROCESS-ADO-LINK-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a28.rs\u00004cdb147fea84118f\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00027",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "75eb5d0d3ee2",
+   "groups": [
+    "rule:SUPABASE-REALTIME-CHANNEL-SCOPE-1",
+    "sub:SUPABASE-REALTIME-CHANNEL-SCOPE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a28.rs",
+    1191
+   ],
+   "rule": "SUPABASE-REALTIME-CHANNEL-SCOPE-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a28.rs\u0000c347e6c8e20d994c\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00028",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "abcde9d33233",
+   "groups": [
+    "rule:GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1",
+    "sub:GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a28.rs",
+    311
+   ],
+   "rule": "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a29.rs\u00004fbfb8a267b03cfc\u00000": {
+   "carried_by": null,
+   "category": "rls-policy",
+   "decision": null,
+   "edits": [],
+   "fix": "2001da9b2dc4",
+   "groups": [
+    "rule:SUPABASE-RLS-ENABLED-1",
+    "sub:SUPABASE-RLS-ENABLED-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a29.rs",
+    1202
+   ],
+   "rule": "SUPABASE-RLS-ENABLED-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a29.rs\u0000d613f7f751c1cc88\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "8a36d6d3ee03",
+   "groups": [
+    "rule:GO-CONTEXT-PROPAGATION-1",
+    "sub:GO-CONTEXT-PROPAGATION-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a29.rs",
+    322
+   ],
+   "rule": "GO-CONTEXT-PROPAGATION-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a29.rs\u0000e108fb54e1f85330\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "2b61acac4e3f",
+   "groups": [
+    "rule:PROCESS-BRANCH-NAMING-1",
+    "sub:PROCESS-BRANCH-NAMING-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a29.rs",
+    762
+   ],
+   "rule": "PROCESS-BRANCH-NAMING-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a3.rs\u00002d92971b02ae5c6b\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00029",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "6044ca7ceb22",
+   "groups": [
+    "rule:RUBY-RAILS-BACKGROUND-JOBS-1",
+    "sub:RUBY-RAILS-BACKGROUND-JOBS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a3.rs",
+    916
+   ],
+   "rule": "RUBY-RAILS-BACKGROUND-JOBS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a3.rs\u00003bd541ba3686cd74\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00030",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "4e831d0120b4",
+   "groups": [
+    "rule:JAVA-SPRING-CONSTRUCTOR-INJECTION-1",
+    "sub:JAVA-SPRING-CONSTRUCTOR-INJECTION-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a3.rs",
+    476
+   ],
+   "rule": "JAVA-SPRING-CONSTRUCTOR-INJECTION-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a3.rs\u000079d59d12eec09b72\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00005",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "8408499a0759",
+   "groups": [
+    "rule:ARCH-API-DTOS-1",
+    "sub:ARCH-API-DTOS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a3.rs",
+    36
+   ],
+   "rule": "ARCH-API-DTOS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a30.rs\u00005272263fcf6272a8\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "90cf680c2d8e",
+   "groups": [
+    "rule:PYTHON-DJANGO-CSRF-AUTH-1",
+    "sub:PYTHON-DJANGO-CSRF-AUTH-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a30.rs",
+    773
+   ],
+   "rule": "PYTHON-DJANGO-CSRF-AUTH-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a30.rs\u00006b1dd436cb761746\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "cd982ee430fc",
+   "groups": [
+    "rule:GO-GORM-CONTEXT-QUERIES-1",
+    "sub:GO-GORM-CONTEXT-QUERIES-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a30.rs",
+    333
+   ],
+   "rule": "GO-GORM-CONTEXT-QUERIES-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a30.rs\u0000a362434f7c67975c\u00000": {
+   "carried_by": null,
+   "category": "rls-policy",
+   "decision": null,
+   "edits": [],
+   "fix": "282b6c227c5c",
+   "groups": [
+    "rule:SUPABASE-RLS-INITPLAN-1",
+    "sub:SUPABASE-RLS-INITPLAN-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a30.rs",
+    1213
+   ],
+   "rule": "SUPABASE-RLS-INITPLAN-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a31.rs\u000025fcbba5d28b9c12\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00031",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "5ec35bbffafb",
+   "groups": [
+    "rule:PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1",
+    "sub:PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a31.rs",
+    784
+   ],
+   "rule": "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a31.rs\u00003fa67e5f08dd0480\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "c05c23aa72f3",
+   "groups": [
+    "rule:SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1",
+    "sub:SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a31.rs",
+    1224
+   ],
+   "rule": "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a31.rs\u000065a6a31c67b78980\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00032",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "945236dd7eae",
+   "groups": [
+    "rule:GO-GORM-MIGRATIONS-MANAGED-1",
+    "sub:GO-GORM-MIGRATIONS-MANAGED-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a31.rs",
+    344
+   ],
+   "rule": "GO-GORM-MIGRATIONS-MANAGED-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a32.rs\u00008bdf5fc44ad3b778\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00033",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "e0346a189912",
+   "groups": [
+    "rule:SUPABASE-STORAGE-KEY-SANITIZATION-1",
+    "sub:SUPABASE-STORAGE-KEY-SANITIZATION-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a32.rs",
+    1235
+   ],
+   "rule": "SUPABASE-STORAGE-KEY-SANITIZATION-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a32.rs\u00009625d959a29438c6\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00034",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "64ea27e2622b",
+   "groups": [
+    "rule:GO-GRPC-CONTEXT-DEADLINES-1",
+    "sub:GO-GRPC-CONTEXT-DEADLINES-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a32.rs",
+    355
+   ],
+   "rule": "GO-GRPC-CONTEXT-DEADLINES-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a32.rs\u0000e6f3642191affbc4\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00035",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "d690378c80a3",
+   "groups": [
+    "rule:PYTHON-EXPLICIT-IMPORTS-1",
+    "sub:PYTHON-EXPLICIT-IMPORTS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a32.rs",
+    795
+   ],
+   "rule": "PYTHON-EXPLICIT-IMPORTS-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a33.rs\u000007958567cce99a48\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "499f993863d9",
+   "groups": [
+    "rule:TESTING-ARRANGE-ACT-ASSERT-1",
+    "sub:TESTING-ARRANGE-ACT-ASSERT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a33.rs",
+    1246
+   ],
+   "rule": "TESTING-ARRANGE-ACT-ASSERT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a33.rs\u0000234673ae4e1570ac\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00036",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "0a373d4e4fa7",
+   "groups": [
+    "rule:GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
+    "sub:GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a33.rs",
+    366
+   ],
+   "rule": "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a33.rs\u0000fbcea9d02dab4d4d\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00037",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "1f61c51cf244",
+   "groups": [
+    "rule:PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
+    "sub:PYTHON-FASTAPI-AUTH-DEPENDENCY-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a33.rs",
+    806
+   ],
+   "rule": "PYTHON-FASTAPI-AUTH-DEPENDENCY-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a34.rs\u0000259ff2848120903d\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "761b40100bd1",
+   "groups": [
+    "rule:PYTHON-FASTAPI-DI-SESSION-1",
+    "sub:PYTHON-FASTAPI-DI-SESSION-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a34.rs",
+    817
+   ],
+   "rule": "PYTHON-FASTAPI-DI-SESSION-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a34.rs\u00005287d19702e5889a\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "87df3fdf05d8",
+   "groups": [
+    "rule:TESTING-AS-DOCUMENTATION-1",
+    "sub:TESTING-AS-DOCUMENTATION-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a34.rs",
+    1257
+   ],
+   "rule": "TESTING-AS-DOCUMENTATION-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a34.rs\u0000990c7c67f0b1224a\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "7606af377be4",
+   "groups": [
+    "rule:GO-TESTING-BLACK-BOX-PKG-TEST-1",
+    "sub:GO-TESTING-BLACK-BOX-PKG-TEST-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a34.rs",
+    377
+   ],
+   "rule": "GO-TESTING-BLACK-BOX-PKG-TEST-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a35.rs\u000039d18a0a5b54cd89\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "4a431ae04fc9",
+   "groups": [
+    "rule:PYTHON-FLASK-APP-FACTORY-1",
+    "sub:PYTHON-FLASK-APP-FACTORY-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a35.rs",
+    828
+   ],
+   "rule": "PYTHON-FLASK-APP-FACTORY-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a35.rs\u0000f1cd6035fe04f658\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "fe6d626dccf3",
+   "groups": [
+    "rule:GO-TESTING-COLOCATED-TEST-FILES-1",
+    "sub:GO-TESTING-COLOCATED-TEST-FILES-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a35.rs",
+    388
+   ],
+   "rule": "GO-TESTING-COLOCATED-TEST-FILES-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a36.rs\u0000c4f675ca5d9a4c8b\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00038",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "9b6ec2476f3d",
+   "groups": [
+    "rule:PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
+    "sub:PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a36.rs",
+    839
+   ],
+   "rule": "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a36.rs\u0000f8081536cbd4a3ee\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00039",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "753275a303b5",
+   "groups": [
+    "rule:GO-WEB-GRACEFUL-SHUTDOWN-1",
+    "sub:GO-WEB-GRACEFUL-SHUTDOWN-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a36.rs",
+    399
+   ],
+   "rule": "GO-WEB-GRACEFUL-SHUTDOWN-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a37.rs\u0000b8ca124012ae3b24\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00040",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "f55873e93a39",
+   "groups": [
+    "rule:GO-WEB-HANDLER-TIMEOUTS-1",
+    "sub:GO-WEB-HANDLER-TIMEOUTS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a37.rs",
+    410
+   ],
+   "rule": "GO-WEB-HANDLER-TIMEOUTS-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a37.rs\u0000cb2a9cdeeecb14ec\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00041",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "3b96f18c78b9",
+   "groups": [
+    "rule:PYTHON-NO-BARE-EXCEPT-1",
+    "sub:PYTHON-NO-BARE-EXCEPT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a37.rs",
+    850
+   ],
+   "rule": "PYTHON-NO-BARE-EXCEPT-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a38.rs\u00006a4397afdd892aac\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00042",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "848c2e16612a",
+   "groups": [
+    "rule:IAC-TERRAFORM-ACCESS-LOGGING-1",
+    "sub:IAC-TERRAFORM-ACCESS-LOGGING-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a38.rs",
+    421
+   ],
+   "rule": "IAC-TERRAFORM-ACCESS-LOGGING-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a38.rs\u00008c439a01f0801ca4\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "66e9c2dc0d04",
+   "groups": [
+    "rule:PYTHON-TESTING-FILE-NAMING-1",
+    "sub:PYTHON-TESTING-FILE-NAMING-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a38.rs",
+    861
+   ],
+   "rule": "PYTHON-TESTING-FILE-NAMING-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a39.rs\u00004df7bbca9d05b536\u00000": {
+   "carried_by": null,
+   "category": "resource-exposure",
+   "decision": null,
+   "edits": [],
+   "fix": "b4f2fb1faa33",
+   "groups": [
+    "rule:IAC-TERRAFORM-DATABASE-EXPOSURE-1",
+    "sub:IAC-TERRAFORM-DATABASE-EXPOSURE-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a39.rs",
+    432
+   ],
+   "rule": "IAC-TERRAFORM-DATABASE-EXPOSURE-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a39.rs\u00006e76e54d2f65fbb4\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "f4f329f5b9c0",
+   "groups": [
+    "rule:PYTHON-TESTING-FIXTURES-CONFTEST-1",
+    "sub:PYTHON-TESTING-FIXTURES-CONFTEST-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a39.rs",
+    872
+   ],
+   "rule": "PYTHON-TESTING-FIXTURES-CONFTEST-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a4.rs\u000005d629a06c2bc588\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "b5a216199ee8",
+   "groups": [
+    "rule:JAVA-TESTING-AAA-STRUCTURE-1",
+    "sub:JAVA-TESTING-AAA-STRUCTURE-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a4.rs",
+    487
+   ],
+   "rule": "JAVA-TESTING-AAA-STRUCTURE-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a4.rs\u0000a2c9fc4333dd98f7\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "7d6fbaf4f557",
+   "groups": [
+    "rule:RUBY-TESTING-AAA-STRUCTURE-1",
+    "sub:RUBY-TESTING-AAA-STRUCTURE-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a4.rs",
+    927
+   ],
+   "rule": "RUBY-TESTING-AAA-STRUCTURE-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a4.rs\u0000a5ff8974ade84abe\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": null,
+   "edits": [],
+   "fix": "89b31ed68e80",
+   "groups": [
+    "rule:ARCH-API-VERSIONING-1",
+    "sub:ARCH-API-VERSIONING-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a4.rs",
+    47
+   ],
+   "rule": "ARCH-API-VERSIONING-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a5.rs\u000031b894577e56afe6\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "4352f0f54e18",
+   "groups": [
+    "rule:JAVA-TESTING-ASSERTIONS-ASSERTJ-1",
+    "sub:JAVA-TESTING-ASSERTIONS-ASSERTJ-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a5.rs",
+    498
+   ],
+   "rule": "JAVA-TESTING-ASSERTIONS-ASSERTJ-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a5.rs\u00007015b5b140f678c3\u00000": {
+   "carried_by": null,
+   "category": "testing-style",
+   "decision": null,
+   "edits": [],
+   "fix": "7c54db2c38e8",
+   "groups": [
+    "rule:RUBY-TESTING-DESCRIBE-NAMING-1",
+    "sub:RUBY-TESTING-DESCRIBE-NAMING-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a5.rs",
+    938
+   ],
+   "rule": "RUBY-TESTING-DESCRIBE-NAMING-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a5.rs\u00008b2114ce70fae3e4\u00000": {
+   "carried_by": null,
+   "category": "performance",
+   "decision": null,
+   "edits": [],
+   "fix": "04e839f825c1",
+   "groups": [
+    "rule:ARCH-CACHE-REFRESH-1",
+    "sub:ARCH-CACHE-REFRESH-1/0"
+   ],
+   "held": "high_without_decision",
+   "place": [
+    "src/a5.rs",
+    58
+   ],
+   "rule": "ARCH-CACHE-REFRESH-1",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/a6.rs\u0000398a25464b2b77f7\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00043",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "864abf37e008",
+   "groups": [
+    "rule:JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
+    "sub:JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a6.rs",
+    509
+   ],
+   "rule": "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a6.rs\u000067e0ab84ef57bfbb\u00000": {
+   "carried_by": null,
+   "category": "input-validation",
+   "decision": null,
+   "edits": [],
+   "fix": "1098861dc843",
+   "groups": [
+    "rule:RUST-AXUM-EXTRACTORS-VALIDATE-1",
+    "sub:RUST-AXUM-EXTRACTORS-VALIDATE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a6.rs",
+    949
+   ],
+   "rule": "RUST-AXUM-EXTRACTORS-VALIDATE-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a6.rs\u0000e90b12e981d11da0\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00006",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "1ea7445642c9",
+   "groups": [
+    "rule:ARCH-DEAD-CODE-1",
+    "sub:ARCH-DEAD-CODE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a6.rs",
+    69
+   ],
+   "rule": "ARCH-DEAD-CODE-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a7.rs\u000046f2dbb8932e57f4\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00044",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "d77f9d4252a0",
+   "groups": [
+    "rule:RUST-AXUM-HANDLERS-THIN-DELEGATE-1",
+    "sub:RUST-AXUM-HANDLERS-THIN-DELEGATE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a7.rs",
+    960
+   ],
+   "rule": "RUST-AXUM-HANDLERS-THIN-DELEGATE-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a7.rs\u000065d87b635e0164f7\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000004.00007",
+    "inherited_from": "dec-000004",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "952b61e0248d",
+   "groups": [
+    "rule:ARCH-EXPAND-CONTRACT-1",
+    "sub:ARCH-EXPAND-CONTRACT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a7.rs",
+    80
+   ],
+   "rule": "ARCH-EXPAND-CONTRACT-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a7.rs\u0000ff5db77f8c75bb04\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00045",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "82d8d9f95de5",
+   "groups": [
+    "rule:JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
+    "sub:JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a7.rs",
+    520
+   ],
+   "rule": "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/a8.rs\u0000225d40862e95eada\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00046",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "5a4bb3367031",
+   "groups": [
+    "rule:JAVASCRIPT-ASYNC-REJECTION-HANDLED-1",
+    "sub:JAVASCRIPT-ASYNC-REJECTION-HANDLED-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a8.rs",
+    531
+   ],
+   "rule": "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a8.rs\u00004f5b1ee54cceda89\u00000": {
+   "carried_by": null,
+   "category": "authorization",
+   "decision": null,
+   "edits": [],
+   "fix": "f5b5d2c429ad",
+   "groups": [
+    "rule:ARCH-FETCH-THEN-AUTHORIZE-1",
+    "sub:ARCH-FETCH-THEN-AUTHORIZE-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a8.rs",
+    91
+   ],
+   "rule": "ARCH-FETCH-THEN-AUTHORIZE-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a8.rs\u00009a50d776888e8d96\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00047",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "0bbd7b4748e2",
+   "groups": [
+    "rule:RUST-DIOXUS-1",
+    "sub:RUST-DIOXUS-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/a8.rs",
+    971
+   ],
+   "rule": "RUST-DIOXUS-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/a9.rs\u000054e861da728d60e0\u00000": {
+   "carried_by": null,
+   "category": "error-handling",
+   "decision": null,
+   "edits": [],
+   "fix": "06a06d0942ed",
+   "groups": [
+    "rule:JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1",
+    "sub:JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a9.rs",
+    542
+   ],
+   "rule": "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a9.rs\u0000da76a364e122952c\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "be6542dd2ac9",
+   "groups": [
+    "rule:RUST-DIOXUS-11",
+    "sub:RUST-DIOXUS-11/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a9.rs",
+    982
+   ],
+   "rule": "RUST-DIOXUS-11",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/a9.rs\u0000faa96e0863e13aa4\u00000": {
+   "carried_by": null,
+   "category": "arch-conformance",
+   "decision": null,
+   "edits": [],
+   "fix": "a5231603f378",
+   "groups": [
+    "rule:ARCH-IAC-1",
+    "sub:ARCH-IAC-1/0"
+   ],
+   "held": "critical_without_decision",
+   "place": [
+    "src/a9.rs",
+    102
+   ],
+   "rule": "ARCH-IAC-1",
+   "severity": "critical",
+   "stale": null
+  },
+  "acme/app\u0000src/db.rs\u0000269c61b42640db40\u00000": {
+   "carried_by": null,
+   "category": "injection",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000003.00000",
+    "inherited_from": "dec-000003",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "041a64d0d28e",
+   "groups": [
+    "rule:SEC-NO-RAW-SQL-CONCAT-1",
+    "sub:SEC-NO-RAW-SQL-CONCAT-1/1"
+   ],
+   "held": null,
+   "place": [
+    "src/db.rs",
+    900
+   ],
+   "rule": "SEC-NO-RAW-SQL-CONCAT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/db.rs\u00003715d7b42f580e56\u00000": {
+   "carried_by": null,
+   "category": "injection",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000003.00001",
+    "inherited_from": "dec-000003",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "041a64d0d28e",
+   "groups": [
+    "rule:SEC-NO-RAW-SQL-CONCAT-1",
+    "sub:SEC-NO-RAW-SQL-CONCAT-1/1"
+   ],
+   "held": null,
+   "place": [
+    "src/db.rs",
+    920
+   ],
+   "rule": "SEC-NO-RAW-SQL-CONCAT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/db.rs\u000049428db439e142ac\u00000": {
+   "carried_by": null,
+   "category": "injection",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000003.00002",
+    "inherited_from": "dec-000003",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "041a64d0d28e",
+   "groups": [
+    "rule:SEC-NO-RAW-SQL-CONCAT-1",
+    "sub:SEC-NO-RAW-SQL-CONCAT-1/1"
+   ],
+   "held": null,
+   "place": [
+    "src/db.rs",
+    940
+   ],
+   "rule": "SEC-NO-RAW-SQL-CONCAT-1",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/invented.rs\u000038d86848a227ed17\u00000": {
+   "carried_by": null,
+   "category": "injection",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000003.00003",
+    "inherited_from": "dec-000003",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "8b188cbca535",
+   "groups": [
+    "rule:ai/injection",
+    "sub:ai/injection/0"
+   ],
+   "held": null,
+   "place": [
+    "src/invented.rs",
+    40
+   ],
+   "rule": "AI-INVENTED-TWO",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/invented.rs\u000058824d53479d6d50\u00000": {
+   "carried_by": null,
+   "category": "authorization",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000001",
+    "inherited_from": null,
+    "needed_me": null,
+    "reason": "",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "6f60972f007e",
+   "groups": [
+    "rule:ai/authorization",
+    "sub:ai/authorization/0"
+   ],
+   "held": null,
+   "place": [
+    "src/invented.rs",
+    10
+   ],
+   "rule": "AI-INVENTED-ONE",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/invented.rs\u00009ac1cfec8de62022\u00000": {
+   "carried_by": null,
+   "category": "performance",
+   "decision": null,
+   "edits": [
+    {
+     "at": "2026-12-24T02:08:12Z",
+     "by": "reviewer",
+     "current_value": "high",
+     "field": "severity",
+     "id": "edit-000001",
+     "new": "high",
+     "old": "medium",
+     "reapplied_from": null,
+     "reason": "It runs on every request.",
+     "stale": false
+    }
+   ],
+   "fix": "5f908fdb3958",
+   "groups": [
+    "rule:ai/performance",
+    "sub:ai/performance/0"
+   ],
+   "held": null,
+   "place": [
+    "src/invented.rs",
+    70
+   ],
+   "rule": "AI-INVENTED-THREE",
+   "severity": "high",
+   "stale": null
+  },
+  "acme/app\u0000src/invented.rs\u0000d54bc856b04eb0c6\u00000": {
+   "carried_by": null,
+   "category": "input-validation",
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000005.00048",
+    "inherited_from": "dec-000005",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [
+    {
+     "at": "2026-12-24T02:08:12Z",
+     "by": "reviewer",
+     "current_value": "input-validation",
+     "field": "category",
+     "id": "edit-000002",
+     "new": "input-validation",
+     "old": "",
+     "reapplied_from": null,
+     "reason": "The value is never checked.",
+     "stale": false
+    }
+   ],
+   "fix": "c241663e8bec",
+   "groups": [
+    "rule:ai/input-validation",
+    "sub:ai/input-validation/0"
+   ],
+   "held": null,
+   "place": [
+    "src/invented.rs",
+    100
+   ],
+   "rule": "AI-WHO-KNOWS",
+   "severity": "medium",
+   "stale": null
+  },
+  "acme/app\u0000src/tools.py\u00008604ab65b2a8f27b\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000003.00004",
+    "inherited_from": "dec-000003",
+    "needed_me": null,
+    "reason": "Every one of them is real.",
+    "replaces": null,
+    "scope": "site",
+    "state": "confirmed"
+   },
+   "edits": [],
+   "fix": "39f484472b98",
+   "groups": [
+    "rule:SEC-NO-RAW-SQL-CONCAT-1",
+    "sub:SEC-NO-RAW-SQL-CONCAT-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/tools.py",
+    40
+   ],
+   "rule": "camerata.security.sql-string-concat-python",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/tools.py\u000098560327c0a11214\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": null,
+   "edits": [],
+   "fix": "044707189dab",
+   "groups": [
+    "rule:eslint/no-such-lint",
+    "sub:eslint/no-such-lint/0"
+   ],
+   "held": null,
+   "place": [
+    "src/tools.py",
+    10
+   ],
+   "rule": "no-such-lint",
+   "severity": "low",
+   "stale": null
+  },
+  "acme/app\u0000src/z.rs\u00000aca7f2ccc58766c\u00000": {
+   "carried_by": null,
+   "category": null,
+   "decision": {
+    "confirmed_by_client": null,
+    "decided_at": "2026-12-24T02:08:12Z",
+    "decided_by": "reviewer",
+    "id": "dec-000002",
+    "inherited_from": null,
+    "needed_me": null,
+    "reason": "It is a test file.",
+    "replaces": null,
+    "scope": "site",
+    "state": "false_positive"
+   },
+   "edits": [],
+   "fix": "9c5c1985eafd",
+   "groups": [
+    "rule:XYZ-NOT-IN-THE-LIBRARY-1",
+    "sub:XYZ-NOT-IN-THE-LIBRARY-1/0"
+   ],
+   "held": null,
+   "place": [
+    "src/z.rs",
+    7
+   ],
+   "rule": "XYZ-NOT-IN-THE-LIBRARY-1",
+   "severity": "low",
+   "stale": null
+  }
+ }
+}

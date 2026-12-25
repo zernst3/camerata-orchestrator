@@ -16,8 +16,9 @@
 //! The library is the one this crate was built with. A corpus that is read from another folder
 //! (`CAMERATA_CORPUS_PATH`) is not known here.
 
+use crate::areas::{area_of, Area};
 use crate::lock::{CorpusLock, LockError, BUNDLED_LOCK};
-use crate::merged_ids::MERGED;
+use crate::merged_ids::{current_id, MERGED};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -99,10 +100,17 @@ const SECURITY_FLOOR_FAMILY: &str = "SEC-";
 /// The families in which every rule is about security.
 const SECURITY_FAMILIES: &[&str] = &[SECURITY_FLOOR_FAMILY, "SUPABASE-"];
 
-/// The rules of one library, by name, each with what its file says about security.
+/// What the file of a rule says about it, as far as the engine asks for it by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Said {
+    security: bool,
+    area: Option<Area>,
+}
+
+/// The rules of one library, by name, each with what its file says about security and its area.
 #[derive(Debug, Clone, Default)]
 pub struct LibraryNames {
-    rules: BTreeMap<String, bool>,
+    rules: BTreeMap<String, Said>,
 }
 
 /// The rules of the library this crate was built with.
@@ -120,7 +128,13 @@ impl LibraryNames {
             rules: CorpusLock::parse(text)?
                 .rules
                 .into_iter()
-                .map(|(id, entry)| (id, entry.security))
+                .map(|(id, entry)| {
+                    let said = Said {
+                        security: entry.security,
+                        area: area_of(&entry.domain, entry.security),
+                    };
+                    (id, said)
+                })
                 .collect(),
         })
     }
@@ -136,9 +150,19 @@ impl LibraryNames {
     /// inspection whose rule was merged since or never was in this library.
     pub fn is_security(&self, rule_id: &str) -> bool {
         match self.rules.get(rule_id) {
-            Some(security) => *security,
+            Some(said) => said.security,
             None => name_says_security(rule_id),
         }
+    }
+
+    /// The area of a rule of the library, read from its file ([`crate::areas`]); a rule that was
+    /// merged into another one is in the area of that one. `None` for a name the library has no
+    /// rule for: the words of a name say nothing about an area.
+    pub fn area(&self, rule_id: &str) -> Option<Area> {
+        self.rules
+            .get(rule_id)
+            .or_else(|| self.rules.get(current_id(rule_id)))?
+            .area
     }
 
     /// Whether `rule_id` carries the made-up mark and names no rule of the library, now or before
@@ -369,9 +393,15 @@ mod tests {
         let corpus = load_corpus(&crate::corpus_path())
             .await
             .expect("the shipped library loads");
-        let rules: BTreeMap<String, bool> = corpus
+        let rules: BTreeMap<String, Said> = corpus
             .iter()
-            .map(|r| (r.id_str().to_string(), r.security))
+            .map(|r| {
+                let said = Said {
+                    security: r.security,
+                    area: r.area(),
+                };
+                (r.id_str().to_string(), said)
+            })
             .collect();
         assert_eq!(library().rules, rules);
         for id in rules.keys() {

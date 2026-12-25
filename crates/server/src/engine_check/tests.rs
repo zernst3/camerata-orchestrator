@@ -19,7 +19,11 @@ fn row(category: &str, n: usize) -> Finding {
         line: n + 1,
         rule_id: format!("RULE-{category}"),
         site_key: format!("key-{category}-{n}"),
-        group_path: vec![format!("cat:{category}")],
+        group_path: vec![
+            "cat:security".to_string(),
+            format!("rule:ai/{category}"),
+            format!("sub:ai/{category}/0"),
+        ],
         ..Finding::default()
     }
 }
@@ -33,7 +37,7 @@ fn report(spec: &[(&str, usize)], thrown_out: usize) -> ScanReport {
         .map(|i| Finding {
             site_key: format!("key-thrown-{i}"),
             group_path: vec![format!(
-                "cat:authorization{}",
+                "cat:sign-in{}",
                 crate::review_tree::THROWN_OUT_SUFFIX
             )],
             ..row("authorization", 900 + i)
@@ -138,17 +142,18 @@ fn sample_size_zero_draws_nothing_and_an_escalated_row_is_never_in_the_kept_pool
     assert!(s.cards().iter().all(|(_, k, _)| !escalated.contains(k)));
 }
 
+/// The sample is drawn by the kind of problem and not by the area a row is shown in: with every row
+/// in one area, each kind of problem still gets its floor (#1789).
 #[test]
-fn the_category_of_a_row_is_its_tree_category_without_the_thrown_out_suffix() {
-    let mut f = row("authorization", 1);
-    assert_eq!(category_of(&f), "authorization");
-    f.group_path = vec!["cat:authorization/thrown-out".to_string()];
-    assert_eq!(category_of(&f), "authorization");
-    f.group_path.clear();
-    f.category = Some("injection".to_string());
-    assert_eq!(category_of(&f), "injection");
-    f.category = None;
-    assert_eq!(category_of(&f), "uncategorised");
+fn the_sample_is_drawn_by_problem_category_and_not_by_area() {
+    let r = report(
+        &[("authorization", 90), ("injection", 90), ("performance", 3)],
+        0,
+    );
+    assert!(r.findings.iter().all(|f| f.group_path[0] == "cat:security"));
+    let s = draw_sample(&r, 20, RUN);
+    let drawn: Vec<String> = per_category(&s).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(drawn, ["authorization", "injection", "performance"]);
 }
 
 // ── the hold rule ─────────────────────────────────────────────────────────────────────────

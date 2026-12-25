@@ -857,14 +857,27 @@ pub fn count_reconciliation_problems(entries: &Entries) -> Vec<Problem> {
                     ));
                 }
             }
-            // The scorecard counts problems, one for each place, as All problems lists them.
+            // The scorecard counts problems, one for each place, as All problems lists them, and
+            // the vulnerable packages of the Dependencies sheet.
+            let [critical, high, medium, low] =
+                super::counts_check::advisories_by_severity(entries);
+            let advisories = BTreeMap::from([
+                ("critical", critical),
+                ("high", high),
+                ("medium", medium),
+                ("low", low),
+            ]);
             for (severity, w) in by_severity_bucket(&json_for_sheet) {
+                let w = w + advisories.get(severity).copied().unwrap_or(0);
                 let g = severities.get(severity).copied().unwrap_or(0);
                 if w != g {
                     problems.push(problem(
                         &xlsx_name,
                         &format!("sheet \"Start here\" scorecard totals, severity {severity}"),
-                        format!("Start here counts {g} and {ALL_FINDINGS_JSON} has {w}"),
+                        format!(
+                            "Start here counts {g} and {ALL_FINDINGS_JSON} and the \
+                                 dependencies file have {w}"
+                        ),
                     ));
                 }
             }

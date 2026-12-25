@@ -141,7 +141,7 @@ pub fn group_semantic(
             place_row(f, tools)
         })
         .collect();
-    let rule_category = super::build::resolve_rule_categories(&placements);
+    let rule_area = super::build::resolve_rule_areas(&placements);
     let families: Vec<String> = findings
         .iter()
         .map(|f| {
@@ -278,11 +278,11 @@ pub fn group_semantic(
         let sub = sub_of_row[i]
             .clone()
             .unwrap_or_else(|| residual_sub_id(rule));
-        let category = rule_category
+        let area = rule_area
             .get(rule)
             .cloned()
-            .unwrap_or_else(|| placements[i].category.clone());
-        findings[i].group_path = vec![category, rule.clone(), sub.clone()];
+            .unwrap_or_else(|| placements[i].area.clone());
+        findings[i].group_path = vec![area, rule.clone(), sub.clone()];
         let rule_index = rule_ids_sorted.binary_search(&rule.as_str()).unwrap_or(0);
         groups.entry((rule_index, sub)).or_default().push(i);
     }

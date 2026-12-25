@@ -861,8 +861,30 @@ fn regeneration_with_no_existing_lock_locks_everything() {
             version: 7,
             hash: after.get_by_id("B-1").expect("present").content_hash(),
             security: false,
+            domain: after.get_by_id("B-1").expect("present").domain.clone(),
         })
     );
+}
+
+/// The lock says which folder each rule lies in, so the engine knows the area of every rule with no
+/// rule file at hand. A lock from before that still parses, and a domain of no rule is an error.
+#[test]
+fn the_lock_repeats_the_folder_of_each_rule() {
+    let lock = CorpusLock::regenerate(&set_of(vec![versioned("A-1", 1)]), None).expect("a lock");
+    let domain = &lock.rules["A-1"].domain;
+    assert!(!domain.is_empty());
+    let text = lock.render();
+    assert!(
+        text.ends_with(&format!("\n[domains]\n\"A-1\" = \"{domain}\"\n")),
+        "{text}"
+    );
+    assert_eq!(CorpusLock::parse(&text).expect("parses"), lock);
+
+    let (before, _) = text.split_once("\n[domains]").expect("the part");
+    let old = CorpusLock::parse(before).expect("a lock from before still parses");
+    assert_eq!(old.rules["A-1"].domain, "");
+    let lost = CorpusLock::parse(&format!("{text}\"B-1\" = \"sql\"\n"));
+    assert!(lost.is_err());
 }
 
 /// The lock says which rules are about security, so the engine knows it with no rule file at hand.
