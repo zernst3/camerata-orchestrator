@@ -6,6 +6,8 @@ rules was changed. Each point names the rule, the sentence, why it is a question
 **State after PR 1823** (commit 67a32d22e): the directives of six of these rules now name their
 severities. That settles point 1 for all but `SUPABASE-FUNC-SEARCH-PATH-1`, and point 3 for the
 directive. The keys quote the new directives. The points below are kept as they were asked.
+Later in the same PR the owner also answered the other questions about severities. Point 6 stays as
+it is. The rule files hold the answers.
 
 ## 1. The severities of seven rules stand only in a comment that the AI never reads
 
