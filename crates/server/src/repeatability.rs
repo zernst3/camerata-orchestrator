@@ -33,12 +33,23 @@ pub const RUN_MATCH_WINDOW: usize = 5;
 /// same code at a neighbouring line has found the same thing. A rule that was merged since counts as
 /// the rule that covers it now.
 pub fn finding_match_key(f: &Finding) -> String {
+    let (place, code) = f.key_parts();
     format!(
-        "{}\u{0}{}\u{0}{}",
+        "{}\u{0}{place}\u{0}{}",
         f.repo,
-        f.path,
-        crate::suppression::fingerprint(current_id(&f.rule_id), &f.snippet)
+        crate::suppression::fingerprint(current_id(&f.rule_id), code)
     )
+}
+
+/// Whether two rows whose code differs stand for one site: they are near each other in one file. A
+/// row about all calls of a kind is the row of these calls wherever its first one stands (#1776).
+fn is_same_site(a: &Finding, b: &Finding) -> bool {
+    let is_there = match (&a.all_calls, &b.all_calls) {
+        (None, None) => a.path == b.path && a.line.abs_diff(b.line) <= RUN_MATCH_WINDOW,
+        (Some(a), Some(b)) => a.between == b.between,
+        _ => false,
+    };
+    is_there && a.repo == b.repo && same_rule(&a.rule_id, &b.rule_id)
 }
 
 /// Which engine produced `f`: `"preview"` (a scan-time external tool pass), `"convention"` (a
@@ -205,14 +216,7 @@ pub fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
         let best = left_second
             .iter()
             .enumerate()
-            .filter(|(k, &si)| {
-                let g = second[si];
-                !second_used[*k]
-                    && g.repo == f.repo
-                    && g.path == f.path
-                    && same_rule(&g.rule_id, &f.rule_id)
-                    && g.line.abs_diff(f.line) <= RUN_MATCH_WINDOW
-            })
+            .filter(|(k, &si)| !second_used[*k] && is_same_site(second[si], f))
             .min_by_key(|(_, &si)| second[si].line.abs_diff(f.line))
             .map(|(k, _)| k);
         match best {

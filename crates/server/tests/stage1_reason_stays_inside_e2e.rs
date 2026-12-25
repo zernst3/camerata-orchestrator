@@ -99,6 +99,7 @@ fn report(findings: Vec<Finding>, ledger: ScanLedger) -> ScanReport {
         system_map: None,
         architecture_review: None,
         app_server: None,
+        app_database: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/webhooks".to_string()],
         stacks: Vec::new(),
@@ -152,6 +153,7 @@ async fn surfaces() -> (Vec<(String, String)>, Vec<Finding>) {
         consensus: false,
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
+        compare_app_and_database: false,
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &StubModel,

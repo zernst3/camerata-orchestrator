@@ -138,6 +138,7 @@ fn controls(cap: Option<f64>) -> RunControls {
         consensus: false,
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
+        compare_app_and_database: false,
     }
 }
 

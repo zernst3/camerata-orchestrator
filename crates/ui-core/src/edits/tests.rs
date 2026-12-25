@@ -967,6 +967,47 @@ fn a_stale_decision_reads_unresolved_with_what_it_was_and_offers_reapply_and_dis
     assert_eq!(line.actions, vec![LineAction::Reapply, LineAction::Discard]);
 }
 
+/// A row about all calls of a kind says which of them the earlier decision did not cover (#1776).
+#[test]
+fn a_stale_decision_on_a_row_about_all_calls_names_the_new_ones() {
+    use camerata_api_types::review_view::MovedFromView;
+    use camerata_api_types::site_key::CallsSince;
+    let mut row = rows()
+        .into_iter()
+        .find(|r| r.stale_decision.is_some() && r.decision.is_none())
+        .expect("a stale decision row");
+    let before = decision_line(&row, &ctx()).text;
+    let mut with = |new: &[&str], gone: usize| {
+        let new = new.iter().map(|n| n.to_string()).collect();
+        row.moved_from = Some(MovedFromView {
+            key: "old".to_string(),
+            line: Some(3),
+            calls: Some(CallsSince { new, gone }),
+        });
+        let line = decision_line(&row, &ctx());
+        assert_eq!(line.actions, vec![LineAction::Reapply, LineAction::Discard]);
+        let text = line.text;
+        text.strip_prefix(&before)
+            .expect("the same start")
+            .to_string()
+    };
+    assert_eq!(
+        with(&["`GET /a` in `a.ts`, line 4"], 0),
+        " \u{b7} 1 call is new since then: `GET /a` in `a.ts`, line 4."
+    );
+    assert_eq!(
+        with(&["a", "b"], 1),
+        " \u{b7} 2 calls are new since then: a; b. 1 call is not there any more."
+    );
+    assert_eq!(
+        with(&[], 2),
+        " \u{b7} No call is new. 2 calls are not there any more."
+    );
+    let many = with(&["x"; 12], 0);
+    assert!(many.starts_with(" \u{b7} 12 calls are new"), "{many}");
+    assert!(many.ends_with("; and 2 more."), "{many}");
+}
+
 #[test]
 fn stale_reapply_posts_a_new_record_and_discard_revokes() {
     let row = rows()

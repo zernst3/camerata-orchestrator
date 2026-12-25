@@ -57,7 +57,7 @@ pub fn apply_decisions(
 ///   carries the `new_since_decision` marker, unless a later ruling decides it or it is the moved
 ///   successor of a site the node decision did cover.
 /// - A site that moved shows the prior decision of its old key as stale and stays Unresolved
-///   (D10). If the new key has a decision of its own, that one wins and nothing stale is shown.
+///   (D10). When it had more than one old key with a decision, that is the one made last. If the new key has a decision of its own, that one wins and nothing stale is shown.
 pub fn apply_to(tree: &ReviewTree, decisions: &[Decision], links: &[KeyLink]) -> AppliedDecisions {
     let by_key = effective_by_key(decisions);
     let current: HashSet<&str> = tree
@@ -82,11 +82,11 @@ pub fn apply_to(tree: &ReviewTree, decisions: &[Decision], links: &[KeyLink]) ->
     }
 
     // Members a group decision did not cover.
-    let moved_from: HashMap<&str, &str> = links
-        .iter()
-        .filter(|l| l.how == LinkHow::Moved)
-        .map(|l| (l.new_key.as_str(), l.old_key.as_str()))
-        .collect();
+    let mut moved_from: HashMap<&str, Vec<&str>> = HashMap::new();
+    for link in links.iter().filter(|l| l.how == LinkHow::Moved) {
+        let from = moved_from.entry(link.new_key.as_str()).or_default();
+        from.push(&link.old_key);
+    }
     let mut newest_marker: HashMap<String, &Decision> = HashMap::new();
     for rec in decisions
         .iter()
@@ -111,7 +111,7 @@ pub fn apply_to(tree: &ReviewTree, decisions: &[Decision], links: &[KeyLink]) ->
             // The successor of a covered site is a moved site, shown stale below, not a new one.
             if moved_from
                 .get(member.as_str())
-                .is_some_and(|old| covered.contains(old))
+                .is_some_and(|from| from.iter().any(|old| covered.contains(old)))
             {
                 continue;
             }
@@ -133,30 +133,47 @@ pub fn apply_to(tree: &ReviewTree, decisions: &[Decision], links: &[KeyLink]) ->
     }
 
     // Moved sites: the prior decision, shown and not applied.
+    let mut waiting: BTreeMap<&str, Vec<(&str, &Decision)>> = BTreeMap::new();
     for link in links.iter().filter(|l| l.how == LinkHow::Moved) {
         let (old, new) = (link.old_key.as_str(), link.new_key.as_str());
         if !current.contains(new) || current.contains(old) || by_key.contains_key(new) {
             continue;
         }
-        let Some(d) = by_key.get(old) else {
+        if let Some(d) = by_key.get(old) {
+            waiting.entry(new).or_default().push((old, d));
+        }
+    }
+    for (new, all) in waiting {
+        let Some((old, d)) = made_last(all, decisions) else {
             continue;
         };
         let entry = sites.entry(new.to_string()).or_insert_with(|| blank(new));
-        if entry.stale.is_none() {
-            entry.stale = Some(StaleDecision {
-                decision_id: d.id.clone(),
-                from_key: old.to_string(),
-                state: d.state.clone(),
-                reason: d.reason.clone(),
-                decided_at: d.decided_at.clone(),
-                inherited_from: d.inherited_from.clone(),
-            });
-        }
+        entry.stale = Some(StaleDecision {
+            decision_id: d.id.clone(),
+            from_key: old.to_string(),
+            state: d.state.clone(),
+            reason: d.reason.clone(),
+            decided_at: d.decided_at.clone(),
+            inherited_from: d.inherited_from.clone(),
+        });
     }
 
     AppliedDecisions {
         sites: sites.into_values().collect(),
     }
+}
+
+/// The decision that waits on a moved row when more than one of its earlier keys has one: the one
+/// made last. `decisions` holds them in the order they were made.
+pub(crate) fn made_last<'a>(
+    waiting: Vec<(&'a str, &'a Decision)>,
+    decisions: &[Decision],
+) -> Option<(&'a str, &'a Decision)> {
+    if waiting.len() < 2 {
+        return waiting.into_iter().next();
+    }
+    let place = |d: &Decision| decisions.iter().position(|known| known.id == d.id);
+    waiting.into_iter().max_by_key(|(_, d)| place(d))
 }
 
 fn blank(key: &str) -> SiteStanding {

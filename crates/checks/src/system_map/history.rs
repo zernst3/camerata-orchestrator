@@ -233,7 +233,7 @@ pub(super) fn home(path: &str) -> Option<&str> {
 /// The text without the half that takes a migration back, with the quotes of MySQL and SQL Server
 /// as the ones of the standard and with `GO` as the end of a statement. Every line stays in place.
 /// Gives as well, for each line below a comment that may start such a half, the line of the comment.
-fn plain(path: &str, text: &str) -> (String, Vec<Option<usize>>) {
+pub(crate) fn plain(path: &str, text: &str) -> (String, Vec<Option<usize>>) {
     // Supabase and Prisma run a file whole, whatever its comments say.
     let is_whole = tools::is_supabase(path) || format!("/{path}").contains("/prisma/migrations/");
     // `--rollback drop table orders;` is a comment as a whole.

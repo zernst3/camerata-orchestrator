@@ -122,6 +122,7 @@ fn models() -> ModelsRecord {
         scan_exclusions: Vec::new(),
         finder_rule_index: false,
         compare_app_and_server: false,
+        compare_app_and_database: false,
     }
 }
 
@@ -1050,6 +1051,29 @@ fn in_production_an_unseeded_call_runs_and_the_run_records_a_note() {
         "the note is on disk"
     );
     assert!(check_seed(&RunStore::open(&id).unwrap(), false, SeedPolicy::Refuse).is_err());
+}
+
+/// #1776: the lines of the comparisons stay in the record, and the message has their counts.
+#[test]
+fn the_message_shows_one_line_of_each_comparison() {
+    let notes = [
+        "a note",
+        "App and server: 9 calls listed.",
+        "App and server: a line.",
+        "App and server: another line.",
+        "App and database: 3 queries read.",
+        "App and database: 2 tables used.",
+    ];
+    assert_eq!(
+        in_short(notes.map(str::to_string).to_vec()),
+        [
+            "a note",
+            "App and server: 9 calls listed. (2 more lines in the notes of the run.)",
+            "App and database: 3 queries read. (1 more line in the notes of the run.)",
+        ]
+    );
+    let one = vec!["App and server: 0 calls listed.".to_string()];
+    assert_eq!(in_short(one.clone()), one);
 }
 
 /// A note on the run is put on the report the operator sees (the cockpit shows the message under
@@ -4497,6 +4521,28 @@ fn a_resume_keeps_the_comparison_of_app_and_server_the_run_started_with() {
     assert!(!engine.compare_app_and_server);
     let mut c = controls(FinderChoice::Engine, true);
     assert_eq!(engine.hold_compare_app_and_server(&mut c), None);
+}
+
+/// #1776: the same for the app and its database, on either finder.
+#[test]
+fn a_resume_keeps_the_comparison_of_app_and_database_the_run_started_with() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    let controls = |on| crate::cost_cap::RunControls {
+        finder: FinderChoice::Engine,
+        compare_app_and_database: on,
+        ..Default::default()
+    };
+    let started = |on| ModelsRecord::from_picks(None, None, &controls(on), "api", "parallel");
+    for (recorded, now) in [(true, false), (false, true), (true, true)] {
+        let mut c = controls(now);
+        let note = started(recorded).hold_compare_app_and_database(&mut c);
+        assert_eq!(c.compare_app_and_database, recorded);
+        assert_eq!(note.is_some(), recorded != now);
+    }
+    let off = serde_json::to_value(started(false)).unwrap();
+    assert!(off.get("compare_app_and_database").is_none(), "{off}");
+    let back: ModelsRecord = serde_json::from_value(off).unwrap();
+    assert!(!back.compare_app_and_database);
 }
 
 /// #1776: with the switch off a saved run says nothing about it, and an older one reads as off.

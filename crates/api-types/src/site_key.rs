@@ -16,7 +16,72 @@
 
 use std::collections::BTreeMap;
 
-use crate::fingerprint::fingerprint;
+use serde::{Deserialize, Serialize};
+
+use crate::fingerprint::{fingerprint, fnv1a};
+
+/// The calls of a row that stands for every one of its kind between an app and one other end
+/// (#1776). Its key is made of these and not of the place and the code of its first call: another
+/// call may come first in the next run, and a decision about these calls says nothing about a new
+/// one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllCalls {
+    /// The other end and the kind of difference, in words. It stands for the path in the key.
+    pub between: String,
+    /// Over all calls without their lines, in any order. It stands for the code in the key.
+    pub fingerprint: String,
+    pub calls: Vec<OneCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OneCall {
+    /// What it asks for, the file it stands in and the names that differ.
+    pub what: String,
+    pub line: usize,
+}
+
+/// What changed between the calls of a row in an earlier run and now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallsSince {
+    /// The calls that an earlier decision did not cover, each in words.
+    pub new: Vec<String>,
+    /// How many calls are not there any more.
+    pub gone: usize,
+}
+
+impl AllCalls {
+    pub fn new(between: String, calls: Vec<OneCall>) -> Self {
+        let mut all: Vec<&str> = calls.iter().map(|c| c.what.as_str()).collect();
+        all.sort_unstable();
+        AllCalls {
+            between,
+            fingerprint: format!("{:016x}", fnv1a(&all.join("\n"))),
+            calls,
+        }
+    }
+
+    /// The same call twice counts twice: the second one is new when the earlier run had one.
+    pub fn since(&self, earlier: &AllCalls) -> CallsSince {
+        let mut left: Vec<&OneCall> = earlier.calls.iter().collect();
+        let mut take = |is_it: &dyn Fn(&OneCall) -> bool| {
+            let at = left.iter().position(|one| is_it(one));
+            at.map(|at| left.swap_remove(at)).is_some()
+        };
+        let new: Vec<&OneCall> = self
+            .calls
+            .iter()
+            .filter(|one| !take(&|o| o == *one))
+            .collect();
+        let new = new.into_iter().filter(|one| !take(&|o| o.what == one.what));
+        let new = new.map(|one| format!("{}, line {}", one.what, one.line));
+        let new = new.collect();
+        CallsSince {
+            new,
+            gone: left.len(),
+        }
+    }
+}
 
 #[cfg(feature = "scale-counters")]
 thread_local! {
@@ -152,6 +217,29 @@ mod tests {
             a,
             site_key("acme/app", "src/a.rs", "SEC-1", "let t = 1;", 1)
         );
+    }
+
+    #[test]
+    fn the_calls_of_a_row_are_known_again_by_what_they_ask() {
+        let call = |what: &str, line| OneCall {
+            what: what.to_string(),
+            line,
+        };
+        let of = |calls: &[(&str, usize)]| {
+            let calls = calls.iter().map(|(what, line)| call(what, *line)).collect();
+            AllCalls::new("acme/api".to_string(), calls)
+        };
+        let before = of(&[("a", 1), ("b", 2), ("b", 9)]);
+        // Another order and other lines are the same calls.
+        let moved = of(&[("b", 4), ("b", 12), ("a", 8)]);
+        assert_eq!(before.fingerprint, moved.fingerprint);
+        assert_eq!(moved.since(&before), CallsSince::default());
+        // The same call once more is a new one, and the one at the old line is not it.
+        let more = of(&[("b", 1), ("b", 2), ("b", 9), ("c", 3)]);
+        assert_ne!(before.fingerprint, more.fingerprint);
+        let since = more.since(&before);
+        assert_eq!(since.new, ["b, line 1", "c, line 3"]);
+        assert_eq!(since.gone, 1);
     }
 
     #[test]

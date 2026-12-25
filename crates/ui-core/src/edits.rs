@@ -1167,7 +1167,7 @@ pub fn decision_line(row: &SiteRow, ctx: &DetailContext) -> DecisionLine {
     }
     if let Some(stale) = &row.stale_decision {
         return DecisionLine {
-            text: stale_decision_text(stale),
+            text: format!("{}{}", stale_decision_text(stale), calls_since_text(row)),
             tone: LineTone::Warning,
             inherited: false,
             // Reapply posts the old ruling again; on a thrown-out row the server takes only a
@@ -1237,6 +1237,39 @@ pub fn stale_decision_text(stale: &DecisionView) -> String {
         "Unresolved \u{b7} stale: was {}{on}{because}",
         decision_label(&stale.state)
     )
+}
+
+/// The most calls that the decision line names.
+const MOST_CALLS: usize = 10;
+
+/// What the earlier decision did not cover, for a row that stands for all calls of a kind: ` · 1 call
+/// is new: ...`. Empty for any other row.
+fn calls_since_text(row: &SiteRow) -> String {
+    let Some(calls) = row.moved_from.as_ref().and_then(|m| m.calls.as_ref()) else {
+        return String::new();
+    };
+    let gone = match calls.gone {
+        0 => String::new(),
+        1 => " 1 call is not there any more.".to_string(),
+        n => format!(" {n} calls are not there any more."),
+    };
+    let new = match calls.new.len() {
+        0 => "No call is new.".to_string(),
+        n => {
+            let first = calls.new.iter().take(MOST_CALLS).map(String::as_str);
+            let first = first.collect::<Vec<_>>().join("; ");
+            let count = match n {
+                1 => "1 call is new".to_string(),
+                n => format!("{n} calls are new"),
+            };
+            let more = match n.saturating_sub(MOST_CALLS) {
+                0 => String::new(),
+                more => format!("; and {more} more"),
+            };
+            format!("{count} since then: {first}{more}.")
+        }
+    };
+    format!(" \u{b7} {new}{gone}")
 }
 
 /// The decision that reapplies a stale one to `row`: the same state and the same reason,

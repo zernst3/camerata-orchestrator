@@ -28,7 +28,7 @@
 mod build;
 mod code_text;
 mod databases;
-mod history;
+pub(crate) mod history;
 mod jobs;
 mod libraries;
 pub mod limits;
@@ -38,7 +38,7 @@ mod requests;
 mod screens;
 mod services;
 mod sql;
-mod tools;
+pub(crate) mod tools;
 mod unread;
 
 #[cfg(test)]

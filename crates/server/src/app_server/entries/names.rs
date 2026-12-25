@@ -2,7 +2,8 @@
 //!
 //! An agent that makes up a name in an answer of the server would hide one that is really missing.
 //! A name is held against the entry's own file, and against the files that file leads to: the ones
-//! that define a type, a schema or a function it names, a few steps far. The whole repository is
+//! that it names by their path and the ones that define a type, a schema or a function it names, a
+//! few steps far. The whole repository is
 //! not asked: where the app and its server share one, a name that only the app reads would prove
 //! itself. For the same reason a name of the server's side is never held against a file of the app
 //! ([`super::sides`]). A list with a name that is nowhere there is not shown; the entry stays.
@@ -18,7 +19,7 @@ use camerata_api_types::app_server::{Entry, Fields, Shown};
 
 use super::shown::{File, Lines};
 use super::sides::Sides;
-use super::{own_words, words_of, Code};
+use super::{imports, own_words, words_of, Code};
 
 /// How many steps from file to file a name may come (a route, its service, its table, a type).
 const STEPS: usize = 3;
@@ -260,7 +261,12 @@ impl<'a> Code<'a> {
             let mut next = BTreeSet::new();
             for file in last.iter().filter_map(|p| self.files.get(p)) {
                 let into = file.words().iter().filter_map(|w| defined.get(w)).flatten();
-                next.extend(into.filter(|p| !seen.contains(*p) && may_prove(p)).copied());
+                let named = file.imports().iter().filter_map(|named| {
+                    let mut paths = imports::paths(file.path, named).into_iter();
+                    paths.find_map(|p| self.files.get_key_value(p.as_str()))
+                });
+                let into = into.copied().chain(named.map(|(path, _)| *path));
+                next.extend(into.filter(|p| !seen.contains(p) && may_prove(p)));
             }
             next = next.into_iter().take(MAX_FILES - seen.len()).collect();
             seen.extend(&next);

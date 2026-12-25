@@ -5,17 +5,21 @@
 //! that reaches the folder through `..` or a link.
 //!
 //! No real folder of this machine is read or written. The "real folder" is a stand-in: a made-up
-//! home inside a temporary directory, with this process's temp dir (`TMPDIR`) pointed at a sibling
+//! home inside a temporary directory, with the process's temp dir (`TMPDIR`) pointed at a sibling
 //! folder, so the made-up home counts as outside the temp dir exactly as a real home does. Nothing
 //! is created in it unless the guard under test fails to stop the write, and then only inside the
 //! test's own temporary directory.
+//!
+//! Every test here runs in a process of its own ([`own_process`]): the other tests of this program
+//! make their temporary folders under `TMPDIR` too, and lost them when it moved to the stand-in,
+//! which is deleted when its test ends.
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
 use camerata_api_types::data_dir::{camerata_dir, data_dir, DATA_DIR_ENV};
 use camerata_api_types::state_dir::{default_dir_for, Platform};
-use camerata_test_env::EnvGuard;
+use camerata_test_env::{own_process, EnvGuard};
 
 use super::*;
 
@@ -89,6 +93,9 @@ fn create_a_run(repo: &tempfile::TempDir) -> Result<Arc<RunStore>, RunStoreError
 #[test]
 #[serial_test::serial(process_env)]
 fn the_runs_folder_inside_a_real_state_folder_fails_the_test() {
+    if own_process(the_runs_folder_inside_a_real_state_folder_fails_the_test) {
+        return;
+    }
     let fx = stand_in(true);
     let caught = std::panic::catch_unwind(runs_dir)
         .expect_err("a test asked for a runs folder inside the real state folder and got one");
@@ -104,6 +111,9 @@ fn the_runs_folder_inside_a_real_state_folder_fails_the_test() {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_test_cannot_start_a_run_in_a_real_state_folder() {
+    if own_process(a_test_cannot_start_a_run_in_a_real_state_folder) {
+        return;
+    }
     let fx = stand_in(true);
     let repo = tempfile::tempdir().unwrap();
     let caught = std::panic::catch_unwind(AssertUnwindSafe(|| create_a_run(&repo)));
@@ -123,6 +133,9 @@ fn a_test_cannot_start_a_run_in_a_real_state_folder() {
 #[test]
 #[serial_test::serial(process_env)]
 fn the_cache_and_search_folders_inside_a_real_state_folder_fail_the_test() {
+    if own_process(the_cache_and_search_folders_inside_a_real_state_folder_fail_the_test) {
+        return;
+    }
     let _fx = stand_in(true);
     let cache = std::panic::catch_unwind(camerata_api_types::state_dir::cache_dir);
     assert!(cache.is_err(), "cache_dir() resolved the real folder");
@@ -135,6 +148,9 @@ fn the_cache_and_search_folders_inside_a_real_state_folder_fail_the_test() {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_test_with_a_state_folder_in_the_temp_dir_starts_a_run() {
+    if own_process(a_test_with_a_state_folder_in_the_temp_dir_starts_a_run) {
+        return;
+    }
     let fx = stand_in(false);
     let repo = tempfile::tempdir().unwrap();
     let store = create_a_run(&repo).expect("a run in a temp state folder");
@@ -175,6 +191,9 @@ fn data_stand_in(data_base: impl FnOnce(&std::path::Path, &std::path::Path) -> P
 #[test]
 #[serial_test::serial(process_env)]
 fn the_app_data_folder_override_inside_the_real_folder_fails_the_test() {
+    if own_process(the_app_data_folder_override_inside_the_real_folder_fails_the_test) {
+        return;
+    }
     let fx = data_stand_in(|_, real_base| real_base.to_path_buf());
     for (what, ask) in [
         ("camerata_dir()", (|| drop(camerata_dir())) as fn()),
@@ -196,6 +215,9 @@ fn the_app_data_folder_override_inside_the_real_folder_fails_the_test() {
 #[test]
 #[serial_test::serial(process_env)]
 fn the_app_data_folder_override_in_the_temp_dir_is_used() {
+    if own_process(the_app_data_folder_override_in_the_temp_dir_is_used) {
+        return;
+    }
     let fx = data_stand_in(|root, _| root.join("test-temp/data"));
     assert_eq!(camerata_dir(), Some(fx.elsewhere.clone()));
     assert!(!fx.real.exists());
@@ -220,6 +242,9 @@ fn through_a_link(root: &std::path::Path, real_base: &std::path::Path) -> PathBu
 #[test]
 #[serial_test::serial(process_env)]
 fn a_data_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test() {
+    if own_process(a_data_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test) {
+        return;
+    }
     let fx = data_stand_in(through_dot_dot);
     assert!(std::panic::catch_unwind(camerata_dir).is_err());
     assert!(!fx.real.exists(), "{}", fx.real.display());
@@ -229,6 +254,9 @@ fn a_data_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test()
 #[test]
 #[serial_test::serial(process_env)]
 fn a_state_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test() {
+    if own_process(a_state_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test) {
+        return;
+    }
     let fx = stand_in(true);
     let base = through_dot_dot(fx.root.path(), fx.real.parent().unwrap());
     let _at = EnvGuard::set(crate::scan_cache::state_dir::STATE_DIR_ENV, &base);
@@ -241,6 +269,9 @@ fn a_state_override_that_reaches_the_real_folder_through_dot_dot_fails_the_test(
 #[test]
 #[serial_test::serial(process_env)]
 fn a_data_override_that_reaches_the_real_folder_through_a_link_fails_the_test() {
+    if own_process(a_data_override_that_reaches_the_real_folder_through_a_link_fails_the_test) {
+        return;
+    }
     let fx = data_stand_in(through_a_link);
     assert!(std::panic::catch_unwind(camerata_dir).is_err());
     assert!(!fx.real.exists(), "{}", fx.real.display());
@@ -251,6 +282,9 @@ fn a_data_override_that_reaches_the_real_folder_through_a_link_fails_the_test() 
 #[test]
 #[serial_test::serial(process_env)]
 fn a_state_override_that_reaches_the_real_folder_through_a_link_fails_the_test() {
+    if own_process(a_state_override_that_reaches_the_real_folder_through_a_link_fails_the_test) {
+        return;
+    }
     let fx = stand_in(true);
     let link = through_a_link(fx.root.path(), fx.real.parent().unwrap());
     let _at = EnvGuard::set(crate::scan_cache::state_dir::STATE_DIR_ENV, &link);

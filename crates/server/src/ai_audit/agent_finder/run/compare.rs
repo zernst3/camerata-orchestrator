@@ -1,34 +1,27 @@
-//! The second look at the differences between an app and its server (#1776): one more agent call
-//! over the code of every repository. What it is asked and what its answers are worth is settled in
-//! [`crate::app_server::review`]; this file only holds the conversation, its cost and its place in
-//! the run's checkpoint.
+//! The second look at the differences between an app and its server or its database (#1776): one
+//! more agent call over the code of every repository. What it is asked and what its answers are
+//! worth is settled by the comparison ([`crate::two_ends`]); this file only holds the conversation,
+//! its cost and its place in the run's checkpoint.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use super::super::brief_text::COMPARE_BRIEF;
 use super::super::reply::{self, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
 use super::piece::{meter_turns, response_of, stop_class, Shared, StoredPiece};
 use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass, UsageMeter};
-use crate::app_server::review::sheet::SHEET_PATH;
 use crate::cost_cap::RunControls;
 use crate::onboard::Finding;
 use crate::stage_telemetry::Stage;
+use crate::two_ends::sheet::SHEET_PATH;
+use crate::two_ends::Step;
 
-/// The checkpoint of the second look. Its key and its name are read by the cost of a resume.
-pub(crate) const CHECKPOINT: &str = "finder_app-server";
-
-/// What the key of its lines begins with.
+/// What the key of a line in the checkpoint of a second look begins with. The cost of a resume reads
+/// it.
 pub(crate) const KEY_START: &str = "compare:";
-
-/// The name of the pass in a list of failed parts.
-const PASS: &str = "agent finder, the app compared with its server";
-
-const STAGE: &str = "Finder, the app compared with its server";
 
 /// What a stage of a run needs to reach the run's agent.
 pub(crate) struct OfRun<'a> {
@@ -40,6 +33,8 @@ pub(crate) struct OfRun<'a> {
 
 /// One call of the reviewer.
 pub(crate) struct Look<'a> {
+    /// The comparison it is for.
+    pub step: &'a Step,
     /// The repositories, for the operator.
     pub repo: &'a str,
     /// The code of all of them, each in its own folder.
@@ -70,7 +65,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let options = super::options_for(run.controls, &HashMap::new(), backend);
     let failed_pass = |reason: String, class, attempts| FailedPass {
         repo: look.repo.to_string(),
-        pass: PASS.to_string(),
+        pass: format!("agent finder, the app compared with {}", look.step.with),
         reason,
         files_not_reviewed: 0,
         class,
@@ -103,10 +98,10 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         }
     };
 
-    let digest = Sha256::digest(format!("{COMPARE_BRIEF}\n{}", look.sheet));
+    let digest = Sha256::digest(format!("{}\n{}", look.step.brief, look.sheet));
     let digest: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
     let key = format!("{KEY_START}{digest}");
-    let checkpoint = crate::checkpoint::stage_checkpoint(CHECKPOINT);
+    let checkpoint = crate::checkpoint::stage_checkpoint(look.step.checkpoint);
     let stored = checkpoint.as_ref().and_then(|cp| {
         let line = cp.absorbed().into_iter().find(|l| l.key == key)?;
         serde_json::from_str::<StoredPiece>(&line.text).ok()
@@ -132,8 +127,9 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         };
         return failed(
             format!(
-                "NOT RUN: {why} before the app was compared with its server. This inspection is \
-                 incomplete."
+                "NOT RUN: {why} before the app was compared with {}. This inspection is \
+                 incomplete.",
+                look.step.with
             ),
             class,
             Vec::new(),
@@ -222,8 +218,9 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     if let (Some(cp), Ok(text)) = (checkpoint, serde_json::to_string(&stored)) {
         if let Err(e) = cp.record_absorbed(&super::checkpoint_line(&options, key, &usage, text)) {
             run.meter.record_note(format!(
-                "The checkpoint of the app compared with its server could not be written ({e}); a \
-                 resume will ask again."
+                "The checkpoint of the app compared with {} could not be written ({e}); a resume \
+                 will ask again.",
+                look.step.with
             ));
         }
     }
@@ -237,14 +234,16 @@ async fn converse(
     look: &Look<'_>,
 ) -> anyhow::Result<Vec<AgentRun>> {
     let limits = PieceLimits::for_piece(5 * look.questions, 1.0);
-    let brief = format!("{COMPARE_BRIEF}\n\nThe questions are in {SHEET_PATH}.");
-    let first = shared.run_shown(STAGE, room, &brief, &limits).await?;
+    let stage = format!("Finder, the app compared with {}", look.step.with);
+    let brief = look.step.brief;
+    let brief = format!("{brief}\n\nThe questions are in {SHEET_PATH}.");
+    let first = shared.run_shown(&stage, room, &brief, &limits).await?;
     meter_turns(shared, &first);
     let mut runs = vec![first];
     let lacking = (look.lacking)(room, &runs);
     if runs[0].stop.is_finished() && !lacking.is_empty() {
         let turn = FollowUp::text(again(&lacking));
-        let stage = format!("{STAGE}, repair turn");
+        let stage = format!("{stage}, repair turn");
         let more = shared
             .follow_up_shown(&stage, room, &runs[0], &turn, &limits)
             .await;

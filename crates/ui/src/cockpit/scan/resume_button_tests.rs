@@ -43,6 +43,19 @@ async fn pump(vdom: &mut VirtualDom, ms: u64) {
     }
 }
 
+/// Pump until `seen` holds. A test that waits for what the app does and not for a time says the same
+/// on a slow machine.
+async fn pump_until(vdom: &mut VirtualDom, what: &str, seen: impl Fn() -> bool) {
+    let until = tokio::time::Instant::now() + Duration::from_secs(60);
+    while !seen() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "never happened: {what}"
+        );
+        pump(vdom, 10).await;
+    }
+}
+
 async fn stub_screen(server: &MockServer, audit: serde_json::Value) {
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
@@ -616,9 +629,12 @@ async fn three_failed_polls_keep_the_job_and_never_invite_a_second_paid_run() {
 
     let mut vdom = VirtualDom::new(poll_harness);
     vdom.rebuild_in_place();
-    pump(&mut vdom, 5_500).await;
-
     let sig = POLL_SIGNALS.with(|p| p.borrow().expect("the harness ran"));
+    pump_until(&mut vdom, "the loss is announced", || {
+        sig.failed.peek().is_some()
+    })
+    .await;
+
     let message = sig.failed.peek().clone().expect("the loss is announced");
     assert_eq!(message, LOST_CONTACT_MESSAGE);
     assert!(message.contains("may still be running"), "{message}");
@@ -639,8 +655,7 @@ async fn three_failed_polls_keep_the_job_and_never_invite_a_second_paid_run() {
 
     // The server is back (the app starts one that is gone again) and the scan goes on: the message
     // leaves, and the end of the scan is seen.
-    server.reset().await;
-    let answers = |state: &str, times: u64| {
+    let answers = |state: &str| {
         Mock::given(method("GET"))
             .and(path("/api/onboard/audit/job/job-9"))
             .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
@@ -648,15 +663,22 @@ async fn three_failed_polls_keep_the_job_and_never_invite_a_second_paid_run() {
                 &serde_json::Value::Null,
                 None,
             )))
-            .up_to_n_times(times)
     };
-    answers("running", 1).mount(&server).await;
-    answers("done", 9).mount(&server).await;
-    pump(&mut vdom, 2_000).await;
-    assert_eq!(sig.failed.peek().clone(), None, "contact is not lost now");
-    assert!(*sig.auditing.peek());
-    pump(&mut vdom, 2_000).await;
-    assert!(!*sig.auditing.peek(), "it ended");
+    server.reset().await;
+    answers("running").mount(&server).await;
+    pump_until(&mut vdom, "contact is not lost now", || {
+        sig.failed.peek().is_none()
+    })
+    .await;
+    // The server says "running" until the test has seen it, so the scan can't have ended yet.
+    assert!(
+        *sig.auditing.peek(),
+        "a second run still cannot be started while this one goes on"
+    );
+    assert_eq!(sig.active.peek().clone().as_deref(), Some("job-9"));
+    server.reset().await;
+    answers("done").mount(&server).await;
+    pump_until(&mut vdom, "it ended", || !*sig.auditing.peek()).await;
     assert_eq!(sig.active.peek().clone(), None);
 }
 

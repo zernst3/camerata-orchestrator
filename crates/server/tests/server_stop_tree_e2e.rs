@@ -49,6 +49,7 @@ impl Server {
             .arg(env!("CARGO_BIN_EXE_camerata-server"))
             .env("HOME", dir.path().join("home"))
             .env("CAMERATA_STATE_DIR", dir.path().join("state"))
+            .env("CAMERATA_DATA_DIR", dir.path().join("data"))
             .env("CAMERATA_TOOLING_DIR", dir.path().join("tooling"))
             .env("CAMERATA_SERVER_ADDR", &addr)
             .env("CAMERATA_CLAUDE_PROGRAM", &program)

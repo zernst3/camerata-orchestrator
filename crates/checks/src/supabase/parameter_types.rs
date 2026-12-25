@@ -34,7 +34,7 @@ const SPELLINGS: &[&[&str]] = &[
 
 /// The types of the input parameters in `list`, in order. Names, modes and defaults are left out,
 /// and so are `OUT` parameters, which are no part of a function's identity.
-pub(super) fn input_types(list: &str) -> Vec<String> {
+pub(crate) fn input_types(list: &str) -> Vec<String> {
     split_at_commas(list)
         .into_iter()
         .filter_map(input_type)

@@ -50,9 +50,9 @@ pub struct PreflightInputs<'a> {
     /// project's saved stage efforts, or every stage's default for a run with no project. A stage
     /// above its default is priced with the more each of its calls may think.
     pub efforts: camerata_api_types::limits::StageEfforts,
-    /// The run compares the app with its server (#1776), which the agent finder's pieces write
-    /// more for and more calls follow (`RunControls::compares_app_and_server`).
-    pub compares_app_and_server: bool,
+    /// What the run compares (#1776). The agent finder's pieces write more for an app and its
+    /// server, and more calls follow for both.
+    pub compares: super::Compares,
 }
 
 impl PreflightInputs<'_> {
@@ -713,7 +713,7 @@ impl PreflightInputs<'_> {
             repo,
             force_pieces,
             Some(finder_model),
-            self.compares_app_and_server,
+            self.compares,
         )
     }
 }
@@ -849,6 +849,16 @@ pub fn build_agent_finder(
         )
         .ok();
     }
+    if total.database_calls > 0 {
+        writeln!(
+            out,
+            "  comparing the app with its database is in the finder stage: {} more call(s) for \
+             about ${:.2}, for the differences that the code shows now. No recorded inspection has \
+             it, so this part is calculated and set on the high side",
+            total.database_calls, total.database_calls_usd
+        )
+        .ok();
+    }
     writeln!(
         out,
         "  the finder stage is not batched: each piece is a live conversation, so --batch does not apply to it"
@@ -933,10 +943,11 @@ pub(crate) fn agent_finder_checkpoint_plan(
     if total.pieces == 0 {
         return None;
     }
-    // The calls that compare the app with its server follow the pieces too.
+    // The calls that compare the app with its server and its database follow the pieces too.
     let joints = total.joints_calls as f64
         * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL
-        + total.comparison_calls_usd;
+        + total.comparison_calls_usd
+        + total.database_calls_usd;
     let later = agent_later_stages(inputs);
     Some(crate::cost_checkpoint::CheckpointPlan {
         pieces: total.pieces,
@@ -1008,7 +1019,7 @@ mod tests {
             terse_output: false,
             consensus: false,
             efforts: camerata_api_types::limits::StageEfforts::default(),
-            compares_app_and_server: false,
+            compares: Default::default(),
         }
     }
 
@@ -1528,7 +1539,10 @@ mod tests {
         let repos = [code_repo("acme/web", 40, 60), code_repo("acme/api", 40, 60)];
         let off = build_agent_finder(&inputs(&repos, None), None, FINDER);
         let with = PreflightInputs {
-            compares_app_and_server: true,
+            compares: crate::preflight::Compares {
+                app_and_server: true,
+                ..Default::default()
+            },
             ..inputs(&repos, None)
         };
         let on = build_agent_finder(&with, None, FINDER);
@@ -1537,6 +1551,43 @@ mod tests {
         assert!(!off.text.contains(said), "{}", off.text);
         assert!(on.text.contains(said), "{}", on.text);
         assert!(on.text.contains("and 2 more call(s)"), "{}", on.text);
+    }
+
+    /// The comparison of an app with its database: reading costs nothing, so only the call for the
+    /// differences that are there is priced, and an app that fits its database costs nothing.
+    #[test]
+    fn the_comparison_of_app_and_database_is_priced_by_what_differs() {
+        let shop = |column: &str| {
+            let mut repo = code_repo("acme/shop", 40, 60);
+            let code = format!(
+                "import {{ createClient }} from '@supabase/supabase-js';\n\
+                 const db = createClient(url, key);\n\
+                 export const a = () => db.from('orders').select('{column}');\n"
+            );
+            let sql = "create table orders (id int);".to_string();
+            repo.files.push(("src/db.ts".to_string(), code));
+            let migration = "supabase/migrations/0001_a.sql".to_string();
+            repo.files.push((migration, sql));
+            repo
+        };
+        let with = |repos: &[RepoScanFacts], on: bool| {
+            let compares = crate::preflight::Compares {
+                app_and_database: on,
+                ..Default::default()
+            };
+            let inputs = PreflightInputs {
+                compares,
+                ..inputs(repos, None)
+            };
+            build_agent_finder(&inputs, None, FINDER)
+        };
+        let said = "comparing the app with its database is in the finder stage: 1 more call(s)";
+        let (wrong, right) = ([shop("colour")], [shop("id")]);
+        assert_eq!(with(&right, true).text, with(&right, false).text);
+        assert!(!with(&wrong, false).text.contains(said));
+        let on = with(&wrong, true);
+        assert!(on.text.contains(said), "{}", on.text);
+        assert!(on.estimate_usd.unwrap() > with(&wrong, false).estimate_usd.unwrap());
     }
 
     #[test]

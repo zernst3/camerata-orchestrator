@@ -63,6 +63,13 @@ fn function_behind(
         file: found.file,
         node,
     };
+    // `orders.show.bind(orders)` is the function itself.
+    let tree = &module.tree;
+    let called = tree.child(found.node, "function")?;
+    if tree.child(called, "property").map(|p| tree.text(p)) == Some("bind") {
+        let of = tree.child(called, "object")?;
+        return function_behind(program, inner(of), style, left);
+    }
     arguments.iter().enumerate().find_map(|(index, node)| {
         let (function, changes) = function_behind(program, inner(*node), style, left)?;
         Some((

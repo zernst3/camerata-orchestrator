@@ -304,3 +304,70 @@ fn an_answer_counts_whatever_the_response_is_called_and_unless_it_is_an_error() 
         "a"
     );
 }
+
+/// The names that `GET /orders/:id` gives, with its handler in a file of its own.
+fn given_by_a_controller(routes: &str, controller: &str) -> String {
+    let routes =
+        format!("const router = require('express').Router(); {routes} module.exports = router;");
+    let found = route(&[
+        (
+            "index.js",
+            "const express = require('express'); const app = express();
+             app.use(require('./routes/orders')); app.listen(3000);",
+        ),
+        ("routes/orders.js", &routes),
+        ("controllers/orders.js", controller),
+    ]);
+    format!("{:?}", found.gives)
+}
+
+#[test]
+fn a_handler_in_a_controller_is_read_in_every_way_of_writing_one() {
+    const BODY: &str = "async (req, res) => { const o = await find(req.params.id);
+        res.json({ id: o.id, dueDate: o.due }); };";
+    const CLASS: &str =
+        "class Orders { async show(req, res) { const o = await this.db.find(req.params.id);
+        res.json({ id: o.id, dueDate: o.due }); } }";
+    let whole = "const orders = require('../controllers/orders'); ";
+    let one = "const { show } = require('../controllers/orders'); ";
+    let direct = given_by_a_controller(
+        &format!("{one} router.get('/orders/:id', show);"),
+        &format!("const show = {BODY} module.exports = {{ show }};"),
+    );
+    assert!(direct.contains("dueDate"), "{direct}");
+    let mut wrong = Vec::new();
+    for (routes, controller) in [
+        (
+            format!("{whole} router.get('/orders/:id', orders.show);"),
+            format!("exports.show = {BODY}"),
+        ),
+        (
+            format!("{one} router.get('/orders/:id', show);"),
+            format!("exports.show = {BODY}"),
+        ),
+        (
+            format!("{whole} router.get('/orders/:id', orders.show);"),
+            format!("module.exports.show = {BODY}"),
+        ),
+        (
+            format!("{whole} router.get('/orders/:id', orders.show.bind(orders));"),
+            format!("{CLASS} module.exports = new Orders();"),
+        ),
+        (
+            format!("{whole} router.get('/orders/:id', orders.show);"),
+            format!("{CLASS} module.exports = new Orders();"),
+        ),
+        (
+            "const Orders = require('../controllers/orders'); const orders = new Orders();
+             router.get('/orders/:id', (req, res) => orders.show(req, res));"
+                .to_string(),
+            format!("{CLASS} module.exports = Orders;"),
+        ),
+    ] {
+        let given = given_by_a_controller(&routes, &controller);
+        if given != direct {
+            wrong.push(format!("{routes} | {controller}: {given}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{direct}\n{}", wrong.join("\n"));
+}

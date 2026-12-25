@@ -205,9 +205,14 @@ fn the_operator_sees_every_difference_that_got_no_row_of_its_own() {
         .map(|d| serde_json::to_value(d).unwrap())
         .collect();
     assert_eq!(differences.len(), 3);
+    let mut open = differences[1].clone();
+    open["compared_with"] = json!({
+        "path": "server.js", "line": 2, "end_line": 2, "method": "GET", "address": "/b",
+    });
     done.differences.truncate(2);
     done.second_look = serde_json::from_value(json!({
-        "asked": 3, "left_open": 0, "corrected": [],
+        "asked": 4, "left_open": 1, "corrected": [],
+        "not_confirmed": [{ "difference": open, "why": "the reviewer could not tell" }],
         "agree": [{ "difference": differences[2], "why": "the note there says that it is fine" }],
         "already_reported": [{
             "difference": differences[0],
@@ -217,8 +222,10 @@ fn the_operator_sees_every_difference_that_got_no_row_of_its_own() {
     .unwrap();
     let said = note_in_scan(&mut r).join("\n");
     for words in [
-        "3 differences found: 2 confirmed (1 with a row of its own, 1 reported by another row), 1 \
-         where the code agrees, 0 left open",
+        "4 differences found: 2 confirmed (1 with a row of its own, 1 reported by another row), 1 \
+         where the code agrees, 1 not confirmed",
+        "App and server, differs, not confirmed: acme/web src/api.ts line 5: the address `GET \
+         /b/nothing` (acme/api server.js line 2): the reviewer could not tell",
         "acme/web src/api.ts line 4: the address `GET /a/nothing`",
         "is reported by the row at acme/api server.js line 7, \"Nothing is there\"",
         "acme/web src/api.ts line 6: the address `GET /c/nothing`",
@@ -226,4 +233,9 @@ fn the_operator_sees_every_difference_that_got_no_row_of_its_own() {
     ] {
         assert!(said.contains(words), "{words}\n{said}");
     }
+    let CellState::NotReviewed { reason } = state(&r, WEB) else {
+        panic!("it reads clean");
+    };
+    let open = "1 difference between the app and its server is not confirmed";
+    assert!(reason.contains(open), "{reason}");
 }

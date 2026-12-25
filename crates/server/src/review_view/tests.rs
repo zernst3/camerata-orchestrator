@@ -296,10 +296,11 @@ fn a_decision_from_an_earlier_run_shows_stale_and_moved_and_applies_nothing() {
     let mut stores = Stores::default();
     stores.moved.insert(
         new.site_key,
-        MovedFromView {
+        vec![MovedFromView {
             key: old.site_key.clone(),
             line: Some(old.line),
-        },
+            calls: None,
+        }],
     );
     stores.links = links;
     let records = [decision(

@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use camerata_api_types::review_view::MovedFromView;
 
 use super::{apply_to, AppliedDecisions};
+use crate::onboard::Finding;
 use crate::report_export::ReviewedReport;
 use crate::review_tree::KeyLink;
 use crate::AppState;
@@ -39,46 +40,52 @@ pub(crate) fn earlier_runs(state: &AppState, id: &str, latest: &str) -> Vec<Stri
     runs
 }
 
+fn by_key(findings: &[Finding]) -> HashMap<&str, &Finding> {
+    findings.iter().map(|f| (f.site_key.as_str(), f)).collect()
+}
+
 /// The sites that moved between each of `runs` (the [`earlier_runs`]) and `latest` (the inspection
-/// served, by id): the key links the stale standing reads, and where each moved site was. The one
-/// place the links are built. An old key is linked once, from the first run (by id) that links it.
+/// served, by id): the key links the stale standing reads, and where each moved site was, the newest
+/// run first. The one place the links are built. An old key is linked once, from the newest run (by
+/// id) that links it.
 pub(crate) fn moved_between(
     state: &AppState,
     id: &str,
     latest: &str,
     runs: &[String],
-) -> (Vec<KeyLink>, HashMap<String, MovedFromView>) {
+) -> (Vec<KeyLink>, HashMap<String, Vec<MovedFromView>>) {
     let mut links: Vec<KeyLink> = Vec::new();
-    let mut moved: HashMap<String, MovedFromView> = HashMap::new();
+    let mut moved: HashMap<String, Vec<MovedFromView>> = HashMap::new();
     if runs.is_empty() {
         return (links, moved);
     }
     let Some(latest) = state.inspections.get(id, latest) else {
         return (links, moved);
     };
+    let new = by_key(&latest.report.findings);
     let mut linked: HashSet<String> = HashSet::new();
-    for run in runs {
+    for run in runs.iter().rev() {
         let Some(prev) = state.inspections.get(id, run) else {
             continue;
         };
-        let old_lines: HashMap<&str, usize> = prev
-            .report
-            .findings
-            .iter()
-            .map(|f| (f.site_key.as_str(), f.line))
-            .collect();
+        let old = by_key(&prev.report.findings);
         for link in
             crate::review_tree::match_runs(&prev.report.findings, &latest.report.findings).moved
         {
             if !linked.insert(link.old_key.clone()) {
                 continue;
             }
-            moved
-                .entry(link.new_key.clone())
-                .or_insert_with(|| MovedFromView {
-                    key: link.old_key.clone(),
-                    line: old_lines.get(link.old_key.as_str()).copied(),
-                });
+            let was = old.get(link.old_key.as_str());
+            let calls = was.zip(new.get(link.new_key.as_str()));
+            let calls = calls.and_then(|(old, new)| {
+                Some(new.all_calls.as_ref()?.since(old.all_calls.as_ref()?))
+            });
+            let from = moved.entry(link.new_key.clone()).or_default();
+            from.push(MovedFromView {
+                key: link.old_key.clone(),
+                line: was.map(|f| f.line),
+                calls,
+            });
             links.push(link);
         }
     }

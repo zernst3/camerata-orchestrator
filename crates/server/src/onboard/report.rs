@@ -45,6 +45,7 @@ pub fn build_report(
         system_map: None,
         architecture_review: None,
         app_server: None,
+        app_database: None,
         volume_by_repo: Default::default(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),

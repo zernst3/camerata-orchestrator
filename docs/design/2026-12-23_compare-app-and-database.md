@@ -1,6 +1,6 @@
 # The app and its database are compared (#1776)
 
-Proposal, no code yet. It reports under `ARCH-APP-DATABASE-AGREE-1` ("the rule"), whose text doesn't change. `supabase/`, `system_map/` and `client_server/` stand in `crates/checks/src/`, `app_server/` and `ai_audit/` in `crates/server/src/`. **In short:** in version 1 code reads both sides, supabase-js and the migrations. No agent writes a list. The second look stays. Three questions are at the end.
+All five slices are built. It reports under `ARCH-APP-DATABASE-AGREE-1` ("the rule"), whose text doesn't change. `supabase/`, `system_map/` and `client_server/` stand in `crates/checks/src/`, `app_server/` and `ai_audit/` in `crates/server/src/`. **In short:** in version 1 code reads both sides, supabase-js and the migrations. No agent writes a list. The second look stays. Three questions are at the end; all three were answered as recommended.
 
 ## 1. What is shared with app and server
 
@@ -61,6 +61,22 @@ This is a new reader beside the timeline, which several checkers rest on and whi
 
 Every difference gets the second look, with a search for the name in all schema files. The row says that the live database may differ.
 
+**After the third review** (decided on the issue, built with slices 1 to 3):
+
+- **Several tables** counts real tables only, never the name of a key. Differences that the files prove themselves (removed, renamed) stay whatever the count, and the notes name what was held back.
+- **A client with another address** than the app's own project stays open, and so does one whose address isn't shown while there are two.
+- **A join by a key** that no file has is "key not found" and open, never a missing table.
+- **`select("*")` names no column:** the query counts as compared in full for its table and says "all columns".
+- **Nothing goes without a word:** a query that is handed on, columns after `.rpc()`, listeners, `/rest/v1` and other languages are named with place and reason.
+
+**After the fourth review** (decided on the issue):
+
+- **The own project:** a host that `supabase/config.toml` names (or `SUPABASE_URL`, or the developer's machine). Anything else with more than one address "may be another project", also a fixed address beside edge functions. With several `config.toml` files each host belongs to its own folder, and a name that only another project has stays open (fifth look).
+- **A join is compared in full only when the files show its way.** A hint without a key and two tables without a key are named as open.
+- **A required column that an insert leaves out** is a difference when the row shows all its names and nothing in the files may fill it.
+- **Still without a word before, now named:** a client handed to a package, `rest/v1` without a slash, `graphql/v1`, SQL through another package.
+- **File names that sort differently by text and by number** leave "removed" and "renamed" open.
+
 ## 6. Slices, switch, cost
 
 Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent of the other one.
@@ -73,7 +89,7 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 | 4 | `Ends`, the second look, rows | Same bytes for app and server; stored answers; failed step |
 | 5 | A small pair, end to end | Six faults: renamed, dropped, missing column; missing table; wrong, missing argument. The twin with the correct forms is silent |
 
-**Estimate:** reading costs no tokens, so the comparison can run before the start. The estimate then knows the differences and adds one second look for each 20 begun. **Spending limit:** the call asks the meter like today's (`compare.rs:122`); stopped, its differences are "not compared" and the inspection is incomplete.
+**Estimate:** reading costs no tokens, so the comparison can run before the start. The estimate then knows the differences and adds one second look for each 20 begun. *As built:* it counts each repository alone, so an app whose migrations stand in another repository shows none there. The inspection doesn't compare such an app either: each query needs the SQL files of its own repository, and without them it is "not compared". **Spending limit:** the call asks the meter like today's (`compare.rs:122`); stopped, its differences are "not compared" and the inspection is incomplete.
 
 ## 7. My view
 
@@ -86,3 +102,12 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 1. **Code instead of agents** for the app's side? I recommend it: exact, free, testable. Queries behind a helper stay with the agents, as today.
 2. **"Several tables"** in the rule: is that two? A higher number risks more false alarms.
 3. **Typed clients:** the rule calls queries correct when the compiler checks them against generated types. An app may never run that check, so I'd report a name that is in neither. Do you agree?
+
+## As built, where it differs
+
+- **"They agree" never settles a difference.** With an app and its server an agent's list may be wrong, so the reviewer can correct it. Here code has read both sides. A reviewer who says that they agree disagrees with the code, and one of the two is wrong: the difference stays with the reviewer's reason and place. A name that the files themselves remove or rename keeps its row, held for a person, with what the files say and what the reviewer said.
+- **A difference that nobody confirmed** keeps its kind, its reason and its place in the schema, and reads "differs, not confirmed" with why. It is never counted as "could not be compared".
+- **Queries in files that a tool wrote** are not compared and are listed as not read.
+- **A difference of spelling alone** is held for a person's decision, as for app and server (fourth review), all of one database and one kind in one row (fifth look): wrong columns and wrong function arguments are two rows, and the row does not say that one place changes them all (last review). A decision about it is kept for exactly these queries, and a query that does something else with the name (an insert where there was a select) is another one. The database is the one that the query goes to or, when the code does not show it, each one that has the name in the other spelling.
+- **A trigger counts as it stands after the last migration** (last review): dropped or switched off it fills nothing, and when that can't be told the column stays open with the line that leaves it open. That includes a function that a script does not name, and a drop in a file outside the folder of the migrations, which may have run first or last.
+- **A confirmed difference keeps its own row**; `covered_by` links the two rows.

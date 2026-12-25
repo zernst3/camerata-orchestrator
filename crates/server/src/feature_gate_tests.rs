@@ -214,7 +214,9 @@ fn the_assistant_is_told_which_parts_are_off() {
         let named = note.contains(&feature.name().replace('_', " "));
         let of_the_app = !matches!(
             feature,
-            Feature::CompareAppAndServer | Feature::ParkedLanguages
+            Feature::CompareAppAndServer
+                | Feature::CompareAppAndDatabase
+                | Feature::ParkedLanguages
         );
         assert_eq!(named, of_the_app, "{note}");
     }

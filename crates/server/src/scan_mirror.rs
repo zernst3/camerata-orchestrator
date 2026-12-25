@@ -1423,7 +1423,10 @@ mod tests {
     #[test]
     #[serial_test::serial(process_env)]
     fn a_test_process_gets_no_mirror_root_under_either_default_state_folder() {
-        use camerata_test_env::EnvGuard;
+        use camerata_test_env::{own_process, EnvGuard};
+        if own_process(a_test_process_gets_no_mirror_root_under_either_default_state_folder) {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let (home, tmp) = (root.path().join("home"), root.path().join("tmp"));
         std::fs::create_dir_all(&tmp).unwrap();

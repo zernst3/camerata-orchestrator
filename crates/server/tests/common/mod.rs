@@ -143,6 +143,7 @@ pub fn two_repo_report() -> ScanReport {
         system_map: None,
         architecture_review: None,
         app_server: None,
+        app_database: None,
         volume_by_repo: vec![
             RepoVolume {
                 repo: WEB.to_string(),

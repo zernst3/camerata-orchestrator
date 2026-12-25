@@ -372,6 +372,7 @@ pub(crate) fn audit_content_with(
                         evaluated_option_id: None,
                         also_locations: Vec::new(),
                         compared_with: None,
+                        all_calls: None,
                         fix_specific: None,
                         // The deterministic floor never runs through calibration.
                         calibration_rationale: None,
@@ -494,6 +495,7 @@ pub(crate) fn audit_content_with(
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
                 compared_with: None,
+                all_calls: None,
                 fix_specific: None,
                 // The deterministic floor never runs through calibration.
                 calibration_rationale: None,
@@ -903,6 +905,7 @@ pub(crate) fn classify_repo_findings(
             evaluated_option_id: None,
             also_locations: Vec::new(),
             compared_with: None,
+            all_calls: None,
             fix_specific: None,
             calibration_rationale: None,
             // A5.6: a reason-less waiver is an objective fault (the un-auditable hole).

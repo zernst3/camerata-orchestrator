@@ -109,6 +109,7 @@ fn copy_to_site(primary: &Finding, site: Place<'_>) -> Finding {
     row.flagged_by = Vec::new();
     row.possible_duplicate_of = None;
     row.site_key = String::new();
+    row.all_calls = None;
     row.group_role = GroupRole::Member;
     // The copy carries the host's stage 1 record, so any doubt it shows was never about this
     // site; the site's own source is not known to be doubted. The row counts as undoubted for
