@@ -310,7 +310,7 @@ PYTHON-DJANGO-CSRF-AUTH-1	defect	yes	yes	medium	-	-	*login-required-plus-csrf-mi
 PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1	defect	-	yes	-	-	-	*makemigrations-committed !migrations-gitignored !manual-ddl
 PYTHON-EXPLICIT-IMPORTS-1	defect	-	yes	-	medium	-	*explicit-imports !permissive-imports
 PYTHON-FASTAPI-AUTH-DEPENDENCY-1	decision_with_floor	yes	yes	medium	-	-	*auth-dependency in-handler-auth-check !protected-endpoint-checks-nobody
-PYTHON-FASTAPI-DI-SESSION-1	decision_with_floor	-	yes	-	-	-	*inject-per-request-session session-in-handler !global-session !session-is-never-closed
+PYTHON-FASTAPI-DI-SESSION-1	decision_with_floor	-	yes	-	-	high	*inject-per-request-session session-in-handler !global-session !session-is-never-closed
 PYTHON-FASTAPI-PYDANTIC-MODELS-1	defect	yes	yes	-	-	-	*explicit-pydantic-schemas !raw-dict-bodies
 PYTHON-FLASK-APP-FACTORY-1	decision	-	yes	-	-	-	*app-factory-plus-blueprints global-app-instance flask-class-based-views-only
 PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1	defect	yes	yes	medium	-	-	*decorator-or-before-request-hook !manual-check-in-route-body !no-auth-assumed-from-frontend

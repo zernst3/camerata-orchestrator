@@ -463,6 +463,23 @@ mod tests {
         apply_corpus_severity_bounds(&mut fs, &set);
         assert_eq!(fs, once);
     }
+
+    /// A database session that requests share is high by the rule's text, also when the row counts
+    /// as a departure from the usual way of the app (the rule was cut to medium before).
+    #[tokio::test]
+    async fn a_shared_database_session_stays_high_as_a_departure() {
+        let set = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+            .await
+            .expect("the library loads");
+        for (written, expected) in [("high", "high"), ("medium", "medium"), ("low", "low")] {
+            let mut f = located(written, Some(deviation()));
+            f.rule_id = "PYTHON-FASTAPI-DI-SESSION-1".to_string();
+            f.path = "app/db.py".to_string();
+            let mut fs = vec![f];
+            apply_corpus_severity_bounds(&mut fs, &set);
+            assert_eq!(fs[0].severity, expected);
+        }
+    }
 }
 
 #[cfg(test)]

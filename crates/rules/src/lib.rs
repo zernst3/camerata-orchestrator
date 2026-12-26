@@ -5682,13 +5682,13 @@ mod tests {
         assert_ids_unique_in_corpus(&set, &["SEC-NO-SENSITIVE-DATA-IN-LOGS-1"]);
     }
 
-    /// Camerata capability: under-logging / observability thoroughness (SEMANTIC, CAPPED
-    /// LOW). Three narrowly-scoped corpus rules — a swallowed error with no logging,
-    /// inconsistent unstructured logging alongside an adopted structured logger, and missing
-    /// correlation/request id propagation. Well-formedness only; the structural LOW-severity
-    /// cap and action-bucket exclusion are exercised by `camerata_server::ai_audit`'s and
-    /// `camerata_server::report_export`'s own test suites (that cap is implemented in the
-    /// server crate, not here — this crate only owns the corpus data).
+    /// Camerata capability: under-logging / observability thoroughness (SEMANTIC). Two rules on
+    /// how an app logs (unstructured logging alongside an adopted structured logger, a request id
+    /// that gets lost) are capped at low, and one on a swallowed error goes up to medium.
+    /// Well-formedness only; the cap and the exclusion from the action buckets of the two rules on
+    /// logging are exercised by `camerata_server::ai_audit`'s and
+    /// `camerata_server::report_export`'s own test suites (that cap is implemented in the server
+    /// crate, not here: this crate only owns the corpus data).
     #[tokio::test]
     async fn observability_convention_rules_are_well_formed_and_reachable() {
         let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
@@ -6409,7 +6409,7 @@ mod tests {
             ),
             // Sounds like ARCH-SERVICE-DI-1. All three options inject something through the
             // constructor; the axis is whether config arrives as a typed startup-validated POCO
-            // or as string-keyed reads. Matches W9's PYTHON-FASTAPI-DI-SESSION-1 reasoning.
+            // or as string-keyed reads. W9 reasoned the same way on PYTHON-FASTAPI-DI-SESSION-1.
             (
                 "CSHARP-ASPNETCORE-OPTIONS-PATTERN-1",
                 "config typing, not DI posture",
@@ -6444,15 +6444,14 @@ mod tests {
                 "JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1",
                 "component decomposition, not the data-access boundary",
             ),
-            // W9's two rulings, preserved. `default = false` on the C# one: it authors no
-            // default position, and BOTH its legitimate options already require layering.
+            // W9's ruling, preserved. `default = false`: it authors no default position, and BOTH
+            // its legitimate options already require layering. (W9's second ruling was on
+            // PYTHON-FASTAPI-DI-SESSION-1, which is about a resource's lifecycle and mirrors no
+            // spine rule either. It left this list with the owner's decision of December 25, 2026:
+            // its own text rates a session that requests share high, see the test below.)
             (
                 "CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1",
                 "routing style, not layering",
-            ),
-            (
-                "PYTHON-FASTAPI-DI-SESSION-1",
-                "resource lifecycle, not DI posture",
             ),
             // W8-Q2's ruling, preserved: these decide WHERE authorization is declared, while
             // ARCH-FETCH-THEN-AUTHORIZE-1 decides its ORDER relative to the fetch. An
@@ -6495,6 +6494,21 @@ mod tests {
                  of by the axis the rule actually decides"
             );
         }
+    }
+
+    /// A rule that mirrors no spine rule can still name high itself: requests that share one
+    /// database session save and undo each other's changes. Without its own ceiling such a row, once
+    /// it counts as a departure from the usual way, was cut to medium.
+    #[tokio::test]
+    async fn a_shared_database_session_can_be_high_as_its_text_says() {
+        let set = load_corpus(&corpus_path()).await.expect("corpus loads");
+        let rule = set
+            .get_by_id("PYTHON-FASTAPI-DI-SESSION-1")
+            .expect("the rule is in the library");
+        assert!(rule.options.iter().any(|o| o
+            .directive
+            .contains("It is high when requests share one session")));
+        assert_eq!(rule.deviation_ceiling.as_deref(), Some("high"));
     }
 
     // ── applies_to (token-efficiency rank 7) ──────────────────────────────────
