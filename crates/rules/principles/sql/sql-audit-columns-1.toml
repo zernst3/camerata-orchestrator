@@ -1,10 +1,11 @@
 id = "SQL-AUDIT-COLUMNS-1"
-version = 5
+version = 6
 title = "The columns that say who changed a row and when fit what the table holds"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 default = true
 verification = "policy"

@@ -118,19 +118,11 @@ pub fn option_of_row(row: &Finding, c: &RuleConvention) -> (Option<String>, Opti
 }
 
 /// Whether a recorded place of `option` conforms to the standard, departs from it, or follows
-/// the rule's default while the standard is only observed and differs from it (A2).
+/// the rule's default while the standard is only observed and differs from it (A2). Under a rule
+/// that only notes which way the app does it, no place ever departs: this is the one place that
+/// decides it, and every departure the engine makes asks here.
 pub fn option_status(c: &RuleConvention, s: &StandardState, option: &str) -> PlaceStatus {
-    let Some(standard) = &s.option_id else {
-        return PlaceStatus::NoStandard;
-    };
-    if option == standard {
-        PlaceStatus::Conforms
-    } else if s.source == StandardSource::Observed && c.default_option_id.as_deref() == Some(option)
-    {
-        PlaceStatus::FollowsRuleDefault
-    } else {
-        PlaceStatus::Departs
-    }
+    option_status_of(s, c.default_option_id.as_deref(), c.note_only, option)
 }
 
 /// Whether a finder row citing the rule departs from the standard. A row whose option is not
@@ -140,7 +132,7 @@ pub fn finder_status(c: &RuleConvention, s: &StandardState, option: Option<&str>
     let Some(standard) = &s.option_id else {
         return PlaceStatus::NoStandard;
     };
-    if c.judged_option_id.as_deref() == Some(standard.as_str()) {
+    if !c.note_only && c.judged_option_id.as_deref() == Some(standard.as_str()) {
         return PlaceStatus::Departs;
     }
     match option {
@@ -429,8 +421,12 @@ pub fn held_place_rows(
 /// row at a place a recorded place or a departing finder row already covers needs nothing. For
 /// any other, a departure when the standard is the option the finder was judged against (the row
 /// broke it by definition), else a held question: which option the place follows is not known.
-/// Errs toward duplicates.
+/// Errs toward duplicates. A rule that only notes sets no standard to break, and nothing is set
+/// aside under it (`crate::note_only`).
 pub fn set_aside_rows(c: &RuleConvention, rows: &[Finding], discarded: &[Finding]) -> Vec<Finding> {
+    if c.note_only {
+        return Vec::new();
+    }
     let Some(standard) = usable_standard(c) else {
         return Vec::new();
     };
@@ -614,7 +610,12 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
         let s = c.standard.clone();
         // Place statuses.
         for o in &mut c.options {
-            let status = option_status_of(&s, c.default_option_id.as_deref(), &o.option_id);
+            let status = option_status_of(
+                &s,
+                c.default_option_id.as_deref(),
+                c.note_only,
+                &o.option_id,
+            );
             for p in &mut o.places {
                 p.status = status;
             }
@@ -708,12 +709,19 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
     }
 }
 
-fn option_status_of(s: &StandardState, default: Option<&str>, option: &str) -> PlaceStatus {
+fn option_status_of(
+    s: &StandardState,
+    default: Option<&str>,
+    note_only: bool,
+    option: &str,
+) -> PlaceStatus {
     let Some(standard) = &s.option_id else {
         return PlaceStatus::NoStandard;
     };
     if option == standard {
         PlaceStatus::Conforms
+    } else if note_only {
+        PlaceStatus::NoStandard
     } else if s.source == StandardSource::Observed && default == Some(option) {
         PlaceStatus::FollowsRuleDefault
     } else {
@@ -862,6 +870,10 @@ pub fn resolve_with_discarded(
                 f.site_key = site_key_free(f, &taken);
                 taken.insert(f.site_key.clone());
             }
+        }
+        if c.note_only {
+            let own = HashSet::from([c.rule_id.to_ascii_uppercase()]);
+            crate::note_only::word_notes(&mut new_rows, &own);
         }
         outcome.added += new_rows.len();
         rows.extend(new_rows);
@@ -1171,6 +1183,7 @@ pub fn upgrade(report: &mut crate::onboard::ScanReport) {
             options,
             standard: StandardState::default(),
             finder_rows: Vec::new(),
+            note_only: false,
         };
         c.standard = match &observed {
             Some(o) => StandardState {
@@ -1245,6 +1258,7 @@ mod tests {
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
+            note_only: false,
         }
     }
 
@@ -1434,6 +1448,7 @@ mod tests {
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
+            note_only: false,
         }
     }
 
@@ -1681,6 +1696,44 @@ mod tests {
         assert!(rows[0]
             .snippet
             .starts_with("1 more place follows \"Manual\""));
+    }
+
+    /// A rule that only notes: two thirds use one way, others another, and nothing departs. Not
+    /// for a listed place, a counted one, one that could not be checked or a finder's own row, and
+    /// not after the reviewer accepted a way either. The note stays.
+    #[test]
+    fn under_a_note_only_rule_nothing_departs_and_the_note_stays() {
+        let mut c = hearth(true);
+        c.standard.option_id = Some("par".into());
+        c.options[1] = opt("seq", "One by one", Some(4), &[("b.ts", 2), ("b.ts", 9)]);
+        c.options[1].places[1].checked = false;
+        assert!(!departure_rows(&c, &four_rows()).is_empty(), "the control");
+        c.note_only = true;
+        for judged in [Some("seq".to_string()), Some("par".to_string()), None] {
+            c.judged_option_id = judged;
+            assert_eq!(departure_rows(&c, &four_rows()), Vec::new());
+            assert_eq!(held_place_rows(&c, &[], "t"), Vec::new());
+        }
+        let mut set_aside = four_rows()[0].clone();
+        set_aside.rule_id = RULE.into();
+        crate::engine_discard::mark(&mut set_aside, crate::engine_discard::NO_CONVENTION);
+        for option in ["par", "seq"] {
+            let mut cs = vec![c.clone()];
+            let mut rows = Vec::new();
+            resolve_with_discarded(
+                &mut rows,
+                &mut cs,
+                &[accept(option)],
+                std::slice::from_ref(&set_aside),
+            );
+            assert_eq!(rows.len(), 1, "{option}: {rows:?}");
+            assert!(
+                matches!(rows[0].kind, Some(FindingKind::ConventionObserved(_))),
+                "{rows:?}"
+            );
+            assert!(rows[0].detail.ends_with(crate::note_only::NOTE), "{rows:?}");
+            assert_eq!(cs[0].standard.departing_places, 0);
+        }
     }
 
     /// Design section 3: a finder row whose option is unknown departs only when the standard IS the

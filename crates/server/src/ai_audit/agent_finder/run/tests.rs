@@ -254,6 +254,7 @@ mod metering;
 mod missing_file;
 mod more_than_one_server;
 mod no_convention;
+mod note_only;
 mod one_piece;
 mod one_row;
 mod outside_services;

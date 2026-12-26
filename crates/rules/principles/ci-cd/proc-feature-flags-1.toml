@@ -1,10 +1,11 @@
 id = "PROC-FEATURE-FLAGS-1"
-version = 7
+version = 8
 title = "Unfinished features reach the main branch in one agreed way, such as behind a flag that is off"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 default = false
 verification = "grounded"

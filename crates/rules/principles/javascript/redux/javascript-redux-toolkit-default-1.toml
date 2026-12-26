@@ -1,10 +1,11 @@
 id = "JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1"
-version = 7
+version = 8
 title = "Redux logic is written in one style: with Redux Toolkit or by hand"
 domain = "javascript:redux"
 layer = "library"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 # A habit with no harm: Redux says that Toolkit isn't required and that both styles work together.
 deviation_ceiling = "low"

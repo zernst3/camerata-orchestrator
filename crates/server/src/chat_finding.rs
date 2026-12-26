@@ -142,12 +142,15 @@ pub(crate) fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -
         rule.summary.trim()
     );
     let choice = crate::choice_rules::Choice::of(rule);
-    if choice.is_some() {
+    if let Some(choice) = &choice {
         out.push_str(&format!(
             "{} {}\n",
             crate::choice_rules::CHOICE_SENTENCE,
             crate::choice_rules::HARM_SENTENCE
         ));
+        if choice.note_only {
+            out.push_str("The rule reports nothing: it only notes which way the app does it.\n");
+        }
     }
     if let Some(q) = rule
         .decision_question

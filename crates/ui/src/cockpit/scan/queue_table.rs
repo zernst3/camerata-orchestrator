@@ -1422,7 +1422,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
                                         option { value: "{o.option_id.clone().unwrap_or_default()}", "{o.label}" }
                                     }
                                 }
-                                p { class: "rule-hub-effect", "{ACCEPT_EFFECT_TEXT}" }
+                                p { class: "rule-hub-effect", "{m.others[0].effect}" }
                             }
                             button {
                                 class: "btn-ghost rule-hub-leave",
@@ -1543,8 +1543,6 @@ pub(in crate::cockpit) const CTRL_ACCEPT: &str = "accept";
 pub(in crate::cockpit) const CTRL_OTHER_OPTION: &str = "other-option";
 pub(in crate::cockpit) const CTRL_LEAVE: &str = "leave";
 pub(in crate::cockpit) const CTRL_WITHDRAW: &str = "withdraw";
-
-const ACCEPT_EFFECT_TEXT: &str = camerata_ui_core::convention_view::ACCEPT_EFFECT;
 
 /// THE RULE HUB MODAL: the strip in an overlay, reachable from every surface that shows a
 /// rule id.

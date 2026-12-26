@@ -1,10 +1,11 @@
 id = "JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1"
-version = 7
+version = 8
 title = "New React components are written in one style: as functions with hooks or as classes"
 domain = "javascript:react"
 layer = "framework"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 default = false
 qualifies = "Applies to the project's own React components. Both styles work and are supported, so this is a matter of habit and no fault. Older class components beside new function components are normal, and so is an error boundary written as a class. Worth a note is only that new components for the same kind of work are written now in one style and now in the other. Coverage is by review of the code."

@@ -1,10 +1,11 @@
 id = "ARCH-CURSOR-PAGINATION-1"
-version = 7
+version = 8
 title = "How lists are split into pages: by cursor, by offset, whole when they stay small or in both ways"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 default = false
 qualifies = "Applies to endpoints that return lists. Cursor, offset and a whole short list are equal ways, and a codebase may use each where it fits: a cursor for a feed, page numbers for an admin table, no pages for a list of countries. Worth a note is only that lists of the same kind, for the same callers, are split in different ways for no reason that shows. That is a matter of habit and no fault. A list that grows and has no limit at all is covered by ARCH-BOUNDED-LIST-READS-1. Coverage is by review of the code."

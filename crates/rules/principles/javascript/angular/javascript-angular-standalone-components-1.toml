@@ -1,10 +1,11 @@
 id = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
-version = 7
+version = 8
 title = "Angular component organization: standalone components, or NgModule declarations"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 default = false
 verification = "grounded"

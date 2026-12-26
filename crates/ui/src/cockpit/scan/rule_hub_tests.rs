@@ -499,6 +499,7 @@ fn convention_record(places_recorded: bool) -> camerata_api_types::audit::RuleCo
             status: PlaceStatus::Conforms,
             ..FinderRowRef::default()
         }],
+        note_only: false,
     }
 }
 

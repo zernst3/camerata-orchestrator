@@ -29,7 +29,7 @@ ARCH-CACHE-SCOPE-1	defect	yes	yes	high	-	-	*the-key-names-the-person-or-the-team
 ARCH-CANCEL-ABANDONED-WORK-1	defect	-	yes	-	medium	-	*work-ends-with-its-caller !work-goes-on-after-its-caller-has-gone
 ARCH-CONFIG-CHECKED-AT-START-1	default_with_exceptions	-	yes	-	medium	-	*needed-settings-are-checked-at-start !missing-settings-show-up-at-a-request
 ARCH-CURRENCY-CONSISTENCY-1	defect	-	yes	medium	-	-	*single-consistent-denomination-end-to-end !assume-uniform-minor-unit-and-single-currency-throughout
-ARCH-CURSOR-PAGINATION-1	decision	-	yes	-	-	-	list-endpoints-paginate-by-cursor-not-by-offset list-endpoints-paginate-by-offset-page-n-page-size-k list-endpoints-return-the-full-result-set-in-a-s list-endpoints-expose-both-cursor-and-offset-pagination-shapes
+ARCH-CURSOR-PAGINATION-1	decision (note only)	-	yes	-	-	-	list-endpoints-paginate-by-cursor-not-by-offset list-endpoints-paginate-by-offset-page-n-page-size-k list-endpoints-return-the-full-result-set-in-a-s list-endpoints-expose-both-cursor-and-offset-pagination-shapes
 ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	-	yes	medium	high	high	*connections-come-from-one-limited-pool !connections-are-opened-per-request
 ARCH-DEAD-CODE-1	defect	-	yes	-	low	-	*every-source-file-is-reachable !unreachable-files-are-kept
 ARCH-DEPENDENCY-VERSIONS-FIXED-1	defect	-	yes	medium	medium	-	*versions-are-fixed-in-the-repository !each-build-takes-what-is-newest
@@ -55,7 +55,7 @@ ARCH-MESSAGE-BOTH-ENDS-1	defect	-	yes	low	medium	-	*every-name-has-a-sender-and-
 ARCH-MESSAGE-RECIPIENT-FIXED-1	defect	yes	yes	medium	high	-	*the-app-decides-who-gets-a-message-or-what-it-says !a-caller-sets-recipient-and-text
 ARCH-MIDDLEWARE-FIRST-1	decision_with_floor	yes	yes	-	medium	-	*if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be !cross-cutting-concerns-are-inlined-in-each-handl cross-cutting-concerns-are-extracted-into-helper middleware-is-used-only-for-universally-recogniz
 ARCH-MISSING-VALUE-1	defect	-	yes	-	medium	-	*missing-results-are-checked-before-use !missing-results-are-used-unchecked
-ARCH-MONOLITH-FIRST-1	decision	-	yes	-	-	-	monolith-first broker-up-front services-from-start
+ARCH-MONOLITH-FIRST-1	decision (note only)	-	yes	-	-	-	monolith-first broker-up-front services-from-start
 ARCH-MULTI-WRITE-ATOMIC-1	default_with_exceptions	-	yes	medium	high	high	*related-writes-succeed-or-fail-together !related-writes-are-saved-in-separate-calls
 ARCH-NAMING-ONE-CONCEPT-1	defect	-	yes	-	low	-	*one-concept-has-one-name !the-same-helper-exists-under-several-names
 ARCH-NO-BLOCKING-IN-ASYNC-1	default_with_exceptions	-	yes	-	medium	-	*request-code-never-holds-a-shared-thread !blocking-work-on-a-shared-thread
@@ -236,7 +236,7 @@ JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1	decision_with_floor	-	yes	-	medium	
 JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1	decision	-	yes	-	-	-	complex-forms-use-reactive-forms-formbuilder-forma all-forms-use-template-driven-two-way-bindings-wi forms-use-signal-forms
 JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1	defect	-	yes	-	medium	-	*protected-routes-are-guarded-by-canactivate-guards !authorization-is-checked-in-component-oninitonaf
 JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1	decision	-	yes	-	-	-	*components-follow-the-smart-container-vs-presentational-pattern components-mix-business-logic-state-and-presentat
-JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1	decision	-	yes	-	-	-	components-are-standalone-with-explicit-dependenc all-components-are-declared-in-ngmodules-with-tran
+JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1	decision (note only)	-	yes	-	-	-	components-are-standalone-with-explicit-dependenc all-components-are-declared-in-ngmodules-with-tran
 JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1	defect	-	yes	-	-	-	*subscriptions-are-cleaned-up-with-takeuntildestroy !manual-subscribe-calls-are-tracked-and-unsubscrib
 JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1	decision	-	yes	-	-	-	*http-requests-are-made-through-typed-services components-call-httpclient-directly-for-data-fetc
 JAVASCRIPT-ASYNC-REJECTION-HANDLED-1	defect	-	yes	medium	high	-	*async-handlers-catch-and-surface-rejections !async-handler-rejections-go-unhandled
@@ -253,12 +253,12 @@ JAVASCRIPT-NO-VAR-1	default_with_exceptions	-	yes	-	low	-	*bindings-are-declared
 JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1	defect	yes	yes	-	-	-	*public-prefix-reserved-for-non-secret-values !secret-shaped-value-assigned-a-public-prefixed-variable
 JAVASCRIPT-REACT-EFFECT-CLEANUP-1	defect	-	yes	medium	medium	-	*effects-return-a-cleanup-for-what-they-start !effects-start-work-they-never-stop
 JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1	default_with_exceptions	-	yes	-	medium	-	*effect-and-memo-dependency-arrays-list-every-reactive-value-the-body-reads !dependency-arrays-are-trimmed-to-control-when-ef
-JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1	decision	-	yes	-	-	-	components-are-functions-using-hooks-not-classes class-components-are-written-alongside-function
+JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1	decision (note only)	-	yes	-	-	-	components-are-functions-using-hooks-not-classes class-components-are-written-alongside-function
 JAVASCRIPT-REACT-RULES-OF-HOOKS-1	defect	-	yes	-	-	-	*hooks-are-called-only-at-the-top-level-of-components-or-other-hooks !hooks-may-be-called-conditionally-or-inside-loop
 JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1	defect	-	yes	-	-	-	*reducers-are-pure-side-effects-live-in-thunks-or !reducers-perform-side-effects-such-as-api-calls
 JAVASCRIPT-REDUX-NO-STATE-MUTATION-1	defect	-	yes	-	-	-	*reducers-never-mutate-existing-state-they-produce-a-new-state-value !reducers-mutate-the-existing-state-object-in-pla
 JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1	decision_with_floor	-	yes	-	medium	-	*only-plain-serializable-values-live-in-the-store non-serializable-values-stay-in-memory-only !non-serializable-values-such-as-dates-class-inst
-JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1	decision	-	yes	-	-	low	*state-is-built-with-redux-toolkit-not-hand-rolled state-is-built-with-hand-written-action-type-con
+JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1	decision (note only)	-	yes	-	-	low	*state-is-built-with-redux-toolkit-not-hand-rolled state-is-built-with-hand-written-action-type-con
 JAVASCRIPT-STRICT-EQUALITY-1	default_with_exceptions	-	yes	-	medium	-	*comparisons-use-strict-equality-never-the-coercing !loose-equality-is-used-relying-on-javascripts-ty
 JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1	decision	-	yes	-	-	low	*integration-tests-live-in-dedicated-integration-directory integration-tests-co-located-with-test-suffix integration-tests-are-not-kept-apart-from-unit-tests
 JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1	decision	-	yes	-	-	low	*mocks-replace-external-boundaries-not-own-domain-logic mocks-used-liberally-for-any-dependency
@@ -295,7 +295,7 @@ ORCH-TRAINING-CUTOFF-1	decision	-	yes	-	-	-	*training-data-limited-decisions-rou
 PROC-AUTO-MERGE-1	decision	-	yes	-	-	-	tight-single-purpose-convention-following-non-hard-guard-prs-on-green-ci require-human-review-on-everything auto-merge-any-bot-pr-on-green-ci-unconditionally
 PROC-CI-MIGRATION-HYGIENE-1	default_with_exceptions	-	yes	-	-	-	*ci-hygiene-enforce-migration-idempotency-safety the-project-relies-on-human-code-review-alone-to !schema-changes-run-with-no-record-of-what-was-applied
 PROC-CITE-CONVENTION-ID-1	decision	-	yes	-	-	-	*cite-the-convention-id-in-commit-messages-and-pr commits-and-pr-descriptions-omit-any-reference-t commits-omit-the-convention-id-citation-and-only the-convention-id-is-cited-in-a-code-comment-nex
-PROC-FEATURE-FLAGS-1	decision	-	yes	-	-	-	feature-flags-via-env-var-or-runtime-config-no-long-lived-feature-branches incomplete-features-live-on-long-lived-feature-b features-ship-behind-a-flag-but-the-flag-default features-ship-conditionally-based-on-the-deploy
+PROC-FEATURE-FLAGS-1	decision (note only)	-	yes	-	-	-	feature-flags-via-env-var-or-runtime-config-no-long-lived-feature-branches incomplete-features-live-on-long-lived-feature-b features-ship-behind-a-flag-but-the-flag-default features-ship-conditionally-based-on-the-deploy
 PROC-HIDE-DEAD-END-1	decision_with_floor	-	yes	-	low	-	*hide-dead-end-affordances !the-ui-renders-every-action-regardless-of-the-cu render-disabled-with-a-reason-instead-of-hiding
 PROC-MIGRATION-ROLE-GRANTS-1	decision_with_floor	-	yes	-	-	high	*adding-a-permission-seeds-its-role-grants-in-the migrations-that-introduce-a-new-permission-write the-permission-row-and-its-role-permission-grant the-permission-row-is-added-in-a-migration-and-t !checked-permission-never-granted
 PROC-PERMISSION-CONFIG-1	defect	yes	yes	-	-	-	*a-missing-grant-is-configuration-a-missing-permission-is-code
@@ -320,7 +320,7 @@ PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	-	medium	-	*async-or
 PYTHON-TESTING-FILE-NAMING-1	decision_with_floor	-	yes	-	medium	-	*test-prefix-convention custom-naming !tests-that-are-never-collected
 PYTHON-TESTING-FIXTURES-CONFTEST-1	decision_with_floor	-	yes	-	medium	-	*fixtures-in-conftest setup-teardown-methods !module-globals
 PYTHON-TESTING-MOCK-BOUNDARIES-1	decision_with_floor	-	yes	-	medium	-	*patch-at-usage-namespace !patch-at-definition-site mock-internals
-PYTHON-TESTING-PARAMETRIZE-1	decision	-	yes	-	low	-	*parametrize-decorator copy-pasted-test-functions
+PYTHON-TESTING-PARAMETRIZE-1	decision (note only)	-	yes	-	low	-	*parametrize-decorator copy-pasted-test-functions
 PYTHON-TESTING-UNIT-LAYOUT-1	decision	-	yes	-	low	-	*top-level-tests-dir inline-colocated scattered
 PYTHON-TYPE-HINTS-1	decision	-	yes	-	low	-	*annotate-and-check annotate-without-checker no-type-hints
 RUBY-AVOID-EVAL-SEND-1	defect	-	yes	-	-	-	*dispatch-table-or-case-statement permitted-symbols !eval-with-user-input
@@ -427,7 +427,7 @@ SPIRIT-DOC-DECISIONS-1	defect	-	yes	-	-	-	*document-decisions-immediately !decis
 SPIRIT-FILE-SIZE-1	default_with_exceptions	-	yes	-	low	-	*files-are-sized-for-human-reading-not-for-ai-write-cost !hand-maintained-files-are-allowed-to-grow-withou the-human-reading-size-guideline-applies-to-auto
 SPIRIT-OPTIMIZE-1	decision_with_floor	-	yes	-	low	-	*optimization-by-default performant-patterns-are-added-reactively-after-p !costly-step-is-repeated-for-each-item
 SPIRIT-ROBUSTNESS-1	decision	-	yes	-	-	-	*robustness-over-terseness-but-buy-complexity-only-against-a-named-threat the-more-terse-of-two-correct-implementations-is the-more-defensive-of-two-correct-implementation
-SQL-AUDIT-COLUMNS-1	decision	-	yes	-	-	-	*three-audit-column-strategies-pick-by-table-semantics every-table-carries-the-same-four-column-audit-q no-table-in-the-schema-carries-any-audit-columns the-audit-columns-are-written-by-orm-level-lifec
+SQL-AUDIT-COLUMNS-1	decision (note only)	-	yes	-	-	-	*three-audit-column-strategies-pick-by-table-semantics every-table-carries-the-same-four-column-audit-q no-table-in-the-schema-carries-any-audit-columns the-audit-columns-are-written-by-orm-level-lifec
 SQL-DB-INDEX-1	default_with_exceptions	-	yes	-	medium	-	*every-foreign-key-column-gets-an-index-in-the-same-migration !the-project-relies-on-the-database-engine-to-aut fk-indexes-are-added-reactively-in-later-migrati fk-indexes-are-declared-in-a-follow-up-migration
 SQL-DB-INDEX-2	default_with_exceptions	-	yes	-	medium	-	*every-where-clause-column-has-a-supporting-index indexes-on-where-clause-order-by-and-join-key-co !a-frequent-query-reads-a-growing-table-with-no-index
 SQL-DB-NPLUSONE-1	defect	-	yes	-	-	-	*no-n-1-query-patterns !code-fetches-a-list-of-rows-and-then-loops-over

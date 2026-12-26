@@ -506,6 +506,10 @@ pub struct RuleConvention {
     pub standard: StandardState,
     #[serde(default)]
     pub finder_rows: Vec<FinderRowRef>,
+    /// The rule never reports a fault (`note_only` in its file): no place departs, whatever the
+    /// standard is. The record only shows which way the app does it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note_only: bool,
 }
 
 /// The reason a file that declares itself generated is not read for the inspection, as every
@@ -912,6 +916,7 @@ mod tests {
                 option_basis: OptionBasis::OnlyOther,
                 status: PlaceStatus::Conforms,
             }],
+            note_only: false,
         };
         let v = serde_json::to_value(&rc).unwrap();
         assert_eq!(v["standard"]["source"], "observed");

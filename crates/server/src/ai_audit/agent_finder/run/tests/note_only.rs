@@ -1,0 +1,112 @@
+//! A rule that only notes which way the app does it (`note_only` in its file): it reports nothing,
+//! the note stays, and a real fault that was filed under it lives on elsewhere.
+
+use super::choice_rules::{
+    corpus_of, is_plain_problem, labeled, only_a_way, place, review, split, wrong_at, RULE,
+};
+use super::*;
+use camerata_rules::{EnforcementKind, RuleKind};
+
+/// The rule of the choice tests, with or without the mark.
+fn corpus(note_only: bool) -> camerata_rules::RuleSet {
+    let mut set = camerata_rules::RuleSet::default();
+    for r in corpus_of(RuleKind::Decision, EnforcementKind::Structured).iter() {
+        let mut r = r.clone();
+        r.note_only = note_only && r.id_str() == RULE;
+        set.push(r);
+    }
+    set
+}
+
+/// Two thirds use one way and the rest another, each way evenly, or one way alone.
+fn seen() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "two thirds",
+            json!([{"id": "primitive", "count": 6, "places": [place(2)]},
+                   {"id": "hotlink", "count": 2, "places": [place(5)]}]),
+        ),
+        (
+            "a mix",
+            json!([{"id": "primitive", "count": 3, "places": [place(2)]},
+                   {"id": "hotlink", "count": 3, "places": [place(5)]}]),
+        ),
+        (
+            "one way",
+            json!([{"id": "hotlink", "count": 6, "places": [place(2), place(5)]}]),
+        ),
+    ]
+}
+
+fn notes(rows: &[crate::onboard::Finding]) -> Vec<&crate::onboard::Finding> {
+    rows.iter()
+        .filter(|f| f.rule_id == RULE && !is_plain_problem(f))
+        .collect()
+}
+
+#[tokio::test]
+async fn it_reports_nothing_and_its_note_stays() {
+    // The control: the same answers under a choice rule that does report.
+    let r = review(&corpus(false), seen()[0].1.clone(), vec![], None).await;
+    assert!(split(&r).0.iter().any(is_plain_problem));
+    for (name, options) in seen() {
+        for chosen in [None, Some("primitive")] {
+            for problems in [
+                vec![],
+                vec![only_a_way(labeled(wrong_at(5, "medium"), RULE))],
+            ] {
+                let at = format!("{name}, {chosen:?}, {} problems", problems.len());
+                let asked = problems.len();
+                let r = review(&corpus(true), options.clone(), problems, chosen).await;
+                let (kept, refused) = split(&r);
+                assert!(!kept.iter().any(is_plain_problem), "{at}: {kept:?}");
+                // What the reviewer itself calls another way is refused, and it is kept and counted.
+                assert_eq!(refused, asked, "{at}");
+                let note = notes(&kept);
+                assert_eq!(note.len(), 1, "{at}: {kept:?}");
+                assert!(note[0].detail.contains(crate::note_only::NOTE), "{at}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_real_fault_filed_under_it_lives_on_under_an_id_of_its_own() {
+    for (name, options) in seen() {
+        for severity in ["critical", "high", "medium", "low"] {
+            for line in [2, 3, 5] {
+                for label in [RULE, "missing check"] {
+                    let at = format!("{name}, {severity}, line {line}, {label}");
+                    let p = labeled(wrong_at(line, severity), label);
+                    let r = review(&corpus(true), options.clone(), vec![p], None).await;
+                    let (kept, refused) = split(&r);
+                    assert_eq!(refused, 0, "{at}");
+                    let faults: Vec<_> = kept.iter().filter(|f| is_plain_problem(f)).collect();
+                    assert_eq!(faults.len(), 1, "{at}: {kept:?}");
+                    let f = faults[0];
+                    let (id, held) = if label == RULE {
+                        (format!("AI-{RULE}"), true)
+                    } else {
+                        ("AI-MISSING-CHECK".to_string(), false)
+                    };
+                    assert_eq!((&f.rule_id, f.line), (&id, line), "{at}");
+                    assert_eq!(f.severity, severity, "{at}");
+                    assert_eq!(f.needs_review, held, "{at}: {f:?}");
+                    assert_eq!(notes(&kept).len(), 1, "{at}: the note went: {kept:?}");
+                }
+            }
+        }
+    }
+}
+
+/// A severe problem of which the reviewer says that it is only another way says two things at once.
+#[tokio::test]
+async fn a_severe_claim_about_another_way_is_held_and_not_refused() {
+    let p = only_a_way(labeled(wrong_at(5, "high"), RULE));
+    let r = review(&corpus(true), seen()[0].1.clone(), vec![p], None).await;
+    let (kept, refused) = split(&r);
+    assert_eq!(refused, 0);
+    assert!(kept
+        .iter()
+        .any(|f| is_plain_problem(f) && f.needs_review && f.severity == "high"));
+}

@@ -767,12 +767,13 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
     serde_json::json!({ "findings": findings }).to_string()
 }
 
-/// Which of a problem's cited rules comes first: a rule with a source before one that is only this
+/// Which of a problem's cited rules comes first: a rule that reports faults before one that only
+/// notes which way the app does it (nothing may stand under that one), a rule with a source before one that is only this
 /// library's own policy (#1642: an opinion never takes a place from another rule, whatever its
 /// bounds), then by how strict the severity range is (the higher maximum first, where no maximum is
 /// the highest, then the higher minimum). A rule that is not on the checklist sorts after every
 /// listed one.
-fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
+fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8, u8) {
     let rank_of = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
@@ -787,6 +788,7 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
     {
         Some(r) => (
             0,
+            u8::from(r.note_only),
             u8::from(r.policy),
             // No maximum allows everything, as a maximum of critical does.
             r.max_severity
@@ -794,7 +796,7 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
                 .map_or(0, |_| 4 - rank_of(&r.max_severity)),
             5 - rank_of(&r.min_severity),
         ),
-        None => (1, 0, 0, 0),
+        None => (1, 0, 0, 0, 0),
     }
 }
 
@@ -866,16 +868,27 @@ pub fn citation_map(
 /// Give each problem the severity its citations carry: the agent rates a problem before it has
 /// seen the rules, and again when it cites one. A problem cited to several rules gets the highest
 /// of their severities, where a citation without one stands for the first rating (that rule left
-/// the severity open). Returns one sentence for each problem whose severity changed, for the
-/// operator's notes.
-pub fn rate_by_citation(problems: &mut [Problem], citations: &[Citation]) -> Vec<String> {
+/// the severity open). A rule that only notes which way the app does it rates nothing: a harm that
+/// was cited to it keeps the severity it had. Returns one sentence for each problem whose severity
+/// changed, for the operator's notes.
+pub fn rate_by_citation(
+    problems: &mut [Problem],
+    citations: &[Citation],
+    checklist: &Checklist,
+) -> Vec<String> {
     use camerata_rules::severity_bounds::severity_rank;
+    let only_notes = |rule: &str| {
+        checklist
+            .rules
+            .iter()
+            .any(|r| r.note_only && r.id.eq_ignore_ascii_case(rule.trim()))
+    };
     let mut changes = Vec::new();
     for p in problems {
         // `severity_rank` counts down: the lowest rank is the most severe.
         let strictest = citations
             .iter()
-            .filter(|c| c.problem == p.n)
+            .filter(|c| c.problem == p.n && !only_notes(&c.rule))
             .map(|c| (c.severity.as_ref().unwrap_or(&p.severity), &c.rule))
             .min_by_key(|(s, _)| severity_rank(s));
         if let Some((severity, rule)) = strictest {

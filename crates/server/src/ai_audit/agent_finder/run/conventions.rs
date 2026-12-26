@@ -281,6 +281,7 @@ pub(super) fn conventions_from_answers(
                 ..StandardState::default()
             },
             finder_rows: Vec::new(),
+            note_only: corpus.get_by_id(&uc.rule).is_some_and(|r| r.note_only),
         };
         // Everything the agent listed is kept honestly: the total is the sum of the counts.
         let first_place = |option: &str| -> Option<(String, usize, String)> {

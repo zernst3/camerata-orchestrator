@@ -1177,11 +1177,12 @@ pub(in crate::cockpit) fn NoConventionPanel(
                                                 camerata_ui_core::convention_view::split_state(c),
                                                 c.standard.ruling_id.clone(),
                                                 c.standard.option_id.clone(),
+                                                camerata_ui_core::convention_view::accept_effect(c),
                                             )
                                         });
                                         let (repo_for_ruling, rule_for_ruling) = (r.repo.clone(), r.rule_id.clone());
                                         rsx! {
-                                            if let Some((state, ruling_id, chosen)) = ruling {
+                                            if let Some((state, ruling_id, chosen, accept_effect)) = ruling {
                                                 li {
                                                     key: "{key}",
                                                     class: if state.is_decided() { "kind-panel-row adopt-row adopted" } else { "kind-panel-row adopt-row skipped" },
@@ -1227,7 +1228,7 @@ pub(in crate::cockpit) fn NoConventionPanel(
                                                             }
                                                         }
                                                     }
-                                                    p { class: "adopt-effect", "{camerata_ui_core::convention_view::ACCEPT_EFFECT}" }
+                                                    p { class: "adopt-effect", "{accept_effect}" }
                                                     button {
                                                         class: "btn-ghost rule-hub-leave",
                                                         "data-control": super::queue_table::CTRL_LEAVE,

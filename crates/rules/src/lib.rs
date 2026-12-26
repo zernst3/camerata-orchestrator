@@ -743,6 +743,10 @@ struct RuleToml {
     /// applies.
     #[serde(default)]
     deviation_ceiling: Option<String>,
+    /// `note_only = true`: the rule never reports a fault, it only notes which way the app does
+    /// it. See [`Rule::note_only`].
+    #[serde(default)]
+    note_only: bool,
     /// W32 (report credibility): external vulnerability-taxonomy codes this rule maps to, e.g.
     /// `cwe = ["CWE-89"]`. Lets a finding print a recognised anchor the client's own security
     /// team already tracks. Sourced from the rule's `[[sources]]` where they already cite a CWE
@@ -1204,6 +1208,14 @@ pub struct Rule {
     /// whose kind is `Deviation` — defects under the same rule are untouched by this field.
     /// Same free-form lowercase severity vocabulary as `max_severity`, for the same reason.
     pub deviation_ceiling: Option<String>,
+    /// This rule never reports a fault: it only notes which of its ways the app uses. The one
+    /// mark every reader of that decision goes by (the text the inspecting model is given, the
+    /// departures the engine makes on its own, the screens), so a further rule of this sort needs
+    /// this line in its file and no code. Only a [`RuleKind::Decision`] may carry it, see
+    /// [`rules_with_invalid_note_only`]. A real fault that is filed under such a rule is moved to
+    /// an id of its own, never dropped (`camerata_server::note_only`).
+    #[serde(default)]
+    pub note_only: bool,
     /// W32 (report credibility): external vulnerability-taxonomy codes, e.g. `["CWE-89"]`. A
     /// finding renders these as a recognised anchor beside the headline. Empty for most rules;
     /// authored on security rules, sourced from their `[[sources]]` CWE citations.
@@ -1657,6 +1669,7 @@ pub fn bare_rule(id: &str, domain: &str) -> Rule {
         max_severity: None,
         min_severity: None,
         deviation_ceiling: None,
+        note_only: false,
         cwe: Vec::new(),
         asvs: Vec::new(),
         superseded_since: None,
@@ -1723,6 +1736,7 @@ pub fn ruleset_with_unauthored_rule(rule_id: &str) -> RuleSet {
         max_severity: None,
         min_severity: None,
         deviation_ceiling: None,
+        note_only: false,
         cwe: Vec::new(),
         asvs: Vec::new(),
         superseded_since: None,
@@ -2002,6 +2016,7 @@ async fn load_one(path: &Path, corpus_dir: &Path) -> Result<Rule, RulesError> {
         max_severity: raw.max_severity.filter(|s| !s.trim().is_empty()),
         min_severity: raw.min_severity.filter(|s| !s.trim().is_empty()),
         deviation_ceiling: raw.deviation_ceiling.filter(|s| !s.trim().is_empty()),
+        note_only: raw.note_only,
         cwe: raw.cwe,
         asvs: raw.asvs,
         superseded_since: raw.superseded_since.filter(|s| !s.trim().is_empty()),
@@ -2401,6 +2416,7 @@ const RULE_LEVEL_FIELDS: &[&str] = &[
     "max_severity",
     "min_severity",
     "deviation_ceiling",
+    "note_only",
     // W32 (report credibility): external-taxonomy + supersession metadata.
     "cwe",
     "asvs",
@@ -2896,6 +2912,27 @@ pub fn rules_with_invalid_severity_ceiling(set: &RuleSet) -> Vec<String> {
                     r.max_severity.as_deref().unwrap_or_default(),
                 ));
             }
+        }
+    }
+    offenders.sort();
+    offenders
+}
+
+/// Every rule in `set` marked [`Rule::note_only`] whose other fields say that it reports faults
+/// after all, as `"<id>: <reason>"`. Sorted for stable output. A note-only rule is a plain choice:
+/// it has at least two ways, none of them a marked fault, and no severity floor.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn rules_with_invalid_note_only(set: &RuleSet) -> Vec<String> {
+    let mut offenders = Vec::new();
+    for r in set.iter().filter(|r| r.note_only) {
+        if r.kind != Some(RuleKind::Decision) {
+            offenders.push(format!("{}: only a `decision` can be note only", r.id.0));
+        }
+        if r.options.iter().any(|o| o.violates) {
+            offenders.push(format!("{}: one of its options is a marked fault", r.id.0));
+        }
+        if r.min_severity.is_some() {
+            offenders.push(format!("{}: it has a severity floor", r.id.0));
         }
     }
     offenders.sort();
@@ -3584,6 +3621,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
             cwe: Vec::new(),
             asvs: Vec::new(),
             superseded_since: None,
@@ -3693,6 +3731,7 @@ mod tests {
             max_severity: raw.max_severity.filter(|s| !s.trim().is_empty()),
             min_severity: raw.min_severity.filter(|s| !s.trim().is_empty()),
             deviation_ceiling: raw.deviation_ceiling.filter(|s| !s.trim().is_empty()),
+            note_only: raw.note_only,
             cwe: raw.cwe,
             asvs: raw.asvs,
             superseded_since: raw.superseded_since.filter(|s| !s.trim().is_empty()),

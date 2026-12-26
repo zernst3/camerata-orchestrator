@@ -656,6 +656,7 @@ fn bounded_rule(id: &str, min: Option<&str>, max: Option<&str>) -> super::checkl
         min_severity: min.map(str::to_string),
         max_severity: max.map(str::to_string),
         policy: false,
+        note_only: false,
         options: Vec::new(),
         applies_when: None,
         stacks: Vec::new(),
@@ -698,6 +699,7 @@ fn a_citations_severity_replaces_the_first_rating_up_and_down() {
             cite(5, "ARCH-B-1"),
             rated(9, "ARCH-A-1", "critical"),
         ],
+        &super::checklist::Checklist::default(),
     );
     let now: Vec<&str> = problems.iter().map(|p| p.severity.as_str()).collect();
     assert_eq!(now, ["high", "low", "critical", "medium", "medium"]);
@@ -709,6 +711,36 @@ fn a_citations_severity_replaces_the_first_rating_up_and_down() {
             "problem 3 from medium to critical (ARCH-B-1)",
         ]
     );
+}
+
+/// A rule that only notes which way the app does it rates habits. Its citation says nothing about
+/// the harm, neither up nor down, and it is never the finding's rule while another one is cited.
+#[test]
+fn a_note_only_rule_rates_nothing_and_comes_last() {
+    let list = super::checklist::Checklist {
+        rules: vec![
+            super::checklist::ChecklistRule {
+                note_only: true,
+                ..bounded_rule("ARCH-A-NOTE-1", None, None)
+            },
+            bounded_rule("ARCH-B-1", None, Some("low")),
+        ],
+        rule_index: false,
+    };
+    let mut problems: Vec<Problem> = (1..=2).map(|n| problem_for(n, "x y")).collect();
+    for p in &mut problems {
+        p.severity = "high".to_string();
+    }
+    let citations = [
+        rated(1, "ARCH-A-NOTE-1", "low"),
+        rated(2, "ARCH-A-NOTE-1", "critical"),
+        rated(2, "ARCH-B-1", "medium"),
+    ];
+    super::reply::rate_by_citation(&mut problems, &citations, &list);
+    let now: Vec<&str> = problems.iter().map(|p| p.severity.as_str()).collect();
+    assert_eq!(now, ["high", "medium"]);
+    let map = super::reply::citation_map(&list, &citations, &problems);
+    assert_eq!(map[&2], ["ARCH-B-1", "ARCH-A-NOTE-1"]);
 }
 
 #[test]

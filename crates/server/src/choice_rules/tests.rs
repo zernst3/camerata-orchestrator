@@ -120,6 +120,29 @@ fn the_projects_own_way_wins_and_a_fault_or_the_default_is_never_its_way() {
     }
 }
 
+/// A rule that only notes asks for no report on any path, also when the project picked a way.
+#[test]
+fn a_note_only_rule_asks_for_no_report() {
+    let mut r = rule(Some(RuleKind::Decision), false);
+    r.note_only = true;
+    for directive in [DEFAULT, "Use the framework's image."] {
+        let text = text_for_model(Some(&r), directive);
+        assert!(text.contains(NOTE_ONLY_SENTENCE), "{text}");
+        assert!(text.contains(HARM_SENTENCE), "{text}");
+        assert!(!text.contains(REPORT_SENTENCE), "{text}");
+        assert!(!text.contains("Report code that departs"), "{text}");
+        assert!(text.contains("* `primitive` ("), "{text}");
+    }
+    let short = Choice::of(&r).unwrap().short_text("How images are drawn.");
+    assert!(
+        short.contains("nothing is a fault under this rule"),
+        "{short}"
+    );
+    assert!(!short.contains("using none is not"), "{short}");
+    let chat = crate::chat_finding::rule_section(r.id_str(), Some(&r));
+    assert!(chat.contains("The rule reports nothing"), "{chat}");
+}
+
 /// The text that was sent before the fix, against the real rule: the default way alone, with no
 /// word on the other ways.
 #[tokio::test]
@@ -219,11 +242,20 @@ async fn every_choice_rule_of_the_library_is_sent_with_all_its_ways() {
             None => bad.push(format!("{id}: not on the checklist of any file")),
         }
         for (path, text) in texts {
-            // The harm and the place that uses no way stay reportable in every text.
-            for sentence in [CHOICE_SENTENCE, HARM_SENTENCE, REPORT_SENTENCE] {
+            // The harm stays reportable in every text, and the place that uses no way does unless
+            // the rule only notes.
+            let (asked, not_asked) = if r.note_only {
+                (NOTE_ONLY_SENTENCE, REPORT_SENTENCE)
+            } else {
+                (REPORT_SENTENCE, NOTE_ONLY_SENTENCE)
+            };
+            for sentence in [CHOICE_SENTENCE, HARM_SENTENCE, asked] {
                 if !text.contains(sentence) {
                     bad.push(format!("{id}, {path}: a sentence is missing: {sentence}"));
                 }
+            }
+            if text.contains(not_asked) {
+                bad.push(format!("{id}, {path}: it must not say: {not_asked}"));
             }
             for o in &r.options {
                 let mark = mark_of(id, &o.id, o.violates);

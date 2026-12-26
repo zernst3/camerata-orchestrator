@@ -9173,6 +9173,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
         }
     }
 
@@ -9229,6 +9230,7 @@ mod tests {
             max_severity: None,
             min_severity: None,
             deviation_ceiling: None,
+            note_only: false,
         }
     }
 

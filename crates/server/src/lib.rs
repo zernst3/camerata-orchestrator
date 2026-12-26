@@ -133,6 +133,7 @@ pub mod llm;
 pub mod machine_files;
 mod native_units;
 pub mod network_wait;
+pub mod note_only;
 pub mod notify;
 pub mod onboard;
 mod one_speaker;

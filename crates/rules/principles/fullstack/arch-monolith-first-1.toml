@@ -1,10 +1,11 @@
 id = "ARCH-MONOLITH-FIRST-1"
-version = 6
+version = 7
 title = "How the app is split for deployment: one service, a message broker between its parts or independent services"
 domain = "fullstack"
 layer = "universal"
 enforcement = "structured"
 kind = "decision"
+note_only = true
 inspectable = true
 default = false
 qualifies = "Applies to how the parts of one product are deployed and talk to each other. One service, a broker and independent services are equal ways, and none is a fault. An app with a separate front end, a worker process, scheduled jobs or serverless functions still counts as one service. Coverage is by review of the code, and what runs in production often doesn't show there."

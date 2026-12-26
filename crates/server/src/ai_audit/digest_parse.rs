@@ -225,7 +225,11 @@ pub fn build_digest(files: &[(String, String)], nonce: &crate::prompt_frame::Fra
 ///
 /// 8: a rule that describes a choice is sent with every way it accepts, never its default way
 /// alone (#1706, [`crate::choice_rules`]).
-pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 8;
+///
+/// 9: a rule that only notes which way the app does it (`note_only` in its file) says "Report
+/// nothing under this rule" in place of asking for a report of a mix. An answer from version 8
+/// can hold rows under such a rule.
+pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 9;
 
 /// H5: the sampling temperature asked for on every pass that decides WHICH findings exist (the
 /// scan passes, batch or not, the alternatives choice, calibration and the deep security pass).
