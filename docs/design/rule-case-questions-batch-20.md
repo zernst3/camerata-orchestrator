@@ -7,18 +7,19 @@ I would propose.
 ## `TESTING-ARRANGE-ACT-ASSERT-1`: "This third form is medium at most, the other two are low."
 
 - "At most" leaves open when the third form is low. Nothing in the text says it.
-- The case `total-only-when-accepted` expects exactly medium. The condition there hides exactly the
-  failure the test is named after, and low is what the text gives the other two forms.
+- The case `total-only-when-accepted` accepts medium and low, because the text sets an upper limit and
+  no lower one.
 - The severity depends on the form of the fault and not on its surroundings. So the pair is not one
   fault in two situations but two forms of it, at two places of one test file: several unrelated
-  behaviors in one test (low) and a check that a condition can skip (medium).
+  behaviors in one test (low) and a check that a condition can skip (medium at most).
 - Proposal: "This third form is medium, the other two are low", or a sentence that says when the third
   one is low.
 
 ## `TESTING-DETERMINISTIC-1` and `TESTING-MEANINGFUL-ASSERTION-1`: "Medium at most"
 
-- Both name only a maximum, and only in a comment that the reviewer may not see. The directive has no
-  sentence on severity.
+- Both name only a maximum, and only in the field `max_severity`. An inspection shows it to the reviewer
+  as "Severity: at most medium" (`rule_block` in
+  `crates/server/src/ai_audit/agent_finder/checklist.rs`). Nothing says when such a fault is low.
 - The cases accept medium and low and state no lowest severity, so a rating of low passes.
 - Proposal: a sentence in the directive that separates medium from low, for example whether the test is
   the only one for sign-in, rights or payment, as in `TESTING-FILES-FOUND-1`.
@@ -42,7 +43,8 @@ I would propose.
 
 - The text doesn't say whether the finding belongs to the setting that leaves the file out or to the
   test file that never runs. Both keys accept both places.
-- Proposal: name one place, so that the report always points to the same one.
+- Proposal: name one place, and let it be the setting. A finding at the test file is shown as low and
+  held today, see the last point.
 
 ## `TESTING-DOC-EXAMPLES-RUN-1`: examples in a README (a question about the tool)
 
@@ -58,5 +60,22 @@ I would propose.
 
 - "A sleep that stands in for waiting until something is ready belongs to TESTING-DETERMINISTIC-1 alone
   where that rule is in your list." The case sleeps until kept rates are too old. Nothing gets ready
-  there, so I read it as a fault of this rule. A reader could see it otherwise.
+  there, so I read it as a fault of this rule. A reader could see it otherwise. The sentence counts only
+  "where that rule is in your list", and `prove-rule` selects one rule alone, so the case is safe either
+  way. The question matters for a real inspection.
 - Proposal: name this example in the text ("such as a sleep until a cached value has expired").
+
+## A fault of the tool: a finding in a test file is always shown as low and held
+
+- `apply_severity_ceiling_rule_inner` in `crates/server/src/ai_audit/severity_rules.rs` (the part marked
+  "A1") lowers every row in a test file that is rated above low to low and sets `needs_review`. Only
+  rows about secrets are left out. `prove-rule` gives a fault that was found and held the result
+  `FoundButHeld`, which is no pass.
+- `TESTING-ARRANGE-ACT-ASSERT-1/total-only-when-accepted`, `TESTING-DETERMINISTIC-1` and
+  `TESTING-MEANINGFUL-ASSERTION-1` have all their places in test files. They pass only when the AI itself
+  says low. With medium, which their rules allow, they don't.
+- `TESTING-FILES-FOUND-1/members-at-the-door` and `TESTING-PYRAMID-1/end-of-a-walk` need at least medium.
+  They pass only when a finding stands in `package.json` or in `walks/api.py`.
+- The keys follow the text of their rules and stay as they are. A real report has the same effect: a
+  medium finding of these rules in a test file appears as low and waits for a decision.
+- Proposal: leave the rules that are about tests out of this step, as the secrets are.
