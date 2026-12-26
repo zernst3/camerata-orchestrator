@@ -159,6 +159,15 @@ fn a_row_in_test_code_is_flagged() {
     assert!(has(&by_path, FpReason::TestCodeOnly));
 }
 
+/// Its fault is in test code by nature, so the place is no reason to doubt it.
+#[test]
+fn a_row_of_a_rule_about_tests_is_not_flagged_for_test_scope() {
+    let mut f = clean();
+    f.rule_id = "TESTING-MEANINGFUL-ASSERTION-1".to_string();
+    f.path = "tests/orders_test.rs".to_string();
+    assert!(!has(&f, FpReason::TestCodeOnly));
+}
+
 #[test]
 fn a_secret_committed_in_a_test_is_not_flagged_for_test_scope() {
     let mut secret_file = clean();

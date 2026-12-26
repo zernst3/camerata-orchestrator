@@ -869,8 +869,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Test badge, Needs-review state and Self-referential findings.** Three extra flags appear in the
    finding table:
    - **Test badge** (yellow): the finding is in test code (a test file path, or a line inside a
-     `#[cfg(test)]` block). Test-scope violations are down-ranked to low severity. The nuance: a real
-     secret in production code in the same file stays Critical even if the file also contains a test
+     `#[cfg(test)]` block). Test-scope violations are down-ranked to low severity, except those
+     of a rule about tests, such as a test that checks nothing. The nuance: a real secret in production code in the same file stays Critical even if the file also contains a test
      block; classification is per-finding-by-line, not per-file.
    - **Needs review** (orange): the calibration pass flagged this finding as uncertain; read the
      reason and decide.
@@ -2113,7 +2113,8 @@ server refuses a blank reason either way.
    are joined in order with ", then ". When no bound moved the severity but the rule has bounds, the
    line quietly states them: `rule: at least high, at most critical`. The bounds also
    apply to a row the agent finder reported: it is never below its rule's minimum, except in a test file,
-   where it stays at low unless it is about a secret. Unauthenticated access is at least High there, and Critical when the wording
+   where it stays at low unless it is about a secret or its rule is about tests (for example a test
+   that is switched off). Unauthenticated access is at least High there, and Critical when the wording
    shows sensitive data, a write or a full compromise.
 6. **Where** (repo, file and line) and the stored code snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
