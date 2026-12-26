@@ -173,6 +173,11 @@ fn an_edit_needs_a_key_a_valid_value_and_a_reason_where_it_makes_a_claim() {
         store.record_edit("p", draft("k", EditField::Kind, "", "deviation"), ctx()),
         Err(EditStoreError::InvalidValue(_))
     ));
+    // Printed in the client's files, a long dash at the end of a text is dropped.
+    assert!(matches!(
+        store.record_edit("p", draft("k", EditField::Subgroup, "", "\u{2014}"), ctx()),
+        Err(EditStoreError::InvalidValue(_))
+    ));
     assert!(store
         .record_edit("p", draft("k", EditField::Kind, "", "defect"), ctx())
         .is_ok());

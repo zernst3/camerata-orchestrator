@@ -675,7 +675,8 @@ pub fn validate_value(field: EditField, new: &str) -> Result<(), EditStoreError>
             }
         }
         EditField::Subgroup => {
-            if new.is_empty() {
+            // As the client's files print it: a name of nothing but a dash is empty there.
+            if crate::client_text::plain(new).trim().is_empty() {
                 return bad("a rule group needs a name");
             }
         }

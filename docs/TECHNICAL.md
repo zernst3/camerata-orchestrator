@@ -2372,7 +2372,16 @@ with the texts and never rewords one by itself:
    not `Edit`s on purpose: an edit counts as a decision on a critical or high finding, a change of words
    must not. `ReviewedReport::with_client_texts` puts the new texts in, last of the overlay, so the
    review screens show them too; accepted texts are left out of the check
-   (`ClaimContext::accepting`).
+   (`ClaimContext::accepting`), in the words a file prints them in (`report_export::client_prose`).
+   A text the reviewer wrote in place of several is one text: a choice about it continues every one of
+   those records.
+
+**A long dash a person typed never refuses a package.** The check "client text style" still allows none
+in a client file, so what a person types is put into the package's punctuation on its way there, and the
+store keeps what was typed: a reason (`report_export::client_reason`), the name of a rule group
+(`apply_edits` in `report_export/overlay.rs`), an edited text, and the texts of the export itself (client,
+project title, preparer, brand, summary: `ReportOptions::put_client_punctuation`, called once in
+`prepare_export_options` for the PDF route and the package route).
 
 The export route names the places that are left in the `x-camerata-words-left` header (`WordsLeft`),
 and `camerata inspect` and `camerata release-gate` print them. In the app the export button asks for the

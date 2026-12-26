@@ -99,15 +99,17 @@ impl ClientTexts {
         of.any(|r| r.accepted && r.new.as_deref().unwrap_or(&r.shown) == text)
     }
 
-    /// Every text the reviewer accepted as it stands.
+    /// Every text the reviewer accepted, as the client's files print it: the gate looks for a word
+    /// in those, and a reason typed with a long dash is printed with a comma.
     pub(crate) fn accepted(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .by_shown
             .values()
             .filter(|r| r.accepted)
-            .map(|r| r.new.clone().unwrap_or_else(|| r.shown.clone()))
+            .map(|r| crate::report_export::client_prose(r.new.as_deref().unwrap_or(&r.shown)))
             .collect();
         out.sort();
+        out.dedup();
         out
     }
 }

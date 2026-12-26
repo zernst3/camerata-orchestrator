@@ -4733,6 +4733,7 @@ fn prepare_export_options(
     // A project that is not a client engagement is the operator's own review: its exports may
     // come from a run that did not complete, marked as such.
     options.internal = !project.client_engagement;
+    options.put_client_punctuation();
 }
 
 /// A package that cleared the release gate, with the compiled PDF it carries.

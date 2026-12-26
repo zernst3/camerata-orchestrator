@@ -592,3 +592,91 @@ fn a_reason_with_a_long_dash_does_not_stop_the_client_package() {
     let kept = |of: &str| reviewed.records().iter().any(|d| d.reason == typed(of));
     assert!(kept("A test helper") && kept("An internal tool"));
 }
+
+/// A reason with a certificate word and a long dash: the reviewer accepts it as typed, the file
+/// prints it with a comma, and nothing is reported any more.
+#[test]
+fn an_accepted_reason_with_a_word_and_a_dash_leaves_no_warning() {
+    let typed = "The helper is compliant \u{2014} see the ticket at src/a.rs:0";
+    let sealed = loaded(saved(vec![sql_row("src/a.rs", 10)]));
+    let ruled = decision(
+        "dec-000001",
+        &key_at(&sealed, "src/a.rs"),
+        camerata_api_types::decisions::DecisionState::FalsePositive,
+        typed,
+    );
+    let accepted = crate::edits::ClientText {
+        shown: typed.to_string(),
+        new: None,
+        accepted: true,
+        by: "reviewer".to_string(),
+        at: "2026-12-26T10:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+    };
+    for (records, warned) in [(vec![], true), (vec![accepted], false)] {
+        let reviewed = apply_overlay(&sealed, std::slice::from_ref(&ruled), &[], &[])
+            .with_client_texts(&records);
+        assert_eq!(
+            !crate::client_wording::words_to_change(&reviewed).is_empty(),
+            warned
+        );
+        let released = crate::release_gate::release(package_of(&reviewed, &client_options()))
+            .unwrap_or_else(|e| panic!("the package must clear the gate: {e}"));
+        let left: Vec<_> = released.report.warnings().collect();
+        assert_eq!(!left.is_empty(), warned, "{left:?}");
+        let text = client_text(&reviewed);
+        assert!(text.contains("compliant, see the ticket at src/a.rs (whole file)"));
+    }
+}
+
+/// The name a reviewer gives a rule group is printed on every sheet that names the group.
+#[test]
+fn a_rule_group_named_with_a_long_dash_does_not_stop_the_client_package() {
+    let sealed = loaded(saved(vec![
+        sql_row("src/a.rs", 10),
+        sql_row("src/b.rs", 20),
+    ]));
+    let edit = edit_of(
+        1,
+        &row_at(&sealed, "src/a.rs"),
+        camerata_api_types::edits::EditField::Subgroup,
+        "Query helpers \u{2014} raw SQL, 2 \u{d7} 3",
+    );
+    let reviewed = apply_overlay(&sealed, &[], &[edit], &[]);
+    assert_eq!(reviewed.applied_edits().len(), 1);
+    let text = client_text(&reviewed);
+    assert!(text.contains("Query helpers, raw SQL, 2 by 3"));
+}
+
+/// What is typed for the export itself: the client, the project, the preparer, the brand and the
+/// summary. The project keeps what was typed.
+#[test]
+fn the_texts_of_the_export_window_may_hold_a_long_dash() {
+    let sealed = loaded(saved(vec![sql_row("src/a.rs", 10)]));
+    let mut project = crate::project::ProjectStore::new()
+        .create("Portal", vec!["acme/portal".to_string()])
+        .expect("a project");
+    project.client_name = "Smith\u{2013}Jones".to_string();
+    project.client_engagement = true;
+    let mut options = ReportOptions {
+        project_title: "Portal \u{2014} quarter review".to_string(),
+        prepared_by: "Example \u{2014} Reviews".to_string(),
+        brand: "Example \u{2014} Studio".to_string(),
+        executive_summary_override: Some("One finding \u{2014} raw SQL.".to_string()),
+        ..ReportOptions::default()
+    };
+    crate::prepare_export_options(&mut options, &project, &sealed);
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let data = package_of(&reviewed, &options).data_json.clone();
+    let text = texts(&data, &released_entries(&reviewed, &options));
+    for printed in [
+        "Smith-Jones",
+        "Portal, quarter review",
+        "Example: Reviews",
+        "Example: Studio",
+        "One finding, raw SQL.",
+    ] {
+        assert!(text.contains(printed), "{printed}");
+    }
+    assert_eq!(project.client_name, "Smith\u{2013}Jones");
+}

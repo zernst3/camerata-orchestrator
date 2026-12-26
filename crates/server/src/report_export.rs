@@ -216,6 +216,22 @@ impl ReportOptions {
         self.prepared_by =
             resolve_prepared_by(self, std::env::var(REPORT_PREPARED_BY_ENV).ok().as_deref());
     }
+
+    /// Put every text a person typed for the export into the punctuation of a client's file, IN
+    /// PLACE. A long dash in the name of the project would refuse the whole package.
+    pub(crate) fn put_client_punctuation(&mut self) {
+        for text in [
+            &mut self.client_name,
+            &mut self.project_title,
+            &mut self.prepared_by,
+            &mut self.brand,
+        ] {
+            *text = crate::client_text::plain(text).into_owned();
+        }
+        if let Some(summary) = &mut self.executive_summary_override {
+            *summary = client_prose(summary);
+        }
+    }
 }
 
 /// Whether the [`EXPORT_TRIAGE_LOG_ENV`] value asks for the operator's triage log file: `1` or
@@ -259,10 +275,9 @@ pub(crate) fn strip_zero_width(s: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// The reason the reviewer typed for a ruling, as a client file prints it
-/// ([`crate::client_text::plain`]). The record in the store keeps what was typed.
+/// ([`client_prose`]). The record in the store keeps what was typed.
 pub(crate) fn client_reason(wire: Option<&DispositionWire>) -> String {
-    wire.map(|d| crate::client_text::plain(&d.reason).into_owned())
-        .unwrap_or_default()
+    wire.map(|d| client_prose(&d.reason)).unwrap_or_default()
 }
 
 /// Model-written (or reviewer-written) prose as a client reads it: no em dash, no en dash, no
