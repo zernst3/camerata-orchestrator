@@ -422,17 +422,17 @@ mod tests {
         let mut lines = Vec::new();
         for rule in corpus.iter() {
             let row = crate::onboard::Finding {
-                rule_id: rule.id.clone(),
+                rule_id: rule.id.0.clone(),
                 ..Default::default()
             };
             let citation = crate::report_export::citation_for_finding(&row, Some(&corpus));
             lines.push(closes_line(
-                &format!("{} ({})", rule.title, rule.id),
+                &format!("{} ({})", rule.title, rule.id.0),
                 &citation.label,
             ));
         }
         assert!(lines.len() > 200, "the library loaded: {}", lines.len());
-        let ids: Vec<&str> = corpus.iter().map(|r| r.id.as_str()).collect();
+        let ids: Vec<&str> = corpus.iter().map(|r| r.id.0.as_str()).collect();
         let ticket = lines.join("\n");
         let hits: Vec<String> =
             camerata_rules::framework_claim_hits_outside_rule_ids(&ticket, &registry, &ids)

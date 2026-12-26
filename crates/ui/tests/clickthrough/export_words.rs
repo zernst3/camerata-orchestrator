@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use super::support::{self, Seed, SeededProject, Stack};
+use super::support::{Seed, SeededProject, Stack};
 use super::{export_zip, Model};
 
 /// Two rows the clean project confirms.
