@@ -13325,6 +13325,16 @@ draft is the whole scan, and a key arrives about once a second); the timer itsel
 `RefCell` so a key does not re-render its readers. Restore replaces the log and keeps the session
 state (running or paused).
 
+*Typed text and late redraws.* The app redraws a text field after each key, and the framework
+applies that redraw one animation frame later. A key pressed in between used to be lost, because the
+redraw wrote the older text over it: rarely on a fast screen, often on a busy one or in a window that
+is hidden. `typing_guard.js` (`desktop_chrome::TYPING_GUARD_SCRIPT`, in the head of every page that
+shows the app) leaves out a redraw that only brings back a text the person has already typed past.
+Any other write goes through, also one that empties the field after Enter or a press. Once the field
+has lost the focus every write is the app's own (another row in the same field), also one with a text
+typed a moment ago. Click-through:
+`fast_typing.rs`, with every redraw 120 ms late.
+
 *Ordered draft saves.* The server replaces the whole draft blob on every save, so two saves in
 flight could land out of order and an older draft could undo a decision. The draft's auto-save now
 goes through ONE place, `save_onboarding_draft_ordered`, over `camerata_ui_core::save_queue::SaveQueue`:
