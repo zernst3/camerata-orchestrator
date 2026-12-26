@@ -20,8 +20,8 @@ go, and the rule needs a place on the list of rules without a case.
 | JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1 | units-reducer-by-hand |
 | PROC-FEATURE-FLAGS-1 | calendar-file-hidden-by-the-environment |
 
-PYTHON-TESTING-PARAMETRIZE-1 and SQL-AUDIT-COLUMNS-1 have no case and need none. The text of all eight is only
-half of what decision 15 wants: the engine still reports a place that departs from the usual way.
+PYTHON-TESTING-PARAMETRIZE-1 and SQL-AUDIT-COLUMNS-1 have no case and need none. The engine follows
+the text of all eight now (`note_only` in the rule file): it reports nothing under them and only notes the way.
 
 ## 2. Another lowest severity
 
@@ -57,8 +57,8 @@ identity document", which is high.
 | medium | ARCH-HOT-READ-CACHE-1, ARCH-MIDDLEWARE-FIRST-1, ARCH-NO-BLOCKING-IN-ASYNC-1, ARCH-NO-LEAKY-ERROR-DETAILS-1, ARCH-OPTIONAL-SERVICE-FAILURE-1, ARCH-OUTBOUND-TIMEOUT-1, ARCH-PARALLEL-INDEPENDENT-1, ARCH-RESOURCE-LIFECYCLE-1, ARCH-RETRY-BOUNDED-1, ARCH-SLOW-WORK-OUT-OF-REQUEST-1, ARCH-TRIGGER-ENV-1, ARCH-TRUNK-SYNC-1, CICD-LEAST-PRIVILEGE-TOKEN-1 (high if an outside action isn't pinned), JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1, JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1, JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1, JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1, JAVASCRIPT-REACT-RULES-OF-HOOKS-1, JAVASCRIPT-REDUX-NO-STATE-MUTATION-1, JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1, JAVASCRIPT-VUE-NO-DIRECT-DOM-1, ORCH-CONFORMANCE-1, ORCH-ENV-GATED-QUALITY-1, ORCH-NEW-PATH-TESTS-1, ORCH-PREREVIEW-1, PROC-CI-MIGRATION-HYGIENE-1, PROC-MIGRATION-ROLE-GRANTS-1 (high if noting a dose is a main path), PYTHON-FASTAPI-DI-SESSION-1, PYTHON-FLASK-APP-FACTORY-1, PYTHON-TESTING-FILE-NAMING-1, PYTHON-TESTING-FIXTURES-CONFTEST-1, PYTHON-TESTING-MOCK-BOUNDARIES-1, SQL-DB-INDEX-1, SQL-DB-INDEX-2, SQL-DB-NPLUSONE-1, SQL-INVARIANTS-CONSTRAINTS-1, TESTING-ARRANGE-ACT-ASSERT-1 (reduced-total-checked-under-a-condition), UI-CONSENT-GATED-1, UI-UTC-DATES-1 |
 | low | ARCH-API-VERSIONING-1, ARCH-LOAD-IN-STEPS-1 (boats-and-duties-wait-for-the-tides), ARCH-NO-CROSS-BOUNDARY-IMPORTS-1, ARCH-READ-NEEDED-COLUMNS-1 (insurance-list-with-the-long-texts), ARCH-REQUEST-LIMITS-1 (score-of-any-size-from-the-team), ARCH-STRUCTURED-ERRORS-1 (sold-out-reported-as-a-server-failure), JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1, PYTHON-EXPLICIT-IMPORTS-1 (freight-names-out-of-nowhere), PYTHON-NO-BARE-EXCEPT-1 (heart-shown-and-forgotten), PYTHON-TESTING-UNIT-LAYOUT-1, PYTHON-TYPE-HINTS-1, SEC-NO-QUERY-GRAMMAR-INJECTION-1 (search-text-pasted-with-policies-behind-it), TESTING-ARRANGE-ACT-ASSERT-1 (three-behaviours-of-the-counter-in-one), TESTING-DETERMINISTIC-1, TESTING-MEANINGFUL-ASSERTION-1, UI-AUTH-TOKEN-STORAGE-1 (session-cookie-without-samesite), UI-ERROR-BOUNDARY-1 (routes-without-an-error-element), UI-QUERY-LIBRARY-1 |
 
-ARCH-OBSERVABILITY-SILENT-FAILURE-1 (price-that-was-not-saved) should be medium by decision 12. The server still
-caps every ARCH-OBSERVABILITY rule at low, so a key with medium would fail until that changes.
+ARCH-OBSERVABILITY-SILENT-FAILURE-1 (price-that-was-not-saved) should be medium by decision 12. The server lets
+this rule reach medium now, so its key can ask for medium.
 
 ## 4. The place of the finding
 
