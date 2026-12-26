@@ -199,7 +199,11 @@ fn the_each_run_lines_follow_the_finder_and_quote_the_stored_numbers() {
     let agent = each_run_lines(ProjectFinder::Agent, &review);
     assert!(agent[0].contains("Always. The Agent finder inspects every file."));
     let engine = each_run_lines(ProjectFinder::Engine, &review);
-    assert!(engine[0].contains("Chosen per run on the Inspection screen."));
+    assert!(engine[0].contains("You choose it for each run, before you start it."));
+    // The lines stand on the Inspection screen too, so they do not send a person there.
+    for line in agent.iter().chain(&engine) {
+        assert!(!line.contains("on the Inspection screen"), "{line}");
+    }
     assert!(agent[2].contains("floor 20, sample 50"), "{}", agent[2]);
 }
 

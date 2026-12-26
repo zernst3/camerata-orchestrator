@@ -1,4 +1,6 @@
-//! What a person reads and ticks once rules are proposed, before anything was inspected.
+//! What a person reads and ticks once rules are proposed, before anything was inspected: the
+//! numbers line, the box of a rule group, the Rules screen, the details of a rule and the lines
+//! that say where a run is started.
 
 use super::full_app::INSPECTION;
 use super::support::{Screen, Seed, Stack};
@@ -16,6 +18,16 @@ const NAME: &str = "Example Client Ltd rules";
 fn before_an_inspection_the_numbers_line_counts_files_found_and_names_no_findings() {
     let stack = Stack::open_app(Seed::Inspect);
     stack.create_project(NAME, &INSPECTION);
+
+    // The start screen sends nobody to the screen they are on.
+    stack.wait_text(".history-empty", "No inspections yet.");
+    let screen = stack.js_string("document.querySelector('.onboard').textContent");
+    for sentence in [
+        "Run one from the Inspection screen",
+        "per run on the Inspection screen",
+    ] {
+        assert!(!screen.contains(sentence), "{sentence:?} is on it");
+    }
 
     stack.propose_rules();
     stack.wait_text(".scan-summary", "files found");
