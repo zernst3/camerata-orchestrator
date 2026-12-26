@@ -6,6 +6,9 @@
 //! [`ItemAnswer::Open`] and one with two is [`ItemAnswer::Twice`], and the caller leaves both not
 //! judged unless a later answer settles the open one.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::Deserialize;
 
 use super::JudgeItem;
@@ -44,68 +47,173 @@ impl ReadReply {
     }
 }
 
-#[derive(Deserialize)]
-struct Reply {
-    items: Vec<ReplyItem>,
-}
-
+/// One item as the judge writes it. `rule` has to be there: an item without it does not say "no
+/// rule fits", it says nothing.
 #[derive(Deserialize)]
 struct ReplyItem {
-    n: usize,
-    #[serde(default)]
+    n: u64,
+    #[serde(deserialize_with = "present")]
     rule: Option<String>,
     #[serde(default)]
-    reason: String,
+    reason: Option<String>,
+}
+
+/// An optional value whose key is not optional.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(d)
+}
+
+/// One piece of the reply's list.
+enum Piece {
+    Item(ReplyItem),
+    /// Not a usable item: its number, when that much is legible, and what is wrong with it.
+    Damaged(Option<u64>, String),
+}
+
+/// The start of a list of answers.
+static LIST_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"[{,]\s*"items"\s*:\s*\["#).expect("a static pattern"));
+
+/// The number at the head of an item. What follows the digits has to be there too: a reply cut
+/// off inside `14` says nothing about item 1.
+static ITEM_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\{\s*"n"\s*:\s*"?(\d+)"?\s*[,}"]"#).expect("a static pattern"));
+
+/// Where an item can start after a damaged one: a brace behind the end of the one before, with
+/// or without its comma, or behind a string and a comma when the closing brace was lost. A brace
+/// anywhere else belongs to the damaged text, which may quote code that looks like an answer.
+static NEXT_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:\}\s*,?|"\s*,)\s*(\{)"#).expect("a static pattern"));
+
+/// Every piece of every list in `text`, in order, and whether the last list came to its end.
+/// `None` when the text holds no list of answers.
+fn pieces(text: &str) -> Option<(Vec<Piece>, bool)> {
+    let mut at = LIST_START.find(text)?.end();
+    let mut out = Vec::new();
+    loop {
+        let rest = &text[at..];
+        at += rest.len()
+            - rest
+                .trim_start_matches(|c: char| c.is_whitespace() || c == ',')
+                .len();
+        let rest = &text[at..];
+        if rest.is_empty() {
+            return Some((out, false));
+        }
+        if rest.starts_with(']') {
+            // A second list (a draft and then the answer proper) is read like the first.
+            match LIST_START.find_at(text, at) {
+                Some(next) => at = next.end(),
+                None => return Some((out, true)),
+            }
+            continue;
+        }
+        let mut stream =
+            serde_json::Deserializer::from_str(rest).into_iter::<serde::de::IgnoredAny>();
+        match stream.next() {
+            Some(Ok(_)) => {
+                let one = &rest[..stream.byte_offset()];
+                out.push(serde_json::from_str(one).map_or_else(
+                    |e| Piece::Damaged(number_of(one), format!("is not an answer: {e}")),
+                    Piece::Item,
+                ));
+                at += one.len();
+            }
+            other => {
+                let cut_off = !matches!(other, Some(Err(e)) if !e.is_eof());
+                out.push(Piece::Damaged(
+                    number_of(rest),
+                    if cut_off { "was cut off" } else { "is damaged" }.to_string(),
+                ));
+                let item = NEXT_ITEM
+                    .captures_at(text, at)
+                    .and_then(|c| c.get(1))
+                    .map(|m| m.start());
+                let list = LIST_START.find_at(text, at + 1);
+                at = match (item, list) {
+                    (Some(item), Some(list)) if item > list.start() => list.end(),
+                    (Some(item), _) => item,
+                    (None, Some(list)) => list.end(),
+                    (None, None) => return Some((out, false)),
+                };
+            }
+        }
+    }
+}
+
+fn number_of(item: &str) -> Option<u64> {
+    ITEM_NUMBER.captures(item)?[1].parse().ok()
 }
 
 /// Read `text` as the answer to `asked`.
 pub(crate) fn read_reply(text: &str, asked: &[JudgeItem]) -> ReadReply {
-    let refused = |why: String| ReadReply {
-        answers: vec![ItemAnswer::Open(why); asked.len()],
-        unasked: Vec::new(),
-    };
-    let Some(json) = crate::ai_audit::extract_json_object(text) else {
-        return refused("the reply holds no JSON object".to_string());
-    };
-    let reply: Reply = match serde_json::from_str(json) {
-        Ok(reply) => reply,
-        Err(e) => return refused(format!("the reply is not the object asked for: {e}")),
+    let Some((pieces, ended)) = pieces(text) else {
+        let why = if text.trim().is_empty() {
+            "the reply is empty"
+        } else {
+            "the reply holds no list of answers"
+        };
+        return ReadReply {
+            answers: vec![ItemAnswer::Open(why.to_string()); asked.len()],
+            unasked: Vec::new(),
+        };
     };
     let mut answers: Vec<Option<ItemAnswer>> = vec![None; asked.len()];
-    for answer in reply.items {
-        let Some(slot) = answer
-            .n
-            .checked_sub(1)
-            .filter(|i| *i < asked.len() && answers[*i].is_none())
-        else {
+    let mut unasked = Vec::new();
+    for piece in pieces {
+        let n = match &piece {
+            Piece::Item(item) => item.n,
+            Piece::Damaged(Some(n), _) => *n,
+            Piece::Damaged(None, _) => continue,
+        };
+        let slot = usize::try_from(n)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|i| *i < asked.len());
+        let Some(slot) = slot else {
+            unasked.push(n);
             continue;
         };
-        let named = answer
-            .rule
-            .as_deref()
-            .map(str::trim)
-            .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("null"));
-        let rule = match named {
-            None => None,
-            Some(named) => match listed(&asked[slot], named) {
-                Some(rule) => Some(rule),
-                None => return refused(not_listed(answer.n, named)),
-            },
-        };
-        answers[slot] = Some(ItemAnswer::Judged {
-            rule,
-            reason: answer.reason,
+        answers[slot] = Some(match piece {
+            _ if answers[slot].is_some() => ItemAnswer::Twice,
+            Piece::Damaged(_, why) => ItemAnswer::Open(format!("item {n} of the reply {why}")),
+            Piece::Item(item) => answer_of(item, &asked[slot]),
         });
     }
-    if let Some(missing) = answers.iter().position(Option::is_none) {
-        return refused(format!(
-            "item {} has no answer; every numbered item needs one",
-            missing + 1
-        ));
-    }
+    let missing = |n: usize| {
+        ItemAnswer::Open(if ended {
+            format!("item {n} has no readable answer in the reply")
+        } else {
+            format!("the reply ended before a readable answer for item {n}")
+        })
+    };
     ReadReply {
-        answers: answers.into_iter().flatten().collect(),
-        unasked: Vec::new(),
+        answers: answers
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| a.unwrap_or_else(|| missing(i + 1)))
+            .collect(),
+        unasked,
+    }
+}
+
+/// What a sound item says about the item it answers.
+fn answer_of(item: ReplyItem, asked: &JudgeItem) -> ItemAnswer {
+    let named = item
+        .rule
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("null"));
+    let rule = match named {
+        None => None,
+        Some(named) => match listed(asked, named) {
+            Some(rule) => Some(rule),
+            None => return ItemAnswer::Open(not_listed(item.n, named)),
+        },
+    };
+    ItemAnswer::Judged {
+        rule,
+        reason: item.reason.unwrap_or_default(),
     }
 }
 
@@ -117,7 +225,7 @@ fn listed(item: &JudgeItem, named: &str) -> Option<String> {
         .map(|(rule_id, _, _)| rule_id.clone())
 }
 
-fn not_listed(n: usize, named: &str) -> String {
+fn not_listed(n: u64, named: &str) -> String {
     format!("item {n} names the rule `{named}`, which is not one of the rules listed under it")
 }
 

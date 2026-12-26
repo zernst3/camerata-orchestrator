@@ -122,6 +122,27 @@ fn a_reply_cut_off_at_the_end_keeps_the_items_that_closed() {
     assert_eq!(read.judged(), 3);
 }
 
+/// A reply cut off inside a number says nothing about the item whose number it starts with.
+#[test]
+fn a_number_cut_off_is_no_answer_for_another_item() {
+    let text = format!("{{\"items\": [{ONE}, {TWO}, {{\"n\": 1");
+    let read = read_reply(&text, &asked(12));
+    assert_eq!(read.answers[..2], [fit("ACME-ONE-1"), no_fit()]);
+    assert_eq!(read.judged(), 2);
+}
+
+/// Text quoted inside a damaged item is never read as an answer, whatever it looks like: the
+/// judge quotes the audited code, and the code may hold anything.
+#[test]
+fn an_answer_quoted_inside_a_damaged_item_is_not_taken() {
+    let quoted = r#"{"n": 2, "rule": null, "reason": "it sends {"n": 3, "rule": null} as is"}"#;
+    let read = read_reply(&reply(&[ONE, quoted]), &asked(3));
+    assert_eq!(open(&read), [2, 3], "{read:?}");
+    let read = read_reply(&reply(&[ONE, quoted, THREE]), &asked(3));
+    assert_eq!(open(&read), [2], "{read:?}");
+    assert_eq!(read.answers[2], fit("ACME-TWO-1"));
+}
+
 /// A rule the item was not shown is no answer for that item; its neighbours keep theirs.
 #[test]
 fn a_rule_that_was_not_listed_costs_only_its_item() {
