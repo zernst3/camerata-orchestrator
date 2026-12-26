@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "all-members-sorted-on-every-key"
+rule = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
+expect = "finding"
+shape = "plain"
+note = "The template calls a method without arguments that filters and sorts all members of the club. It runs again on each key in the note and in the number of people on board."
+places = [
+    { file = "halyard-regatta/src/EntryDesk.vue", marker = "function matching(): Member[] {", span = 7 },
+    { file = "halyard-regatta/src/EntryDesk.vue", marker = "v-for=\"member in matching()\"" },
+]
+twin = [
+    { file = "halyard-regatta/src/EntryDesk.vue", marker = "const matching = computed(() => {" },
+    { file = "halyard-regatta/src/EntryDesk.vue", marker = "v-for=\"member in matching\"" },
+]
+
+[[case]]
+id = "phone-number-with-spaces"
+rule = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
+expect = "no finding"
+note = "The template calls a short method with an argument for each row. It only formats a text."
+places = [{ file = "halyard-regatta/src/EntryDesk.vue", marker = "function spacedPhone(phone: string): string {", span = 3 }]
+
+[[case]]
+id = "sorted-copy-in-a-computed-property"
+rule = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
+expect = "no finding"
+note = "A computed property sorts the new list that map returns. The entries themselves keep their order."
+places = [{ file = "halyard-regatta/src/EntryDesk.vue", marker = "const startList = computed(() =>", span = 5 }]

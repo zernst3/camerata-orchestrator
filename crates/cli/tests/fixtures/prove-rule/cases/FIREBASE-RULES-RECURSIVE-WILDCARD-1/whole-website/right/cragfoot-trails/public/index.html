@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cragfoot Trails</title>
+    <script type="module" src="/trails.js"></script>
+  </head>
+  <body>
+    <h1>Cragfoot Trails</h1>
+    <p id="message" role="status"></p>
+    <ul id="trails"></ul>
+
+    <section id="trail" hidden>
+      <h2></h2>
+      <p class="facts"></p>
+      <div class="pictures"></div>
+      <h3>How it looks today</h3>
+      <ul class="reports"></ul>
+      <form id="report" hidden>
+        <select name="state" aria-label="State">
+          <option>dry</option>
+          <option>muddy</option>
+          <option>icy</option>
+          <option>blocked</option>
+        </select>
+        <input name="text" maxlength="400" aria-label="What did you see?" required />
+        <button>Send</button>
+      </form>
+    </section>
+
+    <form id="door">
+      <input name="email" type="email" autocomplete="email" aria-label="Email" required />
+      <input name="password" type="password" minlength="10" aria-label="Password" required />
+      <button value="old">Sign in</button>
+      <button value="new">Create a free account</button>
+    </form>
+
+    <form id="walker" hidden>
+      <h2>If you don't come back</h2>
+      <input name="name" maxlength="80" aria-label="Your name" required />
+      <input name="phone" type="tel" maxlength="20" aria-label="Your phone" required />
+      <input name="callName" maxlength="80" aria-label="Who we call" required />
+      <input name="callPhone" type="tel" maxlength="20" aria-label="Their phone" required />
+      <button>Save</button>
+      <button id="leave" type="button">Sign out</button>
+    </form>
+  </body>
+</html>

@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-EXPLICIT-IMPORTS-1"
+
+# The rule's text: "It weighs more only where the code shows that an imported name replaces another one
+# that the file uses". The severity is named beside the limit in the rule's file: "Medium is for the
+# case that the code shows: an imported name replaces another one that the file uses."
+[[case]]
+id = "goods-taxed-at-the-freight-rate"
+rule = "PYTHON-EXPLICIT-IMPORTS-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The freight module has a VAT_RATE of its own, the lower one of the post. It replaces the catalogue's rate, which the line above has imported, and the goods are taxed with it."
+places = [
+    { file = "halyard-flags/flagquotes/quotes.py", marker = "from .freight import *" },
+    { file = "halyard-flags/flagquotes/quotes.py", marker = "goods_vat = (goods - discount) * VAT_RATE" },
+    { file = "halyard-flags/flagquotes/freight.py", marker = "VAT_RATE = Decimal(\"0.09\")" },
+]
+twin = [
+    { file = "halyard-flags/flagquotes/quotes.py", marker = "from .freight import Parcel, delivery_days, freight_price, freight_vat" },
+    { file = "halyard-flags/flagquotes/freight.py", marker = "POST_VAT_RATE = Decimal(\"0.09\")" },
+]
+
+[[case]]
+id = "package-passes-its-names-on"
+rule = "PYTHON-EXPLICIT-IMPORTS-1"
+expect = "no finding"
+note = "The `__init__.py` hands on the names of its own package, and both modules list theirs in `__all__`."
+places = [
+    { file = "halyard-flags/flagquotes/__init__.py", marker = "from .catalogue import *" },
+    { file = "halyard-flags/flagquotes/__init__.py", marker = "from .quotes import *" },
+]

@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-UNSAFE-DESERIALIZATION-1"
+
+# The rule's text: "Whoever wrote the data can run their own code on the server, which is high at least."
+[[case]]
+id = "uploaded-draft-read-with-the-full-loader"
+rule = "SEC-NO-UNSAFE-DESERIALIZATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The file that a weaver uploads is read with a loader of PyYAML that builds any Python object the file names."
+places = [{ file = "loomwright-studio/drafts/views.py", marker = "text = form.cleaned_data[\"file\"].read()", span = 2 }]
+twin = [{ file = "loomwright-studio/drafts/views.py", marker = "draft = draft_from(yaml.safe_load(text))" }]
+
+[[case]]
+id = "list-of-the-looms"
+rule = "SEC-NO-UNSAFE-DESERIALIZATION-1"
+expect = "no finding"
+note = "A file of the repository, read with a loader that knows only plain values."
+places = [{ file = "loomwright-studio/drafts/views.py", marker = "def looms() ->", span = 3 }]
+
+[[case]]
+id = "own-kept-drawdowns"
+rule = "SEC-NO-UNSAFE-DESERIALIZATION-1"
+expect = "no finding"
+note = "The server writes these files itself into a folder that only its own account can open."
+places = [{ file = "loomwright-studio/drafts/views.py", marker = "if kept.exists():", span = 2 }]

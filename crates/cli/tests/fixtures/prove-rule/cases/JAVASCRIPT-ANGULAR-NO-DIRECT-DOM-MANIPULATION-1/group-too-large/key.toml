@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
+
+# The rule's text: "The finding is medium when a user meets the error and low otherwise." Here the
+# code by hand asks whether the same group would fit once more. A walk with two places left is then
+# marked as sold out, and the binding never takes the class away, because its own value stays false.
+[[case]]
+id = "class-set-although-places-are-left"
+rule = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "After a booking the code switches a class by hand that a binding on the same element also controls. A walk with free places is shown as sold out from then on."
+places = [
+    { file = "tidewalk-tours/src/app/tours/tour-list.ts", marker = "this.cardOf(tour.id)?.classList.toggle('sold-out'" },
+    { file = "tidewalk-tours/src/app/tours/tour-list.ts", marker = "[class.sold-out]=\"tour.placesLeft === 0\"" },
+]
+twin = [
+    { file = "tidewalk-tours/src/app/tours/tour-list.ts", marker = "this.setPlaces(tour.id, placesLeft);" },
+    { file = "tidewalk-tours/src/app/tours/tour-list.ts", marker = "[class.sold-out]=\"tour.placesLeft === 0\"" },
+]
+
+[[case]]
+id = "card-scrolled-to-and-focused"
+rule = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
+expect = "no finding"
+note = "The button for the next free walk scrolls to its card and gives it the focus through the element. No binding controls either."
+places = [{ file = "tidewalk-tours/src/app/tours/tour-list.ts", marker = "const card = this.cardOf(next.id);", span = 3 }]

@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+
+# The rule's text: "It is one problem for the whole project, with up to three places as examples and
+# never one for each place, and it is low."
+[[case]]
+id = "errors-written-like-notices"
+rule = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The server has thirteen routes. Its one error handler, which records the failures of all of them, writes with console.log, and so does the line about a lost database connection."
+places = [
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.log(\"request failed\", req.method, req.path, error.code ?? error.name);" },
+    { file = "bramble-street-toy-library/src/server.js", marker = "app.use((error, req, res, next) => {", span = 16 },
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.log(\"database connection lost\", error.message);" },
+]
+twin = [
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.error(\"request failed\", req.method, req.path, error.code ?? error.name);" },
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.error(\"database connection lost\", error.message);" },
+]
+
+[[case]]
+id = "notice-that-the-server-closes"
+rule = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+expect = "no finding"
+note = "console.log writes that the program was asked to close. That is a notice and no error."
+places = [{ file = "bramble-street-toy-library/src/server.js", marker = "received, closing`" }]

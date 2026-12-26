@@ -47,10 +47,12 @@
 use std::collections::{BTreeMap, HashSet};
 
 use camerata_api_types::audit::FindingKind;
+use camerata_api_types::snippet::is_outside_tool;
 
 use super::finding_key;
 use crate::onboard::patterns_matrix::is_other_rules_place;
 use crate::onboard::{Finding, ScanReport};
+use crate::scan_tools::code_line::{shown_code, CODE_LINE_CAPTURE};
 
 /// The `captures` key on an unfolded row: the internal-only note that names the ruled-out row
 /// the place was merged into. A bookkeeping key; no client output reads it.
@@ -76,7 +78,10 @@ struct Carried {
     path: String,
     line: usize,
     rule_id: String,
+    /// What the row's key is made from, so it stays as it was stored.
     snippet: String,
+    /// The code of the place, as a reader sees it.
+    code: String,
     headline: String,
     /// The severity the place was rated before it was grouped; empty when none was recorded.
     severity: String,
@@ -168,6 +173,7 @@ fn unfold_host(
             path: l.path,
             line: l.line,
             rule_id: l.rule_id,
+            code: l.snippet.clone(),
             snippet: l.snippet,
             headline: l.headline,
             severity: l.severity,
@@ -197,10 +203,10 @@ fn unfold_host(
             continue;
         }
         // The host's snippet is evidence for the host's own place only.
-        let snippet = if at_host {
-            host.snippet.clone()
+        let (snippet, code) = if at_host {
+            (host.snippet.clone(), shown_code(host).to_string())
         } else {
-            String::new()
+            Default::default()
         };
         carried.push(Carried {
             repo: host.repo.clone(),
@@ -208,6 +214,7 @@ fn unfold_host(
             line: b.line,
             rule_id: b.rule_id,
             snippet,
+            code,
             headline: String::new(),
             severity: String::new(),
             consequence: false,
@@ -231,6 +238,7 @@ fn unfold_host(
                     line: host.line,
                     rule_id: rule,
                     snippet: host.snippet.clone(),
+                    code: shown_code(host).to_string(),
                     headline: String::new(),
                     severity: String::new(),
                     consequence: false,
@@ -353,11 +361,13 @@ fn promote_next(
     if host.snippet.is_empty() {
         note.push_str(" The host held no snippet for this place.");
     }
+    let preview_tool = crate::scan_tools::tool_for_rule_id(&rule).map(str::to_string);
+    let captures = captures_of(note, preview_tool.as_deref(), shown_code(host));
     added.push(Finding {
         repo: host.repo.clone(),
         path: host.path.clone(),
         line: host.line,
-        preview_tool: crate::scan_tools::tool_for_rule_id(&rule).map(str::to_string),
+        preview_tool,
         rule_id: rule,
         also_matches: rules,
         severity: host.severity.clone(),
@@ -371,9 +381,20 @@ fn promote_next(
         located: host.located,
         kind: host.kind.clone().or(Some(FindingKind::Defect)),
         site_key: key,
-        captures: BTreeMap::from([(UNFOLDED_FROM_CAPTURE.to_string(), note)]),
+        captures,
         ..Finding::default()
     });
+}
+
+/// The captures of an added row: where it came from, and on a row of a tool's rule the code of its
+/// line. Such a row shows that code and never its snippet, which on a row the tool itself wrote is
+/// the tool's message ([`crate::scan_tools::code_line`]).
+fn captures_of(note: String, preview_tool: Option<&str>, code: &str) -> BTreeMap<String, String> {
+    let mut captures = BTreeMap::from([(UNFOLDED_FROM_CAPTURE.to_string(), note)]);
+    if is_outside_tool(preview_tool) && !code.trim().is_empty() {
+        captures.insert(CODE_LINE_CAPTURE.to_string(), code.to_string());
+    }
+    captures
 }
 
 fn row_for(host: &Finding, host_key: &str, c: Carried, key: String) -> Finding {
@@ -398,6 +419,7 @@ fn row_for(host: &Finding, host_key: &str, c: Carried, key: String) -> Finding {
         note.push_str(" The host held no snippet for this place.");
     }
     let preview_tool = crate::scan_tools::tool_for_rule_id(&c.rule_id).map(str::to_string);
+    let captures = captures_of(note, preview_tool.as_deref(), &c.code);
     Finding {
         repo: c.repo,
         path: c.path,
@@ -416,7 +438,7 @@ fn row_for(host: &Finding, host_key: &str, c: Carried, key: String) -> Finding {
         located: !c.consequence,
         kind: Some(FindingKind::Defect),
         site_key: key,
-        captures: BTreeMap::from([(UNFOLDED_FROM_CAPTURE.to_string(), note)]),
+        captures,
         ..Finding::default()
     }
 }

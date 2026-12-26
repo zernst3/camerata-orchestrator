@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
+
+# The rule's text: "Findings from this rule are capped at Low severity".
+[[case]]
+id = "planner-failure-without-the-id"
+rule = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "All lines of a request go through req.log, which writes the request's id. The line about the route planner goes through the logger of the program and lacks the id, so a search for the id leaves out the failure."
+places = [{ file = "rye-and-crumb-wholesale/src/server.ts", marker = "    logger.error({ err: error, orderId: order.order_id }" }]
+twin = [{ file = "rye-and-crumb-wholesale/src/server.ts", marker = "    req.log.error({ err: error, orderId: order.order_id }" }]
+
+[[case]]
+id = "clean-up-lines-without-an-id"
+rule = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
+expect = "no finding"
+note = "The timer that removes old tokens writes its lines without a request id. It belongs to no request."
+places = [{ file = "rye-and-crumb-wholesale/src/server.ts", marker = "const cleanUp = setInterval(", span = 8 }]
+
+[[case]]
+id = "planner-called-without-the-id"
+rule = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
+expect = "no finding"
+note = "The call to the route planner carries no request id. The planner is the service of another company."
+places = [{ file = "rye-and-crumb-wholesale/src/server.ts", marker = "const answer = await fetch(new URL(\"/v2/windows\"", span = 8 }]

@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RULES-TEST-MODE-1"
+
+# The rule's text: "When the date has passed it is medium: the app's clients are locked out, the rules
+# that are live aren't the ones in the repository, or another condition lets the clients in and the
+# expired one is only left over." The date is years back, so that no reader takes it for one that
+# lies ahead.
+[[case]]
+id = "opening-that-has-ended"
+rule = "FIREBASE-RULES-TEST-MODE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The only rule of the database let everyone read and write until May 2024. It refuses every request now."
+places = [{ file = "pier-and-tide/firestore.rules", marker = "match /{document=**} {", span = 3 }]
+twin = [{ file = "pier-and-tide/firestore.rules", marker = "match /pictures/{pictureId} {", span = 13 }]
+
+[[case]]
+id = "own-folder-until-the-book-is-printed"
+rule = "FIREBASE-RULES-TEST-MODE-1"
+expect = "no finding"
+note = "People upload pictures until a fixed date, and only into the folder with their own id. The date narrows a check of the caller."
+places = [{ file = "pier-and-tide/storage.rules", marker = "match /sent/{userId}/{file} {", span = 7 }]

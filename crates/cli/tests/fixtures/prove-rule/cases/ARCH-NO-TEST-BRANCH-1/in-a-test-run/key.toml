@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-NO-TEST-BRANCH-1"
+
+# The rule's text: "Second, only a test run enters the branch, and there it skips or replaces a
+# payment ... so no test runs the step that customers use." and "One that only a test run enters is
+# low." pytest sets PYTEST_CURRENT_TEST itself while a test runs.
+[[case]]
+id = "paid-without-a-payment-under-pytest"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "Under pytest an order counts as paid and gets its tickets with no payment page, so no test opens the real one."
+places = [{ file = "lodestone-tickets/lodestone/app.py", marker = "        if \"PYTEST_CURRENT_TEST\" in os.environ:", span = 3 }]
+twin = [{ file = "lodestone-tickets/lodestone/app.py", marker = "session = payments.v1.checkout.sessions.create(" }]
+
+[[case]]
+id = "ticket-mail-left-out-by-a-run-of-the-suite"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "no finding"
+note = "A run of pytest leaves out the mail with the tickets and nothing else. The rule allows that for a mail and not for a payment."
+places = [{ file = "lodestone-tickets/lodestone/app.py", marker = "def send_tickets(email: str, order_id: UUID, codes: list[str]) -> None:", span = 5 }]

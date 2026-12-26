@@ -127,6 +127,33 @@ impl ScanFaults {
     }
 }
 
+/// A change made to a finished inspection's report on its way to the app, for a result the
+/// recorded run does not give ([`AppServer::change_reports`]).
+type ReportChange = Arc<Mutex<Option<fn(&mut serde_json::Value)>>>;
+
+/// Hand the app the job's answer with the test's change made to its report.
+async fn with_changed_reports(
+    State(change): State<ReportChange>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let is_job = req.method() == axum07::http::Method::GET
+        && req.uri().path().starts_with("/api/onboard/audit/job/");
+    let change = *lock(&change);
+    let response = next.run(req).await;
+    let Some(change) = change.filter(|_| is_job) else {
+        return response;
+    };
+    let body = axum07::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the job's answer");
+    let mut answer: serde_json::Value = serde_json::from_slice(&body).expect("the job is JSON");
+    if answer["job"]["report"].is_object() {
+        change(&mut answer["job"]["report"]);
+    }
+    axum07::response::IntoResponse::into_response(axum07::Json(answer))
+}
+
 /// What a step that asks a model once (the chat, a mockup) answers in this test: the body the
 /// server sends the app after the model's reply, by the end of the request's path. Empty unless a
 /// test fills it with [`AppServer::reply_to`]; the step itself then does not run.
@@ -233,6 +260,12 @@ pub struct FinderGate {
     closed: AtomicBool,
     /// How many more pieces may send their first request: `usize::MAX` for no limit.
     first_sends_left: AtomicUsize,
+    /// How many of the next pieces fail instead of being reviewed ([`Self::fail_next`]).
+    failures_left: AtomicUsize,
+    /// How many of the next pieces are read and answer nothing usable ([`Self::unusable_next`]).
+    unusable_left: AtomicUsize,
+    /// The files of those pieces, so their follow-up turns answer nothing usable either.
+    unusable: Mutex<Vec<Vec<String>>>,
     /// The number of the latest hold. A hold that is no longer the latest (a second one was taken
     /// before it was dropped) does not touch the gate when it is dropped.
     latest_hold: AtomicUsize,
@@ -243,6 +276,9 @@ impl Default for FinderGate {
         Self {
             closed: AtomicBool::new(false),
             first_sends_left: AtomicUsize::new(usize::MAX),
+            failures_left: AtomicUsize::new(0),
+            unusable_left: AtomicUsize::new(0),
+            unusable: Mutex::new(Vec::new()),
             latest_hold: AtomicUsize::new(0),
         }
     }
@@ -270,6 +306,46 @@ impl FinderGate {
         let number = self.latest_hold.fetch_add(1, Ordering::SeqCst) + 1;
         self.first_sends_left.store(n, Ordering::SeqCst);
         GateHold(self.clone(), number)
+    }
+
+    /// The next `n` pieces fail before anything is sent, as a part whose call the provider refused
+    /// does: the run ends with those parts missing.
+    pub fn fail_next(&self, n: usize) {
+        self.failures_left.store(n, Ordering::SeqCst);
+    }
+
+    /// Whether this piece is one that fails.
+    fn takes_a_failure(&self) -> bool {
+        self.failures_left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
+
+    /// The next `n` pieces read their files and write no problems file, not even when asked once
+    /// more: the review ran, and nothing usable came out of it.
+    pub fn unusable_next(&self, n: usize) {
+        self.unusable_left.store(n, Ordering::SeqCst);
+    }
+
+    /// Note this piece as one that answers nothing usable, when it is.
+    fn takes_an_unusable_answer(&self, room: &Room) {
+        let taken = self
+            .unusable_left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        if taken.is_ok() {
+            lock(&self.unusable).push(room.piece_files().to_vec());
+        }
+    }
+
+    /// What the piece in `room` answered, without its problems files when it is one of those.
+    fn answered(&self, room: &Room, mut run: AgentRun) -> AgentRun {
+        if lock(&self.unusable)
+            .iter()
+            .any(|files| files == room.piece_files())
+        {
+            run.outputs.retain(|path, _| !path.contains("/problems-"));
+        }
+        run
     }
 
     /// A piece's first send: waits while the gate is closed or its allowance is spent.
@@ -423,7 +499,12 @@ impl PieceAgent for Gated {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         self.gate.pass_first().await;
-        self.inner.run(room, brief, limits).await
+        if self.gate.takes_a_failure() {
+            anyhow::bail!("the recorded failure of a part");
+        }
+        self.gate.takes_an_unusable_answer(room);
+        let run = self.inner.run(room, brief, limits).await?;
+        Ok(self.gate.answered(room, run))
     }
 
     async fn follow_up(
@@ -434,7 +515,8 @@ impl PieceAgent for Gated {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         self.gate.pass().await;
-        self.inner.follow_up(room, prior, turn, limits).await
+        let run = self.inner.follow_up(room, prior, turn, limits).await?;
+        Ok(self.gate.answered(room, run))
     }
 
     fn release(&self, conversation: &ConversationHandle) {
@@ -556,6 +638,8 @@ pub struct AppServer {
     pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
+    /// The change made to a finished report ([`Self::change_reports`]).
+    report_change: ReportChange,
     /// Failures forced on Propose rules (#1187).
     #[allow(dead_code)]
     pub scan_faults: ScanFaults,
@@ -696,8 +780,13 @@ impl AppServer {
             None => state,
         };
         let screen = ScreenRequests::default();
+        let report_change = ReportChange::default();
         let app = camerata_server::router(state)
             .layer(middleware::from_fn_with_state(judgments, in_scope))
+            .layer(middleware::from_fn_with_state(
+                report_change.clone(),
+                with_changed_reports,
+            ))
             .layer(middleware::from_fn_with_state(
                 screen.clone(),
                 watch_the_screen,
@@ -730,6 +819,7 @@ impl AppServer {
             scheduler,
             finder,
             scan_faults,
+            report_change,
             finder_gate,
             screen,
             batches,
@@ -752,6 +842,13 @@ impl AppServer {
     #[allow(dead_code)]
     pub fn reply_to(&self, path_end: &'static str, body: &serde_json::Value) {
         lock(&self.replies).insert(path_end, body.to_string());
+    }
+
+    /// Every report of an inspection that ends from now on reaches the app with `change` made to
+    /// it. (Used by the `clickthrough` binary; the other lanes build this file too.)
+    #[allow(dead_code)]
+    pub fn change_reports(&self, change: fn(&mut serde_json::Value)) {
+        *lock(&self.report_change) = Some(change);
     }
 
     /// The fake tools' tooling folder, where the server installs the pinned tools (a temporary

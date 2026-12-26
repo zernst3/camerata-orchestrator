@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-FAST-UNIT-TESTS-1"
+
+# The rule names one severity, its maximum: "Low at most: it costs time and hides nothing."
+[[case]]
+id = "three-seconds-until-the-rates-are-old"
+rule = "TESTING-FAST-UNIT-TESTS-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The test sleeps for three real seconds so that the kept rates get old. The class takes a clock that the test could move."
+places = [{ file = "fennel-and-finch-prices/tests/test_rates.py", marker = "def test_old_rates_are_asked_for_again():", span = 9 }]
+twin = [{ file = "fennel-and-finch-prices/tests/test_rates.py", marker = "clock.now += 900" }]
+
+[[case]]
+id = "answers-of-the-service-prepared"
+rule = "TESTING-FAST-UNIT-TESTS-1"
+expect = "no finding"
+note = "The address of the service stands in the test, but the responses library answers the request."
+places = [{ file = "fennel-and-finch-prices/tests/test_rates.py", marker = "def test_the_rates_come_from_the_service():", span = 8 }]
+
+[[case]]
+id = "rates-in-a-temporary-file"
+rule = "TESTING-FAST-UNIT-TESTS-1"
+expect = "no finding"
+note = "The function writes a file, and the test gives it a temporary folder."
+places = [{ file = "fennel-and-finch-prices/tests/test_rates.py", marker = "def test_saved_rates_come_back_unchanged(tmp_path):", span = 6 }]

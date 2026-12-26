@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-REPO-PER-AGGREGATE-1"
+
+# The rule's text: "The fault is the same query with its conditions, or the same write, written out in
+# two or more repositories ... Name both places." It names no severity (the rule itself says "low at
+# most" outside its text). Both copies have the same conditions today, so no page is wrong yet.
+[[case]]
+id = "late-costumes-asked-for-twice"
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+expect = "finding"
+shape = "split over files"
+note = "The query for costumes that should be back by now stands in the repository of the hires and again in that of the customers, with the same columns, joins, conditions and order."
+places = [
+    { file = "gallowglass-costumes/shop/repositories/customers.py", marker = "def with_late_costumes(db: Connection, today: date) -> list[dict]:", span = 10 },
+    { file = "gallowglass-costumes/shop/repositories/hires.py", marker = "def overdue(db: Connection, today: date) -> list[dict]:", span = 12 },
+]
+twin = [{ file = "gallowglass-costumes/shop/repositories/customers.py", marker = "return hires.overdue(db, today)" }]
+
+[[case]]
+id = "customer-read-by-id"
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+expect = "no finding"
+note = "Two repositories read one customer by id. The rule's text allows a short read by key in two places."
+places = [
+    { file = "gallowglass-costumes/shop/repositories/customers.py", marker = "def find(db: Connection, customer_id: UUID) -> dict | None:", span = 4 },
+    { file = "gallowglass-costumes/shop/repositories/hires.py", marker = "def hirer(db: Connection, customer_id: UUID) -> dict | None:", span = 5 },
+]

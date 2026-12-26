@@ -162,6 +162,7 @@
           "needs_own_decision": false,
           "decided_alone": false,
           "review_level": "engine_verified",
+          "found_by": "the AI reviewer",
           "added_by_reviewer": false,
           "thrown_out_reason": null,
           "review_flags": []
@@ -326,6 +327,7 @@
           "needs_own_decision": false,
           "decided_alone": false,
           "review_level": "engine_verified",
+          "found_by": "the AI reviewer",
           "added_by_reviewer": false,
           "thrown_out_reason": null,
           "review_flags": []

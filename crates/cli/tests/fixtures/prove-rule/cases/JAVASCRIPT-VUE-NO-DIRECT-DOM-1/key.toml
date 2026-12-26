@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "button-changed-behind-the-template"
+rule = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
+expect = "finding"
+shape = "plain"
+note = "While the return is saved, the code looks up the button that the template draws and sets its text and its disabled state by hand. Editing the remark in that time can make Vue switch the button on again."
+places = [
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "document.getElementById('take-back')", span = 3 },
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "button.disabled = false;", span = 2 },
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "<button id=\"take-back\" type=\"submit\"" },
+]
+twin = [
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "<button id=\"take-back\" type=\"submit\"", span = 3 },
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "saving.value = true;" },
+]
+
+[[case]]
+id = "file-field-emptied"
+rule = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
+expect = "no finding"
+note = "A file input can only be emptied through the element. The code does it through a template ref."
+places = [{ file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "function removePhoto() {", span = 6 }]
+
+[[case]]
+id = "focus-and-help-dialog"
+rule = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
+expect = "no finding"
+note = "Template refs give the first field the focus and open the help as a modal dialog. No template can do either."
+places = [
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "onMounted(() => labelField.value?.focus());" },
+    { file = "cartwright-tool-hire/src/ReturnDesk.vue", marker = "help?.showModal()" },
+]

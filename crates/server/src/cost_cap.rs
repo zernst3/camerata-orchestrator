@@ -379,13 +379,13 @@ pub fn resume_limit_line(cap_usd: f64, stored_usd: f64) -> String {
     if stored_usd >= cap_usd {
         format!(
             "  spend limit: ${cap_usd:.2}. The limit counts the whole run, stored replies \
-             included, and the stored replies already cost ${stored_usd:.2}: no further call will \
-             be sent. Raise the limit by what you are willing to spend on what remains."
+             and calls whose replies were not kept included, and ${stored_usd:.2} is already \
+             spent: no further call will be sent. Raise the limit by what you are willing to spend on what remains."
         )
     } else {
         format!(
             "  spend limit: ${cap_usd:.2}. The limit counts the whole run, stored replies \
-             included: ${stored_usd:.2} is already spent, so ${:.2} remain for what is left to do.",
+             and calls whose replies were not kept included: ${stored_usd:.2} is already spent, so ${:.2} remain for what is left to do.",
             cap_usd - stored_usd
         )
     }

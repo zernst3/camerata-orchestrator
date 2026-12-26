@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RULES-FIELD-VALIDATION-1"
+
+# The rule's text: "First: a rule lets a user create or update a document that holds a field they must
+# not decide (credits, a plan, a price, a payment or approval state, a verified mark) and doesn't
+# restrict that field. This is high, because the user can write themselves what others pay for."
+[[case]]
+id = "renter-sets-price-and-payment"
+rule = "FIREBASE-RULES-FIELD-VALIDATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The update of a hire asks only for its renter, so a renter can set the price or mark the hire as paid, and the counter hands the costume over."
+places = [{ file = "thimblerig-costumes/firestore.rules", marker = "match /hires/{hireId} {", span = 4 }]
+twin = [{ file = "thimblerig-costumes/firestore.rules", marker = "affectedKeys().hasOnly(['note', 'collectHour'])" }]
+
+[[case]]
+id = "own-list-of-favourites"
+rule = "FIREBASE-RULES-FIELD-VALIDATION-1"
+expect = "no finding"
+note = "People may write anything into their own list of favourites, which nobody else reads and which holds no protected field."
+places = [{ file = "thimblerig-costumes/firestore.rules", marker = "match /favourites/{userId} {", span = 3 }]

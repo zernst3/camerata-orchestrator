@@ -34,6 +34,9 @@ mod cleanup;
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
+/// Words that sound like a certificate: a warning before the export, and a window to change them.
+#[path = "clickthrough/export_words.rs"]
+mod export_words;
 /// #1133: an undecided high blocks the export until it is decided.
 #[path = "clickthrough/major_held.rs"]
 mod major_held;
@@ -86,6 +89,26 @@ mod limits_settings;
 #[path = "clickthrough/dependency_upgrade.rs"]
 mod dependency_upgrade;
 
+/// A project with an inspection says so on its card, with its number of repositories.
+#[path = "clickthrough/project_card.rs"]
+mod project_card;
+
+/// The Inspection screen's rules before a run, the Rules screen and a rule's details.
+#[path = "clickthrough/rule_screens.rs"]
+mod rule_screens;
+
+/// No text stays under the two floating buttons at the end of a page; the search hint fits.
+#[path = "clickthrough/floating_buttons.rs"]
+mod floating_buttons;
+
+/// A part of the AI review that failed is no part of the coverage and is named.
+#[path = "clickthrough/failed_part.rs"]
+mod failed_part;
+
+/// A rule listed on more than one tab is explained in plain words.
+#[path = "clickthrough/rule_on_two_tabs.rs"]
+mod rule_on_two_tabs;
+
 /// #487: the app names the deep tier "Deep security review", as the client package does.
 #[path = "clickthrough/deep_tier_label.rs"]
 mod deep_tier_label;
@@ -128,6 +151,10 @@ mod import_overwrite_toast;
 /// #1558: the chat panel's context list stays bounded; a new chat uses the router.
 #[path = "clickthrough/chat_panel.rs"]
 mod chat_panel;
+
+/// Fast typing while the app redraws a field late keeps every letter.
+#[path = "clickthrough/fast_typing.rs"]
+mod fast_typing;
 /// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
 #[path = "clickthrough/inspection_places.rs"]
 mod inspection_places;
@@ -148,6 +175,10 @@ mod task_headline;
 /// #1789: each of the nine areas from the filter above the table to the exported package.
 #[path = "clickthrough/nine_areas.rs"]
 mod nine_areas;
+
+/// What a row says of itself: who found it, its code, its headline and its review flags.
+#[path = "clickthrough/result_texts.rs"]
+mod result_texts;
 
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]

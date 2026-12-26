@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-ENUM-TEXT-CONSTRAINT-1"
+
+# The rule's text: "It is medium, and low only when the code shows that every path that writes the column
+# checks the value against the list or writes only values from it." Here the import of the workshop's
+# list writes whatever stands in the file.
+[[case]]
+id = "states-from-a-file-stored-as-they-are"
+rule = "SQL-ENUM-TEXT-CONSTRAINT-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The four states of a bike stand only in the code, the import stores any text as a state, and the workshop's board has no column for another one."
+places = [
+    { file = "bramley-cargo-bikes/src/schema.ts", marker = "state: text(\"state\", { enum: BIKE_STATES })" },
+    { file = "bramley-cargo-bikes/src/schema.ts", marker = "export const BIKE_STATES = [", span = 2 },
+    { file = "bramley-cargo-bikes/drizzle/0000_bikes.sql", marker = "\"state\" text DEFAULT 'available' NOT NULL," },
+    { file = "bramley-cargo-bikes/drizzle/meta/0000_snapshot.json", marker = "\"state\": {", span = 7 },
+    { file = "bramley-cargo-bikes/src/importFleet.ts", marker = "state: z.string().min(1).max(40)," },
+    { file = "bramley-cargo-bikes/src/importFleet.ts", marker = "state: row.state as BikeState," },
+]
+twin = [
+    { file = "bramley-cargo-bikes/src/schema.ts", marker = "check(\"bikes_state_check\"" },
+    { file = "bramley-cargo-bikes/drizzle/0000_bikes.sql", marker = "CONSTRAINT \"bikes_state_check\" CHECK" },
+    { file = "bramley-cargo-bikes/drizzle/meta/0000_snapshot.json", marker = "\"bikes_state_check\": {", span = 4 },
+    { file = "bramley-cargo-bikes/src/importFleet.ts", marker = "state: z.enum(BIKE_STATES).exclude(" },
+]
+
+[[case]]
+id = "payment-status-as-stripe-names-it"
+rule = "SQL-ENUM-TEXT-CONSTRAINT-1"
+expect = "no finding"
+note = "The list of payment statuses belongs to Stripe and can change without asking."
+places = [
+    { file = "bramley-cargo-bikes/src/schema.ts", marker = "paymentStatus: text(\"payment_status\")," },
+    { file = "bramley-cargo-bikes/drizzle/0000_bikes.sql", marker = "\"payment_status\" text," },
+]

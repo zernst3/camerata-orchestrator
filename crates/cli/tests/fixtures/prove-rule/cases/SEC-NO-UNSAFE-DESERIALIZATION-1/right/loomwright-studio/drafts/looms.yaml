@@ -1,0 +1,10 @@
+# The looms in the studio. A draft needs a loom with at least as many shafts and treadles.
+- name: Table loom by the window
+  shafts: 4
+  treadles: 4
+- name: Countermarch
+  shafts: 8
+  treadles: 10
+- name: Big drawloom
+  shafts: 16
+  treadles: 18

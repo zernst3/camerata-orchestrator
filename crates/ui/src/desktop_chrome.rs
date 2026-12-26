@@ -11,6 +11,12 @@
 //! mechanically (`cargo run -p camerata-ui --example clipboard_probe`) instead
 //! of by hand-testing a GUI.
 
+/// Keeps every letter typed into a text field while the app redraws it (`typing_guard.js` says
+/// why letters were lost). It goes in the head of every page that shows the app, before the
+/// framework's own script.
+pub const TYPING_GUARD_SCRIPT: &str =
+    concat!("<script>", include_str!("typing_guard.js"), "</script>");
+
 /// Google Fonts <link> tags injected into <head> so that "Courier Prime"
 /// (title + monospace) and "Inter" (sans body) are available via the CDN.
 /// These are loaded before the clipboard shim and before the global stylesheet

@@ -1,0 +1,52 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isCaller(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // The board in the hall. The caretaker removes old notes with a script.
+    match /notes/{noteId} {
+      allow read: if request.auth != null;
+      allow create: if isCaller(request.resource.data.residentId)
+        && request.resource.data.keys().hasOnly(['residentId', 'text', 'pinnedAt'])
+        && request.resource.data.text is string && request.resource.data.text.size() <= 500
+        && request.resource.data.pinnedAt == request.time;
+    }
+
+    function isWash(wash) {
+      return wash.keys().hasOnly(['residentId', 'program', 'dryer'])
+        && wash.program in ['30', '40', '60', 'wool']
+        && wash.dryer is bool;
+    }
+
+    // One document for each machine and hour, such as "washer-2_2027-01-14_09".
+    match /washes/{slotId} {
+      allow read: if request.auth != null;
+      allow create: if isCaller(request.resource.data.residentId) && isWash(request.resource.data);
+      allow update: if isCaller(resource.data.residentId)
+        && isCaller(request.resource.data.residentId) && isWash(request.resource.data);
+      allow delete: if isCaller(resource.data.residentId);
+    }
+
+    function isRepair(repair) {
+      return repair.keys().hasOnly(['residentId', 'flat', 'phone', 'problem', 'keyWith', 'sentAt'])
+        && repair.flat is string && repair.flat.matches('^[A-D][0-9]{1,2}$')
+        && repair.phone is string && repair.phone.size() <= 20
+        && repair.problem is string && repair.problem.size() <= 1500
+        && repair.keyWith is string && repair.keyWith.size() <= 120
+        && repair.sentAt is timestamp;
+    }
+
+    // What is broken in a flat, for the caretaker and the resident who wrote it.
+    match /repairs/{repairId} {
+      allow read: if isCaller(resource.data.residentId)
+        || (request.auth != null && request.auth.token.caretaker == true);
+      allow create: if isCaller(request.resource.data.residentId) && isRepair(request.resource.data);
+      allow update: if isCaller(resource.data.residentId)
+        && isCaller(request.resource.data.residentId) && isRepair(request.resource.data);
+      allow delete: if isCaller(resource.data.residentId);
+    }
+  }
+}

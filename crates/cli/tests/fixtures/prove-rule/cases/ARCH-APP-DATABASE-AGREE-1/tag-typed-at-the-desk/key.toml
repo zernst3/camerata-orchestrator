@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-APP-DATABASE-AGREE-1"
+
+# The rule's text: "A rule that only the model claims is low, and medium when a write that the project
+# really makes can break it". Here the desk types the tag of a new tool.
+[[case]]
+id = "two-tools-with-one-tag"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The model says that a tag is unique, and no migration makes it so. The desk can type a tag twice, and then neither tool can be lent by it."
+places = [
+    { file = "rivet-and-loan/library/models.py", marker = "asset_tag: Mapped[str] = mapped_column(unique=True)" },
+    { file = "rivet-and-loan/db/migrations/20260302090000_first_tables.sql", marker = "CREATE TABLE tools (", span = 7 },
+    { file = "rivet-and-loan/library/main.py", marker = "def take_in_tool():", span = 10 },
+    { file = "rivet-and-loan/library/main.py", marker = "select(Tool).where(Tool.asset_tag == form.asset_tag, Tool.retired.is_(False))" },
+]
+twin = [{ file = "rivet-and-loan/db/migrations/20260302090000_first_tables.sql", marker = "asset_tag text NOT NULL UNIQUE," }]
+
+[[case]]
+id = "email-unique-by-a-later-index"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "no finding"
+note = "The first migration has no email at all. The second one adds it with a unique index, which is what the model says."
+places = [
+    { file = "rivet-and-loan/library/models.py", marker = "email: Mapped[str | None] = mapped_column(unique=True)" },
+    { file = "rivet-and-loan/db/migrations/20260511140000_member_email.sql", marker = "ALTER TABLE members ADD COLUMN email text;", span = 2 },
+]

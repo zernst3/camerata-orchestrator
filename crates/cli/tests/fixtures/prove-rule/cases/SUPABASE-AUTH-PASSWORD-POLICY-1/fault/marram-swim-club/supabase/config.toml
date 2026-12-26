@@ -1,0 +1,32 @@
+# The stack on your own machine: `npm run stack` starts it. The project of the club is set up in infra/.
+project_id = "marram-swim-club"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[studio]
+enabled = true
+port = 54323
+
+[inbucket]
+enabled = true
+port = 54324
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:5173"
+jwt_expiry = 3600
+enable_signup = true
+minimum_password_length = 6
+password_requirements = ""
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false

@@ -65,7 +65,11 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let options = super::options_for(run.controls, &HashMap::new(), backend);
     let failed_pass = |reason: String, class, attempts| FailedPass {
         repo: look.repo.to_string(),
-        pass: format!("agent finder, the app compared with {}", look.step.with),
+        pass: format!(
+            "{}, the app compared with {}",
+            camerata_api_types::failed_part::AGENT_FINDER,
+            look.step.with
+        ),
         reason,
         files_not_reviewed: 0,
         class,

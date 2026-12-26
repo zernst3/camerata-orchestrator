@@ -1,0 +1,13 @@
+[project]
+name = "flagquotes"
+version = "2.3.0"
+description = "Works out the quotes of Halyard Flags"
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["flagquotes"]

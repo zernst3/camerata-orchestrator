@@ -564,7 +564,7 @@ const KEY_COMPOUNDS: &[&str] = &[
 
 /// The words of `text`, lowercased, split on anything that is not a letter or digit and at a
 /// camel-case boundary (`apiKey` is `api`, `key`; `APIKey` is `api`, `key`).
-fn identifier_words(text: &str) -> Vec<String> {
+pub(crate) fn identifier_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut current = String::new();
     let chars: Vec<char> = text.chars().collect();

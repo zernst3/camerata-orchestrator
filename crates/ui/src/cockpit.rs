@@ -52,6 +52,7 @@ pub(crate) mod ask;
 mod decision_cards;
 pub(crate) mod engine_check;
 pub(crate) mod export_gate;
+pub(crate) mod export_words;
 pub(crate) mod framework_refs;
 mod freshness;
 pub(crate) mod help;

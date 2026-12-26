@@ -77,7 +77,7 @@ fn a_decided_row_the_export_holds_is_shown_confirmed_again_and_exported() {
     let refused = start_export(&stack);
     stack.wait_for(
         "the refusal",
-        "T.has('.toast-host', 'the evidence re-check held 1 finding(s) for review')",
+        "T.has('#export-refusal', 'the evidence re-check held 1 finding(s) for review')",
     );
     stack.wait_for("the held line", "T.count('.export-blocked') === 1");
     assert!(!refused.path.exists(), "no package is written");

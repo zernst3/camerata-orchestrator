@@ -48,6 +48,46 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     }
 }
 
+/// A text the reviewer changes, then changes again and accepts, stays one story: the last record
+/// says what stands for the AI's text. The store reads it back after a restart.
+#[test]
+fn a_text_for_the_client_continues_its_earlier_record_and_survives_a_restart() {
+    let choice = |shown: &str, new: Option<&str>| {
+        vec![camerata_api_types::review_view::ClientTextChoice {
+            shown: shown.to_string(),
+            new: new.map(str::to_string),
+        }]
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = EditStore::at(dir.path().to_path_buf());
+    let record = |c: &[_]| store.record_client_texts("p", c, "", ctx());
+    record(&choice("the AI's", Some(" mine "))).unwrap();
+    record(&choice("mine", Some("mine, better"))).unwrap();
+    record(&choice("mine, better", None)).unwrap();
+    assert!(matches!(
+        record(&choice("x", Some("  "))),
+        Err(EditStoreError::InvalidValue(_))
+    ));
+    assert!(matches!(
+        record(&choice("x", Some("x "))),
+        Err(EditStoreError::NoChange)
+    ));
+    let kept = EditStore::at(dir.path().to_path_buf()).client_texts("p");
+    let seen: Vec<_> = kept
+        .iter()
+        .map(|r| (r.shown.as_str(), r.new.as_deref(), r.accepted))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("the AI's", Some("mine"), false),
+            ("the AI's", Some("mine, better"), false),
+            ("the AI's", Some("mine, better"), true),
+        ]
+    );
+    assert!(store.list("p").is_empty(), "no edit of a finding");
+}
+
 #[test]
 fn two_edits_on_one_field_both_kept_and_the_later_applies() {
     let store = EditStore::new();
@@ -131,6 +171,11 @@ fn an_edit_needs_a_key_a_valid_value_and_a_reason_where_it_makes_a_claim() {
     ));
     assert!(matches!(
         store.record_edit("p", draft("k", EditField::Kind, "", "deviation"), ctx()),
+        Err(EditStoreError::InvalidValue(_))
+    ));
+    // Printed in the client's files, a long dash at the end of a text is dropped.
+    assert!(matches!(
+        store.record_edit("p", draft("k", EditField::Subgroup, "", "\u{2014}"), ctx()),
         Err(EditStoreError::InvalidValue(_))
     ));
     assert!(store
@@ -326,6 +371,12 @@ async fn a_damaged_edit_store_answers_503_and_is_never_replaced() {
             Some(serde_json::json!({
                 "keys": [key], "subgroup": "x", "reason": "r", "by": "zach"
             })),
+        ),
+        ("GET", format!("{base}/client-texts"), None),
+        (
+            "POST",
+            format!("{base}/client-texts"),
+            Some(serde_json::json!({ "texts": [{ "shown": "a" }] })),
         ),
         ("POST", format!("{base}/edits/edit-000001/discard"), None),
         ("POST", format!("{base}/edits/edit-000001/reapply"), None),
@@ -533,6 +584,103 @@ async fn a_node_made_by_a_split_can_have_its_summary_edited() {
     assert_eq!(shown["summary"], "The split group's reading.", "{shown}");
     assert_eq!(shown["summary_source"], "reviewer", "{shown}");
     assert_eq!(shown["summary_edit"]["stale"], false, "{shown}");
+}
+
+/// A decision on a group made by a split holds the split, whatever its name is typed with. The
+/// group's id is made from the typed name, so the same id is found for the guard.
+#[tokio::test]
+async fn a_split_with_a_decided_group_is_not_discarded_whatever_its_name() {
+    for name in ["special", "raw \u{2014} SQL", "3 \u{d7} 4"] {
+        let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+        let pid = state
+            .projects
+            .create("Acme", vec!["acme/app".to_string()])
+            .unwrap()
+            .id;
+        let mut report = ScanReport::gated(&["acme/app".to_string()]);
+        report.gated = false;
+        report.findings = vec![
+            row("SEC-1", "src/a.rs", 10, "let a = secret_a();"),
+            row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
+        ];
+        for f in &mut report.findings {
+            f.severity = "medium".to_string();
+        }
+        report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
+        report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
+        report.attach_tree();
+        // A decision on a group reads the rules the inspection ran with.
+        let entry = state
+            .inspections
+            .append(crate::export_rules::test_support::with_bundled_rules(
+                &state,
+                InspectionEntry::from_report(&pid, report, InspectionKind::Full),
+            ))
+            .unwrap();
+        let key = entry.report.findings[0].site_key.clone();
+        let app = router(state.clone());
+        let base = format!("/api/projects/{pid}");
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("{base}/edits/split"),
+            Some(serde_json::json!({
+                "keys": [key], "subgroup": name, "reason": "they differ", "by": "zach"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+        let edit = state.edits.list(&pid)[0].id.clone();
+        let node = reviewed_subgroup_of(&state, &pid, &entry, &key);
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("{base}/decisions"),
+            Some(serde_json::json!({
+                "state": "confirmed", "reason": "seen", "scope": {"node": node},
+                "decided_by": "zach", "seen_members": [{"key": key, "held": false}]
+            })),
+        )
+        .await;
+        assert!(status.is_success(), "{name}: {status} {body}");
+        let (status, body) =
+            call(&app, "POST", &format!("{base}/edits/{edit}/discard"), None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{name}: {body}");
+    }
+}
+
+/// Every choice of one request is about the texts the window showed, so a text that moves on in the
+/// same request takes no other along; and a choice made again adds no record.
+#[test]
+fn the_choices_of_one_request_stand_apart_and_a_repeated_one_adds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = EditStore::at(dir.path().to_path_buf());
+    let choice =
+        |shown: &str, new: Option<&str>| camerata_api_types::review_view::ClientTextChoice {
+            shown: shown.to_string(),
+            new: new.map(str::to_string),
+        };
+    let both = [choice("A", Some("B")), choice("B", Some("Y"))];
+    store.record_client_texts("p", &both, "", ctx()).unwrap();
+    let now: Vec<_> = store
+        .client_texts("p")
+        .into_iter()
+        .map(|t| (t.shown, t.new.unwrap_or_default()))
+        .collect();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(now, vec![pair("A", "B"), pair("B", "Y")]);
+
+    for _ in 0..3 {
+        let again = [choice("Y", None), choice("C", None)];
+        store.record_client_texts("p", &again, "", ctx()).unwrap();
+    }
+    assert_eq!(store.client_texts("p").len(), 4);
+
+    // Changed and changed back in one request: the last one counts.
+    let back = [choice("C", Some("D")), choice("C", None)];
+    store.record_client_texts("p", &back, "", ctx()).unwrap();
+    let last = store.client_texts("p").pop().unwrap();
+    assert_eq!((last.shown.as_str(), last.accepted), ("C", true));
 }
 
 /// #1220 twin: a node of the sealed tree still has its summary edited, against the model's text

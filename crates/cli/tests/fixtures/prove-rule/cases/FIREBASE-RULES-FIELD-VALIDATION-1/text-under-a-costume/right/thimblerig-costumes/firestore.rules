@@ -1,0 +1,43 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Costumes somebody has marked with the heart in the app.
+    match /favourites/{userId} {
+      allow read, write: if isCaller(userId);
+    }
+
+    function isCaller(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isReview(review) {
+      return review.keys().hasOnly(['stars', 'text', 'writtenAt'])
+        && review.stars is int && review.stars >= 1 && review.stars <= 5
+        && review.text is string && review.text.size() <= 600
+        && review.writtenAt == request.time;
+    }
+
+    match /costumes/{costumeId} {
+      allow read: if true;
+
+      // One review for each person and costume, shown on the page of the costume.
+      match /reviews/{userId} {
+        allow read: if true;
+        allow create, update: if isCaller(userId) && isReview(request.resource.data);
+        allow delete: if isCaller(userId);
+      }
+    }
+
+    // The server adds a hire when somebody books. Until the costume is collected, the renter can
+    // still change the note and the hour in the app.
+    match /hires/{hireId} {
+      allow read: if isCaller(resource.data.renterId);
+      allow update: if isCaller(resource.data.renterId) && resource.data.state == 'booked'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['note', 'collectHour'])
+        && request.resource.data.note is string && request.resource.data.note.size() <= 300
+        && request.resource.data.collectHour is int
+        && request.resource.data.collectHour >= 10 && request.resource.data.collectHour <= 18;
+    }
+  }
+}

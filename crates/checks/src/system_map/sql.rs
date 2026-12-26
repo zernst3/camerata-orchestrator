@@ -333,19 +333,34 @@ fn inserted_buckets(tokens: &[Token], database: &Database, at: &CodeSpot, map: &
     }
 }
 
-/// The buckets of `supabase/config.toml` (`[storage.buckets.avatars]`).
+/// The buckets of the Supabase settings (`[storage.buckets.avatars]` in `config.toml`, the same
+/// keys in `config.jsonc` and `config.json`), from the file that the command line reads.
 pub(super) fn declared_buckets(
     files: &[(String, String)],
     services: &Services,
     databases: &Databases<'_>,
     map: &mut Builder,
 ) {
+    use crate::supabase::config::{buckets, in_force, settings_file};
+    let mut in_folder: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (folder, name) in files.iter().filter_map(|(path, _)| settings_file(path)) {
+        in_folder.entry(folder).or_default().insert(name);
+    }
     for (path, text) in files {
         map.work.add(1);
-        if skipped(path) || !format!("/{path}").ends_with("/supabase/config.toml") {
+        if skipped(path) {
             continue;
         }
-        let Ok(table) = crate::extract::nesting::toml_guard::parse_table(text) else {
+        let Some((folder, name)) = settings_file(path) else {
+            continue;
+        };
+        let read = match in_force(&in_folder[folder]) {
+            // Two files in JSON: the command line reads neither, so both are said.
+            None => None,
+            Some(other) if other != name => continue,
+            Some(_) => buckets(name, text),
+        };
+        let Some(found) = read else {
             map.gap(Gap {
                 service: services.of(path),
                 part_kind: Some(PartKind::Bucket),
@@ -354,15 +369,9 @@ pub(super) fn declared_buckets(
             });
             continue;
         };
-        let buckets = table
-            .get("storage")
-            .and_then(|s| s.get("buckets"))
-            .and_then(|b| b.as_table());
-        for name in buckets.into_iter().flat_map(|b| b.keys()) {
-            let header = format!("storage.buckets.{name}");
-            let found = text.lines().position(|l| l.contains(&header));
-            let at = CodeSpot::new(path, line(found.map_or(1, |i| i + 1)));
-            bucket(name, &databases.of(path, None), at, map);
+        for (name, at) in found {
+            let at = CodeSpot::new(path, line(at));
+            bucket(&name, &databases.of(path, None), at, map);
         }
     }
 }

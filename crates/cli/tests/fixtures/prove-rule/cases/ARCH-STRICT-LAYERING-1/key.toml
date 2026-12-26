@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-STRICT-LAYERING-1"
+
+# The rule's text: "An app has such a layer when at least two thirds of its database calls go through
+# it [...]. The fault is a page, a route handler, [...] that reads or writes the app's tables
+# directly, past the layer". Here nine calls go through the repositories and one goes past them. The
+# text names no severity.
+[[case]]
+id = "open-loans-counted-in-the-handler"
+rule = "ARCH-STRICT-LAYERING-1"
+expect = "finding"
+shape = "plain"
+note = "The handler of the member's card counts the open loans with the database client itself, though each other read and write of the tables stands in the repositories."
+places = [
+    { file = "quillfeather-seed-library/src/app.ts", marker = "const open = await db.$count(", span = 4 },
+    { file = "quillfeather-seed-library/src/app.ts", marker = "import { loans } from \"./schema.js\";" },
+]
+twin = [
+    { file = "quillfeather-seed-library/src/app.ts", marker = "const open = await loanRepository.countOpen(member.id);" },
+    { file = "quillfeather-seed-library/src/repositories.ts", marker = "async countOpen(memberId: string) {" },
+]
+
+[[case]]
+id = "health-check-asks-the-database"
+rule = "ARCH-STRICT-LAYERING-1"
+expect = "no finding"
+note = "A health check that only asks whether the database answers. It reads no table."
+places = [{ file = "quillfeather-seed-library/src/app.ts", marker = "await db.execute(sql`select 1`);" }]
+
+[[case]]
+id = "harvest-hands-its-transaction-on"
+rule = "ARCH-STRICT-LAYERING-1"
+expect = "no finding"
+note = "The handler opens the transaction and only hands it to the repositories."
+places = [{ file = "quillfeather-seed-library/src/app.ts", marker = "await loanRepository.close(id, member.id, tx);", span = 3 }]

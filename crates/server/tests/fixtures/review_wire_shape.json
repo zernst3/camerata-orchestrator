@@ -232,6 +232,7 @@
               ]
             }
           ],
+          "found_by": "string",
           "group_path": [
             "string"
           ],
@@ -485,6 +486,7 @@
           "flagged_by": [
             "empty"
           ],
+          "found_by": "string",
           "group_path": [
             "string"
           ],
@@ -601,6 +603,7 @@
           "flagged_by": [
             "empty"
           ],
+          "found_by": "string",
           "group_path": [
             "string"
           ],
@@ -892,6 +895,7 @@
             ]
           }
         ],
+        "found_by": "string",
         "group_path": [
           "string"
         ],
@@ -991,6 +995,10 @@
     "total": "number"
   },
   "tree": {
+    "fix_names": {
+      "fix:39f484472b98": "string",
+      "fix:a7c936030ec2": "string"
+    },
     "group_reviewed": "bool",
     "nodes": [
       {

@@ -114,7 +114,7 @@ fn refuse_an_export_while_a_decision_waits(decided: &str) {
     start_export(&stack);
     stack.wait_for(
         "the refusal",
-        "T.has('.toast-host', 'the evidence re-check held 1 finding(s) for review')",
+        "T.has('#export-refusal', 'the evidence re-check held 1 finding(s) for review')",
     );
     stack.wait_for("the held line", "T.count('.export-blocked') === 1");
     let held = stack.gate_held();

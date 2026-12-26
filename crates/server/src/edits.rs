@@ -28,7 +28,7 @@
 //! project's edits are UNKNOWN, not empty: every read and write for it is refused (the routes
 //! answer 503 `store_corrupt`) until the file is restored and the app restarted.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -56,6 +56,26 @@ pub struct AddedFinding {
     pub by: String,
     pub at: String,
     /// The inspection the finding was added to.
+    #[serde(default)]
+    pub run_id: String,
+}
+
+/// What the reviewer decided about one text that would make a client's file sound like a
+/// certificate ([`crate::client_wording`]). Not an [`Edit`]: it says nothing about the finding, so it
+/// never counts as a decision on one, and it holds wherever the same text stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientText {
+    /// The text as the client's files would print it without this record.
+    pub shown: String,
+    /// The text the reviewer wrote in its place.
+    #[serde(default)]
+    pub new: Option<String>,
+    /// The reviewer accepted the text (`new` when there is one, else `shown`) as it stands.
+    #[serde(default)]
+    pub accepted: bool,
+    pub by: String,
+    pub at: String,
+    /// The inspection the text was read in.
     #[serde(default)]
     pub run_id: String,
 }
@@ -133,6 +153,9 @@ struct ProjectEdits {
     edits: Vec<Edit>,
     #[serde(default)]
     added: Vec<AddedFinding>,
+    /// Append-only, like the edits: the later record on a text is the one that holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_texts: Vec<ClientText>,
 }
 
 /// File-backed store of edits and added findings, one file per project. `Clone` is a shallow
@@ -258,6 +281,84 @@ impl EditStore {
             .get(project_id)
             .map(|p| p.added.clone())
             .unwrap_or_default()
+    }
+
+    /// What the reviewer decided about texts a client reads, in the order it was decided.
+    pub fn client_texts(&self, project_id: &str) -> Vec<ClientText> {
+        self.lock()
+            .get(project_id)
+            .map(|p| p.client_texts.clone())
+            .unwrap_or_default()
+    }
+
+    /// Record what the reviewer decided about texts a client reads, all of them or none. A choice
+    /// about a text the reviewer wrote here earlier continues that record, and every one of them
+    /// when they wrote it in place of several.
+    pub fn record_client_texts(
+        &self,
+        project_id: &str,
+        choices: &[camerata_api_types::review_view::ClientTextChoice],
+        by: &str,
+        ctx: EditCtx<'_>,
+    ) -> Result<(), EditStoreError> {
+        for c in choices {
+            let Some(new) = c.new.as_deref() else {
+                continue;
+            };
+            // As the client's files print it: a text of nothing but a dash is empty there.
+            if crate::client_text::plain(new).trim().is_empty() {
+                return Err(EditStoreError::InvalidValue(
+                    "the new value cannot be empty".to_string(),
+                ));
+            }
+            if new.trim() == c.shown.trim() {
+                return Err(EditStoreError::NoChange);
+            }
+        }
+        let by = match by.trim() {
+            "" => DEFAULT_EDITOR,
+            by => by,
+        };
+        self.mutate(project_id, |pd| {
+            // Every choice is about the texts as the window showed them, before this request.
+            let known = crate::client_wording::ClientTexts::of(&pd.client_texts);
+            let mut newest: HashMap<String, (bool, Option<String>)> = pd
+                .client_texts
+                .iter()
+                .map(|t| (t.shown.clone(), (t.accepted, t.new.clone())))
+                .collect();
+            for c in choices {
+                // The text a record stands for, and what was written there until now.
+                let mut of: Vec<(String, Option<String>)> = known
+                    .written(&c.shown)
+                    .map(|e| (e.shown.clone(), e.new.clone()))
+                    .collect();
+                if of.is_empty() {
+                    of.push((c.shown.clone(), None));
+                }
+                for (shown, earlier) in of {
+                    let accepted = c.new.is_none();
+                    let new = match &c.new {
+                        Some(new) => Some(new.trim().to_string()),
+                        None => earlier,
+                    };
+                    // A choice made again is on record already.
+                    let state = (accepted, new.clone());
+                    if newest.insert(shown.clone(), state.clone()).as_ref() == Some(&state) {
+                        continue;
+                    }
+                    pd.client_texts.push(ClientText {
+                        accepted,
+                        new,
+                        shown,
+                        by: by.to_string(),
+                        at: ctx.now.to_string(),
+                        run_id: ctx.run_id.to_string(),
+                    });
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Record one edit. Appends; an earlier edit on the same field is kept.
@@ -587,7 +688,8 @@ pub fn validate_value(field: EditField, new: &str) -> Result<(), EditStoreError>
             }
         }
         EditField::Subgroup => {
-            if new.is_empty() {
+            // As the client's files print it: a name of nothing but a dash is empty there.
+            if crate::client_text::plain(new).trim().is_empty() {
                 return bad("a rule group needs a name");
             }
         }

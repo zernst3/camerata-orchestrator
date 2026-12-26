@@ -1,0 +1,5 @@
+project_id = "larch-street-physio"
+
+[auth]
+site_url = "https://my.larch-street-physio.example"
+enable_signup = false

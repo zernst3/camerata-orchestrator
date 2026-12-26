@@ -450,9 +450,19 @@ machine. Each repo a project references must resolve to a local git checkout (se
 
 A **project** holds its repos, ruleset and onboarded state. From the **Projects** home the operator can:
 - **Create** a project (just a name to start).
+  Each card says where the project stands and how many repositories it has. A project with an
+  inspection says so even before its onboarding is completed ("inspected", "inspected in part",
+  "inspection running" or "inspection not finished"), with the number of repositories of that
+  inspection. It names the one that runs now, else the newest complete one, else the newest one that
+  saved findings.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
-  that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
-  you left off** or **Start over** (start over throws away the unfinished draft only).
+  that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
+  Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
+  saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
+  your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  clear and start over**). While an inspection runs the dialog is called **An inspection is running**
+  and still names an earlier one that can be opened. It is called **This project has an inspection**
+  when one can be opened, and **Onboarding in progress** otherwise.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
   Run limits that travel (§17, Limits). It does **not** include local paths, the operator's
@@ -849,8 +859,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    - **Deterministic floor** (`SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`,
      `ARCH-NO-SECRETS-IN-URL-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`,
      `SEC-NO-SECRET-FILE-1`, `SEC-NO-DISABLED-TLS-1`), pure regex/logic, no LLM. **Repeatable**
-     (same code → same result, same rule-id, same line) and these are the exact checks the layer-1
-     gate enforces on new writes. Treat their rule-ids as **stable/canonical**. In the triage table
+     (same code → same result, same rule-id, same line) and these are the checks the layer-1
+     gate enforces on new writes. One differs: a host name or a model
+     name that its line proves to be another field's value (beside `'x-api-key': FORECAST_KEY`, with nothing else
+     written out on the line) is no finding of
+     an inspection, but the gate still refuses it and Camerata still masks it. Without that proof it stays a
+     finding, so check a long host name reported as a key before you pass it on. Treat their rule-ids as **stable/canonical**. In the triage table
      they carry a green **"Rule · enforced"** badge.
    - **Deterministic preview**: findings from the **scan-time preview** (below): the operator's selected
      mechanical rules' own linters, run by Camerata during the scan. **Deterministic** (stable
@@ -869,8 +883,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Test badge, Needs-review state and Self-referential findings.** Three extra flags appear in the
    finding table:
    - **Test badge** (yellow): the finding is in test code (a test file path, or a line inside a
-     `#[cfg(test)]` block). Test-scope violations are down-ranked to low severity. The nuance: a real
-     secret in production code in the same file stays Critical even if the file also contains a test
+     `#[cfg(test)]` block). Test-scope violations are down-ranked to low severity, except those
+     of a rule about tests, such as a test that checks nothing. The nuance: a real secret in production code in the same file stays Critical even if the file also contains a test
      block; classification is per-finding-by-line, not per-file.
    - **Needs review** (orange): the calibration pass flagged this finding as uncertain; read the
      reason and decide.
@@ -906,7 +920,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the whole name). A note that repeats across repos with the same tool and text is one line saying
    how many repos it covers (for example "13 repos"); click it to list every repo. The number
    beside the name still counts every note. The pre-start list of files that will not be read is a
-   closed, scrolling container too ("Files not read", with its row count).
+   closed, scrolling container too ("Files not read", with the number of files).
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
@@ -1133,6 +1147,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
    it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
    sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
+   "Rescan changes" also reads a file again that did not change when a check and the AI review found
+   the same problem in it, so that the finding keeps the severity and the words of the AI review.
+   The notes of the run say how many files that is.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
@@ -1618,8 +1635,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
    AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
-   dependency audit and each preview linter: queued, then running, then done with a findings
-   count). A tool that ended without checking anything reads **not checked**, with the reason the
+   dependency audit and each preview linter: not started yet, then running, then done with a findings
+   count). The security floor runs first; with an AI review the preview linters and the dependency
+   audit run after it, so they read "not started yet" until it ends. The progress line says "The
+   local checks are running" until the parts of the AI review are known, then counts them ("1/3
+   passes"). With the local checks switched off it says "The inspection has started" until then. A tool that ended without checking anything reads **not checked**, with the reason the
    run records beside it (the dependency audit found no lockfile to read or timed out, a preview
    tool failed or was skipped, selected rules have no tool here to check them), and never shows a
    findings count, so it cannot read as a clean zero. The count line names them too: `4/4 tools,
@@ -1630,7 +1650,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the run went, for the operator only: lines and files read, the stages, the agent roles, the
    models and the batches (switch views with the buttons above the table), with the time summed over
    the first run and each resume. **Copy** copies every figure as plain text. A figure the run did
-   not record reads "not recorded". It holds counts and timings only, never code, paths or findings,
+   not record reads "not recorded". **Coverage** counts a file only when every part of the AI review
+   that was to look at it finished: when a part failed, never ran, gave an answer that could not be
+   used or left a rule unanswered, its files are taken off and the line names the part ("66.7% (2 of
+   3 files reviewed in full). Not finished: agent finder, part 2 of 3"). When it is not known which
+   files were left out, or a whole repository could not be read, no share is given ("not complete.
+   Not finished: repository read"). The panel holds counts and timings only, never code, paths or findings,
    and it is never part of the client package.
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
@@ -1899,6 +1924,13 @@ of whatever the cursor is on (a node or a place).
   group or on a place also covers its findings that the filter hides, and the prompt says how many. The
   package holds all findings whatever the filter shows: a line above **Export product** says so while a
   filter is on.
+- **Words that would sound like a certificate.** The client's files should never sound as if the client
+  were certified. When a text holds a word like "compliance", **Export product** shows a warning first.
+  **Review the texts** opens a window with each text, where it stands and the word marked: **Edit** it and
+  save, **Accept** it as it is, or **Accept all**. Your answer holds wherever the same text stands and is
+  remembered for later exports. It is no decision about the finding. **Export anyway** exports without
+  changing anything; the places are then listed under the button. This warning never stops an export.
+  Everything else that stops one still does, and its answer stays under the button until the next export.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
   **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you
@@ -2074,10 +2106,11 @@ server refuses a blank reason either way.
 
 1. **Head.** The rule id, the kind chip, the marker chips and a position ("3 of 40"), then the **Code**
    button (opens the code viewer, key **O**) and the **Stack** button (the stacked group view, key **B**).
-2. **Crumb and review level.** `review level: personally reviewed` (a person decided or edited this
-   place, or it is an escalated place that was decided), `reviewed with others like it` (the place
-   inherited a group decision) or `engine verified` (nobody has decided it and the engine's evidence check
-   passed).
+2. **Crumb, who found it and review level.** `found by eslint` (or another tool), `found by a fixed
+   check`, `found by the AI reviewer` or `found by the reviewer` (you added it by hand). Once a person
+   has reviewed the place, the review level follows: `review level: personally reviewed` (a person
+   decided or edited this place, or it is an escalated place that was decided) or `reviewed with
+   others like it` (the place inherited a group decision). A place nobody has reviewed yet shows no level.
 3. **A red held line**: "Held from export: <why>. Decide it to release."
 4. **Fields**, each with a pencil **edit** button: **Headline**, **Detail**, **Fix**, **Fix type**
    (Tailored fix or Standard fix), **Severity**, **Rule**, **Kind**, **Category**, **Rule group** and
@@ -2113,9 +2146,12 @@ server refuses a blank reason either way.
    are joined in order with ", then ". When no bound moved the severity but the rule has bounds, the
    line quietly states them: `rule: at least high, at most critical`. The bounds also
    apply to a row the agent finder reported: it is never below its rule's minimum, except in a test file,
-   where it stays at low unless it is about a secret. Unauthenticated access is at least High there, and Critical when the wording
+   where it stays at low unless it is about a secret or its rule is about tests (for example a test
+   that is switched off). Unauthenticated access is at least High there, and Critical when the wording
    shows sensitive data, a write or a full compromise.
-6. **Where** (repo, file and line) and the stored code snippet.
+6. **Where** (repo, file and line) and the stored code snippet. A linter's row shows the line of code
+   the linter named; its message is in **Detail**. A row of an inspection saved before that line was
+   kept shows no snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
    reach, rank 12 · why "..." · outlier: different object "..."`) lines.
 8. **Also flagged by**, **Possible duplicate of** (see below), **Also matches at this place**
@@ -2128,6 +2164,11 @@ server refuses a blank reason either way.
    rule. In the exported report that rule's standard fix
    text stays beside the written fix, so a run made before the fix stage did this still shows a fix
    for every merged rule.
+   When a check and the reviewer report the same rule at the same place, or the check found it once
+   inside the lines the reviewer names, they are one row: the check's line, the higher severity and
+   the reviewer's explanation behind the rule's own text. When the reviewer quotes other code further
+   down in these lines, they stay two rows. A reviewer's row whose quote is not in the
+   file stays a row of its own and is held for you.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
    for instance).
 10. **Decision.** The row's decision in words with its reason; `inherited from its group` when it came
@@ -2138,6 +2179,9 @@ server refuses a blank reason either way.
     the client acknowledged it, with a line "Confirmed by <who> on <date>: <note>". **record
     acknowledgement** opens a form ("Who at the client acknowledged this accepted risk (required)",
     "name or email", "Note (optional)") with **Record**. Only an Ignored row can be acknowledged.
+    The package prints a reason with a comma or a colon where you typed a long dash. Your own record
+    keeps what you typed. The same holds for the name of a rule group, the project title, the client's
+    name and the other texts of the export.
 12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
@@ -2263,7 +2307,7 @@ Engine Check.
 others as places, and the review shows every place as its own row. The causes are the **Fix**
 entries of the client's Fix plan: one Fix is one cause and one change that clears a whole set of
 problems. A Fix is in one repository: a cause found in several repositories is one Fix for each, and
-each names the others (**Same change in** on the Fix plan and in the tickets; the review screen does not show the link yet). Patterns
+each names the others by what they fix, with the code of the Fix beside it (**Same change in** on the Fix plan and in the tickets; the review screen does not show the link yet). Patterns
 across services still shows the cause across repositories. A decision made on a Fix before it was
 split reads on each of its parts. Rows of the same Fix sit in the same rule group. A row that does not share its group's
 cause is an outlier. Tool rows (a linter's findings) share one cause per tool rule and join the
@@ -2279,11 +2323,11 @@ workbook reads the edited text.
 aid for the operator and nothing else: it never hides, drops, merges or lowers a row, never changes
 a severity, a kind, an escalation or a count, never holds an export; a client package carries
 none of it. The reasons, in the screen's words (hover the chip or read the detail): **Group reviewer
-doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test is never
-flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
+doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test and a
+fault of a rule about tests, such as a switched-off test, are never flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
 from a convention the codebase follows, and rated it medium or higher; a row from a deterministic
 check is never flagged for this, even where it counts toward the departures); **Evidence not found**; **Severity from the rule minimum**; **Model only**
-(only the model reported it, no deterministic check found the same place and its confidence is low);
+(only the model reported it, no deterministic check found the same place and its confidence is low; never on a linter's row);
 **Finder unsure** (the agent finder marked it unsure; the model's own sentence follows). Some reasons
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
 rules it out. How often a flagged row turns out to be a real problem is not shown as a rate on the
@@ -2616,8 +2660,8 @@ command line's pre-flight prints the whole figure ("finder: agent. Estimated cos
 The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
 $0.40, the rule fit judge about $0.30, the duplicate check about $0.50, the fix stage about
 $0.60"). It prices the rule fit judge and the duplicate check from the problems a run of that size
-usually finds, one invented id for the rule fit judge and one call for the duplicate check per
-problem, at each stage's own model and call token sizes. Its range is the finder stage's. The
+usually finds, one invented id for the rule fit judge per problem and, for the duplicate check, what
+recorded inspections needed, at each stage's own model. Its range is the finder stage's. The
 finder stage is priced for the Finder
 model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
@@ -2783,7 +2827,7 @@ the projected cost (projected, API prices), the suggested spend limit, the spend
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
 text. The suggested limit is 1.5 times the larger of the run's projection and the lowest limit the check
 accepts, rounded up to the cent and never under one cent, so typing it into **Spend limit** never gets the
-refusal "resume with a spend limit of at least". When a model the run uses has no list price, no limit
+refusal "The lowest limit this run accepts is". When a model the run uses has no list price, no limit
 can be enforced, so the panel says "Suggested spend limit: none, because" and names the model without
 showing a figure. (`camerata count --estimate` keeps its own figure, 1.5 times its full-scan estimate, which is
 on the earlier engine's basis and which the check may not accept.) **Start inspection** is off while the
@@ -2943,7 +2987,7 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   dollars (change it to raise the limit for this resume)" and **Start: run only these parts**.
   Only what failed or did not run is sent again; work already paid for is not paid for again. The
   spend limit counts the whole run, stored replies included (the agent finder's finished pieces
-  too), so raise it by what the operator will allow for what remains.
+  too) and what a failed part cost, so raise it by what the operator will allow for what remains.
 - **A raised limit is only for a run the spend limit stopped** (a hard stop or a pause at a cost
   checkpoint). On any other run the app refuses it: "a new spend limit can be set only on a run the
   spend limit stopped; this run was not stopped by its spend limit". A run that stopped because the
@@ -3216,8 +3260,10 @@ due) come with the schedule health story.
 The Rules page is **rules-only**: model configuration lives in Settings (§17), not here.
 
 Two tables:
-- **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
-  single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
+- **Project rules**: the rules saved to the project, in one table, **filterable by repo** (a repo
+  single-select), with project-level rules shown too. The rules ticked on the Inspection screen are
+  used for the inspection there and are saved here by **Complete onboarding**; until then the table
+  is empty and says so. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
 - **All rules**: the full corpus (**500 rules across 22 domains** as of 2026-12-26: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
@@ -3410,6 +3456,15 @@ machine**. Findings, the review screen and every export stay; only the code goes
   inspected again. When only other rules changed (the checks that always run report under rules
   nobody selected), the AI reviewer reads only the files of this rescan and its findings in the
   other files stay as they are: run a full inspection to have every file read again.
+  What the inspection said of each rule stays true for the files that are not read again. A rule
+  that did not apply, that was not checked in full or that the AI reviewer saw broken without
+  calling it a problem says the same after the rescan, in the app and in the client package. When an
+  older inspection did not record that, the rule is not shown as clean and the reason is given: run
+  a full inspection to have it checked.
+  A problem goes when its file was deleted, and the rule stops counting it. When the deleted file was
+  the example of the way your code follows, the rule is neither a problem nor clean until a full
+  inspection. When your repository does something in more than one way, that stays as it was: the
+  few files of this rescan can add a problem, but they never decide for the whole repository.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
@@ -5001,7 +5056,7 @@ least" (or "not known"); only a resume with no model work left reads "up to $0.0
 is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
 The run stops if it reaches your spend limit." The limit is checked before every model call of the
 resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
-replies included**: the resume prints the stored spend beside the limit before any call ("$X is already
+replies and calls that failed included**: the resume prints the stored spend beside the limit before any call ("$X is already
 spent, so $Y remain for what is left to do", or, when the stored replies already reach the limit, "no
 further call will be sent. Raise the limit by what you are willing to spend on what remains"). Set it
 to the stored spend plus what the operator will allow for the rest. The stored spend includes the
@@ -6433,7 +6488,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**; it is offered after a restart too, above the restored rules (§3c, 6a). |
 | "Proposing rules could not be completed ..." after **Run what remains** | The rules the results are drawn over could not be proposed again; the inspection keeps running. | Press **Retry** in the red notice. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
-| "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
+| "N rules are listed on more than one tab" on a result | Camerata gave the results of one rule two kinds, which it should not do. Every result is still counted once, on the tab that lists it; only a count of rules added up over the tabs would count such a rule more than once. | Read what each tab says about the rule together, and report it (a fault of Camerata): **Copy for a report** copies the rules with their tabs, and no repository. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
 
 ### On the review screen
@@ -6494,7 +6549,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection cannot be checked for key values: it saved no commit for <repo>, so Camerata cannot prove the code here is the code it read. A new inspection of <repo> is the only way to make the record, and it costs model calls." The same sentence with "it read <repo> with uncommitted changes" in place of "it saved no commit for <repo>". | The inspection read a folder with no commit, or read changes that were never committed. What it read cannot be read again, so nothing can show the code here is the code it read. This is the one case the free check cannot cover. | Run a new inspection of the repository. It makes the record, and it costs model calls. |
 | "This earlier inspection cannot be exported again: a <record> is dated \"<value>\", which is not a date, so what stood at the time is not known." | A stamp on the later inspection, a decision, an edit or an added finding cannot be read as a date, so the export cannot tell what was in force at that inspection. Nothing was written. | Repair the record's date, or start a new inspection; the export never guesses. |
 | "This earlier inspection cannot be exported again: a decision, an edit or an added finding changed after the next inspection finished, and that inspection was saved by an older Camerata that did not keep when it was recorded, so what stood at the time is not known." | The next inspection was saved before Camerata kept the moment an inspection is recorded, and something was changed after it finished. It cannot tell which of the two inspections the change belongs to. Nothing was written. | Export the latest inspection. An inspection recorded from now on keeps the moment. |
-| "... the word \"certified\" (a form of \"certified\") in a client file; the package never implies that a client is compliant or certified with a framework (the framework wording contract)" or "\"meets\" (a form of \"meets\") in a sentence that names EU AI Act ..." (on an export, the PDF or `camerata inspect --export`) | Text in the export says a client is compliant, certified, conformant or accredited. Or a sentence that names a framework says the code meets, satisfies, fulfills, passes, adheres to or is aligned with it or that it was approved or audited against it (#487). The client's own names, file paths and quoted code are not held to this. Nothing was written. The message names the file, the row, cell or line and the word. | Edit the named row's text (or rule the row out), then export again. |
+| "... the word \"certified\" (a form of \"certified\") in a client file; the package never implies that a client is compliant or certified with a framework (the framework wording contract)" or "\"meets\" (a form of \"meets\") in a sentence that names EU AI Act ..." (on an export, the PDF or `camerata inspect --export`) | Text in the export says a client is compliant, certified, conformant or accredited. Or a sentence that names a framework says the code meets, satisfies, fulfills, passes, adheres to or is aligned with it or that it was approved or audited against it (#487). The client's own names, file paths and quoted code are not held to this. This is a warning: the package was written. It names the file, the row, cell or line and the word. | Read the named places. In the app, edit or accept the texts in the window **Export product** offers, then export again. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |
@@ -6547,7 +6602,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Projects home | **Create & open**, project name field | 1 |
 | Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
-| Projects home | "Onboarding in progress": **Continue where you left off**, **Start over** | 3 |
+| Projects home | "Onboarding in progress", "This project has an inspection" or "An inspection is running": **Continue where you left off**, **Start over** (**Confirm: clear and start over**) | 1, 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
 | Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
 | Nav row | Usage meter (click to expand), rate-limit badge | 16 |

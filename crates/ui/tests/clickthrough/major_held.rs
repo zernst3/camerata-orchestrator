@@ -19,7 +19,7 @@ impl Seed {
 }
 
 /// The site key of the row at `place` (`path`, `line`) in the latest inspection.
-fn site_key(api: &str, path: &str, line: u64) -> String {
+pub(super) fn site_key(api: &str, path: &str, line: u64) -> String {
     let report = support::get_json(&format!("{api}/reviewed-report"));
     report["findings"]
         .as_array()

@@ -123,6 +123,59 @@ fn write_widths_js(storage_key: &str, text: &str) -> String {
     format!("try {{ localStorage.setItem({key}, {value}); }} catch (e) {{}}")
 }
 
+/// The DOM id chorale gives the checkbox of the group `key`. It puts the "partly ticked" look on
+/// that box only when the header is first drawn, so [`sync_group_boxes_js`] finds the box by it.
+fn group_box_id(key: &chorale_core::GroupKey) -> String {
+    let safe: String = key
+        .to_string()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("chorale-grp-cb-{safe}")
+}
+
+/// The boxes of the groups that are ticked in part, in a fixed order.
+fn partly_ticked_boxes(
+    states: &std::collections::HashMap<chorale_core::GroupKey, chorale_core::GroupSelectionState>,
+) -> Vec<String> {
+    let mut ids: Vec<String> = states
+        .iter()
+        .filter(|(_, state)| matches!(state, chorale_core::GroupSelectionState::Partial))
+        .map(|(key, _)| group_box_id(key))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The script that gives every group box of the table `scope` its look: partly ticked for the
+/// boxes of `partly`, plain for every other one. The look is a property of the box and no
+/// attribute, so it cannot be drawn with the page.
+fn sync_group_boxes_js(scope: &str, partly: &[String]) -> String {
+    let scope = serde_json::to_string(scope).unwrap_or_default();
+    let partly = serde_json::to_string(partly).unwrap_or_default();
+    format!(
+        "var root = document.getElementById({scope}); var partly = {partly}; \
+         if (root) {{ root.querySelectorAll('input[id^=\"chorale-grp-cb-\"]').forEach(function (b) \
+         {{ b.indeterminate = partly.indexOf(b.id) >= 0; }}); }}"
+    )
+}
+
+/// The next table's number, so each table's group boxes are found inside that table.
+static NEXT_TABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// What a table with no row says unless its screen has better words.
+pub(super) const NOTHING_HERE: &str = "Nothing to show here yet.";
+
+/// The words of a table that shows no row: `empty` when it holds none, else chorale's own
+/// sentence, that no row matches the filter.
+fn table_labels(rows: usize, empty: &str) -> chorale_core::Labels {
+    let mut labels = chorale_core::Labels::default();
+    if rows == 0 {
+        labels.no_rows_label = empty.to_string();
+    }
+    labels
+}
+
 /// The central Camerata table. Wraps chorale's [`Table`] and applies the house
 /// defaults (`Theme::Dark`, `sticky_header`). Pass only what varies per table.
 ///
@@ -190,7 +243,29 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// mounts with the groups the tree has open already open. Ignored unless grouped.
     #[props(default)]
     open_groups: Vec<chorale_core::GroupKey>,
+    /// What the table says when it holds no row at all. A filter hides nothing then, so it never
+    /// says that one does.
+    #[props(default = NOTHING_HERE.to_string())]
+    empty_text: String,
 ) -> Element {
+    let table_id = use_hook(|| {
+        let n = NEXT_TABLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("camerata-table-{n}")
+    });
+    {
+        let table_id = table_id.clone();
+        use_effect(move || {
+            if !selection_enabled {
+                return;
+            }
+            if handle.signal().read().grouping.is_empty() {
+                return;
+            }
+            // Reading the states subscribes, so every tick of a row puts the boxes right.
+            let partly = partly_ticked_boxes(&handle.group_selection_states());
+            let _ = dioxus::document::eval(&sync_group_boxes_js(&table_id, &partly));
+        });
+    }
     // Collapse-by-default, ONCE on mount, for grouped tables. Ungrouped tables (`group_by` empty)
     // skip this entirely and keep chorale's default pagination, unless `load_all`.
     {
@@ -247,6 +322,7 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
             let _ = dioxus::document::eval(&write_widths_js(&key, &text));
         });
     }
+    let row_count = handle.signal().read().rows.len();
     let has_dragged = !handle.signal().read().column_widths.is_empty();
 
     rsx! {
@@ -265,20 +341,24 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
                 }
             }
         }
-        Table {
-            handle,
-            sort_enabled,
-            filter_enabled,
-            selection_enabled,
-            resize_enabled,
-            group_expand_toggle,
-            row_cell_renderers,
-            row_class,
-            on_row_click,
-            group_header_renderer,
-            // House defaults — set in ONE place so every cockpit table matches.
-            sticky_header: true,
-            theme: Theme::Dark,
+        // Only a place to find this table's group boxes: it has no box of its own.
+        div { id: "{table_id}", style: "display: contents;",
+            Table {
+                handle,
+                sort_enabled,
+                filter_enabled,
+                selection_enabled,
+                resize_enabled,
+                group_expand_toggle,
+                row_cell_renderers,
+                row_class,
+                on_row_click,
+                group_header_renderer,
+                labels: table_labels(row_count, &empty_text),
+                // House defaults — set in ONE place so every cockpit table matches.
+                sticky_header: true,
+                theme: Theme::Dark,
+            }
         }
     }
 }
@@ -366,6 +446,68 @@ mod render_tests {
                 group_by: vec![ColumnId("domain")],
             }
         }
+    }
+
+    /// A table that holds no row, with and without a filter set, and one whose filter hides all.
+    fn words_of(rows: Vec<(RowId, Row)>, filtered: bool) -> String {
+        #[component]
+        fn Harness(rows: Vec<(RowId, Row)>, filtered: bool) -> Element {
+            let handle = use_table(move || TableState::new(rows.clone(), columns()));
+            use_hook(|| {
+                if filtered {
+                    handle.set_filter(
+                        ColumnId("name"),
+                        Some(chorale_core::FilterValue::Text("no such name".into())),
+                    );
+                }
+            });
+            rsx! { CamerataTable { handle, empty_text: "No rules saved yet." } }
+        }
+        let mut vdom = VirtualDom::new_with_props(Harness, HarnessProps { rows, filtered });
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    }
+
+    #[test]
+    fn an_empty_table_never_blames_a_filter() {
+        for filtered in [false, true] {
+            let html = words_of(Vec::new(), filtered);
+            assert!(html.contains("No rules saved yet."), "{html}");
+            assert!(!html.contains("filter."), "{html}");
+        }
+        let hidden = words_of(rows(), true);
+        assert!(
+            hidden.contains("No rows match the current filter."),
+            "{hidden}"
+        );
+        let mut vdom = VirtualDom::new(|| {
+            let handle = use_table(|| TableState::new(Vec::<(RowId, Row)>::new(), columns()));
+            rsx! { CamerataTable { handle } }
+        });
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains(super::NOTHING_HERE), "{html}");
+    }
+
+    #[test]
+    fn a_group_ticked_in_part_is_the_only_one_that_looks_so() {
+        use chorale_core::{GroupKey, GroupSelectionState};
+        let states = [
+            (
+                GroupKey::from_values(&["a b"]),
+                GroupSelectionState::Partial,
+            ),
+            (GroupKey::from_values(&["all"]), GroupSelectionState::All),
+            (GroupKey::from_values(&["none"]), GroupSelectionState::None),
+        ]
+        .into_iter()
+        .collect();
+        let partly = super::partly_ticked_boxes(&states);
+        assert_eq!(partly.len(), 1, "{partly:?}");
+        assert!(partly[0].starts_with("chorale-grp-cb-a_b"), "{partly:?}");
+        let js = super::sync_group_boxes_js("camerata-table-7", &partly);
+        assert!(js.contains("getElementById(\"camerata-table-7\")"), "{js}");
+        assert!(js.contains(&partly[0]), "{js}");
     }
 
     #[test]

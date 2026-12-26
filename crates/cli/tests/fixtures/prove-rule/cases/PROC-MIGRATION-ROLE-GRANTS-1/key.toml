@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PROC-MIGRATION-ROLE-GRANTS-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "nobody-may-note-a-dose"
+rule = "PROC-MIGRATION-ROLE-GRANTS-1"
+expect = "finding"
+shape = "split over files"
+note = "The migration adds two permissions and gives only one of them to a role. The route that notes a dose checks the other one, so it refuses everybody. The migrations are the only place that gives permissions."
+places = [
+    { file = "pinewood-paws/db/migrations/20260914080000_medicines.sql", marker = "('medicines.prescribe', 'Write a prescription'),", span = 5 },
+    { file = "pinewood-paws/shelter/main.py", marker = "def give_dose(", span = 17 },
+]
+twin = [{ file = "pinewood-paws/db/migrations/20260914080000_medicines.sql", marker = "('kennel', 'medicines.give'),", span = 2 }]
+
+[[case]]
+id = "given-by-the-next-migration"
+rule = "PROC-MIGRATION-ROLE-GRANTS-1"
+expect = "no finding"
+note = "The migration that adds this permission gives it to no role, but the next one gives it to the office and the managers."
+places = [
+    { file = "pinewood-paws/db/migrations/20260618080000_foster_homes.sql", marker = "('fosters.place', 'Give an animal to a foster home');" },
+    { file = "pinewood-paws/db/migrations/20260914080000_medicines.sql", marker = "('office', 'fosters.place'),", span = 2 },
+    { file = "pinewood-paws/shelter/main.py", marker = "def place(", span = 17 },
+]

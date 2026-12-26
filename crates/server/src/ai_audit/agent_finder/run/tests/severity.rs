@@ -239,6 +239,40 @@ async fn a_problem_in_a_test_only_place_is_held_at_low_and_a_secret_keeps_its_ra
     assert_eq!(production.severity, "high");
 }
 
+/// The whole way of a problem the agent cites to a rule about tests: the row keeps the severity,
+/// within the rule's maximum, and waits for no decision because of its place.
+#[tokio::test]
+async fn a_problem_under_a_rule_about_tests_keeps_its_severity_in_a_test_file() {
+    const RULE: &str = "TESTING-MEANINGFUL-ASSERTION-1";
+    let mut rule = camerata_rules::bare_rule(RULE, "testing");
+    rule.max_severity = Some("medium".into());
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    let files = vec![
+        ("src/a.rs".to_string(), rust_file(6)),
+        ("tests/auth_test.rs".to_string(), rust_file(6)),
+    ];
+    let place = "tests/auth_test.rs";
+    let script = full_script(
+        &[("src/a.rs", 6), (place, 6)],
+        vec![problem(1, place, 2, "high", "fn item_2() { run(2); }")],
+        vec![json!({"n": 1, "rule": RULE})],
+        vec![json!({"rule": RULE, "answer": "problems", "problems": [1]})],
+    );
+    let agent = ScriptedAgent::new(script);
+    let rules = vec![AuditRule::new(RULE, "A test checks what the code does.")];
+    let (rows, _, _, failed, _, _) = run_with(&agent, &files, &rules, &set, &options()).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    let mut rows = crate::engine_discard::split_discarded(rows).1;
+    crate::severity_bounds::apply_scan_severity_bounds(&mut rows, Some(&set));
+    let row = rows.iter().find(|f| f.path == place).expect("the row");
+    assert_eq!(
+        (row.rule_id.as_str(), row.severity.as_str()),
+        (RULE, "medium")
+    );
+    assert!(!row.in_test && !row.needs_review, "{row:?}");
+}
+
 #[tokio::test]
 async fn a_security_fault_under_a_departure_is_a_defect_not_a_deviation() {
     // The layering rule has a convention with one listed departure; the problem cited to the

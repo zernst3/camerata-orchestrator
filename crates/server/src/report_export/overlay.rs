@@ -38,7 +38,7 @@ use camerata_api_types::decisions::{
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::ReviewLevel;
 
-use super::DispositionWire;
+use super::{client_prose, DispositionWire};
 use crate::decisions::StoreDecisions;
 use crate::edits::AddedFinding;
 use crate::engine_discard::RestoredKeys;
@@ -155,6 +155,8 @@ pub struct ReviewedReport {
     /// What the Engine Check store holds about this run, attached by the caller that has the
     /// store ([`Self::with_engine_check`]). Nothing recorded holds nothing.
     engine_check: crate::engine_check::EngineCheckEvidence,
+    /// What the reviewer decided about texts a client reads ([`Self::with_client_texts`]).
+    client_texts: crate::client_wording::ClientTexts,
     /// What came of each rule, worked out on first use ([`Self::rule_outcomes`]).
     rule_outcomes: std::sync::OnceLock<super::rule_results::RuleOutcomes>,
 }
@@ -179,14 +181,44 @@ impl ReviewedReport {
     }
 
     /// This reviewed report with the text a run saved before PR 1123 in today's words
-    /// ([`SealedReport::in_todays_words`]). Decisions, edits and keys are unchanged.
+    /// ([`SealedReport::in_todays_words`]) and the places of the problems the AI names by its own
+    /// numbers ([`crate::client_wording::put_problem_places`]). Decisions, edits and keys are
+    /// unchanged, and so is every text the reviewer wrote.
     pub(crate) fn in_todays_words(&self) -> ReviewedReport {
         ReviewedReport {
-            report: self.report.in_todays_words(),
+            report: self.printed(),
             // The reasons it holds are text of the report, so it is worked out again.
             rule_outcomes: std::sync::OnceLock::new(),
             ..self.clone()
         }
+    }
+
+    /// The rows as an export prints their texts ([`Self::in_todays_words`]).
+    pub(crate) fn printed(&self) -> SealedReport {
+        self.report.in_todays_words().overlaid(|r| {
+            crate::client_wording::put_problem_places(r, &self.client_texts);
+        })
+    }
+
+    /// What the reviewer decided about texts that would sound like a certificate.
+    pub(crate) fn client_texts(&self) -> &crate::client_wording::ClientTexts {
+        &self.client_texts
+    }
+
+    /// This report with the texts the reviewer wrote for the client in place, and the ones they
+    /// accepted remembered. Applied last: whatever rebuilds a text would undo it. The reasons of
+    /// decisions are changed before the overlay ([`crate::client_wording::with_client_reasons`]).
+    #[must_use]
+    pub(crate) fn with_client_texts(mut self, records: &[crate::edits::ClientText]) -> Self {
+        if records.is_empty() {
+            return self;
+        }
+        let texts = crate::client_wording::ClientTexts::of(records);
+        self.report =
+            crate::client_wording::with_written_texts(&self.report, &self.printed(), &texts);
+        self.rule_outcomes = std::sync::OnceLock::new();
+        self.client_texts = texts;
+        self
     }
 
     /// What the Engine Check store holds about this run: the release gate holds every site the
@@ -635,6 +667,7 @@ pub fn apply_overlay_with_standards(
             .cloned()
             .collect(),
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
+        client_texts: crate::client_wording::ClientTexts::default(),
         rule_outcomes: std::sync::OnceLock::new(),
     }
 }
@@ -824,6 +857,9 @@ pub fn key_for_added(rows: &[Finding], f: &Finding) -> String {
 #[derive(Debug, Clone)]
 struct SplitMove {
     key: String,
+    /// The name as the reviewer typed it: the group's id is made from it.
+    typed: String,
+    /// The name as the client's files print it.
     label: String,
 }
 
@@ -883,10 +919,20 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
         };
         let f = &mut rows[i];
         match e.field {
-            EditField::Subgroup => out.splits.push(SplitMove {
-                key: e.key.clone(),
-                label: e.new.trim().to_string(),
-            }),
+            EditField::Subgroup => {
+                // The name is printed in the client's files. The store keeps what was typed.
+                let label = client_prose(e.new.trim());
+                // A name of nothing but a dash, saved before it was refused: the place stays
+                // where it is, or the package would print a Fix without a name.
+                if label.trim().is_empty() {
+                    continue;
+                }
+                out.splits.push(SplitMove {
+                    key: e.key.clone(),
+                    typed: e.new.clone(),
+                    label,
+                });
+            }
             field => {
                 apply_field(f, field, &e.new);
                 if matches!(field, EditField::RuleId | EditField::Category) {
@@ -989,7 +1035,7 @@ fn apply_summary_edits(
         if let Some(node) = tree.nodes.iter_mut().find(|n| n.id == e.key) {
             let new = Some(e.new.trim().to_string());
             // The client reasons are client text: cleaned like the site business edit.
-            let client = || Some(crate::client_text::plain(e.new.trim()).into_owned());
+            let client = || Some(client_prose(e.new.trim()));
             match e.field {
                 EditField::WhyBusiness => node.why_business = client(),
                 EditField::WhyTechnical => node.why_technical = client(),
@@ -1103,7 +1149,7 @@ fn apply_field(f: &mut Finding, field: EditField, new: &str) {
             f.category = (!new.is_empty()).then(|| new.to_string());
         }
         EditField::Business => {
-            let text = crate::client_text::plain(new).into_owned();
+            let text = client_prose(new);
             f.captures.insert(
                 crate::ai_audit::agent_finder::reply::FINDER_BUSINESS_CAPTURE.to_string(),
                 text,
@@ -1245,7 +1291,7 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
         let Some(parent) = from.parent.clone() else {
             continue;
         };
-        let id = split_subgroup_id(&parent, &m.label);
+        let id = split_subgroup_id(&parent, &m.typed);
         if id == from.id {
             continue;
         }
@@ -1306,7 +1352,8 @@ fn apply_splits(tree: &mut ReviewTree, rows: &mut [Finding], moves: &[SplitMove]
     }
 }
 
-/// The sub-group id a split to `label` makes under the rule node `rule_node_id`.
+/// The sub-group id a split to `label` makes under the rule node `rule_node_id`. `label` is the
+/// name as it was typed, never as a file prints it, so a decision saved on the group keeps its id.
 pub(crate) fn split_subgroup_id(rule_node_id: &str, label: &str) -> String {
     let rule_part = rule_node_id.strip_prefix("rule:").unwrap_or(rule_node_id);
     format!("sub:{rule_part}/split:{}", slug(label.trim()))

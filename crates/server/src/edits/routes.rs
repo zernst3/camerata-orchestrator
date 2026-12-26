@@ -4,6 +4,7 @@
 //! - `POST /api/projects/:id/edits`: one edit of one field of one site.
 //! - `POST /api/projects/:id/edits/split`: move sites to a sub-group of their own.
 //! - `POST /api/projects/:id/edits/:edit_id/reapply` and `.../discard`: what a stale edit offers.
+//! - `GET` and `POST /api/projects/:id/client-texts`: a text that sounds like a certificate, changed or accepted.
 //! - `POST /api/projects/:id/added-findings`: a finding the engine missed.
 //! - `POST /api/projects/:id/merge`: merge one site into another (a decision with a reason).
 //! - `POST /api/projects/:id/decisions/:decision_id/client-ack`: the client accepted an Ignored
@@ -24,6 +25,7 @@ use camerata_api_types::edits::{
     EditField, EditRecorded, EditsResp, FindingAdded, MergeReq, NewEditReq, ReapplyReq,
     SplitRecorded, SplitReq, StaleEditView,
 };
+use camerata_api_types::review_view::{ClientTextsRecorded, ClientTextsReq};
 
 use super::{added_finding_from_request, EditCtx, EditDraft, EditStoreError, DEFAULT_EDITOR};
 use crate::decisions::{restored_keys_of, DecisionCtx, DecisionStoreError};
@@ -169,9 +171,10 @@ pub(crate) fn overlay_of(
     inspection: &str,
     sealed: &SealedReport,
 ) -> ReviewedReport {
+    let texts = state.edits.client_texts(id);
     let reviewed = apply_overlay_with_standards(
         sealed,
-        &state.decisions.list(id),
+        &crate::client_wording::with_client_reasons(state.decisions.list(id), &texts),
         &state.edits.list(id),
         &state.edits.added(id),
         &crate::conventions::rulings_for_run(&state.decisions.standards(id), inspection),
@@ -184,11 +187,12 @@ pub(crate) fn overlay_of(
     // The holds the export re-check recorded, so the screen shows what the export refuses. They
     // are the latest inspection's: an earlier one is shown without them.
     let latest = state.inspections.named(id, None);
-    if latest.is_some_and(|latest| latest.id == inspection) {
+    let reviewed = if latest.is_some_and(|latest| latest.id == inspection) {
         reviewed.with_recheck_holds(&state.recheck_holds().get(id))
     } else {
         reviewed
-    }
+    };
+    reviewed.with_client_texts(&texts)
 }
 
 /// The row with `key` in the latest inspection as the engine sealed it (the fingerprint an edit
@@ -396,6 +400,66 @@ pub(crate) async fn post_edit(
         Ok(edit) => (StatusCode::OK, Json(EditRecorded { edit })).into_response(),
         Err(e) => store_refusal(&e),
     }
+}
+
+/// `GET /api/projects/:id/client-texts`: the texts of the inspection shown that would make a
+/// client's file sound like a certificate and that the reviewer has not accepted.
+pub(crate) async fn get_client_texts(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
+) -> Response {
+    if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    let shown = match served(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown,
+        Ok(None) => return no_inspection(),
+        Err(r) => return r,
+    };
+    waiting_texts(&state, &id, &shown.entry.id)
+}
+
+fn waiting_texts(state: &AppState, id: &str, inspection: &str) -> Response {
+    let Some(review) = crate::kept_review::review(state, id, inspection) else {
+        return no_inspection();
+    };
+    Json(ClientTextsRecorded {
+        words_to_change: crate::client_wording::words_to_change(review.reviewed()),
+    })
+    .into_response()
+}
+
+/// `POST /api/projects/:id/client-texts`: texts that would make a client's file sound like a
+/// certificate, each changed or accepted by the reviewer ([`crate::client_wording`]). Answers the
+/// texts still waiting.
+pub(crate) async fn post_client_texts(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
+    Json(req): Json<ClientTextsReq>,
+) -> Response {
+    if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
+    }
+    let Some(latest) = state.inspections.latest(&id) else {
+        return no_inspection();
+    };
+    let when = now();
+    let ctx = EditCtx {
+        run_id: &latest.id,
+        now: &when,
+    };
+    if let Err(e) = state
+        .edits
+        .record_client_texts(&id, &req.texts, &req.by, ctx)
+    {
+        return store_refusal(&e);
+    }
+    waiting_texts(&state, &id, &latest.id)
 }
 
 /// `POST /api/projects/:id/edits/split`.

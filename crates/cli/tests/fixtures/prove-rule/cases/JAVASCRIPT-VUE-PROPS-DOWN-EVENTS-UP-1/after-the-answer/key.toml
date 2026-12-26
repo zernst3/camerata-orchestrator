@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
+
+# The rule's text: "The first one can make a feature fail. The other two are low unless a wrong result
+# can be shown." This is the second one, a field inside an object prop. The form changes it only after
+# the server has saved the same values, so the list never shows anything wrong.
+[[case]]
+id = "stop-of-the-parent-changed-once-saved"
+rule = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The form writes its values into the object it got as a prop, after the save has gone through. The event says nothing about the change."
+places = [
+    { file = "old-mill-rounds/src/StopForm.vue", marker = "Object.assign(props.stop, draft.value);" },
+    { file = "old-mill-rounds/src/StopForm.vue", marker = "emit('saved');" },
+    { file = "old-mill-rounds/src/RoundPage.vue", marker = "@saved=\"editing = null\"" },
+]
+twin = [
+    { file = "old-mill-rounds/src/StopForm.vue", marker = "emit('saved', saved);" },
+    { file = "old-mill-rounds/src/RoundPage.vue", marker = "function replace(saved: Stop) {", span = 4 },
+]
+
+[[case]]
+id = "copy-changed-by-a-button"
+rule = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
+expect = "no finding"
+note = "The form changes its own copy of the stop, which it made from the prop. The parent sees nothing of it."
+places = [
+    { file = "old-mill-rounds/src/StopForm.vue", marker = "draft.value.leaveAt = place;" },
+    { file = "old-mill-rounds/src/StopForm.vue", marker = "const draft = ref<Stop>({ ...props.stop });" },
+]

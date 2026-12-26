@@ -21,6 +21,9 @@ use crate::firebase::json_lite::{self, Json};
 
 /// The TOML settings file, which `supabase init` wrote before command line version 3.4.0.
 pub const CONFIG_TOML: &str = "supabase/config.toml";
+
+/// The names a settings file can have in a `supabase` folder.
+const FILE_NAMES: [&str; 3] = ["config.toml", "config.jsonc", "config.json"];
 /// The JSON settings file with comments and trailing commas, the default since version 3.4.0.
 pub const CONFIG_JSONC: &str = "supabase/config.jsonc";
 /// The plain JSON settings file.
@@ -234,6 +237,83 @@ fn last<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
             .map(|m| &m.value),
         _ => None,
     }
+}
+
+/// The folder of a Supabase settings file in any of its formats (`supabase/` or one that ends in
+/// `/supabase/`), and the file's name. `None` for every other file.
+pub(crate) fn settings_file(path: &str) -> Option<(&str, &str)> {
+    let at = path.rfind('/')? + 1;
+    let (folder, name) = path.split_at(at);
+    let is_supabase = folder == "supabase/" || folder.ends_with("/supabase/");
+    (is_supabase && FILE_NAMES.contains(&name)).then_some((folder, name))
+}
+
+/// Of the settings files `names` of one folder, the one the Supabase command line reads: one in
+/// JSON goes before `config.toml`. `None` when it reads none, which is so for two files in JSON.
+pub(crate) fn in_force(names: &BTreeSet<&str>) -> Option<&'static str> {
+    let [toml, jsonc, json] = FILE_NAMES;
+    match (names.contains(jsonc), names.contains(json)) {
+        (true, true) => None,
+        (true, false) => Some(jsonc),
+        (false, true) => Some(json),
+        (false, false) => names.contains(toml).then_some(toml),
+    }
+}
+
+/// The storage buckets that the settings file `name` with `text` makes, each with its line, the
+/// same from each format. `None` when the file cannot be read.
+pub(crate) fn buckets(name: &str, text: &str) -> Option<Vec<(String, usize)>> {
+    if name == FILE_NAMES[0] {
+        let table = camerata_ai_detect::toml_guard::parse_table(text).ok()?;
+        let buckets = table.get("storage").and_then(|s| s.get("buckets"));
+        let names = buckets.and_then(|b| b.as_table()).into_iter();
+        let line_of = |name: &str| {
+            let header = format!("storage.buckets.{name}");
+            let at = text.lines().position(|l| l.contains(&header));
+            at.map_or(1, |i| i + 1)
+        };
+        let names = names.flat_map(|b| b.keys());
+        return Some(names.map(|name| (name.clone(), line_of(name))).collect());
+    }
+    let root = json_object(text)?;
+    let Some(Json::Object(members)) = last(&root, "storage").and_then(|s| last(s, "buckets"))
+    else {
+        return Some(Vec::new());
+    };
+    // A repeated key names one bucket, at its first place.
+    let mut seen = BTreeSet::new();
+    let once = members.iter().filter(|m| seen.insert(&m.key));
+    Some(once.map(|m| (m.key.clone(), m.line)).collect())
+}
+
+/// Every `project_id` in the settings file `name` with `text`: that of the project, and those of
+/// its `remotes`.
+pub(crate) fn project_ids(name: &str, text: &str) -> BTreeSet<String> {
+    let found: Vec<String> = if name == FILE_NAMES[0] {
+        let values = text.lines().filter_map(|line| {
+            let value = line.trim().strip_prefix("project_id")?.trim_start();
+            let value = value.strip_prefix('=')?.trim_start();
+            value.strip_prefix('"')?.split('"').next()
+        });
+        values.map(str::to_string).collect()
+    } else {
+        let root = json_object(text);
+        let remotes = match root.as_ref().and_then(|root| last(root, "remotes")) {
+            Some(Json::Object(remotes)) => remotes.as_slice(),
+            _ => &[],
+        };
+        let holders = root.iter().chain(remotes.iter().map(|m| &m.value));
+        let ids = holders.filter_map(|holder| last(holder, "project_id")?.as_str());
+        ids.map(str::to_string).collect()
+    };
+    found.into_iter().filter(|id| !id.is_empty()).collect()
+}
+
+/// The object a settings file in JSON holds. `None` when it cannot be read.
+fn json_object(text: &str) -> Option<Json> {
+    // An editor may leave a byte order mark, which is not part of the JSON.
+    let (value, errors) = json_lite::parse(text.strip_prefix('\u{feff}').unwrap_or(text));
+    value.filter(|v| errors.is_empty() && matches!(v, Json::Object(_)))
 }
 
 fn default_schemas() -> BTreeSet<String> {

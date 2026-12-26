@@ -599,6 +599,24 @@ fn findings_csv_header_and_row_shape() {
     assert!(csv.contains(",42,"), "line; csv=\n{csv}");
 }
 
+/// The snippet of a linter's row is the linter's message. The file gives the line of code in its
+/// place, as the screens do, and the message stays in the detail.
+#[test]
+fn findings_csv_gives_the_code_of_a_linters_row() {
+    let f = finding(serde_json::json!({
+        "repo": "acme/web", "path": "src/cart.ts", "line": 2, "rule_id": "no-explicit-any",
+        "severity": "low", "snippet": "Unexpected any.", "detail": "Unexpected any. By eslint.",
+        "preview": true, "preview_tool": "eslint",
+        "captures": { "code_line": "const total: any = load(cart);" },
+    }));
+    let csv = super::findings_csv(&[f]);
+    let row = csv.lines().nth(1).expect("a row");
+    assert!(
+        row.ends_with(",2,const total: any = load(cart);,Unexpected any. By eslint.,true,eslint"),
+        "{row}"
+    );
+}
+
 #[test]
 fn findings_csv_quotes_snippet_with_comma() {
     let f = finding(serde_json::json!({

@@ -102,6 +102,7 @@ Rules, every finding:
 - If the statement says the case is borderline, start `why` with "Borderline:", keep saying so, and say what would settle it.
 - A name the statement joins with a slash or a dot (created_by/modified_by, audit_log.action) is listed as its separate parts when a part is itself a name (snake_case or camelCase): write each listed part. A plain member access such as supabase.from is listed whole and stays as written.
 - Do not repeat the statement word for word and do not restate the rule's text.
+- Never use the words compliant, compliance, conform, conformance, certified, certification or accredited, in any form: a client's file must not read like a certificate.
 - Say WHAT is wrong and the DIRECTION of the fix. Do not mention Camerata, a scanner, the audit or any detection mechanism.
 - NEVER repeat a credential value, not even partly. Name the variable and the line instead.
 
@@ -130,14 +131,16 @@ fn short_statement_of(detail: &str) -> &str {
         .map_or(detail, |(_, short)| short)
 }
 
-/// The detail a regenerated explanation produces: the finding's headline, then the explanation.
+/// The detail a regenerated explanation produces: the finding's headline, then the explanation,
+/// then, for a problem no later step settled, the sentence that says so.
 fn compose_detail(old_detail: &str, full: &str) -> String {
     let headline = headline_of(old_detail).trim();
-    if headline.is_empty() {
+    let detail = if headline.is_empty() {
         full.to_string()
     } else {
         format!("{headline}{HEADLINE_SEP}{full}")
-    }
+    };
+    super::agent_finder::unsettled::still_said(old_detail, detail)
 }
 
 /// Put the visible incomplete marker on a finding that kept its short detail. Idempotent.

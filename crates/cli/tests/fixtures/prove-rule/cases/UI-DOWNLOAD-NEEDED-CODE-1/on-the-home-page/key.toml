@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-DOWNLOAD-NEEDED-CODE-1"
+
+# The rule's text: "It is medium when a library from the first form comes with the page where most
+# visitors arrive, and low otherwise." The first form is a large library, such as a maker of PDF
+# files, that the page needs only after a click. Here it is the home page.
+[[case]]
+id = "pdf-library-with-the-home-page"
+rule = "UI-DOWNLOAD-NEEDED-CODE-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The home page imports the module that makes PDF files at the top, so each visitor downloads that large library, though only a click on the button needs it."
+places = [
+    { file = "kestrel-valley-tours/pages/index.vue", marker = "import { saveProgramme } from \"~/lib/brochure\";" },
+    { file = "kestrel-valley-tours/pages/index.vue", marker = "saveProgramme(tours);", span = 1 },
+    { file = "kestrel-valley-tours/lib/brochure.ts", marker = "import { jsPDF } from \"jspdf\";" },
+]
+twin = [{ file = "kestrel-valley-tours/pages/index.vue", marker = "const { saveProgramme } = await import(\"~/lib/brochure\");" }]
+
+[[case]]
+id = "offer-loads-its-library-on-the-click"
+rule = "UI-DOWNLOAD-NEEDED-CODE-1"
+expect = "no finding"
+note = "The page for groups loads the same module only when somebody asks for the offer."
+places = [{ file = "kestrel-valley-tours/pages/groups.vue", marker = "const { saveOffer } = await import(\"~/lib/brochure\");", span = 2 }]

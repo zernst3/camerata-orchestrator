@@ -1,0 +1,21 @@
+{
+  "name": "crumbtrail",
+  "version": "1.9.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

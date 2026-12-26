@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Front desk · Marlowe Street Makerspace</title>
+  </head>
+  <body>
+    <h1>Front desk</h1>
+    <p id="message" role="status"></p>
+    <button id="sign-in" type="button">Sign in</button>
+    <main id="desk" hidden>
+      <h2>Machines</h2>
+      <ul id="machines"></ul>
+      <h2>Booked today</h2>
+      <ol id="bookings"></ol>
+      <h2>Member</h2>
+      <form id="find">
+        <label>Email <input name="email" type="email" required /></label>
+        <button>Find</button>
+      </form>
+      <p id="member"></p>
+      <button id="block" type="button" hidden>Block this member</button>
+    </main>
+    <script type="module" src="/src/desk.ts"></script>
+  </body>
+</html>

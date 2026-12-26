@@ -1,0 +1,10 @@
+{
+  "name": "cinder-bakehouse",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "lint": "npm run lint --workspaces",
+    "build": "npm run build --workspaces"
+  }
+}

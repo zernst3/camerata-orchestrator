@@ -12,6 +12,7 @@ mod library_ai_rules;
 mod merge;
 mod poll_stack_batch;
 mod post_scan_batch;
+mod quote_merges;
 mod severity_rule_cases;
 mod verify_findings;
 use audit_repo::*;

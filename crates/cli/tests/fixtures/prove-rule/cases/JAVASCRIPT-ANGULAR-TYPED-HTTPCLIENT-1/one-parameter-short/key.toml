@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1"
+
+# The rule's text: "It is low, and medium when the copies already differ, for example in an error case
+# or a parameter." Here the copy of the page has no parameter for the excused loans.
+[[case]]
+id = "late-loans-asked-for-without-the-excused"
+rule = "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The page for the reminders writes out the request for the late loans that the service already has a method for, and leaves one parameter out. Readers who were given more time get a reminder."
+places = [
+    { file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "this.http.get<Loan[]>('/api/loans', {", span = 3 },
+]
+twin = [{ file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "this.service.overdue(params)" }]
+
+[[case]]
+id = "reminders-sent-from-the-one-page"
+rule = "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1"
+expect = "no finding"
+note = "The only place of the app that sends reminders. The service has no method for it, and one place alone needs none."
+places = [{ file = "mossbank-library-van/src/app/loans/reminders.page.ts", marker = "this.http.post<{ sent: number }>('/api/reminders'", span = 12 }]

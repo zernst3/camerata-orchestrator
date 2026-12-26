@@ -187,6 +187,11 @@ impl ByPiece {
         }
     }
 
+    /// Play `agent` for the piece whose first file is `first`.
+    pub fn replace(&mut self, first: &str, agent: ScriptedAgent) {
+        self.agents.insert(first.to_string(), agent);
+    }
+
     fn key(room: &Room) -> String {
         if room.extra_files().is_empty() {
             room.piece_files().first().cloned().unwrap_or_default()

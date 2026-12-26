@@ -1,0 +1,24 @@
+[project]
+name = "millrace-concerts"
+version = "1.4.0"
+description = "Seats and reservations of the Millrace chamber concerts"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.17",
+    "flask>=3.1",
+    "gunicorn>=23.0",
+    "psycopg[binary]>=3.3",
+    "sqlalchemy>=2.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff>=0.14"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.alembic]
+script_location = "migrations"

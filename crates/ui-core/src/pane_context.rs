@@ -145,7 +145,7 @@ impl ContextTarget {
             &finding.repo,
             &finding.path,
             finding.line,
-            &finding.snippet,
+            finding.code_shown(),
             finding_key(finding),
             sha,
         )

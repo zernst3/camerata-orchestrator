@@ -411,6 +411,8 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
             vec!["alpha".to_string()],
             "paused before beta"
         );
+        // The job says how many parts there are and how many never started.
+        assert_eq!((job.done, job.total, job.not_run), (1, 3, 2), "{job:?}");
         let first = rig.last_scan();
         let run_id = first
             .run_id

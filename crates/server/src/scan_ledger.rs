@@ -241,6 +241,11 @@ pub struct RuleLedgerEntry {
     /// [`ScanLedger::note_model_took_part`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_took_part: Option<bool>,
+    /// #1798: the earlier judgment the entry rests on for the files that were not read again, on
+    /// an inspection of changes. Written only on such an entry, so an older ledger still loads.
+    /// Set by [`ScanLedger::carry_judgment`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<CarriedJudgment>,
 }
 
 /// The pass of a rule that did not run and the engine's own reason (#999). Never the tool's own
@@ -379,6 +384,9 @@ impl RuleLedgerEntry {
                 reason: why.clone(),
             };
         }
+        if let Some(reason) = self.carried.as_ref().and_then(CarriedJudgment::sentence) {
+            return CellState::NotReviewed { reason };
+        }
         // The agent finder looked and judged the rule's letter unmet but harmless. That is not
         // "checked and compliant", so the cell is never clean; and it is not a problem or an
         // absent concern either. The closest state the matrix and its release-gate check already
@@ -425,6 +433,7 @@ impl RuleLedgerEntry {
     /// though it should have, or it ran on part of the code. Findings and rulings do not enter.
     pub(crate) fn not_checked_in_full(&self) -> bool {
         self.partial_reason.is_some()
+            || self.not_recorded_before()
             || (!self.ran
                 && !self.not_applicable
                 && !is_out_of_scope_skip(self.skip_reason.as_deref()))
@@ -446,6 +455,7 @@ impl RuleLedgerEntry {
             && !self.judged_not_a_problem
             && self.partial_reason.is_none()
             && self.app_server_open.is_none()
+            && self.carried_open().is_none()
     }
 }
 
@@ -1192,6 +1202,11 @@ pub struct IncrementalCarry {
     /// a changed file (**Also read files that import a changed file**). 0 when not ticked.
     #[serde(default)]
     pub importers_read: usize,
+    /// #1798: the judgments of the rules came along with the findings. False on a run saved
+    /// before they did: what it says of a rule in a repository with unchanged files is then no
+    /// more than a guess, and a rescan of it does not carry it on.
+    #[serde(default)]
+    pub judgments_carried: bool,
 }
 
 /// One rule's convention accounting: the finder rows citing it, split into three parts that add
@@ -3098,6 +3113,7 @@ impl ScanLedger {
                 pass_not_run: None,
                 // Known from the first record on, so a missing answer is an older run's.
                 model_took_part: (tier != RuleTier::Semantic).then_some(false),
+                carried: None,
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
@@ -3294,6 +3310,7 @@ impl ScanLedger {
                     repo_level: false,
                     pass_not_run: None,
                     model_took_part: None,
+                    carried: None,
                 },
             );
         }
@@ -3520,6 +3537,8 @@ impl ScanLedger {
             Some(e) => e.model_took_part,
             None => Some(false),
         };
+        // A tool that ran says nothing of the model's part, which the earlier judgment is.
+        let carried = self.rules.get(&key).and_then(|e| e.carried.clone());
         let judged_not_a_problem = self.rules.get(&key).is_some_and(|e| e.judged_not_a_problem)
             || self
                 .not_a_problem_pending
@@ -3545,6 +3564,7 @@ impl ScanLedger {
                 repo_level: false,
                 pass_not_run: None,
                 model_took_part,
+                carried,
             },
         );
         self.invalidate_merged();
@@ -3687,7 +3707,7 @@ impl ScanLedger {
     pub fn excluded_rules(&self) -> Vec<(&str, &str)> {
         self.merged_rules()
             .values()
-            .filter(|r| !r.ran || r.partial_reason.is_some())
+            .filter(|r| !r.ran || r.partial_reason.is_some() || r.not_recorded_before())
             .map(|r| {
                 (
                     r.rule_id.as_str(),
@@ -3695,6 +3715,7 @@ impl ScanLedger {
                     r.partial_reason
                         .as_deref()
                         .or(r.skip_reason.as_deref())
+                        .or(r.not_recorded_before().then_some(carried::NOT_RECORDED))
                         .unwrap_or(NOT_RUN_PLACEHOLDER),
                 )
             })
@@ -4371,8 +4392,12 @@ fn merge_rule_entries(
         pass_not_run: shared_pass_not_run(entries.iter().copied().filter(|e| !e.ran)).cloned(),
         // True when a model took part for any repo.
         model_took_part: entries.iter().filter_map(|e| e.model_took_part).max(),
+        carried: CarriedJudgment::merged(entries.iter().copied()),
     }
 }
+
+mod carried;
+pub use carried::{CarriedJudgment, CarriedOpen, RuleJudgment};
 
 #[cfg(test)]
 mod scope_tests;

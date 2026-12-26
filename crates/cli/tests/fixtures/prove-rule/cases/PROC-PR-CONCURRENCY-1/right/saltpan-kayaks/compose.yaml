@@ -1,0 +1,8 @@
+services:
+  database:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: rental
+      POSTGRES_PASSWORD: rental
+      POSTGRES_DB: rental
+    ports: ["127.0.0.1:5432:5432"]

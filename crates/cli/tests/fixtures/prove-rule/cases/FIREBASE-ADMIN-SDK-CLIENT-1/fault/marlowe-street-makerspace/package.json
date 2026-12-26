@@ -1,0 +1,23 @@
+{
+  "name": "marlowe-street-makerspace",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "desk-claim": "node scripts/give-desk-claim.ts",
+    "deploy": "npm run build && firebase deploy --only hosting,functions,firestore"
+  },
+  "dependencies": {
+    "firebase": "13.5.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "firebase-admin": "14.7.0",
+    "firebase-tools": "16.0.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}
