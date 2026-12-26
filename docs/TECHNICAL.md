@@ -8513,8 +8513,10 @@ problems never reads as one cause. Then:
   severity stands for the first rating). The cited rule that allows the highest severity is the
   row's rule. A note of the run names every problem whose severity changed. After
   that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
-  a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
-  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays,
+  a row in a test file is not raised (`rule_minimum_is_guidance`), because the engine holds it at low
+  on purpose. Two kinds of rows in test files are not held at low and keep their severity: a secret,
+  and a row of a library rule about tests (`is_test_rule_row`: a test that is switched off or checks
+  nothing), whose faults are in test files by nature. The unauthenticated access floor (R-8) stays,
   but not for a row that only asks: an open question (`AI-OPEN-QUESTION`) or an `unsure` problem keeps
   the severity it was given, and never less than its rule's minimum. A further place of a problem
   that can't be found in the file is such an open question, with the severity of its problem after the
@@ -9070,7 +9072,7 @@ located row only), then the null location net (no path and line 0 becomes `info`
   bounds that are still the last things that moved the shown severity are listed: the walk goes back
   from the shown severity and stops at the first move that does not chain to it. A severity the
   reviewer set is the reviewer's own and shows no bound move.
-* For an agent finder row in a test file (except about a secret), and for a style linter row that is not a security check, the
+* For an agent finder row in a test file (except about a secret or under a rule about tests), and for a style linter row that is not a security check, the
   rule's minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does
   not raise the row. Every other agent finder row is held to its rule's minimum.
 * A row either reviewer doubted is held at its severity, not raised (section 6g, `follow_reviewers`).
@@ -9097,7 +9099,7 @@ it has one.
 |---|---|
 | `group_reviewer_doubt` ("Group reviewer doubts it") | the group reviewer marked the row an outlier for being a different object or a pattern that could be intentional, or disagreed downward (a lower severity, "not real" or "unclear" against stage 1's "yes") |
 | `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). |
-| `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
+| `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret, and its rule is not about tests (neither a secret committed in a test nor a switched-off test is flagged for this) |
 | `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
 | `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: the unauthenticated access floor (R-8) lifted it. A raise to its rule's own minimum is no doubt. Never when the reviewer set the severity. |

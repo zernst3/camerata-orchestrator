@@ -869,8 +869,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Test badge, Needs-review state and Self-referential findings.** Three extra flags appear in the
    finding table:
    - **Test badge** (yellow): the finding is in test code (a test file path, or a line inside a
-     `#[cfg(test)]` block). Test-scope violations are down-ranked to low severity. The nuance: a real
-     secret in production code in the same file stays Critical even if the file also contains a test
+     `#[cfg(test)]` block). Test-scope violations are down-ranked to low severity, except those
+     of a rule about tests, such as a test that checks nothing. The nuance: a real secret in production code in the same file stays Critical even if the file also contains a test
      block; classification is per-finding-by-line, not per-file.
    - **Needs review** (orange): the calibration pass flagged this finding as uncertain; read the
      reason and decide.
@@ -2113,7 +2113,8 @@ server refuses a blank reason either way.
    are joined in order with ", then ". When no bound moved the severity but the rule has bounds, the
    line quietly states them: `rule: at least high, at most critical`. The bounds also
    apply to a row the agent finder reported: it is never below its rule's minimum, except in a test file,
-   where it stays at low unless it is about a secret. Unauthenticated access is at least High there, and Critical when the wording
+   where it stays at low unless it is about a secret or its rule is about tests (for example a test
+   that is switched off). Unauthenticated access is at least High there, and Critical when the wording
    shows sensitive data, a write or a full compromise.
 6. **Where** (repo, file and line) and the stored code snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
@@ -2279,8 +2280,8 @@ workbook reads the edited text.
 aid for the operator and nothing else: it never hides, drops, merges or lowers a row, never changes
 a severity, a kind, an escalation or a count, never holds an export; a client package carries
 none of it. The reasons, in the screen's words (hover the chip or read the detail): **Group reviewer
-doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test is never
-flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
+doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test and a
+fault of a rule about tests, such as a switched-off test, are never flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
 from a convention the codebase follows, and rated it medium or higher; a row from a deterministic
 check is never flagged for this, even where it counts toward the departures); **Evidence not found**; **Severity from the rule minimum**; **Model only**
 (only the model reported it, no deterministic check found the same place and its confidence is low);

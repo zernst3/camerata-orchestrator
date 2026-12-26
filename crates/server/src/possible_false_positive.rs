@@ -234,9 +234,12 @@ fn is_secret(f: &Finding) -> bool {
 }
 
 /// (c) The row is in test or fixture code, and it is not about a secret: a real secret committed
-/// in a test still counts.
+/// in a test still counts. Neither is it a row of a rule about tests, whose faults are in test code
+/// by nature.
 fn in_test_code_only(f: &Finding) -> bool {
-    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path)) && !is_secret(f)
+    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path))
+        && !is_secret(f)
+        && !crate::ai_audit::is_test_rule_row(f)
 }
 
 /// (d) The model judged the row a departure from a convention the codebase follows, and a corpus
