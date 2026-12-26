@@ -383,12 +383,13 @@
   [*Repos inspected*], [#d.cover.repos.join(", ")],
   [*Files inspected*], [#thousands(d.cover.files_scanned) (#thousands(d.cover.files_excluded) excluded as noise)],
   ..code_volume_rows.flatten(),
-  // #720: the report version with the date it was sealed, and the inspection date on its own
-  // row. The README and the manifest read both from the same source, and the release gate holds
-  // them equal. #780: each label says which date it shows (version 1 is sealed when the
-  // inspection finishes, the inspection date is when it started).
-  [*Report version*], [#d.cover.report_version, sealed #d.cover.version_dated],
-  [*Inspection started*], [#d.cover.generated_at],
+  // #720: the report version with the date its inspection finished, the day the inspection
+  // started and the day this package was made, each under a label that says which date it is. The
+  // README and the manifest read them from the same source, and the release gate holds them equal.
+  // The package is made at export time, with the decisions of that day.
+  [*Report version*], [#d.cover.report_version, inspection finished #d.cover.version_dated],
+  [*Inspected on*], [#d.cover.generated_at],
+  [*Package made on*], [#d.cover.package_made_on],
   // P6: `d.cover.prepared_by` is resolved server-side (`resolve_prepared_by`) with a real
   // default name as the final fallback — it is NEVER blank, so this must NEVER render "N/A"
   // (promise 1: "one person reads every finding and reviews the report").
@@ -1047,7 +1048,7 @@ Not performed in this engagement:
     ] else [
       Prepared and reviewed by: #text(weight: 600, fill: ink)[#d.cover.prepared_by]
       #linebreak()
-      #text(fill: ink_faint)[#d.cover.version_dated]
+      #text(fill: ink_faint)[#d.cover.package_made_on]
     ]
   ]
 ]

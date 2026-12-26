@@ -224,7 +224,7 @@ pub(crate) fn effective_bucket_with(
     if is_held_for_review(finding, disposition) {
         return "held";
     }
-    if is_uncited_ai_finding(finding, corpus) {
+    if waits_for_a_standard(finding, disposition, corpus) {
         return if severity_rank(severity) <= severity_rank("medium") {
             "held"
         } else {
@@ -294,6 +294,11 @@ pub(crate) fn is_action_row_missing_a_fix_with(
     chosen_option: Option<&str>,
     chosen_options: &std::collections::HashMap<String, String>,
 ) -> bool {
+    // A row the reviewer decided does not wait: what it has no text for is said where the text
+    // would stand.
+    if is_decided(finding, disposition) {
+        return false;
+    }
     if is_held_for_review(finding, disposition) || is_uncited_ai_finding(finding, corpus) {
         return false;
     }
@@ -511,6 +516,26 @@ fn calibration_doubt(f: &Finding) -> bool {
 /// reserved for the three genuinely low-stakes signals `is_informational` still owns.
 pub(crate) fn is_held_for_review(finding: &Finding, disposition: Disposition) -> bool {
     disposition == Disposition::Unresolved && row_has_a_hold_of_its_own(finding)
+}
+
+/// Whether somebody decided the row: it has a decision (or a baseline record or a waiver carries
+/// one), or its severity is the reviewer's own, because they set it or they wrote the finding. A
+/// decided row never waits for a decision. A mark on the row itself (evidence not found, junk text,
+/// put back) is read before this one and holds the row until it is ruled on
+/// ([`is_held_for_review`]).
+pub(crate) fn is_decided(finding: &Finding, disposition: Disposition) -> bool {
+    disposition != Disposition::Unresolved
+        || crate::severity_bounds::severity_is_the_reviewers(finding)
+}
+
+/// Whether the row waits because no published standard backs it: a finding of the AI with no
+/// citation that nobody decided. The reviewer's decision settles it, as it settles any other doubt.
+pub(crate) fn waits_for_a_standard(
+    finding: &Finding,
+    disposition: Disposition,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> bool {
+    !is_decided(finding, disposition) && is_uncited_ai_finding(finding, corpus)
 }
 
 /// What the line needs to read a row's hold besides the row: the rules the inspection ran with

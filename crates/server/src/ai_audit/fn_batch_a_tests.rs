@@ -1289,6 +1289,8 @@ const BOOKKEEPING_KEY_NAMES: [&str; 50] = [
     "undoubted_source_folded",
     // The convention model's departure rows (design 2026-11-20, section 4).
     "convention-place",
+    "severity_raised_when_loaded",
+    "reviewer_severity_reason",
 ];
 
 /// A value that would read as identity if it were counted: three or more characters, and shaped

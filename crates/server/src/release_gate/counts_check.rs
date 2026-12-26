@@ -85,6 +85,11 @@ pub(super) fn is_suppressed_row(row: &Value) -> bool {
         )
 }
 
+/// Whether the files say of the row that nobody decided it, in the one wording for that.
+fn is_undecided(row: &Value) -> bool {
+    text(row, "disposition_label").starts_with(v::NOT_INDIVIDUALLY_REVIEWED)
+}
+
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
     problem(
         file,
@@ -416,7 +421,28 @@ pub(super) fn recount(
     // decided is the gate's own check ([`super::needs_decision`]): neither can be recounted from
     // the archive, so the recount takes the object's figures and the check compares the rest.
     c.review.review_budget = report.counts.review.review_budget;
-    c.review.every_major_and_unsure_decided = report.counts.review.every_major_and_unsure_decided;
+    // The claim may still be false on its face: a row the files mark unsure that nobody decided.
+    c.review.every_major_and_unsure_decided = report.counts.review.every_major_and_unsure_decided
+        && !live
+            .iter()
+            .filter(|r| is_undecided(r))
+            .any(|r| r.get("needs_review").and_then(Value::as_bool) == Some(true));
+    c.review.waiting_for_a_decision = c.problems.needs_decision - c.problems.beside_ruled_out;
+    c.review.not_individually_reviewed = crate::report_export::UndecidedCounts::of(
+        at.values()
+            .filter(|members| members.iter().any(|m| is_undecided(m)))
+            .count(),
+        deps.iter().filter(|d| is_undecided(d)).count(),
+        live.iter()
+            .filter(|r| {
+                matches!(
+                    text(r, "kind").as_str(),
+                    "convention_observed" | "no_convention"
+                )
+            })
+            .filter(|r| is_undecided(r))
+            .count(),
+    );
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
         .iter()

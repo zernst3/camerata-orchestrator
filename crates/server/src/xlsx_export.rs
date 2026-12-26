@@ -1642,6 +1642,10 @@ pub(crate) struct CountRow {
     pub escalated: bool,
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
+    /// Nobody decided this row: the package says so in one wording.
+    pub undecided: bool,
+    /// The package marks the row as unsure (its `needs_review`).
+    pub unsure: bool,
     pub rule_id: String,
     /// The library rule the row was fitted to (#696), empty for any other row: see
     /// [`Self::counted_rule_id`]. The place key keeps the row's own `rule_id`.
@@ -1689,6 +1693,8 @@ impl crate::review_tree::PlaceRow for CountRow {
 pub(crate) struct CountingView {
     pub rows: Vec<CountRow>,
     pub dependency_rows: usize,
+    /// Of those, the advisories nobody decided.
+    pub dependencies_undecided: usize,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
@@ -1774,6 +1780,8 @@ pub(crate) fn counting_view(
             tool_preview: r.provenance.starts_with("Preview:"),
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
+            undecided: !r.is_fp && !sheets::row_is_decided(r),
+            unsure: r.needs_review,
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
             place_subject: r.place_subject.clone(),
@@ -1783,6 +1791,10 @@ pub(crate) fn counting_view(
         open_beside_ruled_out: open_beside_ruled_out(reviewed),
         rows,
         dependency_rows: dep_rows.len(),
+        dependencies_undecided: dep_rows
+            .iter()
+            .filter(|d| d.disposition_kind == Some(Disposition::Unresolved))
+            .count(),
         fix_ids_to_do,
         fix_severities_to_do,
         fixes_accepted,
@@ -2375,6 +2387,8 @@ struct ConventionRow {
     /// workbook, so moving these rows off the findings sheet obliges this column to exist.
     headline: String,
     detail: String,
+    /// What the reviewer decided about the convention, or that nobody did.
+    decision: String,
     sites: usize,
     also_found_at: String,
     /// The same sites as `also_found_at`, one per entry, so the workbook can cap the cell and
@@ -2512,6 +2526,7 @@ fn build_convention_rows(
                 patterns_in_use,
                 headline: row.headline.clone(),
                 detail: row.detail.clone(),
+                decision: sheets::decision_cell(row),
                 sites: places_looked_at(row),
                 also_found_at: also_found_items.join("\n"),
                 also_found_items,
@@ -3193,6 +3208,7 @@ pub fn build_workbook_with_counts(
             advisories: scorecard::advisory_counts(&dep_rows),
             counts,
             totals: report_counts,
+            package_made_on: opts.package_made_on(),
             coverage_summary: coverage_summary_line(
                 reviewed.rule_outcomes().tally().unwrap_or_else(|| {
                     crate::report_export::rule_results::ResultTally::of(

@@ -5828,13 +5828,15 @@ pub struct ManifestProvenance {
 pub struct ManifestVersion {
     /// 1 for the report an inspection sealed; 2 and on for a recheck of the complete run.
     pub number: u32,
-    /// The date this version was sealed.
+    /// The date the inspection (or the recheck) finished and this version's findings were sealed.
     pub dated: String,
     /// When the inspection ran.
     pub inspection_date: String,
+    /// When the package was made: the day of the export, with that day's decisions.
+    pub package_made_on: String,
 }
 
-/// The README's report version line (#646, #720): `Report version: N, dated <date>`, and on an
+/// The README's report version line (#646, #720): `Report version: N, inspection finished <date>`, and on an
 /// internal package of a new version `, replacing the version sealed <seal>`. The release gate
 /// renders the same line from the manifest to compare.
 pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str>) -> String {
@@ -5842,7 +5844,7 @@ pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str
         .map(|seal| format!(", replacing the version sealed {seal}"))
         .unwrap_or_default();
     format!(
-        "Report version: {}, dated {}{replacing}\n",
+        "Report version: {}, inspection finished {}{replacing}\n",
         version.number, version.dated
     )
 }
@@ -5879,6 +5881,7 @@ impl ManifestProvenance {
                 number: cover.report_version,
                 dated: cover.version_dated.clone(),
                 inspection_date: cover.generated_at.clone(),
+                package_made_on: cover.package_made_on.clone(),
             },
             scanned_with: cover.scanned_with.clone(),
             ..Self::default()
@@ -5959,6 +5962,7 @@ impl ManifestProvenance {
         inspection["report_version"] = serde_json::json!(self.version.number);
         inspection["report_version_dated"] = serde_json::json!(self.version.dated);
         inspection["inspection_date"] = serde_json::json!(self.version.inspection_date);
+        inspection["package_made_on"] = serde_json::json!(self.version.package_made_on);
         // Present only on an internal package of a new report version (#646).
         if let Some(seal) = &self.replaces_report_seal {
             inspection["replaces_report_seal"] = serde_json::json!(seal);
@@ -5988,7 +5992,7 @@ impl ManifestProvenance {
             out.push_str(&format!("Prepared for: {client}\n"));
         }
         out.push_str(&format!(
-            "Repos inspected: {}\nInspection started: {}\n",
+            "Repos inspected: {}\nInspected on: {}\n",
             names.join(", "),
             self.generated_at
         ));
@@ -6008,8 +6012,8 @@ impl ManifestProvenance {
             self.replaces_report_seal.as_deref(),
         ));
         out.push_str(&format!(
-            "Inspection date: {}\n",
-            self.version.inspection_date
+            "Inspection date: {}\nPackage made on: {}\n",
+            self.version.inspection_date, self.version.package_made_on
         ));
         if let Some(corpus) = &self.corpus_version {
             out.push_str(&format!("Corpus version: {corpus}\n"));

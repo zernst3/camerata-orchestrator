@@ -172,8 +172,12 @@ pub(crate) fn severity_adjustment_lines(
 ) -> Vec<String> {
     // A severity the reviewer set carries no bound note: the note would contradict the severity
     // beside it (see [`bounded_severity`]).
+    // Theirs is the reason they gave, or that they changed it.
     if severity_is_the_reviewers(f) {
-        return Vec::new();
+        return crate::report_export::overlay::severity_reason(f)
+            .map(|reason| crate::report_export::client_prose(&reason))
+            .into_iter()
+            .collect();
     }
     let mut notes = recorded_adjustments(f);
     let (_, now) = camerata_rules::severity_bounds::bounded_severity_explained(

@@ -456,14 +456,36 @@ fn confidence_label(raw: &str) -> String {
 pub(super) fn row_is_decided(row: &FindingRow) -> bool {
     row.disposition_kind
         .is_some_and(|d| d != Disposition::Unresolved)
-        || severity_set_by_reviewer(row)
+        || reviewers_own(row).is_some()
 }
 
-fn severity_set_by_reviewer(row: &FindingRow) -> bool {
-    row.disposition_kind == Some(Disposition::Unresolved)
-        && row
-            .disposition_label
-            .starts_with(v::SEVERITY_SET_BY_REVIEWER)
+/// The words of a row with no decision record that the reviewer settled all the same: they set its
+/// severity, or they wrote it. The label is [`crate::report_export::row_disposition_label`]'s.
+fn reviewers_own(row: &FindingRow) -> Option<&'static str> {
+    if row.disposition_kind != Some(Disposition::Unresolved) {
+        return None;
+    }
+    [v::SEVERITY_SET_BY_REVIEWER, v::ADDED_BY_REVIEWER]
+        .into_iter()
+        .find(|words| row.disposition_label.starts_with(words))
+}
+
+/// The Decision so far cell of a row: what was decided, or that nobody decided it on its own. A
+/// ruled out row says so on its own sheet.
+pub(super) fn decision_cell(row: &FindingRow) -> String {
+    let decided = decision_so_far(row);
+    if decided.is_empty() && !row.is_fp {
+        v::NOT_INDIVIDUALLY_REVIEWED.to_string()
+    } else {
+        decided
+    }
+}
+
+/// Whether the row waits for a reviewer's decision: it stands on Needs a decision, or it is a
+/// convention to consider that nobody decided. The bucket says it, so a decided row never waits,
+/// however unsure the engine was of it.
+fn waits_for_a_decision(row: &FindingRow) -> bool {
+    matches!(row.bucket, "held" | "informational")
 }
 
 /// What a reviewer has already decided about a problem, in plain words. An open problem has no
@@ -473,12 +495,8 @@ pub(super) fn decision_so_far(row: &FindingRow) -> String {
         return row.disposition_label.clone();
     }
     match row.disposition_kind {
-        // A severity the reviewer set is their decision, though the row carries no record (the
-        // label is [`crate::report_export::row_disposition_label`]'s).
-        Some(Disposition::Unresolved) if severity_set_by_reviewer(row) => {
-            v::SEVERITY_SET_BY_REVIEWER.to_string()
-        }
-        None | Some(Disposition::Unresolved) => String::new(),
+        // What the reviewer set or wrote is their decision, though the row carries no record.
+        None | Some(Disposition::Unresolved) => reviewers_own(row).unwrap_or_default().to_string(),
         Some(Disposition::Confirmed) => v::CONFIRMED_BY_REVIEWER.to_string(),
         Some(_) => row.disposition_label.clone(),
     }
@@ -486,7 +504,7 @@ pub(super) fn decision_so_far(row: &FindingRow) -> String {
 
 /// Why a problem waits for a reviewer's ruling. Empty for a problem that does not.
 fn why_waiting(row: &FindingRow, internal: bool) -> String {
-    if !row.needs_review {
+    if !waits_for_a_decision(row) {
         return String::new();
     }
     // The row's own reason when the report states one (the PDF prints the same words); otherwise
@@ -676,8 +694,8 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
             v::H_REVIEWED_IN_PERSON,
             yes(row.facts.review_level == "personally_reviewed"),
         )
-        .put(v::H_NEEDS_A_DECISION, yes(row.needs_review))
-        .put(v::H_DECISION_SO_FAR, Cell::wrap(decision_so_far(row)))
+        .put(v::H_NEEDS_A_DECISION, yes(waits_for_a_decision(row)))
+        .put(v::H_DECISION_SO_FAR, Cell::wrap(decision_cell(row)))
         .put(
             v::H_WHY_IT_IS_WAITING,
             Cell::wrap(why_waiting(row, lay.internal)),
@@ -762,13 +780,14 @@ fn effort_order(effort: &str) -> u8 {
     }
 }
 
-/// What the decisions of the rules at one place add up to: empty while none is made, the words all
-/// share, Mixed when they differ, and Open with counts while some rule is still undecided.
+/// What the decisions of the rules at one place add up to: that nobody decided it while none is
+/// made, the words all share, Mixed when they differ, and both counts while some rule is still
+/// undecided.
 fn place_decision(members: &[&FindingRow]) -> String {
     let said: Vec<String> = members.iter().map(|r| decision_so_far(r)).collect();
     let decided: Vec<&String> = said.iter().filter(|d| !d.is_empty()).collect();
     if decided.is_empty() {
-        return String::new();
+        return v::NOT_INDIVIDUALLY_REVIEWED.to_string();
     }
     let alike = decided.iter().all(|d| **d == *decided[0]);
     if decided.len() == said.len() {
@@ -783,12 +802,7 @@ fn place_decision(members: &[&FindingRow]) -> String {
     } else {
         v::DECIDED.to_string()
     };
-    v::open_with_counts(
-        decided.len(),
-        said.len(),
-        &state,
-        said.len() - decided.len(),
-    )
+    v::partly_decided(decided.len(), said.len(), ["rule", "rules"], &state)
 }
 
 /// "What to do here" of a place: the text of the row whose heading the sheet prints, then what the
@@ -921,7 +935,7 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     )
     .put(
         v::H_NEEDS_A_DECISION,
-        yes(members.iter().any(|r| r.needs_review)),
+        yes(members.iter().any(|r| waits_for_a_decision(r))),
     )
     .put(v::H_DECISION_SO_FAR, Cell::wrap(place_decision(members)))
     .put(
@@ -1299,6 +1313,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
         Col::plain(v::H_RULE, 40.0),
         Col::plain(v::H_MORE_DETAIL, 60.0),
         Col::plain(v::H_ALSO_FOUND_AT, 36.0),
+        Col::plain(v::H_DECISION_SO_FAR, 36.0),
     ];
     if lay.multi_repo {
         cols.push(Col::plain(v::H_REPO, 30.0));
@@ -1331,6 +1346,7 @@ pub(super) fn conventions_table(rows: &[ConventionRow], lay: &Layout) -> Table {
                 v::H_ALSO_FOUND_AT,
                 Cell::wrap(site_list_cell(&row.also_found_items)),
             )
+            .put(v::H_DECISION_SO_FAR, Cell::wrap(&row.decision))
             .put(v::H_REPO, Cell::text(&row.repo))
             .put(v::H_ROW_ID, Cell::text(&row.place_id))
             .put(v::H_RULE_ID, Cell::text(&row.rule_id));
@@ -2188,6 +2204,8 @@ pub(super) struct StartFacts<'a> {
     pub counts: Vec<(String, usize)>,
     /// The counts object: the scorecard's Total prints its figures.
     pub totals: &'a crate::report_export::ReportCounts,
+    /// When the package is made, as the PDF cover prints it.
+    pub package_made_on: String,
     /// The one line that says what the rules checked came to.
     pub coverage_summary: String,
     /// Every model stage of the run and its model: the same list the PDF data and
@@ -2504,6 +2522,9 @@ pub(super) fn write_start_here(
         1,
         crate::report_export::generated_at_label(&report.provenance),
     )?;
+    r += 1;
+    ws.write_text(r, 0, v::P_PACKAGE_MADE_ON)?;
+    ws.write_text(r, 1, &facts.package_made_on)?;
     r += 1;
     // #584: each model stage and the model it ran on, the PDF's list, one row a stage. The note
     // (no model used, or an older run) sits beside the heading.

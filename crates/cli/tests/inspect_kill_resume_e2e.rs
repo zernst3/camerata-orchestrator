@@ -332,6 +332,7 @@ const RUN_METADATA: &[&str] = &[
     "version_dated",
     "report_version_dated",
     "inspection_date",
+    "package_made_on",
     "sha256",
     "short_sha",
     "size_bytes",

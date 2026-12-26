@@ -57,6 +57,9 @@ pub const REVIEWER_FIELDS_CAPTURE: &str = "reviewer_edited_fields";
 pub const REVIEWER_HEADLINE_CAPTURE: &str = "reviewer_headline";
 /// The reviewer's detail, when they edited it.
 pub const REVIEWER_DETAIL_CAPTURE: &str = "reviewer_detail";
+/// The reason the reviewer gave when they changed the severity, empty when they gave none. A
+/// bookkeeping key: it names no object.
+pub const REVIEWER_SEVERITY_REASON_CAPTURE: &str = "reviewer_severity_reason";
 /// The `captures` key that says who produced a row. A bookkeeping key.
 pub const PROVENANCE_CAPTURE: &str = "provenance";
 /// The [`PROVENANCE_CAPTURE`] value of a finding the reviewer added.
@@ -932,6 +935,7 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
     for f in rows.iter_mut() {
         f.captures.remove(REVIEWER_EDITED_CAPTURE);
         f.captures.remove(REVIEWER_FIELDS_CAPTURE);
+        f.captures.remove(REVIEWER_SEVERITY_REASON_CAPTURE);
     }
 
     for e in edits {
@@ -976,6 +980,13 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
                 }
                 if matches!(field, EditField::Severity | EditField::Kind) {
                     out.moves_rows = true;
+                }
+                if field == EditField::Severity {
+                    // The later edit's reason stands, also when it is none.
+                    f.captures.insert(
+                        REVIEWER_SEVERITY_REASON_CAPTURE.to_string(),
+                        client_prose(e.reason.trim()),
+                    );
                 }
             }
         }
@@ -1205,6 +1216,19 @@ pub(crate) fn reviewer_edited_field(f: &Finding, field: EditField) -> bool {
     f.captures
         .get(REVIEWER_FIELDS_CAPTURE)
         .is_some_and(|list| list.split(',').any(|n| n == field.wire_name()))
+}
+
+/// Why the row's severity is the reviewer's, for the client: the reason of their edit, or that they
+/// changed it. `None` for a severity they did not change.
+pub(crate) fn severity_reason(f: &Finding) -> Option<String> {
+    reviewer_edited_field(f, EditField::Severity).then(|| {
+        f.captures
+            .get(REVIEWER_SEVERITY_REASON_CAPTURE)
+            .map(|reason| reason.trim())
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or(crate::xlsx_export::vocabulary::SEVERITY_CHANGED_BY_REVIEWER)
+            .to_string()
+    })
 }
 
 /// Whether the reviewer added this row themselves ([`PROVENANCE_CAPTURE`]).

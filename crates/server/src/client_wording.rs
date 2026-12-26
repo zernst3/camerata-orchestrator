@@ -26,6 +26,7 @@ use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::release_gate::framework_claims::ClaimContext;
 use crate::report_export::overlay::{
     reviewer_edited_field, REVIEWER_DETAIL_CAPTURE, REVIEWER_HEADLINE_CAPTURE,
+    REVIEWER_SEVERITY_REASON_CAPTURE,
 };
 use crate::report_export::ReviewedReport;
 use crate::review_tree::NodeLevel;
@@ -222,6 +223,14 @@ fn each_text(report: &mut ScanReport, visit: &mut Visit<'_>) {
             .captures
             .get_mut(crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE);
         for text in notes.into_iter().chain(f.calibration_rationale.as_mut()) {
+            visit(Field::SeverityReason, text, &at);
+        }
+        // The reviewer's own reason, which a client reads too.
+        if let Some(text) = f
+            .captures
+            .get_mut(REVIEWER_SEVERITY_REASON_CAPTURE)
+            .filter(|text| !text.is_empty())
+        {
             visit(Field::SeverityReason, text, &at);
         }
         // The title of a finding merged into this one: "Also flagged here as ...".

@@ -367,6 +367,11 @@ pub(crate) fn assemble_package(
     (report_json, data_json, pdf): (AuditReportJson, String, Vec<u8>),
 ) -> anyhow::Result<ProductPackage> {
     let report = reviewed.report();
+    // One moment for every file of the package: the one the cover already carries.
+    let options = &ReportOptions {
+        package_made_on: report_json.cover.package_made_on.clone(),
+        ..options.clone()
+    };
     // #488: no package that renders a framework reference the registry does not accept. The
     // rules are the inspection's own snapshot, the ones every surface below reads.
     crate::framework_refs::require_valid_mappings(corpus, crate::corpus_freshness::today_utc())?;
