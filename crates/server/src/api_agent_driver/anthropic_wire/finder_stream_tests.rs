@@ -415,6 +415,31 @@ async fn a_refusal_streamed_is_the_refusal_a_plain_reply_is() {
     );
 }
 
+/// A refusal in the middle of a tool call is a refusal with its real usage, never a damaged reply:
+/// that one is counted at the request's ceiling and sent again.
+#[tokio::test]
+async fn a_refusal_in_the_middle_of_a_tool_call_is_a_refusal() {
+    for closed in [false, true] {
+        let told = Arc::new(AtomicUsize::new(0));
+        let err = reply_from_stream(
+            &mut Held::new(
+                unfinished_tool_call(closed, "refusal"),
+                Duration::ZERO,
+                &told,
+            ),
+            "claude-fable-5-2",
+            std::time::Instant::now(),
+            None,
+        )
+        .await
+        .expect_err("refused");
+        assert!(
+            matches!(&err, AnthropicPostError::Refusal(v) if v["usage"]["output_tokens"] == 5),
+            "closed {closed}: {err:?}"
+        );
+    }
+}
+
 /// A local listener that reads one request and answers `status`, `headers` and `body`, handing
 /// back the request it read.
 async fn one_answer(

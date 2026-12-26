@@ -423,10 +423,14 @@ impl MessageFold {
         let unread = self.cut_input.or_else(|| {
             (!self.inputs.is_empty()).then(|| "a tool call was never closed".to_string())
         });
-        // Cut off at the token limit, the call keeps the empty input its block started with: the
-        // caller reads the stop reason first and never runs a call of such a reply.
-        let cut_off = message["stop_reason"].as_str() == Some("max_tokens");
-        if let Some(why) = unread.filter(|_| !cut_off) {
+        // Cut off at the token limit or refused by the provider, the call keeps the empty input its
+        // block started with: the caller reads the stop reason first and never runs a call of such
+        // a reply. Neither is damaged, so neither may be asked for again as it is.
+        let ended_early = matches!(
+            message["stop_reason"].as_str(),
+            Some("max_tokens" | "refusal")
+        );
+        if let Some(why) = unread.filter(|_| !ended_early) {
             let stop = message["stop_reason"].as_str().unwrap_or("none");
             return Err(AnthropicPostError::BadReply(format!(
                 "the reply stream could not be read: {why} (stop reason: {stop})"
