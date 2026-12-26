@@ -111,8 +111,10 @@ mod tests {
 
     #[test]
     fn another_run_keeps_the_view_and_the_order_and_none_of_the_rows() {
-        let mut state = TreeState::default();
-        state.order = ReviewOrder::CriticalFirst;
+        let mut state = TreeState {
+            order: ReviewOrder::CriticalFirst,
+            ..TreeState::default()
+        };
         state.view.query = "words".into();
         state.ticked.insert("a row".into());
         state.open.insert("cat:x".into());

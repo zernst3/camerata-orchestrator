@@ -2620,7 +2620,7 @@ pub(crate) fn TreeHost(
                         // The bar of the decision that was just taken back has nothing to undo.
                         undo.set(None);
                         if let Some(review) = review.as_ref() {
-                            review.undone(&[row.site_key.clone()]);
+                            review.undone(std::slice::from_ref(&row.site_key));
                         }
                         toast.call((
                             crate::toast::ToastKind::Info,

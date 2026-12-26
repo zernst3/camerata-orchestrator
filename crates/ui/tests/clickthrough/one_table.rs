@@ -369,9 +369,10 @@ fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
         );
     }
     every_row_read(&stack);
-    stack.wait_for(
+    stack.wait_for_reporting(
         "the place in the table",
         &format!("Math.abs({top} - {}) <= 2", before.2),
+        |s| format!("it is at {}, not {}", s.js(&top), before.2),
     );
     assert_eq!(
         stack.js_string("document.querySelector('.review-search').value"),

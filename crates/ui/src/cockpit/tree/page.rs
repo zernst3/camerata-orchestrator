@@ -120,7 +120,7 @@ pub(super) fn use_escalation(
 
 /// Sends the two scroll offsets of the table (its own box's and the page's) whenever they rest,
 /// for as long as the table is on the page. The first line it gets back is where to scroll to: the
-/// rows are drawn after the table mounts, so it tries until the box is long enough.
+/// rows are drawn after the table mounts, so it tries until the box is long enough and stays so.
 const SCROLL_JS: &str = r#"
 const REGION = '__REGION__';
 const inner = () => {
@@ -142,15 +142,23 @@ const outer = () => {
   return document.scrollingElement;
 };
 if (top > 0 || page > 0) {
-  for (let i = 0; i < 40; i += 1) {
+  // The rows come in steps, and a table that is short for a moment takes the place away again: it
+  // counts once it has held for half a second. The reviewer's own hand on the page ends it.
+  let held = 0;
+  let theirs = false;
+  const hands = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+  const stop = () => { theirs = true; };
+  for (const h of hands) window.addEventListener(h, stop, { capture: true, passive: true });
+  for (let i = 0; i < 200 && held < 10 && !theirs && document.getElementById(REGION); i += 1) {
     const box = inner();
     const around = outer();
     if (box) box.scrollTop = top;
     if (around) around.scrollTop = page;
     const there = (!box ? top === 0 : Math.abs(box.scrollTop - top) < 2) && (!around || Math.abs(around.scrollTop - page) < 2);
-    if (there) break;
+    held = there ? held + 1 : 0;
     await new Promise(r => setTimeout(r, 50));
   }
+  for (const h of hands) window.removeEventListener(h, stop, { capture: true });
 }
 let last = [top, page];
 while (document.getElementById(REGION)) {

@@ -26,13 +26,15 @@ use crate::click_harness::Mounted;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
 
 type Toasts = Signal<Vec<crate::toast::Toast>>;
+/// What a test reads of the page: its buttons, the kept table, the toasts and whether the
+/// settings are open.
+type Shared = (ViewControl, KeptTable, Toasts, Signal<bool>);
 
 thread_local! {
     static WRITES: RefCell<Option<Rc<RecordingWrites>>> = const { RefCell::new(None) };
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static DATA: RefCell<Option<ReviewDataSet>> = const { RefCell::new(None) };
-    static PAGE: RefCell<Option<(ViewControl, KeptTable, Toasts, Signal<bool>)>> =
-        const { RefCell::new(None) };
+    static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
 }
 
 /// The page around the table, as `ScanResults` and the shell provide it. `table-on` stands for
