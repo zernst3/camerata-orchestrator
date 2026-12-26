@@ -68,8 +68,8 @@ other the serious one.
 ARCH-REQUEST-DATA-ISOLATION-1 alone where that rule is in your list, and nothing else here is a fault.
 Without that rule it is the fault here".
 
-**Why:** a normal inspection of the case selects both rules, so there the finding is filed under the other
-one. `prove-rule` narrows the selection to one rule, and then the fault belongs here. The two severities
+**Why:** in an inspection whose list holds both rules, the finding is filed under the other one.
+`prove-rule` narrows the selection to one rule, and then the fault belongs here. The two severities
 stand only in the text of the first option, and the rule has no default option. The rule texts that
 the AI reads list every option of such a rule, so it should see them. That was read in the code and
 not tried with a model.
