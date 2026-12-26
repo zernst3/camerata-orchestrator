@@ -920,7 +920,7 @@ pub struct CoverageNote {
 
 /// The pass name a repo that could not be read is recorded under. Stable: a persisted report
 /// carries it.
-pub const REPOSITORY_READ_PASS: &str = "repository read";
+pub const REPOSITORY_READ_PASS: &str = camerata_api_types::failed_part::REPOSITORY_READ;
 
 /// The pass name a git read of an inspected repository that failed is recorded under (#587): the
 /// repository is there, but gitoxide could not read part of it. Stable: a persisted report

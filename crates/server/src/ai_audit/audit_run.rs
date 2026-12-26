@@ -558,7 +558,7 @@ pub async fn audit_repo(
         if !unknown.is_empty() {
             failed_passes.push(FailedPass {
                 repo: repo.to_string(),
-                pass: "deferred judgment".to_string(),
+                pass: camerata_api_types::failed_part::DEFERRED_JUDGMENT.to_string(),
                 reason: format!(
                     "requested files not in scan: {}. A rule that needed them could not be \
                      judged.",
@@ -574,7 +574,7 @@ pub async fn audit_repo(
         if !unchanged.is_empty() {
             failed_passes.push(FailedPass {
                 repo: repo.to_string(),
-                pass: "deferred judgment".to_string(),
+                pass: camerata_api_types::failed_part::DEFERRED_JUDGMENT.to_string(),
                 reason: format!(
                     "requested files not re-read in this run (unchanged since the last \
                      inspection): {}. A rule that needed them was not re-judged.",

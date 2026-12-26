@@ -1639,9 +1639,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    models and the batches (switch views with the buttons above the table), with the time summed over
    the first run and each resume. **Copy** copies every figure as plain text. A figure the run did
    not record reads "not recorded". **Coverage** counts a file only when every part of the AI review
-   that was to look at it finished: when a part failed or never ran, its files are taken off and the
-   line names the part ("66.7% (2 of 3 files reviewed in full). Not finished: agent finder, part 2 of
-   3"). The panel holds counts and timings only, never code, paths or findings,
+   that was to look at it finished: when a part failed, never ran, gave an answer that could not be
+   used or left a rule unanswered, its files are taken off and the line names the part ("66.7% (2 of
+   3 files reviewed in full). Not finished: agent finder, part 2 of 3"). When it is not known which
+   files were left out, or a whole repository could not be read, no share is given ("not complete.
+   Not finished: repository read"). The panel holds counts and timings only, never code, paths or findings,
    and it is never part of the client package.
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always

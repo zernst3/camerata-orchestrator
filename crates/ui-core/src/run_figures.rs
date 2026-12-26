@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use camerata_api_types::failed_part::is_over_files;
 pub use camerata_api_types::run_figures::{BatchStageStatus, RunRecordFigures};
 
 /// The words a figure the run did not record reads as.
@@ -52,9 +53,10 @@ pub struct ReportFigures {
 pub struct FailedPart<'a> {
     pub repo: &'a str,
     pub part: &'a str,
-    /// How many files the part was to review and did not. Zero for a part that is not over files.
+    /// How many files the part did not read. Zero for a part that is not over files, and for one
+    /// that read its files and gave no usable answer.
     pub files_not_reviewed: usize,
-    /// Those files. Empty in a report saved before they were named.
+    /// The files it left unfinished. Empty when it does not say which.
     pub files: &'a [String],
     /// A disclosed limit of the scope, not a failed part.
     pub scope_note: bool,
@@ -78,12 +80,18 @@ const PARTS_NAMED: usize = 3;
 impl NotReviewed {
     /// What `parts` left out. `None` when none of them was to review a file: the coverage is then
     /// what it would be without them.
+    ///
+    /// The number of a part says how many files were not read, so it is zero for one that read its
+    /// files and gave no usable answer, and for a repository that could not be read. A part over
+    /// files is told by its files, by its number or by its name.
     pub fn of<'a>(parts: impl IntoIterator<Item = FailedPart<'a>>) -> Option<Self> {
         let mut files: BTreeSet<(&str, &str)> = BTreeSet::new();
         let mut names: Vec<(String, BTreeSet<&str>)> = Vec::new();
         let mut all_named = true;
         for p in parts {
-            if p.scope_note || p.files_not_reviewed == 0 {
+            let over_files =
+                !p.files.is_empty() || p.files_not_reviewed > 0 || is_over_files(p.part);
+            if p.scope_note || !over_files {
                 continue;
             }
             if p.files.is_empty() {

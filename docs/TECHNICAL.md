@@ -7232,10 +7232,20 @@ recorded", never zero. It has two sources, read separately:
   files read and not read by skip reason (files in scope = read + not read; coverage = read over in
   scope), the language count, and the ledger's stage figures (calls, tokens in, out and cached with the
   cache hit share computed as `StageUsage::cache_hit_share` does, models, busy time, first and last
-  call, batch wait). When a part over files failed or never ran (`failed_passes` with
-  `files_not_reviewed`, never a `scope_note`), the files it left out, each counted once, are taken
-  off the coverage and the "Files read" line says how many they are. The coverage line then names
-  the parts (`NotReviewed`), and with a part that did not name its files it states no share;
+  call, batch wait). When a part over files failed or never ran (`failed_passes`, never a
+  `scope_note`), the files it names, each counted once, are taken off the coverage and the "Files
+  read" line says how many they are. The coverage line then names the parts (`NotReviewed::of`). A
+  part counts by its files, by its number or by its name (`api_types::failed_part::is_over_files`),
+  never by the number alone: `files_not_reviewed` says how many files were NOT READ and is zero for
+  a part that read its files and gave no usable answer ("output not usable", "rules not answered",
+  "rules not completed"; not every rule looked at those files) and for a repository that could not
+  be read. With a part over files that names none (a repository not read, the joints between parts)
+  the line states no share. A step over results (estimates, fix texts, the group review) and a
+  local check leave the coverage as it is. The zeros stay zeros for every other reader: the
+  completeness check of a Rescan (`ai_review_complete`), the coverage lines of the exports and the
+  rewrite advisory. A part whose output was not usable names its files for this panel and the
+  failure report only: the advisory does not count them and the set-aside of its replies goes by
+  the repository (`finish_failure_of`);
 * `GET /api/inspections/:id/figures` (read-only, `run_store::figures::record_figures`, the shared type
   `camerata_api_types::run_figures::RunRecordFigures`): the wall clock summed over the run's session
   segments (first run and each resume) and the session count, and per batch stage how many batches

@@ -330,3 +330,79 @@ fn a_secret_in_a_failure_reason_is_redacted_in_the_done_or_blocked_line() {
         assert!(!row.output.contains(&p.text), "{stop:?}: {}", row.output);
     }
 }
+
+/// The figures of a result, read as the app reads them.
+fn coverage_of(failed: &[crate::ai_audit::FailedPass]) -> String {
+    use camerata_ui_core::run_figures::{FailedPart, NotReviewed, ReportFigures, RunFigures};
+    let report = ReportFigures {
+        files_scanned: Some(2),
+        not_reviewed: NotReviewed::of(failed.iter().map(|p| FailedPart {
+            repo: &p.repo,
+            part: &p.pass,
+            files_not_reviewed: p.files_not_reviewed,
+            files: &p.files,
+            scope_note: p.scope_note,
+        })),
+        ..ReportFigures::default()
+    };
+    let missing = report.not_reviewed.clone().unwrap_or_default();
+    format!("{:?} {:?}", missing.files, missing.parts)
+        + if RunFigures::new(report, None).copy_text().contains("100.0%") {
+            " 100%"
+        } else {
+            ""
+        }
+}
+
+async fn two_pieces_with_second(second: Vec<ScriptStep>) -> Vec<crate::ai_audit::FailedPass> {
+    let mut agents = two_pieces_and_joints();
+    agents.replace("src/b.rs", ScriptedAgent::new(second).with_again(vec![]));
+    let mut opts = options();
+    opts.force_pieces = Some(2);
+    run_with(&agents, &repo_files(), &rules(), &corpus(), &opts)
+        .await
+        .3
+}
+
+/// A part that was read and whose answer could not be used, or left rules open, names its files,
+/// so the coverage of the run is never read as whole. The number of files it did not read stays
+/// zero: other readers count by it.
+#[tokio::test]
+async fn a_part_without_a_usable_answer_names_its_files() {
+    let whole = |answers: Vec<Value>| full_script(&[("src/b.rs", 4)], vec![], vec![], answers);
+    let clean = || {
+        vec![
+            answer_clean("ARCH-ONE-1", "src/b.rs", 1),
+            answer_clean("SEC-TWO-1", "src/b.rs", 1),
+        ]
+    };
+    let mut no_problems_file = whole(clean());
+    no_problems_file
+        .retain(|s| !matches!(s, ScriptStep::Write { path, .. } if path.contains("problems-1")));
+    let mut unreadable = whole(clean());
+    unreadable.push(ScriptStep::Write {
+        path: "_camerata/out/problems-2.json".to_string(),
+        text: "not json".to_string(),
+    });
+    let no_answer = whole(vec![answer_clean("ARCH-ONE-1", "src/b.rs", 1)]);
+    let no_place = whole(vec![
+        answer_clean("ARCH-ONE-1", "src/b.rs", 1),
+        json!({"rule": "SEC-TWO-1", "answer": "clean", "places": []}),
+    ]);
+    for (script, what) in [
+        (no_problems_file, "output not usable"),
+        (unreadable, "output not usable"),
+        (no_answer, "rules not answered"),
+        (no_place, "rules not completed"),
+    ] {
+        let failed = two_pieces_with_second(script).await;
+        let name = format!("agent finder, part 2 of 2 ({what})");
+        let [only] = failed.as_slice() else {
+            panic!("one failed part ({what}): {failed:#?}");
+        };
+        assert_eq!(only.pass, name);
+        assert_eq!(only.files_not_reviewed, 0, "{what}");
+        assert_eq!(only.files, ["src/b.rs"], "{what}");
+        assert_eq!(coverage_of(&failed), format!("Some(1) [({name:?}, 1)]"));
+    }
+}

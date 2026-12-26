@@ -3276,13 +3276,19 @@ fn in_short(notes: Vec<String>) -> Vec<String> {
 
 /// The store's view of a failed part. A stage whose replies are each recorded as rejected at the
 /// point of rejection (today the clone judge) says so here, so the set-aside of a failed part
-/// leaves its good replies alone.
+/// leaves its good replies alone. A part whose output could not be used has its replies set aside
+/// for the whole repository, so its files are not handed on: a stored reply that names no file would
+/// be replayed.
 pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailure {
     FinishFailure {
         repo: f.repo.clone(),
         pass: f.pass.clone(),
         class: f.class.as_str().to_string(),
-        files: f.files.clone(),
+        files: if camerata_api_types::failed_part::is_output_not_usable(&f.pass) {
+            Vec::new()
+        } else {
+            f.files.clone()
+        },
         scope_note: f.scope_note,
         per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME,
     }

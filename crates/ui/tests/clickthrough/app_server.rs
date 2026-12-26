@@ -262,6 +262,10 @@ pub struct FinderGate {
     first_sends_left: AtomicUsize,
     /// How many of the next pieces fail instead of being reviewed ([`Self::fail_next`]).
     failures_left: AtomicUsize,
+    /// How many of the next pieces are read and answer nothing usable ([`Self::unusable_next`]).
+    unusable_left: AtomicUsize,
+    /// The files of those pieces, so their follow-up turns answer nothing usable either.
+    unusable: Mutex<Vec<Vec<String>>>,
     /// The number of the latest hold. A hold that is no longer the latest (a second one was taken
     /// before it was dropped) does not touch the gate when it is dropped.
     latest_hold: AtomicUsize,
@@ -273,6 +277,8 @@ impl Default for FinderGate {
             closed: AtomicBool::new(false),
             first_sends_left: AtomicUsize::new(usize::MAX),
             failures_left: AtomicUsize::new(0),
+            unusable_left: AtomicUsize::new(0),
+            unusable: Mutex::new(Vec::new()),
             latest_hold: AtomicUsize::new(0),
         }
     }
@@ -313,6 +319,33 @@ impl FinderGate {
         self.failures_left
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
+    }
+
+    /// The next `n` pieces read their files and write no problems file, not even when asked once
+    /// more: the review ran, and nothing usable came out of it.
+    pub fn unusable_next(&self, n: usize) {
+        self.unusable_left.store(n, Ordering::SeqCst);
+    }
+
+    /// Note this piece as one that answers nothing usable, when it is.
+    fn takes_an_unusable_answer(&self, room: &Room) {
+        let taken = self
+            .unusable_left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        if taken.is_ok() {
+            lock(&self.unusable).push(room.piece_files().to_vec());
+        }
+    }
+
+    /// What the piece in `room` answered, without its problems files when it is one of those.
+    fn answered(&self, room: &Room, mut run: AgentRun) -> AgentRun {
+        if lock(&self.unusable)
+            .iter()
+            .any(|files| files == room.piece_files())
+        {
+            run.outputs.retain(|path, _| !path.contains("/problems-"));
+        }
+        run
     }
 
     /// A piece's first send: waits while the gate is closed or its allowance is spent.
@@ -469,7 +502,9 @@ impl PieceAgent for Gated {
         if self.gate.takes_a_failure() {
             anyhow::bail!("the recorded failure of a part");
         }
-        self.inner.run(room, brief, limits).await
+        self.gate.takes_an_unusable_answer(room);
+        let run = self.inner.run(room, brief, limits).await?;
+        Ok(self.gate.answered(room, run))
     }
 
     async fn follow_up(
@@ -480,7 +515,8 @@ impl PieceAgent for Gated {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         self.gate.pass().await;
-        self.inner.follow_up(room, prior, turn, limits).await
+        let run = self.inner.follow_up(room, prior, turn, limits).await?;
+        Ok(self.gate.answered(room, run))
     }
 
     fn release(&self, conversation: &ConversationHandle) {
