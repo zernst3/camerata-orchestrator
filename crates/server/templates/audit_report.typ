@@ -263,9 +263,14 @@
 
 // A short table, a panel or the closing block stays on one page and moves to the next when it does
 // not fit. One that is taller than most of a page breaks as usual, or its end would be lost.
-#let keep_together(body) = layout(size => {
-  let whole = block(width: size.width, body)
-  block(width: 100%, breakable: measure(whole).height > 18cm, body)
+// `note` is the small print that explains a table and stands right under it.
+#let keep_together(body, note: none) = layout(size => {
+  let all = body
+  if note != none {
+    all = body + v(0.3cm, weak: true) + text(size: 8.5pt, fill: ink_faint, note)
+  }
+  let whole = block(width: size.width, all)
+  block(width: 100%, breakable: measure(whole).height > 18cm, all)
 })
 
 // One entry of a list of short lines: the lines of an entry stand closer to each other than the
@@ -652,9 +657,7 @@
       [#set par(leading: 0.55em); #text(size: 9pt)[#row.rules_line]],
       [#chip(row.status, status_kind(row.status))],
     )).flatten()
-  ))
-  #v(4pt)
-  #text(size: 8.5pt, fill: ink_faint)[#d.scorecard.footnote]
+  ), note: d.scorecard.footnote)
 ]
 
 // ── 6. Severity by effort matrix ─────────────────────────────────────────────────────────
@@ -689,12 +692,7 @@
       [#severity_chip(row.severity)],
       ..row.cells.map(cell => grid_cell_content(cell)),
     )).flatten()
-  ))
-]
-
-#if d.priority_grid.rows.len() > 0 [
-  #v(0.3cm)
-  #text(size: 8.5pt, fill: ink_faint)[#d.priority_grid.footnote]
+  ), note: d.priority_grid.footnote)
 ]
 
 #if d.priority_grid.accepted_line != "" or d.priority_grid.left_out != "" [
