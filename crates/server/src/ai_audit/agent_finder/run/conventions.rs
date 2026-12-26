@@ -60,7 +60,7 @@ pub(super) fn checked_place(
 }
 
 /// The problem needing a decision for a further place of a problem that could not be checked
-/// against the file (no such line, or a blank one). It has the severity of its problem.
+/// against the file (no such line, or a blank one). `severity` is the one its problem ends with.
 pub(super) fn held_problem_place_row(
     repo: &str,
     title: &str,

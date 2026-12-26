@@ -351,7 +351,7 @@ pub fn held_place_row(
         repo: repo.to_string(),
         path: plain_path(&place.path).to_string(),
         line: place.line,
-        rule_id: "AI-OPEN-QUESTION".to_string(),
+        rule_id: crate::ai_audit::OPEN_QUESTION_RULE.to_string(),
         severity: "low".to_string(),
         snippet: held_place_snippet(rule, option_label, place.line),
         detail: format!(
@@ -378,7 +378,7 @@ fn has_held_place_row(
     let snippet = held_place_snippet(rule, option_label, place.line);
     rows.iter().any(|r| {
         r.repo == repo
-            && r.rule_id == "AI-OPEN-QUESTION"
+            && r.rule_id == crate::ai_audit::OPEN_QUESTION_RULE
             && r.snippet == snippet
             && plain_path(&r.path) == plain_path(&place.path)
             && r.line == place.line
@@ -471,7 +471,7 @@ pub fn set_aside_rows(c: &RuleConvention, rows: &[Finding], discarded: &[Finding
                 repo: c.repo.clone(),
                 path: path.to_string(),
                 line: d.line,
-                rule_id: "AI-OPEN-QUESTION".to_string(),
+                rule_id: crate::ai_audit::OPEN_QUESTION_RULE.to_string(),
                 severity: "low".to_string(),
                 snippet: format!(
                     "An automatic check found a problem at this place ({}, line {}). It was held for review because the rule had no convention yet.",
