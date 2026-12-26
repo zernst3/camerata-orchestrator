@@ -6,9 +6,12 @@
 //! every inspection. A changed file no inspection reads (generated, binary, too large, excluded by
 //! agreement) is named with its reason and not chosen.
 
+pub mod estimate;
 pub mod size;
 pub mod tree;
 
+#[cfg(test)]
+mod estimate_tests;
 #[cfg(test)]
 mod tests;
 
