@@ -89,6 +89,81 @@ pub fn blocked_line(rows: usize, in_review: usize, groups: usize, group_sites: u
     line
 }
 
+/// The title of the window that lists the texts that sound like a certificate.
+pub const WORDS_TITLE: &str = "Texts that sound like a certificate";
+
+/// What the window says above the texts.
+pub const WORDS_HINT: &str =
+    "Each text below holds a word like \u{201c}compliance\u{201d}, which a \
+     client could read as a promise. Edit the text, or accept it as it is. Your changes go into \
+     every file of the package.";
+
+/// What the window says once no text waits any more.
+pub const WORDS_NONE_LEFT: &str = "Every text is changed or accepted. You can export now.";
+
+/// The warning under the export button.
+pub fn words_warning(texts: usize) -> String {
+    format!(
+        "{} {} a word that could make the client\u{2019}s files sound like a certificate.",
+        thousands(texts),
+        if texts == 1 {
+            "text holds"
+        } else {
+            "texts hold"
+        },
+    )
+}
+
+/// The line above the places a saved package still holds such a word in.
+pub fn words_left(places: usize) -> String {
+    format!(
+        "The package is saved. {} {} a word that could sound like a certificate:",
+        thousands(places),
+        if places == 1 {
+            "place in it still holds"
+        } else {
+            "places in it still hold"
+        },
+    )
+}
+
+/// Where a text of the window is: its place, its rule, and how many more places hold the same text.
+pub fn word_place(word: &camerata_api_types::review_view::WordToChange) -> String {
+    let mut place = word.place.clone();
+    if !word.rule_id.is_empty() {
+        place.push_str(&format!(" ({})", word.rule_id));
+    }
+    match word.more_places {
+        0 => {}
+        1 => place.push_str(" and 1 more place"),
+        n => place.push_str(&format!(" and {} more places", thousands(n))),
+    }
+    place
+}
+
+/// `text` cut at every occurrence of `word`, each part with whether it is the word.
+pub fn marked<'a>(text: &'a str, word: &str) -> Vec<(&'a str, bool)> {
+    if word.is_empty() {
+        return vec![(text, false)];
+    }
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (at, found) in text.match_indices(word) {
+        out.push((&text[from..at], false));
+        out.push((found, true));
+        from = at + found.len();
+    }
+    out.push((&text[from..], false));
+    out.retain(|(part, _)| !part.is_empty());
+    out
+}
+
+/// The short message of a refused export. The whole answer stands under the button.
+pub const REFUSED_TOAST: &str = "The export was refused. The reasons are under the export button.";
+
+/// The heading above the server's answer to a refused export.
+pub const REFUSED_HEAD: &str = "The last export was refused:";
+
 fn thousands(n: usize) -> String {
     crate::tree::thousands(n)
 }

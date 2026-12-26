@@ -16,6 +16,41 @@ pub const CAUSE_PROJECTED: &str = "the run was paused because its projected cost
 /// The file in the run folder that holds the latest checkpoint.
 pub const CHECKPOINT_FILE: &str = "cost_checkpoint.json";
 
+/// The file in the run folder that holds what the whole run has spent so far, a call whose reply was
+/// not kept included. A resume counts it against the spend limit.
+pub const RUN_SPEND_FILE: &str = "run_spend.json";
+
+/// What a run has spent in all, as its folder keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct RunSpend {
+    pub spent_usd: f64,
+}
+
+impl RunSpend {
+    /// What the run in `folder` has spent, as far as it was written down.
+    #[must_use]
+    pub fn of(folder: &std::path::Path) -> Option<f64> {
+        let bytes = std::fs::read(folder.join(RUN_SPEND_FILE)).ok()?;
+        let kept: Self = serde_json::from_slice(&bytes).ok()?;
+        (kept.spent_usd.is_finite() && kept.spent_usd >= 0.0).then_some(kept.spent_usd)
+    }
+
+    /// Write down that the run in `folder` has spent `spent_usd`. A run's spend never goes down, so
+    /// a smaller figure than the one kept is left out. Best effort, like the checkpoint.
+    pub fn keep(folder: &std::path::Path, spent_usd: f64) {
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !spent_usd.is_finite() || Self::of(folder).is_some_and(|kept| kept >= spent_usd) {
+            return;
+        }
+        if let Ok(bytes) = serde_json::to_vec(&Self { spent_usd }) {
+            let _ = crate::run_store::write_atomic(&folder.join(RUN_SPEND_FILE), &bytes);
+        }
+    }
+}
+
 /// The file in the run folder that holds the plan the run's pre-flight priced, kept when the run
 /// starts so a resume can price the pieces it leaves (#576).
 pub const PREFLIGHT_PLAN_FILE: &str = "preflight_plan.json";

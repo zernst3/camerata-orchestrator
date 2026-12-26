@@ -518,6 +518,23 @@ mod agent_row_minimum_tests {
         assert_eq!(fs[1].severity, "critical", "a secret in a test is a secret");
     }
 
+    /// Owner decision (2026-12-25): the fault of a rule about tests is in a test file by nature.
+    #[test]
+    fn a_row_of_a_rule_about_tests_is_raised_to_its_minimum_in_a_test_file() {
+        let rule_id = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1";
+        let mut rule = camerata_rules::bare_rule(rule_id, "javascript:testing");
+        rule.min_severity = Some("medium".to_string());
+        let mut set = camerata_rules::RuleSet::default();
+        set.push(rule);
+        let mut f = row(true);
+        f.severity = "low".to_string();
+        f.path = "tests/orders.test.ts".to_string();
+        f.rule_id = rule_id.to_string();
+        let mut fs = vec![f];
+        apply_corpus_severity_bounds(&mut fs, &set);
+        assert_eq!(fs[0].severity, "medium");
+    }
+
     #[test]
     fn an_engine_finder_row_keeps_the_rule_minimum() {
         let mut fs = vec![row(false)];

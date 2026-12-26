@@ -217,8 +217,10 @@ pub fn group_review_system_prompt() -> String {
          (critical, high, medium or low) or `real` (yes, no or unclear); `stage1` is the \
          per-site reviewer's value and `mine` is yours. Say why.\n\n\
          If the group is shown in parts, place only the sites listed in this part.\n\n\
-         The escalation reasons, most urgent first:\n",
+         ",
     );
+    p.push_str(crate::client_wording::CLIENT_WORDS_LINE);
+    p.push_str("\n\nThe escalation reasons, most urgent first:\n");
     for r in EscalationReason::ALL {
         p.push_str(&format!("- {}: {}\n", r.as_str(), escalation_meaning(r)));
     }
