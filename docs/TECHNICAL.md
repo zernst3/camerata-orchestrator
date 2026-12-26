@@ -8578,8 +8578,8 @@ for this section. The agent finder has no incremental mode of its own: its check
 
 ### The rows in Settings
 
-The review screen has five lanes: Tree, Escalations, Engine Check, Flat view and Settings
-(`crates/ui/src/cockpit/review_shell.rs`). The Settings lane (`crates/ui/src/cockpit/review_settings.rs`,
+The settings of the review open over the table from the gear in the progress line or with `S`
+(`crates/ui/src/cockpit/review_shell.rs`). The panel (`crates/ui/src/cockpit/review_settings.rs`,
 words in `crates/ui-core/src/review_settings.rs`) has a "Stage models" block with seven model rows,
 then a separate "Finder" row, then the "Escalation formula" and "Engine Check" blocks. The words
 under the rows are the UI's own: "Models come from this project or a CLI flag, never the
@@ -8692,7 +8692,7 @@ the operator turns it off, and every `camerata inspect` unless `--internal` is g
 
 ### How to run a project with Opus 5.5 as the finder and the group reviewer
 
-In the app, on the project's review screen, open the Settings lane and set three rows:
+In the app, on the results of an inspection, open the settings (`S`) and set three rows:
 
 1. Finder: "Agent (one model reviews each part)".
 2. Finder model: Opus 5.5.
@@ -8861,7 +8861,7 @@ The outlier reasons (`OutlierReason::ALL`): `severity_raise_held`, `different_ob
 decimals and whole number arithmetic (`EscalationBudget::compute`). Defaults: **1.0** escalation per
 1,000 counted lines and a floor of **20** (`DEFAULT_ESCALATION_RATE_PER_KLOC`,
 `DEFAULT_ESCALATION_FLOOR`). The command line flags are `--escalation-rate` and `--escalation-floor`.
-In the app the Settings lane has "Rate per 1,000 lines" and "Floor", whose limits are
+In the app the review settings have "Rate per 1,000 lines" and "Floor", whose limits are
 `ESCALATION_RATE_MAX` 10 and `ESCALATION_FLOOR_MAX` 1,000. Apply re-marks the line from the stored
 candidates and makes no model call.
 
@@ -8951,6 +8951,41 @@ resume keeps the model the run started on and replays every stored reply. The pl
 part is one part for the whole run, after every repo's rows are in.
 
 ---
+
+### The one table of an inspection (#1624, #1592)
+
+The Inspection page shows one list. `InspectionView` (`crates/ui-core/src/inspection_views.rs`) is
+the registry of the buttons over it: label, slug, tooltip, digit, the kinds of findings it holds and
+what a tick there means (`TickMeans`, so a rule tick is never a triage tick). The parts:
+
+| Part | Where | What it does |
+|---|---|---|
+| `ViewControl` | `crates/ui/src/cockpit/one_table.rs` | One signal says which button is on. The buttons, the digits, the palette, the export panel's doors and the rule hub write it. `App` provides it. |
+| `ViewCounts::of_lists` | `inspection_views.rs` | The number on a button: the rows its list shows. The Queue's number is the table's own once it has read its rows (`queue_rows`), because a reviewer may have added some. |
+| `KeptTable` | `one_table.rs` | The table's state (filters, open groups, ticks, cursor, prompt, undo clock, scroll), held by the page. It is dropped for another project or inspection. |
+| `ViewState` | `crates/ui-core/src/tree/views.rs` | The filters of the table: status, held, chips, severity, kind, Engine Check sample, area and search. `surface` says which button's rows the table is over; it is not a filter the reviewer set. `filters_against` names what hides a row. |
+| `facets` | `crates/ui-core/src/tree/facets.rs` | The numbers beside the filters: what a press would show with the others as they are. `index_over` takes the rows of other buttons out of the group counts. |
+| `unshown` | `crates/ui-core/src/tree/unshown.rs` | The guard of a group decision: the critical, high and unsure rows it would write that are not on the table. With one, the press opens them and decides nothing. |
+| `resume` | `crates/ui-core/src/tree/resume.rs` | What a table that mounts again keeps of the state it left. |
+
+* **The Queue's rows** are those of the review tree (`GET .../review/tree` and `/review/sites`) with
+  the kinds of `KindSurface::Queue`. The screen's own `FindingsTable` is not mounted.
+* **Conventions, No convention, Not assessed, Rule options and Patterns** still mount their own
+  components in the table's place, one at a time. A convention that has exceptions is a row of
+  Conventions and its exceptions are rows of the Queue, so the numbers of the buttons can add up to
+  more than the findings.
+* **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) revokes the
+  records that decide the row one after another, because taking one back brings the one before it
+  back into force. Nothing is deleted.
+* **The old screens** (`crates/ui/src/cockpit/old_screens.rs`): the old findings table and the lane
+  tabs are on no screen of the product. Their code and tests stay until the rest of the lists are
+  rows of the table. A component test asks for them with `old_screens::for_this_test()`; a
+  click-through does with the file `CAMERATA_OLD_SCREENS_FILE` names, which only a build with the
+  feature `liveview-review` reads. The shipped build has no way to turn them on.
+
+Tests: the unit tests beside each module, `crates/ui/src/cockpit/tree/one_table_tests.rs` and
+`crates/ui/tests/clickthrough/one_table.rs`, which presses every button and fails when a second list
+is on the page.
 
 ## 6h. What the review screen reads from the engine
 
@@ -9331,7 +9366,7 @@ and remounts its body when it changes; the read only banner's **Open latest** se
 latest. The liveview mount takes `?inspection=<id>` on its page and hands it to the live connection
 (`crates/ui/src/liveview.rs`, `ws_path`).
 
-The export panel under the lanes (`AuditReportExportPanel`, `crates/ui/src/cockpit/scan/exports.rs`)
+The export panel under the table (`AuditReportExportPanel`, `crates/ui/src/cockpit/scan/exports.rs`)
 is a sibling of the shell, so it reads `OpenInspection` itself (`opened_inspection`): its export
 gate (`ExportGateHost { inspection }`, which builds `ReviewApi::http_for` when no screen shares a
 `ReviewApi`), the product export, the triage log and the deep report requests all carry the id. The
@@ -9786,9 +9821,9 @@ twin it is named.
 | Backend `api` or `cli` | project (`POST /api/projects/:id/backend`) | a brand new project starts on `api` (`ProjectBackend::for_new_project`). A legacy project file with no backend reads as `cli`. | `--backend` |
 | Client engagement | project (`POST /api/projects/:id/client-engagement`) | on for every new, imported or legacy project until the operator turns it off | `--internal` turns it off |
 | Run client tooling opt in | project, same route (`client_tooling_opt_in`) | off | `--run-client-tooling` |
-| The stage models and the Finder | project, Settings lane (section 6f) | section 6f | the model flags and `--finder` |
-| Escalation rate, floor, "May exceed the budget" reasons | project, Settings lane (`ReviewSettings`) | 1.0, 20, the seven reasons of section 6g | `--escalation-rate`, `--escalation-floor` (the reasons have no flag) |
-| Engine Check sample size | project, Settings lane | 50 (0 turns the first sample off) | none |
+| The stage models and the Finder | project, review settings (section 6f) | section 6f | the model flags and `--finder` |
+| Escalation rate, floor, "May exceed the budget" reasons | project, review settings (`ReviewSettings`) | 1.0, 20, the seven reasons of section 6g | `--escalation-rate`, `--escalation-floor` (the reasons have no flag) |
+| Engine Check sample size | project, review settings | 50 (0 turns the first sample off) | none |
 | Spend limit | scan screen, "Spend limit (USD)" (`max_cost_usd`) | blank: none | `--max-cost-usd` |
 | Scan model and calibration model | scan screen picks, over the project's | the project's, else the built-in defaults | `--model`, `--calibration-model` |
 | Mode `auto`, `parallel`, `sequential` or `batch` | scan request (`mode`) | auto: batch on the API backend, real time on the CLI backend | `--batch`, `--realtime` |
