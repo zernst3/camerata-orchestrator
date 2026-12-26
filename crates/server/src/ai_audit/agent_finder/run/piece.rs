@@ -23,6 +23,7 @@ use crate::ai_audit::{AttemptRecord, FailedPass, FailureClass, UsageMeter};
 use crate::onboard::{Finding, ProposedRule};
 use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
+use camerata_api_types::failed_part::{AGENT_FINDER, OUTPUT_NOT_USABLE};
 
 /// Everything the pieces of one repository share.
 pub(super) struct Shared<'a> {
@@ -747,7 +748,7 @@ fn attempt(shared: &Shared<'_>, kind: &str, message: &str) -> AttemptRecord {
 }
 
 fn pass_name(shared: &Shared<'_>, index: usize, what: &str) -> String {
-    let base = format!("agent finder, part {} of {}", index + 1, shared.n_pieces);
+    let base = format!("{AGENT_FINDER}, part {} of {}", index + 1, shared.n_pieces);
     if what.is_empty() {
         base
     } else {
@@ -1027,22 +1028,22 @@ pub(super) fn report_of(
             failures.push(content_failure(
                 shared,
                 index,
-                "output not usable",
+                OUTPUT_NOT_USABLE,
                 format!(
                     "the review wrote output that could not be used, even after one request to \
                      write it again: {}",
                     names.join("; ")
                 ),
-                Vec::new(),
+                piece.files.clone(),
             ));
         } else if view.output.problems_files == 0 {
             failures.push(content_failure(
                 shared,
                 index,
-                "output not usable",
+                OUTPUT_NOT_USABLE,
                 "the review wrote no problems file, even after one request to write one"
                     .to_string(),
-                Vec::new(),
+                piece.files.clone(),
             ));
         }
         if !unread_files.is_empty() {
@@ -1182,6 +1183,8 @@ fn rules_files(
     out
 }
 
+/// A failed part on what the review wrote. `files` are the ones it leaves unfinished; their number
+/// stays zero, because it counts the files that were not read (the caller sets it for those).
 fn content_failure(
     shared: &Shared<'_>,
     index: usize,

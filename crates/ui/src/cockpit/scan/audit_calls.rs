@@ -847,7 +847,7 @@ mod provider_wait_tests;
 pub(in crate::cockpit) struct DetToolProgressView {
     #[serde(default)]
     pub tool: String,
-    /// `starting` (queued) | `running` | `done` | `not_checked`.
+    /// `starting` (not started yet) | `running` | `done` | `not_checked`.
     #[serde(default)]
     pub status: String,
     #[serde(default)]
@@ -858,7 +858,7 @@ pub(in crate::cockpit) struct DetToolProgressView {
 }
 
 /// How one tool's row reads on the deterministic panel (#198): its class, its glyph and the
-/// words beside its name. A tool the server has not started is queued; a tool that ended without
+/// words beside its name. A tool the server has not started says so; a tool that ended without
 /// checking anything says so and never shows a findings count, so it cannot read as a clean
 /// zero.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -894,7 +894,7 @@ pub(in crate::cockpit) fn det_tool_row(t: &DetToolProgressView) -> DetToolRow {
         _ => DetToolRow {
             class: "det-tool det-tool-starting",
             glyph: "\u{00b7}",
-            state: "queued".to_string(),
+            state: "not started yet".to_string(),
             reason: None,
         },
     }
@@ -1449,7 +1449,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 }
             }
             span { class: "det-progress-note",
-                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; preview tools (clippy, ruff, eslint and semgrep) run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records."
+                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; preview tools (clippy, ruff, eslint and semgrep) run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records. One that has not started yet waits for its turn: with an AI review, most of them run after it."
             }
         }
     }

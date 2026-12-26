@@ -48,9 +48,17 @@ async fn fetch_agents(run_id: &str) -> Option<Vec<AgentTranscript>> {
         .ok()
 }
 
-/// The icon toggle + drawer for a run's agents. `run_id` empty -> nothing to show.
+/// What the open drawer says while it has no agent to show, when the caller says nothing better.
+pub const NO_AGENTS: &str =
+    "No agent has started. Each agent shows here with its prompt and its output.";
+
+/// The icon toggle + drawer for a run's agents. `run_id` empty -> nothing to show. `empty` is what
+/// the open drawer says while there is no agent: the caller knows where its run stands.
 #[component]
-pub fn AgentActivity(run_id: String) -> Element {
+pub fn AgentActivity(
+    run_id: String,
+    #[props(default = NO_AGENTS.to_string())] empty: String,
+) -> Element {
     let mut open = use_signal(|| false);
     let mut agents = use_signal(Vec::<AgentTranscript>::new);
     let mut selected = use_signal(|| 0usize);
@@ -101,7 +109,7 @@ pub fn AgentActivity(run_id: String) -> Element {
             if open() {
                 div { class: "agent-drawer",
                     if agents().is_empty() {
-                        p { class: "agent-drawer-empty", "No agent activity yet — start a run to see each agent's generated prompt and output." }
+                        p { class: "agent-drawer-empty", "{empty}" }
                     } else {
                         div { class: "agent-tabs",
                             for (i , a) in agents().iter().enumerate() {

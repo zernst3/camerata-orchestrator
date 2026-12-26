@@ -137,6 +137,7 @@ async fn guessed_spellings_of_a_switched_off_address_run_nothing() {
 async fn saved_inspections_and_add_by_url_are_not_refused_with_every_part_off() {
     for (method, path) in [
         (Method::GET, "/api/projects/none/inspection-history"),
+        (Method::GET, "/api/projects/inspections"),
         (Method::POST, "/api/git/clone"),
         (Method::GET, "/api/git/clone/none"),
     ] {

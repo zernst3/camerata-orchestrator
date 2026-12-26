@@ -450,9 +450,19 @@ machine. Each repo a project references must resolve to a local git checkout (se
 
 A **project** holds its repos, ruleset and onboarded state. From the **Projects** home the operator can:
 - **Create** a project (just a name to start).
+  Each card says where the project stands and how many repositories it has. A project with an
+  inspection says so even before its onboarding is completed ("inspected", "inspected in part",
+  "inspection running" or "inspection not finished"), with the number of repositories of that
+  inspection. It names the one that runs now, else the newest complete one, else the newest one that
+  saved findings.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
-  that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
-  you left off** or **Start over** (start over throws away the unfinished draft only).
+  that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
+  Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
+  saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
+  your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  clear and start over**). While an inspection runs the dialog is called **An inspection is running**
+  and still names an earlier one that can be opened. It is called **This project has an inspection**
+  when one can be opened, and **Onboarding in progress** otherwise.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
   Run limits that travel (§17, Limits). It does **not** include local paths, the operator's
@@ -906,7 +916,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the whole name). A note that repeats across repos with the same tool and text is one line saying
    how many repos it covers (for example "13 repos"); click it to list every repo. The number
    beside the name still counts every note. The pre-start list of files that will not be read is a
-   closed, scrolling container too ("Files not read", with its row count).
+   closed, scrolling container too ("Files not read", with the number of files).
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
@@ -1618,8 +1628,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
    AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
-   dependency audit and each preview linter: queued, then running, then done with a findings
-   count). A tool that ended without checking anything reads **not checked**, with the reason the
+   dependency audit and each preview linter: not started yet, then running, then done with a findings
+   count). The security floor runs first; with an AI review the preview linters and the dependency
+   audit run after it, so they read "not started yet" until it ends. The progress line says "The
+   local checks are running" until the parts of the AI review are known, then counts them ("1/3
+   passes"). With the local checks switched off it says "The inspection has started" until then. A tool that ended without checking anything reads **not checked**, with the reason the
    run records beside it (the dependency audit found no lockfile to read or timed out, a preview
    tool failed or was skipped, selected rules have no tool here to check them), and never shows a
    findings count, so it cannot read as a clean zero. The count line names them too: `4/4 tools,
@@ -1630,7 +1643,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the run went, for the operator only: lines and files read, the stages, the agent roles, the
    models and the batches (switch views with the buttons above the table), with the time summed over
    the first run and each resume. **Copy** copies every figure as plain text. A figure the run did
-   not record reads "not recorded". It holds counts and timings only, never code, paths or findings,
+   not record reads "not recorded". **Coverage** counts a file only when every part of the AI review
+   that was to look at it finished: when a part failed, never ran, gave an answer that could not be
+   used or left a rule unanswered, its files are taken off and the line names the part ("66.7% (2 of
+   3 files reviewed in full). Not finished: agent finder, part 2 of 3"). When it is not known which
+   files were left out, or a whole repository could not be read, no share is given ("not complete.
+   Not finished: repository read"). The panel holds counts and timings only, never code, paths or findings,
    and it is never part of the client package.
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
@@ -3224,8 +3242,10 @@ due) come with the schedule health story.
 The Rules page is **rules-only**: model configuration lives in Settings (§17), not here.
 
 Two tables:
-- **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
-  single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
+- **Project rules**: the rules saved to the project, in one table, **filterable by repo** (a repo
+  single-select), with project-level rules shown too. The rules ticked on the Inspection screen are
+  used for the inspection there and are saved here by **Complete onboarding**; until then the table
+  is empty and says so. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
 - **All rules**: the full corpus (**494 rules across 22 domains** as of 2026-12-23: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
@@ -6450,7 +6470,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**; it is offered after a restart too, above the restored rules (§3c, 6a). |
 | "Proposing rules could not be completed ..." after **Run what remains** | The rules the results are drawn over could not be proposed again; the inspection keeps running. | Press **Retry** in the red notice. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
-| "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
+| "N rules are listed on more than one tab" on a result | Camerata gave the results of one rule two kinds, which it should not do. Every result is still counted once, on the tab that lists it; only a count of rules added up over the tabs would count such a rule more than once. | Read what each tab says about the rule together, and report it (a fault of Camerata): **Copy for a report** copies the rules with their tabs, and no repository. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
 
 ### On the review screen
@@ -6564,7 +6584,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Projects home | **Create & open**, project name field | 1 |
 | Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
-| Projects home | "Onboarding in progress": **Continue where you left off**, **Start over** | 3 |
+| Projects home | "Onboarding in progress", "This project has an inspection" or "An inspection is running": **Continue where you left off**, **Start over** (**Confirm: clear and start over**) | 1, 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
 | Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
 | Nav row | Usage meter (click to expand), rate-limit badge | 16 |
