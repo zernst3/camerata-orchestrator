@@ -439,3 +439,469 @@ Text after:
 ```text
 The server's log gets the error's code, the name of the constraint and the stack.
 ```
+
+## Who has administrator rights (subject C3)
+
+### ARCH-RESPONSE-FIELD-PROJECTION-1
+
+The rule already covers a field that its receiver should not see. It doesn't say whether a role is one.
+
+**File:** `crates/rules/principles/api-layer/arch-response-field-projection-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+It is high at least when the field is a password hash, a token or another secret, or private data of another person, and medium for an internal note, score or price.
+```
+
+New:
+
+```text
+Who has administrator rights is such a field too, at medium, because it tells an attacker which account is worth the effort: `role` or `is_admin` in a public list of people or a public profile, and an address or a database function that says for any id, name or email address whether that person is an administrator.
+```
+
+Text after:
+
+```text
+The safest way is a list of the fields to send:
+```
+
+**File:** `crates/rules/principles/api-layer/arch-response-field-projection-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+and not an id that opens something by itself, such as an invitation;
+```
+
+New:
+
+```text
+the caller's own role; the roles of a team on a page for its members; a role that the app shows on purpose, such as a moderator in a forum or the owner of a project; a helper for access policies such as `has_role(user_id, role)`;
+```
+
+Text after:
+
+```text
+the caller's own email address, phone number or settings;
+```
+
+### SUPABASE-RLS-PERMISSIVE-TRUE-1
+
+**File:** `crates/rules/principles/supabase/rls/supabase-rls-permissive-true-1.toml`
+**Field:** directive
+**Places:** 1
+
+The Supabase guide to roles gives its table of roles no policy for `anon` or `authenticated`, "because nothing
+should read them directly"
+(https://supabase.com/docs/guides/database/postgres/custom-claims-and-role-based-access-control-rbac,
+opened on 2026-12-26).
+
+Text before:
+
+```text
+It is critical when visitors can read or change rows that are plainly private, and high or medium otherwise.
+```
+
+New:
+
+```text
+A table that says who has which role, such as `user_roles` or `admins`, is private in this sense, and a policy that lets everyone or everyone who signs up read it is medium when it holds only ids and roles. Email addresses or names in it make it as grave as other private rows. A role in a table of public profiles belongs to ARCH-RESPONSE-FIELD-PROJECTION-1. A policy that shows people their own role, or a team's roles to its members, is no fault.
+```
+
+Text after:
+
+```text
+For `authenticated` the same condition is a fault when the rows belong to a user, a customer or a team,
+```
+
+### SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1
+
+**File:** `crates/rules/principles/supabase/database-functions/supabase-func-definer-cross-tenant-read-1.toml`
+**Field:** directive
+**Places:** 1
+
+A pointer only, so that one place has one owner.
+
+Text before:
+
+```text
+When the code doesn't show whether the rows are private, the answer is "not determined" too.
+```
+
+New:
+
+```text
+A function that only answers whether a given person is an administrator, such as `is_admin(p_email)`, returns no rows and belongs to ARCH-RESPONSE-FIELD-PROJECTION-1.
+```
+
+Text after:
+
+```text
+In a function that both changes data and returns rows, look at the two separately.
+```
+
+## A message to anybody (subject C5)
+
+The new rule ARCH-MESSAGE-RECIPIENT-FIXED-1 leaves an Edge Function that checks no caller to
+SUPABASE-AUTH-EDGE-JWT-1. That rule calls a contact form correct without a word about its recipient.
+
+### SUPABASE-AUTH-EDGE-JWT-1
+
+**File:** `crates/rules/principles/supabase/auth/supabase-auth-edge-jwt-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+a function that is public on purpose and gives away nothing private, such as a health check, public data or the answer to a CORS preflight;
+```
+
+Taken out:
+
+```text
+a contact form or a sign-up that anyone is meant to send.
+```
+
+New:
+
+```text
+a contact form or a sign-up that anyone is meant to send, when the function itself sets who gets a message or what the message says.
+```
+
+Text after:
+
+```text
+A webhook whose sender nobody checks belongs to ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 alone where that rule is in your list.
+```
+
+## A debug or test address in the live app (subject C6)
+
+### ARCH-NO-TEST-BRANCH-1
+
+The rule already names a route made for tests that gives credits, and its CWE is "Active Debug Code". An
+address that skips nothing and only shows the inside of the app is missing. The title and one label change too,
+because a report prints them.
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** title
+**Places:** 1
+
+Text before:
+
+```text
+version = 3
+```
+
+Taken out:
+
+```text
+title = "Code that goes live has no branch for tests that skips or replaces a step"
+```
+
+New:
+
+```text
+title = "Code that goes live has no branch and no address that is there only for tests"
+```
+
+Text after:
+
+```text
+domain = "universal"
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** qualifies
+**Places:** 1
+
+Text before:
+
+```text
+Applies to code that goes live and acts differently for a test.
+```
+
+Taken out:
+
+```text
+There are two faults. In the first the live app can reach the branch, through a header, an address, a fixed code, a test route or a setting, and gets past a payment, a check or another step. In the second only a test run enters it, and no test runs the step that customers use.
+```
+
+New:
+
+```text
+There are three faults. In the first the live app can reach the branch, through a header, an address, a fixed code, a test route or a setting, and gets past a payment, a check or another step. In the second only a test run enters it, and no test runs the step that customers use. In the third the live app answers an address that is there only for finding faults, or runs in a debug mode.
+```
+
+Text after:
+
+```text
+Settings that choose an address or a key, stand-ins that a test hands in,
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+Code that goes live has no branch that exists only for tests and that skips or replaces a step the app relies on.
+```
+
+Taken out:
+
+```text
+The fault has two forms.
+```
+
+New:
+
+```text
+The fault has three forms.
+```
+
+Text after:
+
+```text
+First, the live app can reach the branch.
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+Name the condition and the step.
+```
+
+New:
+
+```text
+Third, the live app answers an address that was made only for finding faults or for trying something out, or it runs in a debug mode: `/api/debug` that returns settings, versions or request headers, `/api/test-email`, the example page of an error reporting service (`/sentry-example-page`), `app.run(debug=True)` in the file that the live app is started with, `DEBUG = True` in the Django settings it uses.
+```
+
+Text after:
+
+```text
+A branch that can be set off from outside is critical when it signs people in
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+One that only a test run enters is low.
+```
+
+New:
+
+```text
+An address for finding faults or a debug mode is critical when it gives out a secret or lets a caller run code, as the debugger of Werkzeug does, medium when it shows settings, versions or other insides of the app or when it sends or creates something, and low when it only shows a page or raises an error for trying out.
+```
+
+Text after:
+
+```text
+One way around is one problem, also when several files ask for the same condition.
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+whose data is all made up, also with a fixed code that works for that account alone;
+```
+
+New:
+
+```text
+an address for finding faults that exists only in development or that asks for an administrator or a secret; a health check, an address that names the running version and pages with the documentation of the API; `app.run(debug=True)` under `if __name__ == "__main__"` when another server starts the live app;
+```
+
+Text after:
+
+```text
+a captcha or a limit on requests that is skipped for a caller who sends a secret;
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** directive
+**Places:** 1
+
+Text before:
+
+```text
+such as a test header that stands in for a login, belongs to ARCH-SERVER-AUTHZ-1 alone where that rule is in your list,
+```
+
+Taken out:
+
+```text
+and so does a route made for tests that asks for no login at all.
+```
+
+New:
+
+```text
+and so does a route made for tests or for finding faults that asks for no login at all and changes or returns customers' data. A route that shows only the inside of the app is reported here, also without a login, and so is a debug mode, not by ARCH-NO-LEAKY-ERROR-DETAILS-1. A message that a caller can send to anybody through such a route belongs to ARCH-MESSAGE-RECIPIENT-FIXED-1.
+```
+
+Text after:
+
+```text
+A fixed code or password that was made for tests and that the app takes from anybody
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** label of the option that is a fault
+**Places:** 1
+
+Text before:
+
+```text
+violates = true
+```
+
+Taken out:
+
+```text
+label = "A branch made for tests skips a payment, a check or another step in code that goes live"
+```
+
+New:
+
+```text
+label = "Code that goes live holds a branch or an address that is there only for tests or for finding faults"
+```
+
+Text after:
+
+```text
+directive = "
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** why of the option that is a fault
+**Places:** 1
+
+Text before:
+
+```text
+Anybody who finds the header or the code gets the goods without paying or gets past the check.
+```
+
+New:
+
+```text
+An address that is there for finding faults shows a stranger how the app is built or what its keys are.
+```
+
+Text after:
+
+```text
+Where only a test run enters the branch, the tests pass although the step that customers use may be broken.
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** remediation of both options
+**Places:** 2
+
+Text before:
+
+```text
+password or a code that works for it alone.
+
+```
+
+New:
+
+```text
+An address for finding faults goes away, exists only in development or asks for an administrator. If it gave
+out keys or passwords, treat them as known: create new ones and switch the old ones off. When a debug mode is
+on, start the live app with a server made for that, such as Gunicorn, and read the mode from a setting that
+means off when it is missing.
+
+```
+
+Text after:
+
+```text
+Remove the branch and its setting. Verify on a test copy: send the request with the old header, code or
+```
+
+**File:** `crates/rules/principles/universal/arch-no-test-branch-1.toml`
+**Field:** sources, after the last one
+**Places:** 1
+
+Text before:
+
+```text
+title = "Express source code: a missing NODE_ENV counts as development"
+```
+
+New:
+
+```text
+# The three sources below were opened on 2026-12-26.
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/debugging/"
+title = "Flask documentation: Debugging application errors: the debugger lets a visitor run Python code and must not be on in production"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/"
+title = "Django documentation: Deployment checklist: debug is never switched on in production"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x22-V13-Configuration.md"
+title = "OWASP ASVS 5.0.0, 13.4.2: debug modes are switched off for all components in production"
+```
+
+Text after:
+
+```text
+[decision]
+```
+
+## A secret compared with plain equality (subject C2)
+
+The new rule SEC-SECRET-COMPARED-SAFELY-1 takes the place that this rule only calls a weakness.
+
+### ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1
+
+**File:** `crates/rules/principles/api-layer/arch-webhook-signature-verification-1.toml`
+**Field:** directive
+**Places:** 1
+
+A pointer only, so that one place has one owner.
+
+Text before:
+
+```text
+An HMAC compared with `==` and a missing check of the time stamp are weaknesses, but not this fault.
+```
+
+New:
+
+```text
+The plain comparison belongs to SEC-SECRET-COMPARED-SAFELY-1.
+```
+
+Text after:
+
+```text
+A list of the provider's addresses alone is no proof.
+```
