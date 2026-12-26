@@ -29,7 +29,7 @@ DAYS_AHEAD = 14
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     with ConnectionPool(
-        DATABASE_URL, min_size=2, max_size=10, kwargs={"row_factory": dict_row}
+        DATABASE_URL, min_size=2, max_size=10, kwargs={"row_factory": dict_row, "autocommit": True}
     ) as pool:
         app.state.pool = pool
         yield
@@ -125,7 +125,7 @@ def write_favourite(conn: Connection[DictRow], customer: Customer, loaf_id: int)
 
 @app.put("/me/favourites/{loaf_id}")
 def add_favourite(loaf_id: int, customer: SignedIn, conn: Db) -> Favourite:
-    """The heart beside a loaf. Favourites stand first in the customer's own list."""
+    """The heart beside a loaf."""
     loaves_on_sale(conn, {loaf_id})
     write_favourite(conn, customer, loaf_id)
     return Favourite(loaf_id=loaf_id, favourite=True)

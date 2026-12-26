@@ -89,7 +89,12 @@ the missing routes are ones that somebody calls".
 - PYTHON-FASTAPI-AUTH-DEPENDENCY-1 and PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1 say "critical" for private
   data. A protected endpoint whose data isn't private, or a change that harms nobody, has none.
 
-**Proposal:** medium for the missing CSRF check, high where it moves money or changes an account.
+The three rules for the login (Django, FastAPI, Flask) have a limit in a field, `min_severity = "medium"`.
+The model reads it as "Severity: at least medium", and the engine applies it. So these faults are never
+low, but nothing says when they are medium and when high.
+
+**Proposal:** medium for the missing CSRF check, which agrees with the limit, and high where it moves money
+or changes an account.
 
 **In the cases:** one case for each rule, with the one severity that the text names.
 

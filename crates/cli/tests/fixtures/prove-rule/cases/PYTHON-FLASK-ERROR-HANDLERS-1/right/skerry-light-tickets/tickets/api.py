@@ -19,6 +19,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     UniqueConstraint,
+    delete,
     select,
     update,
 )
@@ -202,7 +203,9 @@ def show_reservation(code: str):
 def give_back(code: str):
     reservation = own_reservation(code)
     slot_id, people = reservation.slot_id, reservation.people
-    db.session.delete(reservation)
+    gone = db.session.execute(delete(Reservation).where(Reservation.code == reservation.code))
+    if gone.rowcount == 0:
+        raise Refusal(404, "You have no reservation with this code")
     db.session.execute(
         update(Slot).where(Slot.id == slot_id).values(places_left=Slot.places_left + people)
     )

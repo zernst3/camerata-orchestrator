@@ -25,7 +25,7 @@ MAX_PAGE = 50
 
 class RouteBase(SQLModel):
     name: str = Field(min_length=1, max_length=80)
-    grade: str = Field(regex=r"^[3-9][abc]?\+?$")
+    grade: str = Field(schema_extra={"pattern": r"^[3-9][abc]?\+?$"})
     wall: str = Field(min_length=1, max_length=40)
     colour: str = Field(min_length=1, max_length=20)
 
