@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::console_nav::{
-    FocusTarget, InspectionNav, InspectionOverlay, InspectionScreen, TextFocus,
+    FocusTarget, InspectionNav, InspectionOverlay, InspectionScreen, Layer, TextFocus,
 };
 use crate::project_menu::{lines, MenuFacts, RepoStep};
 use crate::readiness::ProjectReadiness;
@@ -132,41 +132,19 @@ fn esc_goes_up_from_every_place_below_projects() {
 
 #[test]
 fn esc_closes_what_is_open_before_it_leaves_any_place() {
-    let none = Layers::default;
     for nav in every_place() {
-        for (layers, step) in [
-            (
-                Layers {
-                    palette: true,
-                    prompt: true,
-                    ..none()
-                },
-                EscStep::ClosePalette,
-            ),
-            (
-                Layers {
-                    prompt: true,
-                    walkthrough: true,
-                    ..none()
-                },
-                EscStep::ClosePrompt,
-            ),
-            (
-                Layers {
-                    walkthrough: true,
-                    ..none()
-                },
-                EscStep::ExitWalkthrough,
-            ),
-            (
-                Layers {
-                    text: TextFocus::KeepsEsc,
-                    ..none()
-                },
-                EscStep::Ignore,
-            ),
+        for (open, step) in [
+            (vec![Layer::Prompt, Layer::Palette], Layer::Palette),
+            (vec![Layer::Walkthrough, Layer::Window], Layer::Window),
+            (vec![Layer::Walkthrough], Layer::Walkthrough),
         ] {
-            assert_eq!(nav.esc_step(&layers), step, "{nav:?} {layers:?}");
+            let mut layers = Layers {
+                open,
+                ..Layers::default()
+            };
+            assert_eq!(nav.esc_step(&layers), EscStep::Close(step), "{nav:?}");
+            layers.text = TextFocus::KeepsEsc;
+            assert_eq!(nav.esc_step(&layers), EscStep::Ignore, "{nav:?}");
         }
     }
 }
@@ -183,7 +161,7 @@ fn esc_goes_up_one_level_at_a_time() {
         .open_overlay(InspectionOverlay::InspectionSettings, from("change"))
         .nav;
     let mut layers = Layers {
-        prompt: true,
+        open: vec![Layer::Overlay, Layer::Overlay, Layer::Prompt],
         ..Layers::default()
     };
     let mut app = console(MenuEntry::Inspection);
@@ -195,8 +173,14 @@ fn esc_goes_up_one_level_at_a_time() {
             app.esc_step(&layers)
         };
         match step {
-            EscStep::ClosePrompt => layers.prompt = false,
-            EscStep::CloseOverlay | EscStep::Back => inside = inside.back().nav,
+            EscStep::Close(Layer::Prompt) => {
+                layers.open.pop();
+            }
+            EscStep::CloseOverlay => {
+                layers.open.pop();
+                inside = inside.back().nav;
+            }
+            EscStep::Back => inside = inside.back().nav,
             EscStep::UpToMenu | EscStep::UpToProjects => app = app.up().nav,
             EscStep::Ignore => {}
             other => panic!("nothing else is open: {other:?}"),
@@ -206,7 +190,7 @@ fn esc_goes_up_one_level_at_a_time() {
     assert_eq!(
         steps,
         [
-            EscStep::ClosePrompt,
+            EscStep::Close(Layer::Prompt),
             EscStep::CloseOverlay,
             EscStep::CloseOverlay,
             EscStep::Back,

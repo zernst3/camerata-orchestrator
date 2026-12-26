@@ -16177,24 +16177,25 @@ and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-T
 `key_legend()` lists the menu keys and `Esc Back` on the main screen, `Esc Back` on a sub-screen and
 `Esc Close` over an overlay.
 
-**The Esc ladder.** `esc_step(&Layers)` decides what one press closes, from what is open above the
-navigation (`Layers`: where text focus is, the code viewer, the stacked view, the palette, a
-prompt and the walkthrough) and from the navigation itself. Innermost first:
+**The Esc ladder.** `esc_step(&Layers)` decides what one press closes. `Layers` holds where text
+focus is and `open`: every open layer (overlay, code viewer, stacked view, palette, prompt, any other
+window, walkthrough) in the order it was opened. In this order:
 
-1. A text field that keeps Esc (`TextFocus::KeepsEsc`, a search or name box) keeps it: `Ignore`.
-   A field that already uses Esc to cancel its holder (`TextFocus::PassesEsc`, the reason
-   prompt's text, the viewer's go-to-line box) lets the ladder go on.
-2. The code viewer, then the stacked view, then the command palette.
-3. A reason prompt, correction form or modal.
-4. The walkthrough (ruling Q8: Esc during the walkthrough exits it, on any screen).
-5. The overlay, then the sub-screen (`Back`).
-6. The main screen: up to the project menu (`UpToMenu`), then from the menu or a screen of the
-   home up to Projects (`UpToProjects`). On Projects: `Ignore`.
+1. A text field that has a use for Esc (`TextFocus::KeepsEsc`, a name box, a search box with text in
+   it) keeps it: `Ignore`. The others (`TextFocus::PassesEsc`, the reason prompt's text, the viewer's
+   go-to-line box, an empty search box) let the ladder go on. `TextFocus::search_box(text)` tells the
+   two apart.
+2. The layer opened last: `Close(layer)`, or `CloseOverlay` for an overlay. So a reason typed in the
+   code viewer closes before the viewer, and an overlay opened over a prompt closes before the
+   prompt. The one exception is the walkthrough, which exits before the overlay it stands over
+   (ruling Q8).
+3. The sub-screen (`Back`), then the main screen up to the project menu (`UpToMenu`), then the menu
+   or a screen of the home up to Projects (`UpToProjects`). On Projects: `Ignore`.
 
-The adapter performs the step: it closes its own layer for the first five kinds and calls
-`back()` for `CloseOverlay` and `Back` and `AppNav::up()` for the two that go up. Because a step
-that leaves a place is answered only when nothing above it is open, Esc never leaves one from under a prompt, the palette, the viewer, the stack
-or the walkthrough.
+The adapter performs the step: it closes the last layer of the kind named, calls `back()` for
+`CloseOverlay` and `Back` and `AppNav::up()` for the two that go up. Because a step that leaves a
+place is answered only when nothing is open over it, a window that is not in `open` would lose the
+page under it: every new window has to be a `Layer`.
 
 **The levels above a console.** `AppNav` (`crates/ui-core/src/app_nav.rs`) holds where the person
 is: Projects, a screen of the home, a project's menu or one of its consoles. `up()` goes one level
@@ -16220,8 +16221,8 @@ and, until the list is a view of the one table, `saved-inspections`) and `Inspec
 
 Tests: `crates/ui-core/src/console_nav/tests.rs` (every transition, Back from every screen and
 overlay, focus return, breadcrumb, legend, slugs and a broken console that `check_slugs`
-refuses), `tests_esc.rs` (the ladder from every screen and overlay under all 32 combinations of
-open layers, each text focus and a press-by-press walk down the whole ladder) and
+refuses), `tests_esc.rs` (the ladder from every screen and overlay with up to three open layers in
+every order, each text focus and a press-by-press walk out) and
 `tests_menu.rs` (each key, disabled items and every menu of up to six items). Run
 `cargo test -p camerata-ui-core console_nav`. `app_nav`, `project_menu` and `inspection_strip` have
 their tests beside them.

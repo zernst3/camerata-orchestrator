@@ -104,19 +104,14 @@ So what is missing is: new texts for the nine open stories, the model, the map a
 - **Mouse.** Everything is a visible button or a row. Nothing needs a double click or a right click.
 - **Moving.** Tab and Shift+Tab go from one area to the next. Arrow keys move inside an area. Enter opens.
 - **Back.** A button at the left end of the top bar, on every screen that has a level above it. In an overlay it stands at the bottom left.
-- **Esc closes one thing per press**, the innermost first:
-  1. a text field that uses Esc itself
-  2. the code viewer
-  3. the stacked view
-  4. the command palette
-  5. a reason prompt, a form or a small window
-  6. the walkthrough
-  7. the overlay
-  8. the step below the console (Schedule or an earlier inspection)
-  9. the console, up to the project menu
-  10. the project menu, up to Projects
+- **Esc closes one thing per press**, in this order:
+  1. a text field that uses Esc itself. A search box does so only while there is text in it
+  2. whatever was opened last: the code viewer, the stacked view, the command palette, a reason prompt, a form, a small window, the walkthrough or an overlay. So a reason typed in the code viewer closes before the viewer. The walkthrough goes before the overlay it stands over
+  3. the step below the console (Schedule or an earlier inspection)
+  4. the console, up to the project menu
+  5. the project menu, up to Projects
 
-  On Projects, Esc does nothing. All ten steps are in `console_nav/esc.rs`, and `app_nav.rs` goes up. Steps 9 and 10 are decision 4.
+  On Projects, Esc does nothing. The steps are in `console_nav/esc.rs`, and `app_nav.rs` goes up. Steps 4 and 5 are decision 4.
 - **Coming back** puts the focus on what opened the place, with search, filters, scroll and the selected row as they were.
 - **An unsaved field** asks before it is left, exactly where leaving a tab asks today.
 - **Top bar:** Back, breadcrumb, run status, usage meter.

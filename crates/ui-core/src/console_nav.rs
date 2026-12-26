@@ -30,7 +30,7 @@ mod esc;
 mod inspection;
 mod menu;
 
-pub use esc::{EscStep, Layers, TextFocus};
+pub use esc::{EscStep, Layer, Layers, TextFocus};
 pub use inspection::{InspectionNav, InspectionOverlay, InspectionScreen};
 pub use menu::{MenuCursor, MenuKey, MenuPress};
 

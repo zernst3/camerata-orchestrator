@@ -1,13 +1,13 @@
 //! The Esc ladder: what one Esc press closes, as a pure function of what is open.
 //!
-//! Esc closes one thing per press, innermost first. A focused text field keeps the key unless
-//! the field already uses Esc itself. Then, in order: the code viewer, the stacked view, the
-//! command palette, a reason prompt (or a correction form or modal), the walkthrough, the open
-//! overlay, the sub-screen (Back), the console up to the project menu and last the menu up to
-//! Projects, where Esc does nothing (owner's decision of 2026-12-25, which ruling Q8 had left open
-//! until the menu exists). Because the ladder only answers a step that leaves a place when nothing
-//! above it is open, Esc can never leave one from under a prompt, the palette, the viewer, the
-//! stack or the walkthrough.
+//! Esc closes one thing per press: the one opened last. So a reason typed inside the code viewer
+//! closes before the viewer, and the settings opened over a half-typed reason close before it. A
+//! focused text field keeps the key while it has a use for it. The one exception to the order is
+//! the walkthrough: it exits before the overlay it stands over, whichever came first (ruling Q8).
+//!
+//! With nothing open Esc leaves the place: the sub-screen (Back), the console up to the project
+//! menu and the menu up to Projects, where Esc does nothing (owner's decision of 2026-12-25, which
+//! ruling Q8 had left open until the menu exists).
 //!
 //! [`ConsoleNav::esc_step`] answers inside a console and
 //! [`AppNav::esc_step`](crate::app_nav::AppNav::esc_step) on Projects and on the menu.
@@ -20,49 +20,62 @@ pub enum TextFocus {
     /// Focus is not in a text field.
     #[default]
     Elsewhere,
-    /// Focus is in a text field that keeps Esc (a search box, a name field): Esc is the field's.
+    /// Focus is in a text field that keeps Esc (a search box with text in it, a name field): Esc
+    /// is the field's.
     KeepsEsc,
-    /// Focus is in a text field that already uses Esc to cancel what holds it (the reason
-    /// prompt's text, the viewer's go-to-line box): the ladder goes on to close that holder.
+    /// Focus is in a text field that has no use for Esc itself (the reason prompt's text, the
+    /// viewer's go-to-line box, an empty search box): the ladder goes on.
     PassesEsc,
 }
 
-/// What is open above the console's navigation, as the adapter sees it at the moment of the
-/// press. The overlay and the sub-screen come from [`ConsoleNav`] itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+impl TextFocus {
+    /// Focus in a search box holding `text`. Esc empties it, and once it is empty the key goes on
+    /// to what is open around it.
+    pub fn search_box(text: &str) -> Self {
+        if text.is_empty() {
+            Self::PassesEsc
+        } else {
+            Self::KeepsEsc
+        }
+    }
+}
+
+/// Something open over the screen that Esc closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layer {
+    /// An overlay of the console ([`ConsoleNav::overlay`]), one entry for each that is open.
+    Overlay,
+    CodeViewer,
+    StackedView,
+    Palette,
+    /// A reason prompt or a correction form.
+    Prompt,
+    /// Any other window: the rule detail, the review time, a help text, a question, the viewer's
+    /// key list, and the forms over Projects.
+    Window,
+    Walkthrough,
+}
+
+/// What is open above the console's screen, as the adapter sees it at the moment of the press.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layers {
     /// Where keyboard focus is.
     pub text: TextFocus,
-    /// The code viewer is open.
-    pub code_viewer: bool,
-    /// The stacked view is open.
-    pub stacked_view: bool,
-    /// The command palette is open.
-    pub palette: bool,
-    /// A reason prompt, a correction form or a modal is open.
-    pub prompt: bool,
-    /// The walkthrough is running.
-    pub walkthrough: bool,
+    /// Everything that is open, in the order it was opened. The last one is on top.
+    pub open: Vec<Layer>,
 }
 
-/// What one Esc press does. The adapter performs it: it closes its own layer for the first five
-/// that close one, calls [`ConsoleNav::back`] for [`EscStep::CloseOverlay`] and [`EscStep::Back`],
-/// and [`AppNav::up`](crate::app_nav::AppNav::up) for the two that go up.
+/// What one Esc press does. The adapter performs it: it closes its own layer for
+/// [`EscStep::Close`], calls [`ConsoleNav::back`] for [`EscStep::CloseOverlay`] and
+/// [`EscStep::Back`], and [`AppNav::up`](crate::app_nav::AppNav::up) for the two that go up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscStep {
     /// Nothing: a text field keeps the key, or there is no level above (Projects).
     Ignore,
-    /// Close the code viewer.
-    CloseCodeViewer,
-    /// Close the stacked view.
-    CloseStackedView,
-    /// Close the command palette.
-    ClosePalette,
-    /// Cancel the reason prompt, correction form or modal.
-    ClosePrompt,
-    /// Exit the walkthrough (ruling Q8).
-    ExitWalkthrough,
-    /// Close the overlay.
+    /// Close the layer of this kind that was opened last. Never [`Layer::Overlay`], which is
+    /// [`EscStep::CloseOverlay`].
+    Close(Layer),
+    /// Close the overlay showing.
     CloseOverlay,
     /// Leave the sub-screen for the main screen.
     Back,
@@ -73,34 +86,40 @@ pub enum EscStep {
 }
 
 impl Layers {
-    /// What one Esc press does to what is open above the place showing, or `None` when nothing is
-    /// open there and the place itself answers.
-    pub fn esc_step(&self) -> Option<EscStep> {
+    /// What one Esc press does on a place with nothing of its own to close: `place` when nothing
+    /// is open over it.
+    pub(crate) fn esc_step_or(&self, place: EscStep) -> EscStep {
+        self.esc_step(false, place)
+    }
+
+    /// The step, when the console has an overlay showing or not. An overlay the list does not name
+    /// stands under everything it does name.
+    fn esc_step(&self, overlay: bool, place: EscStep) -> EscStep {
         if self.text == TextFocus::KeepsEsc {
-            return Some(EscStep::Ignore);
+            return EscStep::Ignore;
         }
-        // Innermost first. Each rung is checked only when every rung above it is closed.
-        [
-            (self.code_viewer, EscStep::CloseCodeViewer),
-            (self.stacked_view, EscStep::CloseStackedView),
-            (self.palette, EscStep::ClosePalette),
-            (self.prompt, EscStep::ClosePrompt),
-            (self.walkthrough, EscStep::ExitWalkthrough),
-        ]
-        .into_iter()
-        .find_map(|(open, step)| open.then_some(step))
+        let mut from_the_top = self.open.iter().rev().copied();
+        match from_the_top.find(|layer| *layer != Layer::Overlay || overlay) {
+            // The walkthrough opens overlays itself, and Esc during it always exits it (ruling Q8).
+            Some(Layer::Overlay) if self.open.contains(&Layer::Walkthrough) => {
+                EscStep::Close(Layer::Walkthrough)
+            }
+            Some(Layer::Overlay) => EscStep::CloseOverlay,
+            Some(layer) => EscStep::Close(layer),
+            None if overlay => EscStep::CloseOverlay,
+            None => place,
+        }
     }
 }
 
 impl<S: NavScreen, O: NavPlace> ConsoleNav<S, O> {
-    /// What one Esc press does now, given what is open above the navigation.
+    /// What one Esc press does now, given what is open above the screen.
     pub fn esc_step(&self, layers: &Layers) -> EscStep {
-        layers.esc_step().unwrap_or(if self.overlay().is_some() {
-            EscStep::CloseOverlay
-        } else if self.on_main() {
+        let place = if self.on_main() {
             EscStep::UpToMenu
         } else {
             EscStep::Back
-        })
+        };
+        layers.esc_step(self.overlay().is_some(), place)
     }
 }

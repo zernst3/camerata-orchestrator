@@ -218,7 +218,7 @@ impl AppNav {
     ///
     /// [`ConsoleNav::esc_step`]: crate::console_nav::ConsoleNav::esc_step
     pub fn esc_step(&self, layers: &Layers) -> EscStep {
-        layers.esc_step().unwrap_or(match self.place {
+        layers.esc_step_or(match self.place {
             Place::Projects => EscStep::Ignore,
             Place::Home(_) | Place::Menu(_) => EscStep::UpToProjects,
             Place::Console(..) => EscStep::UpToMenu,
