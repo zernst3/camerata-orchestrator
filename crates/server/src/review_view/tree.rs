@@ -16,7 +16,7 @@ use camerata_api_types::review_view::{
 use super::ReviewComposer;
 use crate::onboard::Finding;
 use crate::report_export::tree_view::prose_flags_of;
-use crate::review_tree::{is_thrown_out_id, NodeKind, NodeLevel, TextSource, TreeNode};
+use crate::review_tree::{is_thrown_out_id, NodeKind, NodeLevel, ReviewTree, TextSource, TreeNode};
 
 /// The rank of a severity for ordering: critical first. An unknown severity sorts last.
 pub fn severity_rank(severity: &str) -> u8 {
@@ -28,6 +28,39 @@ pub fn severity_rank(severity: &str) -> u8 {
         "info" => 4,
         _ => 5,
     }
+}
+
+/// The name of each Fix by its node id: that of its first rule group in the tree's order, as the
+/// inspection data names a Fix (`report_export::tree_view`), or the title of that group's rule when
+/// the group's name says nothing ([`crate::xlsx_export::vocabulary::name_of_fix`]). A Fix none of
+/// whose rule groups is in the tree has none.
+fn fix_names(
+    tree: &ReviewTree,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> std::collections::BTreeMap<String, String> {
+    let at: HashMap<&str, usize> = tree
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.level == NodeLevel::Subgroup)
+        .map(|(i, n)| (n.id.as_str(), i))
+        .collect();
+    tree.fixes
+        .iter()
+        .filter_map(|fix| {
+            let first = fix
+                .members
+                .iter()
+                .filter_map(|m| at.get(m.as_str()))
+                .min()?;
+            let group = &tree.nodes[*first];
+            let rule = group.parent.as_deref().unwrap_or_default();
+            let rule = rule.strip_prefix("rule:").unwrap_or(rule);
+            let title = crate::xlsx_export::rule_own_name(rule, corpus).0;
+            let name = crate::xlsx_export::vocabulary::name_of_fix(&group.label, &title);
+            Some((fix.node_id(), name))
+        })
+        .collect()
 }
 
 /// The unit separator, between the parts of a cursor.
@@ -189,6 +222,7 @@ impl<'a> ReviewComposer<'a> {
         let Some(tree) = self.tree else {
             return TreeView {
                 run_id: self.inputs.run_id.to_string(),
+                fix_names: Default::default(),
                 group_reviewed: false,
                 nodes: Vec::new(),
             };
@@ -218,7 +252,9 @@ impl<'a> ReviewComposer<'a> {
                 },
                 why_business: n.why_business.clone(),
                 why_technical: n.why_technical.clone(),
-                flags: n.flags.iter().cloned().chain(prose_flags_of(n)).collect(),
+                flags: camerata_api_types::flag_words::flags_in_words(
+                    n.flags.iter().cloned().chain(prose_flags_of(n)),
+                ),
                 thrown_out: is_thrown_out_id(&n.id),
                 counts: counts
                     .get(n.id.as_str())
@@ -233,6 +269,7 @@ impl<'a> ReviewComposer<'a> {
             run_id: self.inputs.run_id.to_string(),
             group_reviewed: tree.group_reviewed,
             nodes,
+            fix_names: fix_names(tree, self.inputs.corpus),
         }
     }
 

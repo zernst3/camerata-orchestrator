@@ -1447,3 +1447,11 @@ fn a_corrected_no_on_a_row_still_held_for_a_decision_does_not_say_it_ships() {
     let card = no_card(Some(CorrectionRef::Edit("edit-000001".to_string())));
     assert!(matches!(card_state(&card), CardState::Corrected { .. }));
 }
+
+/// The workbook and the review screens say an outlier reason in the same words.
+#[test]
+fn an_outlier_reason_reads_the_same_in_the_app_and_in_the_workbook() {
+    for reason in camerata_api_types::review::OutlierReason::ALL {
+        assert_eq!(crate::tree::outlier_phrase(reason), reason.phrase());
+    }
+}

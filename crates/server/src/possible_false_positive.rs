@@ -71,9 +71,17 @@ fn spot(f: &Finding) -> Spot {
 
 /// Whether a deterministic producer wrote `f` (not the model).
 fn is_deterministic(f: &Finding) -> bool {
-    crate::ai_audit::finding_origin(f) == crate::ai_audit::Origin::Deterministic
-        && !is_reviewer_added(f)
-        && !is_agent_row(f)
+    is_outside_tool_row(f)
+        || (crate::ai_audit::finding_origin(f) == crate::ai_audit::Origin::Deterministic
+            && !is_reviewer_added(f)
+            && !is_agent_row(f))
+}
+
+/// Whether an outside tool (a linter) wrote `f`. One that waits for a reviewer because of its
+/// rule's text carries `needs-review` as that mark (`scan_tools::rule_text`): no model reported the
+/// row and calibration never rated it, so neither can doubt it.
+fn is_outside_tool_row(f: &Finding) -> bool {
+    f.preview && camerata_api_types::snippet::is_outside_tool(f.preview_tool.as_deref())
 }
 
 /// Whether the agent finder wrote `f`: a problem (it carries the finder's captures) or one of its
@@ -108,7 +116,7 @@ pub fn reasons_of(f: &Finding, deterministic_peer: bool) -> Vec<FpReason> {
             if agent {
                 low_confidence(f)
             } else {
-                calibration_doubts(f)
+                !is_outside_tool_row(f) && calibration_doubts(f)
             },
         ),
         (FpReason::TestCodeOnly, in_test_code_only(f)),

@@ -1260,6 +1260,7 @@ const BOOKKEEPING_KEY_NAMES: [&str; 47] = [
     "detail_source",
     "detail_rejection",
     "also_seen_by",
+    "code_line",
     "evidence_unverified",
     "evidence_unverified_sites",
     // #559: when the export re-check first held the row.

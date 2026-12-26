@@ -205,6 +205,26 @@ impl DupIndex {
     }
 }
 
+impl DupLink {
+    /// What the other cause is about: the name of its rule group, or, for a rule's "no shared
+    /// cause found" group and a group with no name, the headline of the row the link points at. The
+    /// review screen and the internal workbook both name a cause by it. `label` is the group's name
+    /// in the review tree and `row` the linked row, where they are known.
+    pub fn title(&self, label: Option<&str>, row: Option<&Finding>) -> String {
+        label
+            .filter(|l| {
+                !crate::xlsx_export::vocabulary::group_name_says_nothing(l)
+                    && !self.group_id.ends_with("/0")
+            })
+            .map(str::to_string)
+            .or_else(|| {
+                row.map(crate::ai_audit::finding_headline)
+                    .filter(|h| !h.trim().is_empty())
+            })
+            .unwrap_or_else(|| self.rule_id.clone())
+    }
+}
+
 /// The Fix id of a row and the carried place it shares with other rows, read from the review tree.
 #[allow(clippy::type_complexity)]
 fn lookups<'a>(

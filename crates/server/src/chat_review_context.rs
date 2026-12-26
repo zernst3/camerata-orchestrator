@@ -215,11 +215,9 @@ pub(crate) fn row_block(
             short(&f.detail, MAX_TEXT_CHARS)
         ));
     }
-    if !f.snippet.trim().is_empty() {
-        out.push_str(&format!(
-            "    evidence: {}\n",
-            short(&f.snippet, MAX_TEXT_CHARS)
-        ));
+    let shown = crate::scan_tools::code_line::shown_code(f);
+    if !shown.trim().is_empty() {
+        out.push_str(&format!("    evidence: {}\n", short(shown, MAX_TEXT_CHARS)));
     }
     if let Some(stage1) = f
         .captures

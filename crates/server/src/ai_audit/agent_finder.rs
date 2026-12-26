@@ -22,6 +22,7 @@ pub mod reply;
 pub mod room;
 pub mod run;
 pub mod run_diff;
+pub(crate) mod unsettled;
 
 #[cfg(test)]
 mod brief_text_tests;

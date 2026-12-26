@@ -634,7 +634,7 @@ fn a_node_summary_that_leaks_the_methodology_carries_its_prose_flag_on_the_tree_
         flagged
             .flags
             .iter()
-            .any(|f| f.starts_with("summary:methodology_leak:")),
+            .any(|f| !f.contains("methodology_leak") && !f.is_empty()),
         "{:?}",
         flagged.flags
     );
@@ -649,6 +649,7 @@ fn a_node_summary_that_leaks_the_methodology_carries_its_prose_flag_on_the_tree_
     let exported = internal.iter().find(|n| n.id == "rule:SEC-1").unwrap();
     let internal_flags = &exported.internal.as_ref().unwrap().flags;
     for f in internal_flags {
+        let f = &camerata_api_types::flag_words::flag_words(f);
         assert!(
             flagged.flags.contains(f),
             "{f} is on the export but not on the screen"

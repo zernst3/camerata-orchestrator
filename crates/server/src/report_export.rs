@@ -1257,7 +1257,7 @@ pub fn build_report_json_with_counts(
                     repo: f.repo.clone(),
                     path: f.path.clone(),
                     line: f.line,
-                    snippet: cap_snippet(&f.snippet),
+                    snippet: cap_snippet(crate::scan_tools::code_line::shown_code(f)),
                     detail,
                     severity: severity.clone(),
                     // C4-P3: calibration's own effort, else the rule's authored effort band —
@@ -3057,6 +3057,7 @@ mod wo9 {
     mod possible_dup_tests;
     mod possible_fp_tests;
     mod readme_tests;
+    mod result_texts_tests;
     mod review_level_tests;
     mod row_set_tests;
     mod signature_tests;

@@ -278,7 +278,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Row id | A short code that names one source row: one rule at one place. It is the same in every file of this package. A source row behind another row, such as a collapsed source, carries that row's Row id. | The technical columns; All source rows |
 | Fix id | A code that names one fix. It matches a row of the Fix plan. | The technical columns |
 | Rule ids | Every rule id behind a problem: its own rule and any rule that flagged the same place. | The technical columns of All problems |
-| Review level | How closely the problem was reviewed, in the engine's own words. | The technical columns |
+| Review level | How closely the problem was reviewed. The data files name the same levels for programs. | The technical columns |
 | Merged into | The Row id of the problem a reviewer merged this one into. | The technical columns; Reviewer decisions |
 | Reviewer edited | Yes when a reviewer changed the text of this row. | The technical columns |
 | Edit ids | The ids of the reviewer's edits to this row. | The technical columns |
