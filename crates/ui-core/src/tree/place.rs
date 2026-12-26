@@ -160,6 +160,8 @@ pub fn place_plan(
         by_name: None,
         hidden_by_view: 0,
         head_by_name: None,
+        major: Vec::new(),
+        on_another_list: Vec::new(),
         seen: if carrier.place_members.is_empty() {
             std::iter::once(SeenMember {
                 key: carrier.site_key.clone(),

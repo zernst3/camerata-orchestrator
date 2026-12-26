@@ -180,7 +180,7 @@ pub fn tree_keys_armed(focus: PaneFocus) -> bool {
 /// the stacked view, and E, M, A and U open the site detail's forms.
 pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     if armed {
-        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack"
+        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack \u{b7} S settings"
     } else if prompt_open {
         "Keys are off while you type. Enter commits, Esc cancels."
     } else {

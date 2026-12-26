@@ -186,7 +186,7 @@ pub fn tasks_text(t: &TaskHeadline, f: &FixHeadline) -> Option<String> {
 }
 
 /// What the tree column says when there is no inspection (spec section 5, "Empty").
-pub const NO_INSPECTION: &str = "No inspection to review. Run a scan or open a saved inspection.";
+pub const NO_INSPECTION: &str = "No inspection to review. Run an inspection or open a saved one.";
 
 /// The muted banner on an old inspection the group reviewer never read (spec section 5).
 pub const NOT_GROUP_REVIEWED: &str =

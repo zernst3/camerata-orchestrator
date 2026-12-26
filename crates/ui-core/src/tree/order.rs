@@ -1,16 +1,20 @@
 //! The order of the one table (#1588): the rows under their category, rule and group, or one flat
 //! list with no group rows.
 //!
-//! The old Queue had four order presets ([`OrderPreset`]). The one table keeps the two that still
-//! mean something here: grouped under the category (`Area first`, the default) and one flat
-//! list (`Flat`). Rows keep the tree's order in both, so the arrow keys walk the rows in the order
-//! they are drawn.
+//! The old Queue had four order presets ([`OrderPreset`]). The one table keeps three ways to read
+//! it: grouped under the category (`Area first`, the default), one flat list in the same order
+//! (`Flat`), and one flat list with the worst severity first (`Critical first`, #1624). The arrow
+//! keys walk the rows in the order they are drawn, whichever it is: the table and the cursor ask
+//! the one [`ReviewOrder::sort_rows`].
 //!
-//! The choice is saved where the old Queue saved its preset: the draft's `order_preset`. The two
+//! The choice is saved where the old Queue saved its preset: the draft's `order_preset`. The
 //! orders are read from and written to that one field ([`ReviewOrder::from_preset`],
 //! [`ReviewOrder::saved_as`]), so the draft's shape does not change.
 
+use camerata_api_types::review_view::SiteRow;
+
 use crate::order_preset::OrderPreset;
+use crate::triage::severity_rank;
 
 /// How the one table lays out its rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -20,17 +24,25 @@ pub enum ReviewOrder {
     CategoryFirst,
     /// One list of rows, no group rows, in the same order.
     Flat,
+    /// One list of rows, no group rows, the worst severity first. Rows of one severity keep the
+    /// tree's order.
+    CriticalFirst,
 }
 
 impl ReviewOrder {
     /// Every order, in the order the select lists them.
-    pub const ALL: [ReviewOrder; 2] = [ReviewOrder::CategoryFirst, ReviewOrder::Flat];
+    pub const ALL: [ReviewOrder; 3] = [
+        ReviewOrder::CategoryFirst,
+        ReviewOrder::Flat,
+        ReviewOrder::CriticalFirst,
+    ];
 
     /// The words the select shows.
     pub fn label(self) -> &'static str {
         match self {
             ReviewOrder::CategoryFirst => "Area first",
             ReviewOrder::Flat => "Flat",
+            ReviewOrder::CriticalFirst => "Critical first",
         }
     }
 
@@ -39,6 +51,7 @@ impl ReviewOrder {
         match self {
             ReviewOrder::CategoryFirst => "category-first",
             ReviewOrder::Flat => "flat",
+            ReviewOrder::CriticalFirst => "critical-first",
         }
     }
 
@@ -56,14 +69,18 @@ impl ReviewOrder {
             ReviewOrder::Flat => {
                 "Every row read in one list, no group rows, in the same order; the arrow keys walk the rows"
             }
+            ReviewOrder::CriticalFirst => {
+                "Every row read in one list, no group rows, critical first, then high, medium and low"
+            }
         }
     }
 
-    /// The order a saved preset means here: the old Queue's flat preset (`Critical first`) is
-    /// `Flat`, the grouped ones are `Area first`.
+    /// The order a saved preset means here: `Critical first` is the same in both, the grouped ones
+    /// are `Area first`.
     pub fn from_preset(preset: OrderPreset) -> ReviewOrder {
         match preset {
-            OrderPreset::CriticalFirst => ReviewOrder::Flat,
+            OrderPreset::CriticalFirst => ReviewOrder::CriticalFirst,
+            OrderPreset::Flat => ReviewOrder::Flat,
             OrderPreset::Curated | OrderPreset::ByFile | OrderPreset::ByRule => {
                 ReviewOrder::CategoryFirst
             }
@@ -79,7 +96,17 @@ impl ReviewOrder {
         }
         match self {
             ReviewOrder::CategoryFirst => OrderPreset::Curated,
-            ReviewOrder::Flat => OrderPreset::CriticalFirst,
+            ReviewOrder::Flat => OrderPreset::Flat,
+            ReviewOrder::CriticalFirst => OrderPreset::CriticalFirst,
+        }
+    }
+
+    /// Put `rows`, given in the tree's order, in this order. The table's rows and the cursor's
+    /// stops both come through here, so the keys never walk another order than the one drawn.
+    pub fn sort_rows<T>(self, rows: &mut [T], row: impl Fn(&T) -> &SiteRow) {
+        if self == ReviewOrder::CriticalFirst {
+            // Stable: rows of one severity stay as the tree has them.
+            rows.sort_by_key(|r| severity_rank(&row(r).severity));
         }
     }
 
@@ -94,9 +121,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_select_offers_category_first_then_flat() {
+    fn the_select_offers_category_first_then_the_two_flat_lists() {
         let labels: Vec<_> = ReviewOrder::ALL.iter().map(|o| o.label()).collect();
-        assert_eq!(labels, ["Area first", "Flat"]);
+        assert_eq!(labels, ["Area first", "Flat", "Critical first"]);
         assert_eq!(ReviewOrder::default(), ReviewOrder::CategoryFirst);
         for order in ReviewOrder::ALL {
             assert_eq!(ReviewOrder::from_slug(order.slug()), Some(order));
@@ -105,12 +132,17 @@ mod tests {
         assert_eq!(ReviewOrder::from_slug("critical_first"), None);
         assert!(ReviewOrder::CategoryFirst.grouped());
         assert!(!ReviewOrder::Flat.grouped());
+        assert!(!ReviewOrder::CriticalFirst.grouped());
     }
 
     #[test]
     fn a_preset_the_old_queue_saved_reads_as_the_order_it_means() {
         assert_eq!(
             ReviewOrder::from_preset(OrderPreset::CriticalFirst),
+            ReviewOrder::CriticalFirst
+        );
+        assert_eq!(
+            ReviewOrder::from_preset(OrderPreset::Flat),
             ReviewOrder::Flat
         );
         for grouped in [
@@ -134,13 +166,13 @@ mod tests {
             OrderPreset::ByFile
         );
         assert_eq!(
-            ReviewOrder::Flat.saved_as(OrderPreset::CriticalFirst),
+            ReviewOrder::CriticalFirst.saved_as(OrderPreset::CriticalFirst),
             OrderPreset::CriticalFirst
         );
         // A change is saved as the preset that reads back as the new order.
         assert_eq!(
             ReviewOrder::Flat.saved_as(OrderPreset::ByRule),
-            OrderPreset::CriticalFirst
+            OrderPreset::Flat
         );
         assert_eq!(
             ReviewOrder::CategoryFirst.saved_as(OrderPreset::CriticalFirst),
@@ -152,6 +184,7 @@ mod tests {
                 OrderPreset::ByFile,
                 OrderPreset::ByRule,
                 OrderPreset::CriticalFirst,
+                OrderPreset::Flat,
             ] {
                 assert_eq!(ReviewOrder::from_preset(order.saved_as(saved)), order);
             }
@@ -221,6 +254,31 @@ mod flat_cursor_tests {
             tab: StateTab::Unresolved,
             ..ViewState::default()
         });
+        assert_eq!(state.visible(&index), drawn(&index, &state));
+    }
+
+    /// Critical first: the worst rows lead, rows of one severity stay in the tree's order, and
+    /// the cursor walks what is drawn.
+    #[test]
+    fn critical_first_leads_with_the_worst_and_the_cursor_walks_what_is_drawn() {
+        let (index, mut state) = loaded();
+        state.set_order(&index, ReviewOrder::Flat);
+        let flat = ordered_sites(&index, &state);
+        state.set_order(&index, ReviewOrder::CriticalFirst);
+        let worst = ordered_sites(&index, &state);
+        let ranks: Vec<u8> = worst
+            .iter()
+            .map(|(_, r)| crate::triage::severity_rank(&r.severity))
+            .collect();
+        assert!(ranks.windows(2).all(|w| w[0] <= w[1]));
+        assert!(ranks.first() < ranks.last(), "more than one severity");
+        for severity in crate::triage::CALIBRATED_SEVERITIES {
+            let of = |rows: &[(String, Arc<SiteRow>)]| -> Vec<String> {
+                let hits = rows.iter().filter(|(_, r)| r.severity == severity);
+                hits.map(|(n, r)| format!("{n} {}", r.site_key)).collect()
+            };
+            assert_eq!(of(&worst), of(&flat), "{severity}");
+        }
         assert_eq!(state.visible(&index), drawn(&index, &state));
     }
 
