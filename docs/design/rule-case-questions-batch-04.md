@@ -114,11 +114,13 @@ text rates both of its situations: low and medium. The kind with the missing nam
 
 ## How the cases were checked
 
-Beyond the tests in `prove_rule_cases.rs`, the code was type checked with the library versions it
+Beyond the tests in `prove_rule_cases.rs`, the TypeScript was type checked with the library versions it
 names. All schemas and migrations ran on PostgreSQL 16. The apps ran on both sides, apart from the print
 shop of ARCH-CURRENCY-CONSISTENCY-1, which needs Stripe: there only the types and the schema were
 checked. In the others the planted fault showed in `fault` and was gone in `right`. For the mild pairs,
-where nothing goes wrong yet, only that the app works was confirmed.
+where nothing goes wrong yet, only that the app works was confirmed. After their run the two Express apps
+(SQL-PRIVILEGED-WRITE-AUDIT-1 and ARCH-EXPAND-CONTRACT-1) got the named import of `express-rate-limit`;
+that was type checked and not run again.
 
 ## The test tool
 
