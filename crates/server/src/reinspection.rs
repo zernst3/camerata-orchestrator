@@ -4,7 +4,11 @@
 //! "this is the same problem" or "this place was fixed" across two commits, it has to know where
 //! the original place went. [`diff_map`] answers that from the git diff between the two commits.
 //! [`importers`] finds the files that import a changed file, which a Govern re-inspection reads
-//! too when its setting is ticked (#791).
+//! too when its setting is ticked (#791). [`earlier`] is the record that links an inspection to the
+//! delivered one it continues from and [`delivered`] the frozen copy of what was delivered (#416,
+//! #417); both are described in `docs/design/inspection-after-fixes.md`.
 
+pub mod delivered;
 pub mod diff_map;
+pub mod earlier;
 pub mod importers;

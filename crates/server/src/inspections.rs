@@ -118,6 +118,15 @@ pub struct InspectionEntry {
     /// for an inspection recorded before snapshots were kept, or whose run kept none.
     #[serde(default)]
     pub rule_digest: Option<String>,
+    /// The delivered inspection this one continues from (#416); `None` for a first inspection and
+    /// for one saved before the link was kept ([`crate::reinspection::earlier::linked_to`] reads
+    /// both).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<crate::reinspection::earlier::EarlierInspection>,
+    /// The rows of each client package made from this entry, frozen when it was released (#417),
+    /// oldest first. Never changed: a later export adds its own. Empty when none was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered: Vec<crate::reinspection::delivered::DeliveredRows>,
     /// Set when an alternatives rescan was merged into this entry's report in the app
     /// ([`InspectionStore::update_latest_report`]). A report replaced from a run's folder would
     /// drop that merge, so the import refuses to replace an amended entry.
@@ -146,6 +155,8 @@ impl InspectionEntry {
             package: None,
             earlier_packages: Vec::new(),
             rule_digest: None,
+            earlier: None,
+            delivered: Vec::new(),
             amended: false,
             report,
         }
@@ -595,6 +606,31 @@ impl InspectionStore {
         };
         if let Some(earlier) = entry.package.replace(package) {
             entry.earlier_packages.push(earlier);
+        }
+        self.persist_locked(project_id, list).map(|()| true)
+    }
+
+    /// Keep the rows of a released client package (#417) on the entry that recorded it. The same
+    /// package twice is kept once. `Ok(false)` when no entry of the project has the package.
+    pub fn keep_delivered(
+        &self,
+        project_id: &str,
+        rows: crate::reinspection::delivered::DeliveredRows,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().rev().find(|e| {
+            e.package
+                .iter()
+                .chain(&e.earlier_packages)
+                .any(|p| p.zip_sha256 == rows.package.0)
+        }) else {
+            return Ok(false);
+        };
+        if entry.delivered.iter().all(|d| d.package != rows.package) {
+            entry.delivered.push(rows);
         }
         self.persist_locked(project_id, list).map(|()| true)
     }

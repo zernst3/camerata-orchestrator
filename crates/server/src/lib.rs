@@ -1265,6 +1265,12 @@ impl AppState {
         // The rules the run kept, copied beside the inspection (#560): an imported run (#562)
         // keeps them the same way as an app scan.
         entry.rule_digest = self.keep_run_rule_snapshot(project_id, report.run_id.as_deref());
+        // The delivered inspection the run continues from (#416), as the run recorded it.
+        entry.earlier = report
+            .run_id
+            .as_deref()
+            .and_then(|run| crate::run_store::read_record(run).ok())
+            .and_then(|record| record.earlier);
         self.inspections.append(entry).map(Some)
     }
 
