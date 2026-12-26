@@ -45,7 +45,7 @@
 "ARCH-DEAD-CODE-1" = { version = 7, hash = "sha256:1ab0e72c348489faa302482a88ad69b86cf042fdb4a835ca361a1e6db99a785b" }
 "ARCH-DESTRUCTIVE-MIGRATION-1" = { version = 3, hash = "sha256:a198df52130f8eda9b451ec0c30f98d31df9cb0d843e278e6a2f4f5d0e787ad1" }
 "ARCH-ERROR-REPORTING-1" = { version = 2, hash = "sha256:b47796011ba103a2cc85d36a397e689399efc705a7a9499bfe071e70c22266d0" }
-"ARCH-EXACT-DECIMALS-1" = { version = 11, hash = "sha256:3210e152392d81abf272a441efaf57fd426f434297055daae8bf75df4330590d" }
+"ARCH-EXACT-DECIMALS-1" = { version = 12, hash = "sha256:62bce0090ef1e4075920b4587751fe6c687fa2a31736017dc46b02bea1dbb1ae" }
 "ARCH-EXPAND-CONTRACT-1" = { version = 7, hash = "sha256:0dad8b71299d3046f64aac5f633350dfa02b734788ac04ca5d2f045ab035737b" }
 "ARCH-EXTERNAL-EFFECT-RECORDED-1" = { version = 3, hash = "sha256:958f9791a3be7530cfb77a2d8a6e700d1aa507c9893d34469c8a1b5fc4adb0c7" }
 "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1" = { version = 2, hash = "sha256:fd9cc663c0efccf6f15200b13cc98571b1fcbef7cbceb6127a3051c32c124238" }
@@ -438,7 +438,7 @@
 "SQL-AUDIT-COLUMNS-1" = { version = 4, hash = "sha256:22ba093e6bf958f56c926d2267165fe437ca7236d0fbe437040e067a1a7088e1" }
 "SQL-DB-INDEX-1" = { version = 9, hash = "sha256:21b41ccacb13f8eafc2bab43cd4d282d0a5b57f04543eb57b08d618e6ad2a107" }
 "SQL-DB-INDEX-2" = { version = 7, hash = "sha256:b681da6647ac226f820ff2820a344df8505176ecf384a8e61ba1ae9c40abfa56" }
-"SQL-DB-NPLUSONE-1" = { version = 7, hash = "sha256:d13238a3c9f5ef938559120bdbc37fda52196d0124d2df00d440b40a36a2afed" }
+"SQL-DB-NPLUSONE-1" = { version = 8, hash = "sha256:e443ced02c6faee2a5f705c7f5d5b2dfb0d6e63d58699fe908d62ad4664a8bff" }
 "SQL-ENUM-TEXT-CONSTRAINT-1" = { version = 9, hash = "sha256:9b1e9f76994c2b59f1ff4e3f9caec08b07267e139233d4a2aa1b31621f3eef11" }
 "SQL-FK-CASCADE-FINANCIAL-1" = { version = 8, hash = "sha256:414c959f606af1cd76c7e0c250ad70c3a8eb472f4a8363622fa81013d0a3bb7b" }
 "SQL-INVARIANTS-CONSTRAINTS-1" = { version = 7, hash = "sha256:2b29a0a4bafe9f0286fa4c7803ca754a8d930f98221a07a4fca22aa41cd2b3ee" }

@@ -72,10 +72,9 @@ struct Seen {
     files: BTreeMap<String, String>,
 }
 
-/// The text of a file in the room, without the line numbers in front.
-fn text_of(room: &Room, path: &str) -> String {
-    let read = room.read_plain(path, 1, usize::MAX).expect("the file");
-    let lines = read.text.lines();
+/// Text that the room serves with a line number in front of each line, without the numbers.
+fn unnumbered(text: &str) -> String {
+    let lines = text.lines();
     lines
         .map(|l| l.split_once('\t').map_or(l, |(_, text)| text).to_string() + "\n")
         .collect()
@@ -96,7 +95,8 @@ impl Reviewer {
             ];
         }
         let mut seen = self.seen.lock().unwrap();
-        let checklist = text_of(room, "_camerata/checklist.md");
+        let read = room.read_plain("_camerata/checklist.md", 1, usize::MAX);
+        let checklist = unnumbered(&read.expect("the checklist").text);
         for part in checklist.split("\n## ").skip(1) {
             if let Some((rule, _)) = part.split_once(": ") {
                 seen.checklist.insert(rule.to_string(), part.to_string());
@@ -104,7 +104,8 @@ impl Reviewer {
         }
         let mut steps = Vec::new();
         for (path, count) in room.piece_line_counts() {
-            seen.files.insert(path.clone(), text_of(room, &path));
+            let text = room.piece_file_text(&path).expect("a file of the piece");
+            seen.files.insert(path.clone(), unnumbered(&text));
             steps.push(ScriptStep::Read {
                 path,
                 first_line: 1,
@@ -360,7 +361,7 @@ fn a_prisma_schema_is_counted_and_not_listed_as_unread() {
     assert_eq!(with.total_files, without.total_files + 1);
     assert_eq!(
         with.total_lines,
-        without.total_lines + SCHEMA.lines().count()
+        without.total_lines + SCHEMA.lines().filter(|l| !l.is_empty()).count()
     );
     assert!(
         !with
@@ -369,6 +370,29 @@ fn a_prisma_schema_is_counted_and_not_listed_as_unread() {
             .any(|g| g.files.iter().any(|f| f.path.ends_with(".prisma"))),
         "{:?}",
         with.not_read
+    );
+}
+
+/// A token in a schema is found without a model.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_secret_in_a_prisma_schema_is_found() {
+    const PATH: &str = "prisma/schema.prisma";
+    let _env = no_downloads();
+    // Put together here, so no file of this repository holds the shape of a token.
+    let token = format!("ghp_{}", "0123456789".repeat(4));
+    let schema = SCHEMA.replace(
+        "provider = \"postgresql\"",
+        &format!("provider = \"postgresql\"\n  // the token of the build: {token}"),
+    );
+    let dir = app(&[("package.json", PRISMA_TOOL), (PATH, &schema), PAGE]);
+    let (report, _) = inspect(&dir, &[], Vec::new()).await;
+    let found = report.findings.iter().filter(|f| f.path == PATH);
+    let rules: Vec<&str> = found.map(|f| f.rule_id.as_str()).collect();
+    assert!(
+        rules.contains(&"SEC-NO-HARDCODED-SECRETS-1"),
+        "{:?}",
+        report.findings
     );
 }
 
@@ -746,6 +770,7 @@ async fn an_inspection_of_a_saved_project_names_the_rules_and_asks_none_of_them(
     let dir = app(&[
         ("package.json", PRISMA_TOOL),
         ("prisma/schema.prisma", SCHEMA),
+        PAGE,
     ]);
     let mut saved = offered(&dir).await;
     saved.retain(|r| r.id == DECIMALS);

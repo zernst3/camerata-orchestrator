@@ -738,14 +738,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Pydantic) and a `build.sbt` naming Spring shows **Spring**. They are read for the stack only:
    not inspected, billed or counted, and Coverage lists them as before.
 
-   **Database libraries of JavaScript apps.** Prisma (also a `.prisma` schema alone), Drizzle, TypeORM,
-   Sequelize, Knex, Kysely, MikroORM, node-postgres, Postgres.js, mysql2 and better-sqlite3 show as a
-   chip and bring the database rules, with no SQL file needed. Mongoose, the MongoDB driver and Prisma
-   or MikroORM on MongoDB bring only the rules that make sense without tables. The library has to be a
-   dependency of the app or be used in its code: a comment, a lock file, a test or a development
-   dependency that no code uses is not enough. A project saved before keeps its choices. The next
-   inspection then names the rules that are offered now and are not part of it, and the operator adds
-   them in **Rules**.
+   **Database libraries of JavaScript apps.** Prisma (also a `.prisma` schema alone, and Prisma 8),
+   Drizzle, TypeORM, Sequelize, Knex, Kysely, MikroORM, node-postgres, Postgres.js, mysql, mysql2 and
+   better-sqlite3 show as a chip and bring the database rules, with no SQL file needed. Mongoose, the
+   MongoDB driver, Firestore and Prisma or MikroORM on MongoDB bring only the rules that make sense
+   without tables. The library has to be a dependency of the app or be used in its code: a comment, a
+   lock file, anything in a test folder or a development dependency that no code uses is not enough.
+
+   A `.prisma` file is read like code. It counts as lines, so it is part of the price, and it is
+   searched for secrets.
+
+   A project saved before keeps its choices. When it holds none of the rules that such a library
+   brings, the inspection says so in one line: "this app uses Prisma, and 15 database rules for it are
+   not part of this inspection", with their IDs. To run them, choose them in **Rules**. Once one of
+   them is chosen, the line stays away.
+
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
    example "Blockchain client (ethers)". The libraries are `ethers`, `viem`, `web3`, `wagmi`,
@@ -974,7 +981,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    and Coverage says so: "2 files were not searched for secrets: 1 over 20 MB, 1 past the 200 MB
    search budget for one run". A file excluded by agreement is never opened, so it is named there too ("3 excluded by
    agreement"). A hand-written file of a type the inspection does not read yet (Razor views,
-   project and solution files, schemas, some scripts and templates) is never silent either: it is not read, billed or
+   project and solution files, GraphQL and Protobuf schemas, some scripts and templates) is never silent either: it is not read, billed or
    searched for secrets, and `camerata count`, the start warning and Coverage list it as "this file type is not
    inspected yet" ("not billed" in Coverage). `camerata count` tallies them by type ("300 .cshtml, 12 .csproj")
    beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package

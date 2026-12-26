@@ -3398,21 +3398,41 @@ not call it before they are there.
 - **To name one more outside service**, add a row to `COMPANIES` with its packages and its hosts. A
   library that is not in the table is not named, because the code does not say that it talks to a
   company.
+
 ### JavaScript database libraries (`onboard/propose/db_libraries.rs`, #1735)
 
-One table maps package
-names to a label, and `FRAMEWORK_DOMAINS` maps the label to `sql`, as for SeaORM, SQLAlchemy and GORM.
-Evidence is a `package.json` that names the package under `dependencies`, `optionalDependencies` or
-`peerDependencies`, code outside the test folders that imports it (read from the syntax tree, a Deno
-`npm:` specifier included and a type import not) or a `.prisma` file with a `datasource` block. A
-package under `devDependencies` that no code imports, a lock file, a comment or a text is not
-evidence. Prisma whose schemas all name MongoDB, MikroORM's MongoDB driver, Mongoose and the MongoDB
-driver map to `document-db`, a group with no folder: a rule that makes sense without tables joins it
-with `extra_domains`. A library with an empty row (Neo4j) is named in Coverage as read under the
-general rules only. `newly_offered_database_rules` writes one operator line on the run when a library
-brings rules that the project's saved selection does not hold and that it was not offered before; the
-selection itself is never changed. The four rules with the `sql_tables` locator read a `.prisma` file
-or a model in code whole, because a locator says nothing about a file outside its language.
+`DB_LIBRARIES` maps package names to a label, and `FRAMEWORK_DOMAINS` maps the label to `sql`, as for
+SeaORM, SQLAlchemy and GORM. Where each package was checked, the decisions and the open questions are
+in `docs/design/js-database-libraries.md`.
+
+`DbEvidence` takes in one file after another (`read`) and is asked at the end (`labels`), because a
+Prisma schema and the package that names its database are often two files. What counts:
+
+- a `package.json` that names the package under `dependencies`, `optionalDependencies` or
+  `peerDependencies`
+- code that imports it, read from the syntax tree, a Deno `npm:` specifier included and a type import
+  not. Only a file with a package name where an import could have it is parsed
+  (`may_import_a_library`), so a page full of `.jpg` isn't parsed for `pg`.
+- a `.prisma` file with a `datasource` block or with a model and no block (Prisma 8). A block that
+  names MongoDB sets `Prisma on MongoDB`.
+- for Firestore also `firestore.rules`, `firestore.indexes.json` and the Flutter package
+
+A file in a test folder is dropped before anything else is asked. A package under `devDependencies`
+that no code imports, a lock file, a comment and a text are not evidence.
+
+`.prisma` is in `CODE_EXTS` (`onboard/files.rs`), so an inspection reads, counts and bills it and
+searches it for secrets. The three rules with the `sql_tables` locator read a schema in code whole,
+because a locator says nothing about a file outside its language.
+
+Mongoose, the MongoDB driver, Firestore and Prisma or MikroORM on MongoDB map to `document-db`, a
+domain with no folder: a rule that makes sense without tables joins it with `extra_domains`. A
+library with an empty row (Neo4j) is named in Coverage as read under the general rules only.
+
+`newly_offered_database_rules` writes one operator line on the run when a library brings rules and
+the project's saved selection holds none of them. The selection itself is never changed.
+
+**To add a library**, add a row to `DB_LIBRARIES` and one to `FRAMEWORK_DOMAINS`, with a case in
+`propose/db_library_tests.rs`, and note in the design document where its name was checked.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
