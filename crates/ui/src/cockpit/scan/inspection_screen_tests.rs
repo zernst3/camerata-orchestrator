@@ -984,9 +984,7 @@ async fn opening_review_settings_repeats_no_control_id_and_a_finder_change_still
         "before Review"
     );
 
-    screen.click("review-open");
-    screen.pump(600).await;
-    screen.click("review-lane-settings");
+    screen.click_control("review-settings");
     screen.pump(600).await;
     let html = screen.html();
     assert!(

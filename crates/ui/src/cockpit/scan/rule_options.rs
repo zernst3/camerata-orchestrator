@@ -25,6 +25,17 @@ pub(in crate::cockpit) struct RuleOptionEntry {
     pub record: Option<camerata_api_types::audit::RuleConvention>,
 }
 
+/// The rules the inspection evaluated that have a choice: what the Rule options button counts and
+/// its view lists.
+pub(super) fn multi_option_rules<'a>(
+    proposed_rules: &'a [ProposedRuleView],
+    recommendations: &'a std::collections::HashMap<String, RuleRecommendationView>,
+) -> impl Iterator<Item = &'a ProposedRuleView> {
+    proposed_rules
+        .iter()
+        .filter(|r| recommendations.contains_key(&r.id) && r.options.len() >= 2)
+}
+
 /// Every multi-option rule the inspection evaluated, in rule id order, joined into the lines both
 /// surfaces draw. PURE: the same inputs always give the same lines, and a rule with no findings
 /// is a normal entry (the review is of the option, not of the violations).
@@ -37,10 +48,8 @@ pub(in crate::cockpit) fn rule_option_entries(
     pending: &std::collections::HashMap<String, String>,
     accepted: &std::collections::HashSet<String>,
 ) -> Vec<RuleOptionEntry> {
-    let mut rules: Vec<&ProposedRuleView> = proposed_rules
-        .iter()
-        .filter(|r| recommendations.contains_key(&r.id) && r.options.len() >= 2)
-        .collect();
+    let mut rules: Vec<&ProposedRuleView> =
+        multi_option_rules(proposed_rules, recommendations).collect();
     rules.sort_by(|a, b| a.id.cmp(&b.id));
 
     // rule_id -> finding count (0 for a clean rule) + the option id its findings were actually

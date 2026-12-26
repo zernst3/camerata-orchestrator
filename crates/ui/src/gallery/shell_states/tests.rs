@@ -22,14 +22,17 @@ fn shell_empty_says_there_is_no_inspection_and_has_no_strip() {
     let html = page("shell/empty");
     assert!(html.contains(NO_INSPECTION), "{html}");
     assert!(!html.contains("progress-strip"));
-    assert!(html.contains("Tree"), "the lanes are there");
+    assert!(
+        html.contains("data-control=\"review-settings\""),
+        "the settings can be opened before the first inspection: {html}"
+    );
 }
 
 #[test]
-fn shell_loading_disables_the_tabs_and_says_so() {
+fn shell_loading_says_so_and_has_no_tabs() {
     let html = page("shell/loading");
     assert!(html.contains("Loading the review"));
-    assert!(html.contains("disabled"));
+    assert!(!html.contains("role=\"tab\""), "{html}");
 }
 
 #[test]
@@ -42,29 +45,19 @@ fn shell_error_shows_the_servers_reason_and_a_retry() {
 }
 
 #[test]
-fn shell_held_count_names_the_lanes_and_draws_held_in_red() {
+fn shell_held_count_draws_held_in_red_and_has_a_gear_for_the_settings_and_no_lane_tabs() {
     let ds = camerata_ui_core::test_support::review_fixtures::dataset_base();
     let html = page("shell/held-count");
-    for tab in [
-        "Tree",
-        "Escalations",
-        "Engine Check",
-        "Flat view",
-        "Settings",
-    ] {
-        assert!(html.contains(tab), "tab {tab}");
-    }
-    assert!(
-        html.contains("undecided"),
-        "the tree tab counts what is undecided"
-    );
+    // #1592: the lanes are filters of the one table, and the settings open from the gear.
+    assert!(!html.contains("review-lane-"), "{html}");
+    assert!(!html.contains("role=\"tab\""), "{html}");
+    assert_eq!(html.matches("data-control=\"review-settings\"").count(), 1);
     assert!(ds.shell.counts.held > 0, "the fixture holds rows");
     assert!(
         html.contains(&format!("strip-held\">Held {}<", ds.shell.counts.held)),
         "{html}"
     );
     assert!(html.contains("Undecided "), "the Queue's own strip words");
-    assert!(html.contains("aria-selected=\"true\""), "one tab is active");
 }
 
 #[test]

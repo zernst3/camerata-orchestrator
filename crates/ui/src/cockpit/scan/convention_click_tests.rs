@@ -903,6 +903,30 @@ async fn an_untouched_split_reads_no_choice_yet_and_claims_nothing_was_recorded(
         .is_empty());
 }
 
+/// #1624: the refused export has a door to the list where a split rule is decided, and going there
+/// is the same as pressing its button: one list, and that button is on.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_refused_export_has_a_door_to_the_split_rules() {
+    let server = stub_server().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    set_inspection(&split_report_json());
+    let mut m = Mounted::mount(screen);
+    let html = m
+        .until("the export is refused", |h| h.contains(SPLIT_LINE))
+        .await;
+    assert!(!html.contains("No choice yet"), "it opens on Queue: {html}");
+    m.click(&format!(
+        "data-control={}",
+        crate::cockpit::export_gate::OPEN_SPLIT_RULES
+    ));
+    let html = m
+        .until("the split rules", |h| h.contains("No choice yet"))
+        .await;
+    assert_eq!(html.matches("kind-tab active").count(), 1, "{html}");
+    assert!(!html.contains("review-shell"), "one list only: {html}");
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn leaving_a_split_to_the_client_posts_it_and_the_export_line_clears() {
@@ -1012,6 +1036,7 @@ async fn accepting_on_a_split_posts_the_ruling_and_the_queue_lane_shows_the_depa
         })
         .mount(&server)
         .await;
+    let _old = crate::cockpit::old_screens::for_this_test();
     set_inspection(&split_report_json());
     let mut m = Mounted::mount(screen);
     m.pump(700).await;

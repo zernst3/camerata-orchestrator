@@ -746,6 +746,9 @@ pub(crate) fn EngineHost() -> Element {
     let refresh = try_use_context::<ShellRefresh>();
     let door = try_use_context::<DoorRequest>();
     let lanes = try_use_context::<super::review_shell::LaneControl>();
+    // On the Inspection page the cards are beside the one table, filtered to the sample (#1592).
+    let page = try_use_context::<super::one_table::ReviewPage>();
+    let control = try_use_context::<super::one_table::ViewControl>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     let mut lane = use_signal(|| Option::<EngineCheckLane>::None);
@@ -861,6 +864,38 @@ pub(crate) fn EngineHost() -> Element {
                     s.go(i, count);
                 }
             });
+        }
+    });
+
+    // The card on screen and the table's cursor are one row: say which card is on, and go to the
+    // card of the row the reviewer picked in the table. A No whose correction is half made is
+    // kept first, as on every other way off a card.
+    use_effect(move || {
+        let at = ls.read().card;
+        let key = lane
+            .read()
+            .as_ref()
+            .and_then(|l| l.cards.get(at))
+            .map(|c| c.site.site_key.clone());
+        if let Some(mut page) = page {
+            if *page.card.peek() != key {
+                page.card.set(key);
+            }
+        }
+    });
+    use_effect(move || {
+        let Some(mut page) = page else { return };
+        let Some(wanted) = page.wanted_card.read().clone() else {
+            return;
+        };
+        let place = {
+            let read = lane.read();
+            let Some(l) = read.as_ref() else { return };
+            l.cards.iter().position(|c| c.site.site_key == wanted)
+        };
+        page.wanted_card.set(None);
+        if let Some(place) = place.filter(|p| *p != ls.peek().card) {
+            leave.call(Then::Go(place));
         }
     });
 
@@ -1023,6 +1058,16 @@ pub(crate) fn EngineHost() -> Element {
         // `1` to `5` switch lanes while the region has focus and the list is not open to take them.
         let phase = KeyPhase::from(&ls.peek().phase);
         if *focus.peek() == PaneFocus::Cursor && phase == KeyPhase::Viewing {
+            if let Some(mut c) = control {
+                let counts = *c.counts.peek();
+                let claimed = mods.ctrl || mods.alt || mods.meta;
+                if let Some(next) =
+                    camerata_ui_core::inspection_views::view_for_key(&key, claimed, false, &counts)
+                {
+                    c.view.set(next);
+                    return;
+                }
+            }
             if let Some(mut lanes) = lanes {
                 let claimed = mods.ctrl || mods.alt || mods.meta;
                 if let Some(next) = lane_for_key(&key, claimed, false) {
@@ -1135,7 +1180,9 @@ pub(crate) fn EngineHost() -> Element {
             on_commit: commit,
             on_cancel: move |()| leave.call(Then::Stay),
             on_settings: move |()| {
-                if let Some(mut lanes) = lanes {
+                if let Some(mut page) = page {
+                    page.settings_open.set(true);
+                } else if let Some(mut lanes) = lanes {
                     lanes.0.set(Lane::Settings);
                 }
             },

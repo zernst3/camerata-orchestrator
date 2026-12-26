@@ -40,7 +40,7 @@ pub(super) fn EnginePage(props: PageProps) -> Element {
         ..LaneState::default()
     };
     rsx! {
-        ReviewShell { status: (&shell).into(), active: Lane::EngineCheck,
+        ReviewShell { status: (&shell).into(), active: Lane::EngineCheck, lanes: true,
             EngineScreen {
                 lane,
                 status,

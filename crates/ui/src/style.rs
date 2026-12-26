@@ -7366,8 +7366,15 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table .col-headline {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
 }
-/* A marker chip wraps between words inside its column rather than being cut ("Possible false positive"). */
-.review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
+/* A badge is one line high and stays inside its cell: one that is longer than its column ends in an
+   ellipsis, with the whole text on hover. The pane names a carried row's carrier in full. */
+.review-table .col-markers .mark-cell > span, .review-table .col-kind .kind-chip, .review-table .col-sev .tree-badge {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.review-table .col-sev, .review-table .col-kind { display: block; }
+.review-table .col-sev .tree-badge, .review-table .col-kind .kind-chip { display: inline-block; vertical-align: middle; }
+.review-table .col-markers .mark-cell > .mark-fold { flex: none; }
+.site-detail-head > [class^="mark-"] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .review-table thead th,
 .review-table tr:not(.chorale-group-header) > td { padding-left: 4px !important; padding-right: 4px !important; }
 /* Ten rows and more fit the table's own 500px box (#1714): 4px above and below a row, not chorale's 8. */
@@ -7402,10 +7409,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* Stage 2 is the one text cell that may end in an ellipsis (its full text is the hover): its own block
    draws it, since the cell no longer does, and it is as wide as its column (not the 150px of the old rule). */
 .review-table .col-s2 { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
-   observed") wraps between words rather than being cut. */
-.review-table .col-kind { white-space: normal; text-overflow: clip; }
-.review-table .col-kind .kind-chip { white-space: normal; padding: 1px 3px; letter-spacing: .02em; text-align: center; }
+/* The Kind column has the room of its longest kind of one word ("Unspecified"). */
+.review-table .col-kind { text-overflow: clip; }
+.review-table .col-kind .kind-chip { padding: 1px 3px; letter-spacing: .02em; text-align: center; }
 .review-table th {
   font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
   white-space: nowrap; overflow: visible; text-overflow: clip;
@@ -7420,7 +7426,19 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .review-tab:hover, .review-chip:hover, .review-area:hover { border-color: var(--accent); color: var(--ink); }
 .review-tab.active, .review-chip.active, .review-area.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-.review-area-open { font-weight: 700; margin-left: 2px; }
+.review-area-open, .review-tab-count { font-weight: 700; margin-left: 2px; }
+.batch-major { margin: 6px 0; font-size: 12.5px; color: var(--ink); }
+.batch-major ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
+.batch-major li { margin: 0 0 2px; overflow-wrap: anywhere; }
+/* The gear at the end of the strip, and the settings it opens over the table. */
+.progress-strip .review-gear { margin-left: auto; }
+.review-gear.on { border-color: var(--accent); color: var(--ink); }
+.review-strip-empty { justify-content: flex-end; }
+.review-settings-panel {
+  margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--surface); outline: none;
+}
+.review-settings-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
 .node-outliers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 12px; }
 .node-outliers-label { color: var(--ink-soft); font-weight: 700; }

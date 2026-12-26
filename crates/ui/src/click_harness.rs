@@ -35,7 +35,7 @@ pub(crate) fn pick_next(folder: &str) {
 }
 
 /// A mounted component and what it drew: its click listeners and its `data-control` and `data-test`
-/// marks.
+/// marks, and `tab:<name>` and `chip:<name>` for its `data-tab` and `data-chip`.
 pub(crate) struct Mounted {
     pub(crate) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
@@ -66,6 +66,18 @@ impl Mounted {
                     ..
                 } => {
                     self.marks.borrow_mut().insert(*id, text.clone());
+                }
+                // A status and a filter can have one name: `tab:<name>` and `chip:<name>`.
+                Mutation::SetAttribute {
+                    name: name @ ("data-chip" | "data-tab"),
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => {
+                    let kind = name.trim_start_matches("data-");
+                    self.marks
+                        .borrow_mut()
+                        .insert(*id, format!("{kind}:{text}"));
                 }
                 Mutation::NewEventListener { name, id } => {
                     self.listeners.borrow_mut().push((name.clone(), *id));
