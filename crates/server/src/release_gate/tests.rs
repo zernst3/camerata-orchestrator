@@ -106,7 +106,7 @@ pub(crate) fn scan_report() -> ScanReport {
 }
 
 /// Report options with the client name every export needs (synthetic).
-pub(super) fn client_options() -> ReportOptions {
+pub(crate) fn client_options() -> ReportOptions {
     ReportOptions {
         client_name: "Example Client Ltd".to_string(),
         ..ReportOptions::default()

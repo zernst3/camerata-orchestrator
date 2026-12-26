@@ -100,6 +100,9 @@ pub struct Answer {
     pub app: String,
     pub path: String,
     pub code: String,
+    /// What the finder quotes, when that is not `code` itself: it names the line `code` is on.
+    #[serde(default)]
+    pub quote: Option<String>,
     pub label: String,
     pub severity: String,
     pub title: String,
@@ -405,7 +408,8 @@ fn script_for(
             .insert((answer.app.clone(), answer.path.clone(), *line));
         problems.push(json!({
             "n": n, "path": answer.path, "line": line, "end_line": line,
-            "severity": answer.severity, "title": answer.title, "code": answer.code.trim(),
+            "severity": answer.severity, "title": answer.title,
+            "code": answer.quote.as_deref().unwrap_or(&answer.code).trim(),
             "what": answer.what, "why": answer.why, "business": answer.business,
             "fix": answer.fix, "sure": "yes", "effort": "medium", "label": answer.label,
         }));

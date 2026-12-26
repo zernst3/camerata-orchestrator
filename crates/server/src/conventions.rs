@@ -20,6 +20,7 @@ use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_END_LINE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_RULES_CAPTURE,
+    FINDER_START_LINE_CAPTURE,
 };
 use crate::onboard::Finding;
 
@@ -61,7 +62,8 @@ pub fn cites_rule(f: &Finding, rule: &str) -> bool {
             .is_some_and(|c| c.split(',').any(|r| same_rule(r.trim(), rule)))
 }
 
-/// The lines a finder row covers: its line to its end line.
+/// The lines a finder row covers: its line to its end line. A row that was moved down to its quote
+/// inside the lines the model named still covers all of them.
 pub(crate) fn row_range(f: &Finding) -> (usize, usize) {
     let end = f
         .captures
@@ -69,7 +71,12 @@ pub(crate) fn row_range(f: &Finding) -> (usize, usize) {
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(f.line)
         .max(f.line);
-    (f.line, end)
+    let start = f
+        .captures
+        .get(FINDER_START_LINE_CAPTURE)
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(f.line, |line| line.min(f.line));
+    (start, end)
 }
 
 /// The place a convention-place capture stands for: the option and, for a remainder row, the

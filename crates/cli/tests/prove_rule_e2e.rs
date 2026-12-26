@@ -70,6 +70,7 @@ fn answer(side: &str, code: &str, label: &str) -> Answer {
         app: format!("{side}/acme-parcels"),
         path: "parcels/main.py".to_string(),
         code: code.to_string(),
+        quote: None,
         label: label.to_string(),
         severity: "high".to_string(),
         title: "Every other request waits for the carrier".to_string(),
@@ -785,6 +786,7 @@ fn card((case, code): (&str, &str), severity: &str) -> Answer {
         app: format!("{case}/fault/acme-ferry-bookings"),
         path: "src/bookings.ts".to_string(),
         code: code.to_string(),
+        quote: None,
         label: CARD_RULE.to_string(),
         severity: severity.to_string(),
         title: "The server handles full card numbers".to_string(),
@@ -1006,6 +1008,89 @@ fn status_says_in_one_line_that_a_proof_is_of_another_model() {
         ] {
             let line = text.lines().find(|l| l.starts_with(start));
             assert!(line.is_some_and(|l| l.contains(&other)), "{start}: {text}");
+        }
+    });
+}
+
+/// A critical fault of a real case: the finder names the line of `code` and quotes `quote`.
+struct Quoted {
+    rule: &'static str,
+    case: &'static str,
+    app: &'static str,
+    path: &'static str,
+    code: &'static str,
+    quote: &'static str,
+}
+
+impl Quoted {
+    fn answer(&self, quote: &str) -> Answer {
+        Answer {
+            app: format!("{}/fault/{}", self.case, self.app),
+            path: self.path.to_string(),
+            code: self.code.to_string(),
+            quote: Some(quote.to_string()),
+            label: self.rule.to_string(),
+            severity: "critical".to_string(),
+            title: "Everybody can read what belongs to others".to_string(),
+            what: "The rights are given to every signed-in user.".to_string(),
+            why: "Each of them reads the entries of all the others.".to_string(),
+            business: "The school has to report the leak.".to_string(),
+            fix: "Let each user read only their own entries.".to_string(),
+        }
+    }
+}
+
+/// Two quotes as a model wrote them: over several lines away from the line it named, and with
+/// parts left out. Each was held for review although the code is in the file.
+const QUOTED: [Quoted; 2] = [
+    Quoted {
+        rule: "SUPABASE-RLS-ENABLED-1",
+        case: "table-of-the-children",
+        app: "acme-swim-school",
+        path: "supabase/migrations/20261103090000_swim_school.sql",
+        code: "create table public.children (",
+        quote: "revoke all on public.children from anon, authenticated;\n\
+                grant select, insert, update on public.children to authenticated;",
+    },
+    Quoted {
+        rule: "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
+        case: "papers-of-the-learners",
+        app: "acme-driving-school",
+        path: "supabase/migrations/20260803120000_driving_school.sql",
+        code: "create function public.papers_for_test(p_learner uuid)",
+        quote: "create function public.papers_for_test(p_learner uuid)\n\
+                ...\n\
+                security definer\n\
+                ...\n   \
+                where t.learner_id = p_learner;\n\
+                $$;\n\n\
+                revoke execute on function public.papers_for_test(uuid) from public;\n\
+                grant execute on function public.papers_for_test(uuid) to anon, authenticated;",
+    },
+];
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finding_whose_quote_covers_several_lines_is_found_and_an_altered_one_is_held() {
+    in_a_state_folder(|| async {
+        for real in QUOTED {
+            let cases = Cases::of(real.rule);
+            let args = || ProveArgs {
+                rules: vec![real.rule.to_string()],
+                ..args(cases.0.path())
+            };
+            let verdict = |done: &Done| {
+                let mut runs = done.outcome().rules.iter().flat_map(|r| &r.runs);
+                let of_the_case = runs.find(|run| run.case == real.case).unwrap();
+                of_the_case.judgement.verdict
+            };
+            let done = command(args(), vec![real.answer(real.quote)]).await;
+            assert_eq!(verdict(&done), Verdict::Passed, "{:#?}", done.result);
+            // The last line gives the right to somebody else than the file does.
+            let altered = real.quote.replace("authenticated;", "everybody_else;");
+            assert_ne!(altered, real.quote);
+            let done = command(args(), vec![real.answer(&altered)]).await;
+            assert_eq!(verdict(&done), Verdict::FoundButHeld, "{}", real.case);
         }
     });
 }

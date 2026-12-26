@@ -85,6 +85,8 @@ Rules, every fix:
   inside a LONGER run of backticks, with a space inside each end: `` echo `date` ``. A
   JavaScript tagged template is written as it is in code, with its tag glued to the opening
   backtick: sql`select id from posts limit 30`.
+- Never use the words compliant, compliance, conform, conformance, certified, certification or
+  accredited, in any form: a client's file must not read like a certificate.
 - Say WHAT to change and WHERE — NEVER how this finding was detected. Do not mention
   Camerata, a scanner, a linter, a rule id, a regex, "the audit", or any detection mechanism.
 - NEVER assert something about the codebase's current state that contradicts the finding's own

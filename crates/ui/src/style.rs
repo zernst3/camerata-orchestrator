@@ -7664,6 +7664,30 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .export-incomplete-head { margin: 0 0 4px; }
 .export-incomplete-reasons { margin: 0; padding-left: 18px; font-weight: 500; }
 .export-incomplete-reason { margin: 2px 0; }
+/* The warning about texts that sound like a certificate, its window, and the answer of a refused
+   export: each can be long, so each scrolls inside its own box. */
+.export-words, .export-refusal {
+  margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px;
+  color: var(--ink); font-size: 13px;
+}
+.export-refusal { border-color: var(--danger-color); background: rgba(220, 38, 38, 0.08); }
+.export-words-head, .export-refusal-head { margin: 0 0 6px; font-weight: 600; }
+.export-words-window { max-width: 760px; }
+.export-words-list { margin: 0 0 12px; padding: 0; list-style: none; }
+.export-words .export-words-list { max-height: 320px; overflow-y: auto; }
+.export-words-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.export-words-place { margin: 0; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.export-words-where { font-weight: 400; color: var(--ink-soft); }
+.export-words-text {
+  margin: 4px 0 8px; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.export-words-input { margin: 4px 0 8px; box-sizing: border-box; }
+.export-words-error { color: var(--danger-color); font-size: 13px; }
+.export-refusal-text {
+  margin: 0; max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: inherit;
+}
 .held-work-unread { margin: 6px 0; color: var(--ink-soft); font-size: 12.5px; }
 .held-work-fold { font-weight: 600; }
 .held-tree-level { list-style: none; margin: 0; padding: 0 0 0 18px; }

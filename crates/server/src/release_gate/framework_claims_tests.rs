@@ -1,6 +1,6 @@
 //! #487: the gate's `framework_claim_words` check. A word of the framework wording contract
-//! planted in any client file refuses the package, naming the file, the place and the word; the
-//! client's own names and quoted code do not.
+//! planted in any client file is a warning beside the package, naming the file, the place and the
+//! word; the client's own names and quoted code are not.
 
 use std::collections::BTreeMap;
 
@@ -25,12 +25,24 @@ fn claim_problems(report: &GateReport) -> Vec<&Problem> {
         .collect()
 }
 
-fn failure_of(package: ProductPackage) -> GateFailure {
-    match release(package) {
-        Err(ReleaseError::Blocked(failure)) => failure,
-        Err(other) => panic!("expected the gate to block, got {other}"),
-        Ok(_) => panic!("expected the gate to block, but the package was released"),
-    }
+/// The gate's record of a package it released with at least one such warning.
+fn warned(package: ProductPackage) -> GateReport {
+    let report = match release(package) {
+        Ok(released) => released.report,
+        Err(other) => panic!("a word never stops the package: {other}"),
+    };
+    assert!(report.warnings().next().is_some(), "no warning");
+    report
+}
+
+/// The gate's record of a package that must hold no such word.
+fn unwarned(package: ProductPackage) -> ReleasedZip {
+    let released = match release(package) {
+        Ok(released) => released,
+        Err(other) => panic!("{other}"),
+    };
+    assert_eq!(claim_problems(&released.report), Vec::<&Problem>::new());
+    released
 }
 
 fn clean_entries() -> BTreeMap<String, Vec<u8>> {
@@ -42,7 +54,7 @@ const WORKBOOK: &str = "acme-inspection-findings.xlsx";
 
 #[test]
 fn a_clean_package_clears_the_framework_wording_check_and_lists_it() {
-    let released = release(package()).expect("a clean package must clear the gate");
+    let released = unwarned(package());
     assert!(released.report.is_clean());
     assert!(
         released
@@ -69,7 +81,7 @@ fn a_clean_package_clears_the_framework_wording_check_and_lists_it() {
 }
 
 #[test]
-fn certified_planted_on_each_surface_is_refused_naming_the_file_and_the_word() {
+fn certified_planted_on_each_surface_is_named_naming_the_file_and_the_word() {
     for (surface, file, location) in [
         (
             Surface::DataJson,
@@ -86,8 +98,8 @@ fn certified_planted_on_each_surface_is_refused_naming_the_file_and_the_word() {
     ] {
         let mut pkg = package();
         plant(&mut pkg, surface, "The vendor is certified for this.");
-        let failure = failure_of(pkg);
-        let problems = claim_problems(&failure.report);
+        let report = warned(pkg);
+        let problems = claim_problems(&report);
         let hit = problems
             .iter()
             .find(|p| p.file == file && p.location.starts_with(location))
@@ -108,7 +120,7 @@ fn certified_planted_on_each_surface_is_refused_naming_the_file_and_the_word() {
 }
 
 #[test]
-fn certified_in_a_workbook_cell_is_refused_with_the_sheet_and_cell() {
+fn certified_in_a_workbook_cell_is_named_with_the_sheet_and_cell() {
     let mut entries = clean_entries();
     let edited = rewrite_xlsx_part(&entries[WORKBOOK], "xl/sharedStrings.xml", |xml| {
         // The first shared string is one a cell points at: replace its text.
@@ -132,7 +144,7 @@ fn certified_in_a_workbook_cell_is_refused_with_the_sheet_and_cell() {
 }
 
 #[test]
-fn certified_in_the_pdf_text_is_refused_naming_the_pdf() {
+fn certified_in_the_pdf_text_is_named_naming_the_pdf() {
     let bytes = rezip(&clean_entries());
     let clean = audit_zip(&bytes, Some("A clean page. The Fix was approved."));
     assert!(
@@ -151,7 +163,7 @@ fn certified_in_the_pdf_text_is_refused_naming_the_pdf() {
 }
 
 #[test]
-fn a_csv_cell_and_a_json_field_of_a_dataset_are_refused() {
+fn a_csv_cell_and_a_json_field_of_a_dataset_are_named() {
     for (member, edit) in [("csv/tickets.csv", "csv"), ("json/coverage.json", "json")] {
         let mut entries = clean_entries();
         match edit {
@@ -177,15 +189,15 @@ fn a_csv_cell_and_a_json_field_of_a_dataset_are_refused() {
 }
 
 #[test]
-fn a_phrase_word_in_a_sentence_naming_a_framework_is_refused_and_elsewhere_allowed() {
+fn a_phrase_word_in_a_sentence_naming_a_framework_is_named_and_elsewhere_allowed() {
     let mut pkg = package();
     plant(
         &mut pkg,
         Surface::FindingsJson,
         "The chat feature meets Article 50 of the EU AI Act.",
     );
-    let failure = failure_of(pkg);
-    let problems = claim_problems(&failure.report);
+    let report = warned(pkg);
+    let problems = claim_problems(&report);
     assert!(
         problems
             .iter()
@@ -199,16 +211,7 @@ fn a_phrase_word_in_a_sentence_naming_a_framework_is_refused_and_elsewhere_allow
         Surface::FindingsJson,
         "The Fix was approved. It relates to EU AI Act, Article 50.",
     );
-    let report = match release(pkg) {
-        Ok(released) => released.report,
-        Err(ReleaseError::Blocked(failure)) => failure.report,
-        Err(other) => panic!("{other}"),
-    };
-    assert!(
-        claim_problems(&report).is_empty(),
-        "{:?}",
-        claim_problems(&report)
-    );
+    unwarned(pkg);
 }
 
 #[test]
@@ -244,7 +247,7 @@ fn the_clients_own_names_and_quoted_code_are_not_claims() {
         claim_problems(&report)
     );
 
-    // The same word in our own prose is still refused, even beside an owned name.
+    // The same word in our own prose is still named, even beside an owned name.
     entries
         .get_mut("README.txt")
         .expect("readme")
@@ -300,10 +303,9 @@ fn an_allowlisted_published_name_in_a_client_file_passes() {
 }
 
 #[test]
-fn the_pdf_only_route_refuses_a_contract_word_in_its_data() {
+fn a_contract_word_does_not_stop_the_pdf_route() {
     let data = serde_json::to_string(&json!({ "headline": "Fully compliant." })).expect("json");
-    let failure = check_pdf_data("acme", &data).expect_err("a contract word blocks the route");
-    assert!(!claim_problems(&failure.report).is_empty());
+    assert!(check_pdf_data("acme", &data).is_ok());
     assert!(check_pdf_data("acme", "{\"headline\": \"clean\"}").is_ok());
 }
 
@@ -328,7 +330,7 @@ fn a_member_with_many_hits_reports_the_first_few_and_the_count() {
 }
 
 #[test]
-fn an_unreadable_registry_refuses_rather_than_passes() {
+fn an_unreadable_registry_is_said_rather_than_passed() {
     let ctx = ClaimContext::with_registry(Err("broken".to_string()), &[]);
     let entries = clean_entries();
     let problems = super::framework_claims::archive_problems(
@@ -438,7 +440,7 @@ fn a_client_name_that_ends_with_a_contract_word_is_not_a_claim() {
     assert_eq!(
         text_problems("README.txt", "Prepared for Acme. It is certified.", &ctx).len(),
         1,
-        "the word in our own sentence is still refused"
+        "the word in our own sentence is still named"
     );
 }
 
@@ -520,7 +522,7 @@ fn the_rest_line_comes_only_past_the_cap() {
 }
 
 /// In a CSV, an id column, a quoted code column and the code inside a cell that holds JSON are
-/// the client's own text; a word in our own column is refused.
+/// the client's own text; a word in our own column is named.
 #[test]
 fn a_csv_skips_ids_quoted_code_and_code_inside_a_json_cell() {
     let ctx = ClaimContext::new(&[]);
@@ -595,7 +597,7 @@ fn a_workbook_skips_the_cells_under_a_quoted_code_or_id_header_and_nothing_else(
     );
 }
 
-/// The compiled PDF's text is read page by page; text that cannot be read refuses, and a stand-in
+/// The compiled PDF's text is read page by page; text that cannot be read is said, and a stand-in
 /// is not judged.
 #[test]
 fn the_pdf_is_read_page_by_page() {
@@ -669,16 +671,7 @@ fn finding_in_a(rule: &str) -> crate::onboard::Finding {
 fn a_patterns_row_with_a_judged_not_a_problem_cell_is_released() {
     let report = three_repo_report(vec![finding_in_a("SEC-NO-RAW-SQL-CONCAT-1")]);
     assert_eq!(report.patterns_across_services.rows.len(), 1);
-    let released = match release(package_of(report, None, &client_options())) {
-        Ok(released) => released,
-        Err(ReleaseError::Blocked(failure)) => {
-            panic!(
-                "refused: {:?}",
-                failure.report.problems().collect::<Vec<_>>()
-            )
-        }
-        Err(other) => panic!("{other}"),
-    };
+    let released = unwarned(package_of(report, None, &client_options()));
     let entries = read_zip_entries(&released.bytes).expect("zip");
     let cells = super::archive::xlsx_cells(&entries[WORKBOOK]).expect("the workbook");
     assert!(
@@ -709,13 +702,7 @@ async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
         })
         .collect();
     report.provenance.audited_rule_ids = rules.iter().map(ToString::to_string).collect();
-    let released = match release(package_of(report, Some(&corpus), &client_options())) {
-        Ok(released) => released,
-        Err(ReleaseError::Blocked(failure)) => {
-            panic!("refused: {:?}", claim_problems(&failure.report))
-        }
-        Err(other) => panic!("{other}"),
-    };
+    let released = unwarned(package_of(report, Some(&corpus), &client_options()));
     // Anti-vacuity: the id is printed, and so is the rule's own title from the corpus.
     let entries = read_zip_entries(&released.bytes).expect("zip");
     let coverage = String::from_utf8_lossy(&entries["json/coverage.json"]).into_owned();
@@ -728,7 +715,7 @@ async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
 
 /// A group named after our own category `arch-conformance` prints that id in the findings files, the
 /// workbook and the ticket labels: a whole occurrence of it is an identifier. The words written
-/// as wording, and a longer token that only contains the id, are still refused.
+/// as wording, and a longer token that only contains the id, are still named.
 #[test]
 fn a_category_id_is_excused_as_a_whole_and_its_words_are_read() {
     let ctx = ClaimContext::new(&[]);
@@ -787,7 +774,7 @@ fn a_rule_id_label_is_excused_and_every_other_label_is_read() {
 /// A repository called only a contract word (`compliance`) excuses the word in a name field (a
 /// JSON string under an owned key, a cell under a name column, a text that is the name and
 /// nothing else) and, in prose, only where the name is written in code form. Anywhere else in
-/// prose it reads as the claim, so the refusal names the word, the name and the fix (PO ruling on
+/// prose it reads as the claim, so the warning names the word, the name and the fix (PO ruling on
 /// #487).
 #[test]
 fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
@@ -802,7 +789,7 @@ fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
     assert_eq!(
         locations(&problems),
         ["$.summary"],
-        "only the sentence is refused: {problems:?}"
+        "only the sentence is named: {problems:?}"
     );
     let why = &problems[0].message;
     for part in [
@@ -812,7 +799,7 @@ fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
         "code form, `compliance`",
         "If the package wrote it, the app cannot change it",
     ] {
-        assert!(why.contains(part), "the refusal says {part:?}: {why}");
+        assert!(why.contains(part), "the warning says {part:?}: {why}");
     }
 
     let csv = "repo,Notes\ncompliance,see the compliance repo\n";
@@ -823,7 +810,7 @@ fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
         "{problems:?}"
     );
 
-    for (text, refused) in [
+    for (text, named) in [
         ("Fixed in `compliance` first.", false),
         ("Fixed in compliance first.", true),
         // Code form excuses the name, not a longer span that holds it.
@@ -833,7 +820,7 @@ fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
     ] {
         assert_eq!(
             !text_problems("README.txt", text, &ctx).is_empty(),
-            refused,
+            named,
             "{text:?}"
         );
     }
@@ -857,19 +844,19 @@ fn a_name_that_only_contains_a_contract_word_is_excused_in_prose() {
         )
         .len(),
         1,
-        "the word outside the name is still refused"
+        "the word outside the name is still named"
     );
 }
 
-/// A client called only a contract word ("Compliance") is refused where the package names the
-/// client in a sentence, and the refusal says to give the fuller name in the app; that name,
+/// A client called only a contract word ("Compliance") is named where the package names the
+/// client in a sentence, and the warning says to give the fuller name in the app; that name,
 /// holding more than the word, is released.
 #[test]
-fn a_client_called_only_a_contract_word_is_refused_with_the_fix_in_the_app() {
+fn a_client_called_only_a_contract_word_is_named_with_the_fix_in_the_app() {
     let mut options = client_options();
     options.client_name = "Compliance".to_string();
-    let failure = failure_of(package_of(scan_report(), None, &options));
-    let problems = claim_problems(&failure.report);
+    let report = warned(package_of(scan_report(), None, &options));
+    let problems = claim_problems(&report);
     assert!(!problems.is_empty());
     for p in problems
         .iter()
@@ -884,13 +871,7 @@ fn a_client_called_only_a_contract_word_is_refused_with_the_fix_in_the_app() {
         );
     }
     options.client_name = "Compliance Ltd".to_string();
-    if let Err(ReleaseError::Blocked(failure)) = release(package_of(scan_report(), None, &options))
-    {
-        panic!(
-            "refused: {:?}",
-            failure.report.problems().collect::<Vec<_>>()
-        );
-    }
+    unwarned(package_of(scan_report(), None, &options));
 }
 
 /// Found by the Typst experiment on PR 1055: a finding in `src/compliance/session_handler.rs` is
@@ -902,14 +883,7 @@ fn a_finding_in_a_folder_named_with_a_contract_word_is_released() {
     let mut report = scan_report();
     report.findings[0].path = "src/compliance/session_handler.rs".to_string();
     report.findings[0].snippet = "log::info!(\"compliance token {}\", token);".to_string();
-    if let Err(ReleaseError::Blocked(failure)) =
-        release(package_of(report, None, &client_options()))
-    {
-        panic!(
-            "refused: {:?}",
-            failure.report.problems().collect::<Vec<_>>()
-        );
-    }
+    unwarned(package_of(report, None, &client_options()));
     let names = owned_names(&json!({ "path": "src/compliance/session_handler.rs" }));
     assert_eq!(
         names,
@@ -920,7 +894,7 @@ fn a_finding_in_a_folder_named_with_a_contract_word_is_released() {
 
 /// A cell under a name column (repo, file, path or branch, case ignored) is a name field even
 /// when it holds more than one name: the bare name `compliance` in "compliance, acme/web" under
-/// Repository is excused, and the same cell under another column is refused.
+/// Repository is excused, and the same cell under another column is named.
 #[test]
 fn a_cell_under_a_name_column_is_a_name_field() {
     let ctx = ClaimContext::new(&["compliance".to_string()]);

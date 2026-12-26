@@ -27,9 +27,10 @@ use camerata_api_types::edits::{
     FindingAdded, NewEditReq,
 };
 use camerata_api_types::review_view::{
-    EngineCheckLane, EngineCheckVerdict, EngineCheckVerdictReq, EscalationBudgetOutcome,
-    EscalationBudgetReq, ExportGateView, QueueView, ReviewSettingsView, ReviewShellView,
-    ReviewViewError, SampleSizeReq, SampleSizeResp, SiteRow, SitesPage, TreeView, SITES_PAGE_SIZE,
+    ClientTextsRecorded, ClientTextsReq, EngineCheckLane, EngineCheckVerdict,
+    EngineCheckVerdictReq, EscalationBudgetOutcome, EscalationBudgetReq, ExportGateView, QueueView,
+    ReviewSettingsView, ReviewShellView, ReviewViewError, SampleSizeReq, SampleSizeResp, SiteRow,
+    SitesPage, TreeView, SITES_PAGE_SIZE,
 };
 use camerata_ui_core::tree::state::SitesRequest;
 use serde::de::DeserializeOwned;
@@ -62,6 +63,11 @@ pub trait ReviewWrites {
     /// site's current fingerprint.
     fn reapply_edit<'a>(&'a self, _edit_id: &'a str) -> SourceFuture<'a, EditRecorded> {
         unsupported("reapplying an edit")
+    }
+    /// `POST /api/projects/:id/client-texts`: texts that sound like a certificate, each changed or
+    /// accepted. Answers the ones still waiting.
+    fn post_client_texts(&self, _req: ClientTextsReq) -> SourceFuture<'_, ClientTextsRecorded> {
+        unsupported("changing a text for the client")
     }
     /// `POST /api/projects/:id/added-findings`: a finding the engine missed. The server runs the
     /// evidence check and answers with its verdict.
@@ -443,6 +449,10 @@ impl ReviewSource for HttpReviewSource {
         Box::pin(self.get_json("review/export-gate", self.run_query()))
     }
 
+    fn words_to_change(&self) -> SourceFuture<'_, ClientTextsRecorded> {
+        Box::pin(self.get_json("client-texts", self.inspection_query()))
+    }
+
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
         Box::pin(self.get_json("review/settings", self.inspection_query()))
     }
@@ -463,6 +473,10 @@ impl ReviewWrites for HttpReviewSource {
 
     fn post_edit(&self, req: NewEditReq) -> SourceFuture<'_, EditRecorded> {
         Box::pin(async move { self.post_json("edits", &req).await })
+    }
+
+    fn post_client_texts(&self, req: ClientTextsReq) -> SourceFuture<'_, ClientTextsRecorded> {
+        Box::pin(async move { self.post_json("client-texts", &req).await })
     }
 
     fn apply_to_kept<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, DecisionRecorded> {

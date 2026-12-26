@@ -2308,10 +2308,10 @@ refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 **The framework wording contract (#487).** The client package never says a client is compliant
 or certified with a framework, by construction. The contract lives once, in
 `crates/rules/src/frameworks/wording.rs`:
-`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+`FRAMEWORK_CLAIM_WORDS` (reported everywhere: compliant, compliance, noncompliant, certified,
 certification, certify, conformity, conforms, conformant and accredited, whole words with case
 ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
-passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+passes, approved, audited, adheres and aligned with, every form, reported only in a sentence that
 names a framework of the registry by its id, its name or a reference in one of its forms; a
 sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
 break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
@@ -2344,16 +2344,44 @@ is excused wherever it stands. A name that is only a contract word (a repository
 `compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
 an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
 nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
-rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the warning
 names the word and the name and says how to fix it: for the client's name, give the fuller name
 in the inspection's settings; for another name, write it in code form in a sentence the
-operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+operator wrote, or report it when the package wrote the sentence. To keep every package clear of it, the
 report disclaimer and the PDF footer say "not an assurance" where they said "not a
 certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
 its stage name `STAGE_DEEP` say the same), and the review tree labels the
 `arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
 The count surfaces drift test reads today's corpus version as the snapshot's own, since a rule
 wording change moves the corpus version (a provenance hash) and no count.
+
+**The contract warns at export and never blocks (2026-12-25).** The fixed texts, the templates and
+the rules are held to the contract by the tests of this repository
+(`the_shipped_fixed_texts_hold_no_contract_word`, the corpus test, `unwarned` packages in
+`framework_claims_tests.rs`). What is left at export time is text the AI or the reviewer wrote, which
+no test can see. `CheckId::only_warns` marks the check: its problems are `GateReport::warnings`, never
+`problems`, so the package is released. `crates/server/src/client_wording.rs` deals
+with the texts and never rewords one by itself:
+
+1. `words_to_change` lists every text with such a word: the findings, the rule groups and the
+   reasons of decisions a client reads. The same text in several places is one entry.
+   `GET /api/projects/:id/client-texts` answers the list.
+2. `POST /api/projects/:id/client-texts` records what the reviewer decided about each text: a new text,
+   or accepted as it is. The records (`ClientText`) sit in the project's edit file, append only, keyed by
+   the text itself, so one answer holds wherever the text stands and in the next inspection. They are
+   not `Edit`s on purpose: an edit counts as a decision on a critical or high finding, a change of words
+   must not. `ReviewedReport::with_client_texts` puts the new texts in, last of the overlay, so the
+   review screens show them too; accepted texts are left out of the check
+   (`ClaimContext::accepting`).
+
+The export route names the places that are left in the `x-camerata-words-left` header (`WordsLeft`),
+and `camerata inspect` and `camerata release-gate` print them. In the app the export button asks for the
+list first (`crates/ui/src/cockpit/export_words.rs`): a warning with **Review the texts** and **Export
+anyway**, and a window that edits or accepts each text or accepts all.
+
+The prompts that write client text name the words to avoid. In `tickets.csv` each source of a rule
+is a sentence of its own, so the title of one source never stands in a sentence with the framework
+another source names. A refused export keeps its whole answer under the button until the next one.
 
 **Framework references on each finding (#488).** A finding carries the `[[frameworks]]`
 mappings of the rule it counts under (`counted_rule_id`: the library rule a rule fit moved it to,
@@ -3510,8 +3538,9 @@ and `merge_semantic_groups` clusters same-rule findings that describe one proble
 The primary is chosen by `primary_rank` (the adopted corpus rule id beats an
 invented `AI-` id, a deterministic tier beats an AI tier); the absorbed rule ids
 become `also_matches`. Line 0 (file-level/uncited) findings are never merged.
-Verbatim snippet-based line resolution (`resolve_finding_lines`) corrects the
-model's approximate line estimates to actual line numbers from the code.
+Verbatim snippet-based line resolution (`resolve_finding_lines`) moves a
+finding that stands outside its snippet to the line the snippet starts on, over
+as many lines as the snippet has ("Where a quote stands" under "The evidence check").
 
 The merge is the hardest part of this pipeline, because its two failure modes are
 observationally identical from outside: an over-merge (three real sites collapsed
@@ -6589,7 +6618,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
 | 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, is a warning beside the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form) and the texts the reviewer accepted. The one check that never refuses. Skipped for an internal package. |
 | 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
 | 23 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
@@ -6659,8 +6688,8 @@ kept. Inside a pass the workbook is parsed once for the checks that read it
 (`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
 secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
 closed up: the second and third search now read only the strings that differ (`only_changed`). The
-judge is a test: `a_bad_package_is_refused_as_the_gate_before_refused_it` holds the gate to the old
-path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
+judge is a test: `a_bad_package_is_refused_as_before_and_a_claim_is_only_named` holds the gate to the
+old path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
 pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
@@ -6790,7 +6819,7 @@ for is a failed part (#1159); a deterministic-only run plans no AI part and ends
 | Merge | Same-rule same-place dedup (`dedup_findings_keep_max_severity`), then `collapse_identical` (identical rows fold into a survivor and stay on its `flagged_by`), then `group_semantic` (writes `group_path`, `group_role` and `possible_duplicate_of`, removes nothing). Section 6l. | none |
 | Severity bounds | `apply_scan_severity_bounds` (section 6h) | none |
 | Fix stage | One concrete fix per row (`generate_fix_specifics_in`). Runs as batches when the run is a batch run. The rule's own authored fix replaces a fix the checks turn down, and the row is labelled a Standard fix (section 14). | the fix model |
-| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
+| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line, then in the whole file: a row whose code stands elsewhere moves there. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
 
 ### Where each stage is documented
 
@@ -6874,8 +6903,9 @@ survivor's rule, still gives every merged rule a fix, with no model call.
 quoted snippet it opens the file from the scanned tree and asks whether the snippet, with whitespace
 normalised (every run of whitespace becomes one space, ends trimmed), occurs within
 `EVIDENCE_WINDOW_LINES` (3) lines of the row's cited line, on either side. The model counts lines badly,
-so one or two lines off is the usual honest error; further than three the quote is not where the row
-says. A row where it does not is marked with the `evidence_unverified` capture (a sentence saying why).
+so one or two lines off is the usual honest error. A line inside a longer quote is near it too. A row
+further off is moved to where its quote stands (below) and asked again. A row whose quote stands nowhere
+keeps its line and is marked with the `evidence_unverified` capture (a sentence saying why).
 It is held for review, never dropped, and its text is never changed. The release gate refuses to export
 it without a reviewer decision (section 6c, check 7).
 
@@ -6888,6 +6918,58 @@ deterministic rows only). A file that was not among the scanned files (over the 
 unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
 checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
 (section 6l). The counts go to the ledger (`record_evidence_check`).
+
+**Where a quote stands** (`onboard/evidence_check/quote_place.rs`, `locate`). `resolve_finding_lines`, the
+check of a row and the check of an absorbed site all ask it. It tries, in this order:
+
+1. the quote letter for letter on one line;
+2. the whole quote over as many lines as it takes, compared as above: whitespace normalised, against the
+   file as it is and as it is redacted;
+3. a quote with parts left out. A line that holds only `...` or `…` stands for code the model skipped.
+   Dots on a line with anything else are code. A file that really has a line of dots, such as the body of
+   a Python stub, is matched by the second form.
+
+| Limit | Value | Why |
+|---|---|---|
+| A quote looked for over several lines, and each part of one with gaps | at least 12 characters with 8 letters or digits | A bracket or `as $$` stands in every file and proves nothing. `security definer` is long enough. |
+| First to last line of a quote with gaps (`MAX_LINES_WITH_GAPS`) | 60 lines | A function of the usual length with its grants. Parts further apart are not evidence of one piece of code. |
+
+Every part has to be in the file word for word, in the quoted order, and no part may cut a word. One part
+that is altered, missing or too short holds the row.
+
+The parts also have to belong to one statement (`onboard/evidence_check/one_statement.rs`), because the
+head of one policy above the condition of the next is word for word in the file and still false. The
+lines that were left out are read for this. A database statement goes on until its semicolon, or until a
+line that begins another one; a body in dollar quotes is part of it. Any other statement goes on over
+the lines indented further than its first line, and over a line at its own indentation that begins with
+a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
+inside another, such as a class and a method, the innermost one that holds the last line before the gap
+counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start with the next
+statement of the same indented block, when it shows that line from its beginning and the two do not
+begin with the same two words. Everything else is held, also where it would be true: a table and a grant
+below it with a gap between, or a function whose body is not indented.
+
+Of several places the nearest to the cited lines wins, counted from the lines the quote covers, so a
+place inside the range the finder named comes before a copy just above it. A row whose line is one of
+these lines keeps it: the model names the line at fault and quotes the function around it, and the fix
+writer is shown the code around that line. Only a row outside its quote moves, to the line the quote
+starts on. When the quote starts inside the lines the finder named, the row still covers all of them:
+the first line is kept in `finder-start-line`, which `row_range` reads, and the end line in
+`finder-end-line`. The end line stays when the named lines and the quoted ones overlap, and moves along
+with the line when they do not, so it is never before the line. The named lines do not vouch for a
+quote: they only say where the nearest place is looked for.
+
+A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
+bookkeeping capture that no client file shows. The merges read it: two findings of one function often
+quote all of it, so standing at one line since the move does not make them one finding (section 6l).
+The line is not part of a finding's key (`site_key`), so decisions still find their row.
+
+The check says that the quoted words stand in the file, in one place. It does not read what the finding
+says about them, and it cannot know whether a line that was left out changes their meaning.
+
+A saved inspection keeps the lines and marks its own scan gave it. Opening or exporting it again looks for
+nothing new in the whole file, so a row held then for a quote that would be found now still needs its
+decision, or a new scan.
 
 ### The export re-check (`export_recheck.rs`, #559)
 
@@ -8459,8 +8541,10 @@ problems never reads as one cause. Then:
   severity stands for the first rating). The cited rule that allows the highest severity is the
   row's rule. A note of the run names every problem whose severity changed. After
   that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
-  a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
-  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays,
+  a row in a test file is not raised (`rule_minimum_is_guidance`), because the engine holds it at low
+  on purpose. Two kinds of rows in test files are not held at low and keep their severity: a secret,
+  and a row of a library rule about tests (`is_test_rule_row`: a test that is switched off or checks
+  nothing), whose faults are in test files by nature. The unauthenticated access floor (R-8) stays,
   but not for a row that only asks: an open question (`AI-OPEN-QUESTION`) or an `unsure` problem keeps
   the severity it was given, and never less than its rule's minimum. A further place of a problem
   that can't be found in the file is such an open question, with the severity of its problem after the
@@ -8549,6 +8633,7 @@ Operator side only. None of these is in any export.
 | `finder-rooms/` | the run folder | the CLI transport's rooms |
 | `finder-traces/` | the run folder, internal CLI runs only | the stream records of each call |
 | `cost_checkpoint.json` | the run folder | the latest cost checkpoint |
+| `run_spend.json` | the run folder | what the whole run has spent so far, a failed call whose reply was not kept included; a resume counts it against the spend limit |
 | `preflight_plan.json` | the run folder | the plan the pre-flight priced, kept once when the run starts; a resume prices the pieces it leaves from it |
 
 `--compare-with <state folder>` reads every `*.finder-run.json` in that folder, or when there is none
@@ -9015,7 +9100,7 @@ located row only), then the null location net (no path and line 0 becomes `info`
   bounds that are still the last things that moved the shown severity are listed: the walk goes back
   from the shown severity and stops at the first move that does not chain to it. A severity the
   reviewer set is the reviewer's own and shows no bound move.
-* For an agent finder row in a test file (except about a secret), and for a style linter row that is not a security check, the
+* For an agent finder row in a test file (except about a secret or under a rule about tests), and for a style linter row that is not a security check, the
   rule's minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does
   not raise the row. Every other agent finder row is held to its rule's minimum.
 * A row either reviewer doubted is held at its severity, not raised (section 6g, `follow_reviewers`).
@@ -9042,7 +9127,7 @@ it has one.
 |---|---|
 | `group_reviewer_doubt` ("Group reviewer doubts it") | the group reviewer marked the row an outlier for being a different object or a pattern that could be intentional, or disagreed downward (a lower severity, "not real" or "unclear" against stage 1's "yes") |
 | `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). |
-| `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
+| `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret, and its rule is not about tests (neither a secret committed in a test nor a switched-off test is flagged for this) |
 | `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
 | `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: the unauthenticated access floor (R-8) lifted it. A raise to its rule's own minimum is no doubt. Never when the reviewer set the severity. |
@@ -9939,6 +10024,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/rules/sha256-<hex>.json` | the rule snapshot: the parsed rules the run loaded, named by its pinned rule digest (section 14) |
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
+| `runs/<run-id>/run_spend.json` | what the whole run has spent so far, written after every paid call. It never goes down. `stored_usd_for_limit` counts it, so money that went to a failed finder piece still counts after a resume |
 | `runs/<run-id>/preflight_plan.json` | the agent finder's pre-flight plan (pieces, cost of one piece, joints calls), kept when the run starts so a resume can count and price the pieces it leaves (#576). Figures only |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
@@ -10065,20 +10151,16 @@ modeled, so a scan that skips rules costs less". The engine finder's figure pric
 calibration, group review, rule fit judge, duplicate check, fix and (when a clone rule is selected)
 clone judge models. The rule fit judge and the duplicate check are priced from the assumed
 problems: every problem the run estimate expects (`estimated_sites` for the agent finder) is priced
-as one invented id for the rule fit judge and one call for the duplicate check. The rule fit judge
+as one invented id for the rule fit judge. The rule fit judge
 sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at `RULE_FIT_INPUT_TOKENS_PER_CALL`
 (11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000) output tokens a call, plus the
-thinking allowance when its effort is raised above medium. The duplicate check's `plan_calls`
-sends one call for every file that holds a candidate pair, at most `DUPLICATE_CHECK_PAIRS_PER_CALL`
-(20) pairs a call, so the estimate prices one call per assumed problem and never fewer calls than
-the check can make. Each call is sized from the check's clip limits: two rows a pair, each row at
-most its clipped headline (`DUPLICATE_CHECK_HEADLINE_CHARS`, 200 characters), explanation
-(`DUPLICATE_CHECK_DETAIL_CHARS`, 700) and code quote (`DUPLICATE_CHECK_SNIPPET_CHARS`, 400), at 4
-characters a token, which gives `DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (13,000) input and
-`DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL` (2,000) output tokens a call. The duplicate check has no
-cap on candidate pairs per run. One known gap remains: a single file holding more than 41 rows can
-make more candidate pairs than the one call per assumed problem the estimate prices, because a
-file's pairs grow with the square of its rows, so the estimate can under-count that report. Each
+thinking allowance when its effort is raised above medium. The duplicate check is priced by what 21
+recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
+tokens. The ceiling beside the estimate uses the highest figures of any of these runs
+(`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
+rows close together in many files can cost more. Until 2026-12-25 every assumed problem was priced
+as one full call, many times what the check cost, and because the smallest spend
+limit the pre-flight accepts is built on the same figure, a sufficient limit was refused. Each
 stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
 backend's call overhead and cache write price when that backend runs. A model with no list price
 leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
@@ -10091,8 +10173,8 @@ finder stage alone). The group review, the rule fit judge, the duplicate check a
 (and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
 over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
 problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
-effort, at API prices. The rule fit judge and the duplicate check take one invented id and one call
-per assumed problem, priced at the token sizes of each call as described above, at
+effort, at API prices. The rule fit judge and the duplicate check are priced from these problems
+as described above, at
 `rule_fit_model` and `duplicate_check_model`. The agent finder writes each finding whole, so there
 is no calibration, alternatives or detail stage to price. The figure is their sum ("finder: agent.
 Estimated cost: about $T. The finder stage is about $F, most likely between $L and $H; the group
@@ -10742,7 +10824,11 @@ model at one line. Two rows collapse only when all of these hold:
    native rule. An `AI-` id is never in a native family, so only an identical `AI-` id shares one.
 3. They are at the same place (`same_place`): the same resolved line; or lines within
    `SEMANTIC_MERGE_WINDOW` (5) of each other where the snippets share a captured object or one snippet
-   contains the other. Two rows that quote no code are never the same place.
+   contains the other. Two rows that quote no code are never the same place. A row that was moved to the
+   start of a quote of several lines (`quote-moved-from`, "The evidence check") is one with another row
+   of the model only when the model named the same line for both or gave both the same title, so no
+   finding is lost with its text. With the row of a check, the line the model named has to be the same
+   place too. `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
    same credential (`same_credential`), because a collapse lets one decision dispose of both.
@@ -13324,6 +13410,11 @@ changes, pauses and resumes, and every 3 minutes of work (`FLUSH_EVERY_TICKS`), 
 draft is the whole scan, and a key arrives about once a second); the timer itself is behind a
 `RefCell` so a key does not re-render its readers. Restore replaces the log and keeps the session
 state (running or paused).
+
+*Run choices of a project.* The Inspection screen is taken down when another screen opens. What was
+chosen for the next inspection (checks, run mode, Full inspection, spend limit, Deep) is therefore kept
+for each project above it (`cockpit/scan/run_choices.rs`, `KeptRunChoices`) while the app is open. It is
+not saved: after a restart the field is blank again and a client inspection asks for a limit.
 
 *Typed text and late redraws.* The app redraws a text field after each key, and the framework
 applies that redraw one animation frame later. A key pressed in between used to be lost, because the
@@ -17088,8 +17179,8 @@ do (decide the held rows in the app; `--recheck-saved` with a new `--export` for
 `--rerun-deterministic latest` resolves the same way. `--recheck-saved latest` keeps
 `run_store::resolve_run`, which counts a held run: finishing a held run is what a recheck is for. When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
-will be sent again, the estimate for the remaining work and what the stored calls cost (a spend limit
-counts it). A group review or an agent finder stored reply is replayed through the same code a fresh
+will be sent again, the estimate for the remaining work and what the stored calls cost and, when
+there is any, what went to calls whose replies were not kept (a spend limit counts both). A group review or an agent finder stored reply is replayed through the same code a fresh
 one goes through.
 
 **The resume estimate (#576, `run_store/resume_cost.rs`).** A run of the agent finder adds a line of

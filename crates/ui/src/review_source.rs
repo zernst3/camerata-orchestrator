@@ -18,9 +18,9 @@ use camerata_api_types::edits::{
 };
 use camerata_api_types::review::EscalationBudget;
 use camerata_api_types::review_view::{
-    EngineCheckLane, EngineCheckVerdict, EngineCheckVerdictReq, EscalationBudgetOutcome,
-    EscalationBudgetReq, ExportGateView, QueueView, ReviewSettingsView, ReviewShellView,
-    SampleSizeResp, SitesPage, TreeView,
+    ClientTextsRecorded, EngineCheckLane, EngineCheckVerdict, EngineCheckVerdictReq,
+    EscalationBudgetOutcome, EscalationBudgetReq, ExportGateView, QueueView, ReviewSettingsView,
+    ReviewShellView, SampleSizeResp, SitesPage, TreeView,
 };
 use camerata_ui_core::test_support::review_fixtures::{dataset_30k, dataset_base, ReviewDataSet};
 
@@ -68,6 +68,11 @@ pub trait ReviewSource {
     fn engine_check(&self) -> SourceFuture<'_, EngineCheckLane>;
     /// What stops the export (spec section 10).
     fn export_gate(&self) -> SourceFuture<'_, ExportGateView>;
+    /// The texts that would make a client's file sound like a certificate and wait for the
+    /// reviewer. The default has none.
+    fn words_to_change(&self) -> SourceFuture<'_, ClientTextsRecorded> {
+        Box::pin(std::future::ready(Ok(ClientTextsRecorded::default())))
+    }
     /// The review settings (spec section 9).
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView>;
     /// The source around one line of a file, as it was inspected, for the add form's read-only

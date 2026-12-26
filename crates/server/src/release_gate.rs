@@ -45,7 +45,7 @@ mod counts_check;
 pub mod engine_check;
 pub mod evidence;
 mod fix_heading;
-mod framework_claims;
+pub(crate) mod framework_claims;
 mod framework_items_check;
 mod framework_refs_check;
 mod grid_places;
@@ -138,6 +138,9 @@ pub struct ProductPackage {
     /// worked out when the package was assembled: the home directory at that moment, the state,
     /// scan copy and temp folders, and each repo's clone folder.
     pub operator_roots: Vec<String>,
+    /// The texts the reviewer accepted as they are ([`crate::client_wording`]): the wording check
+    /// reports no word inside one.
+    pub accepted_texts: Vec<String>,
     /// Where the summary's claim about missing preview tools and the ledger disagree
     /// ([`tool_claim::problems`]). Checked for every package, an internal one too: the claim is
     /// false whoever reads it. Recorded under the content check.
@@ -495,6 +498,7 @@ pub(crate) fn assemble_package(
         own_fixes: fix_heading::own_fixes(report),
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
+        accepted_texts: reviewed.client_texts().accepted(),
         internal: options.internal,
         key_values: report.ledger.key_values().clone(),
         sweeps: sweeps::Sweeps::default(),
@@ -502,7 +506,7 @@ pub(crate) fn assemble_package(
 }
 
 /// A package that cleared release: the zip a client may receive, and the gate's record that it
-/// ran (six checks, no problems).
+/// ran. Its problems are warnings only ([`GateReport::warnings`]).
 #[derive(Debug)]
 pub struct ReleasedZip {
     pub stem: String,
@@ -585,6 +589,7 @@ pub fn audit_zip(zip_bytes: &[u8], pdf_text: Option<&str>) -> GateReport {
         false,
         true,
         &operator_paths::roots(&[]),
+        &[],
         &sweeps::Sweeps::default(),
     )
 }
@@ -597,13 +602,15 @@ pub fn audit_zip(zip_bytes: &[u8], pdf_text: Option<&str>) -> GateReport {
 /// holds the rows and checks their decisions itself ([`junk::junk_without_decision`]) and passes
 /// `false`, so a junk row a reviewer has decided is not refused a second time.
 ///
-/// `sweeps` holds what earlier passes over the same package found ([`sweeps`]).
+/// `accepted_texts` are the texts the wording check reports no word in; a standalone audit knows
+/// none. `sweeps` holds what earlier passes over the same package found ([`sweeps`]).
 fn audit_zip_with(
     archive: &Result<sweeps::ReadArchive, String>,
     pdf_text: Option<&str>,
     allow_incomplete: bool,
     archive_content: bool,
     operator_roots: &[String],
+    accepted_texts: &[String],
     sweeps: &sweeps::Sweeps,
 ) -> GateReport {
     audit_zip_with_home(
@@ -612,18 +619,21 @@ fn audit_zip_with(
         allow_incomplete,
         archive_content,
         operator_roots,
+        accepted_texts,
         dirs::home_dir().as_deref(),
         sweeps,
     )
 }
 
 /// [`audit_zip_with`] with the home folder given, so a test can hold the case where it is unknown.
+#[allow(clippy::too_many_arguments)]
 fn audit_zip_with_home(
     archive: &Result<sweeps::ReadArchive, String>,
     pdf_text: Option<&str>,
     allow_incomplete: bool,
     archive_content: bool,
     operator_roots: &[String],
+    accepted_texts: &[String],
     home: Option<&std::path::Path>,
     sweeps: &sweeps::Sweeps,
 ) -> GateReport {
@@ -664,7 +674,7 @@ fn audit_zip_with_home(
                 &members,
                 pdf_text,
                 pdf_pages,
-                &framework_claims::ClaimContext::for_archive(entries),
+                &framework_claims::ClaimContext::for_archive(entries).accepting(accepted_texts),
                 sweeps,
             )
         },
@@ -1020,6 +1030,7 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         allow_incomplete,
         false,
         &package.operator_roots,
+        &package.accepted_texts,
         sweeps,
     );
     // An internal package (the operator's own review, never a client's) may carry rows held for a
@@ -1078,6 +1089,7 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
                     package.findings_json.as_slice(),
                     package.data_json.as_bytes(),
                 ]),
+                &package.accepted_texts,
                 sweeps,
             )
         },

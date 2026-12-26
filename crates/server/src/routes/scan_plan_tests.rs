@@ -382,6 +382,48 @@ async fn the_minimum_limit_is_the_edge_of_the_pre_flight_check() {
     );
 }
 
+/// Found by the first full click-through: with a clone rule selected there are two checks before the
+/// first piece, and the refusal named the limit of the one that stopped first. That limit was then
+/// refused by the second. Whatever limit is refused, the one the refusal names is accepted.
+#[tokio::test]
+async fn the_limit_a_refusal_names_is_accepted_with_a_clone_rule_selected() {
+    let fx = client_project();
+    // Two parts, so there are calls between them: only the second check counts those.
+    for i in 0..40 {
+        crate::test_git::write_file(
+            &fx.checkout,
+            &format!("src/part_{i}.js"),
+            &"const value = compute(1, 2, 3);\n".repeat(600),
+        );
+    }
+    let with_clone_rule = |limit: Option<f64>| {
+        let mut req = request(limit);
+        req["rules"] = serde_json::json!([{
+            "id": camerata_ui_core::scan::inspection_run::CLONE_RULE_IDS[0],
+            "directive": "Do not copy code."
+        }]);
+        req
+    };
+    let minimum = post(&fx, "/api/onboard/plan", with_clone_rule(None)).await["plan"]
+        ["minimum_limit_usd"]
+        .as_f64()
+        .expect("a minimum");
+    for refused in [0.01, minimum - 1.0, minimum - 0.02] {
+        let body = post(&fx, "/api/onboard/plan", with_clone_rule(Some(refused))).await;
+        let why = body["start_refusal"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            why.contains(&format!("${minimum:.2}")),
+            "at {refused:.2}: {why}"
+        );
+        assert!(!why.contains("Paused") && !why.contains("resume"), "{why}");
+    }
+    let at = post(&fx, "/api/onboard/plan", with_clone_rule(Some(minimum))).await;
+    assert_eq!(at["start_refusal"], serde_json::Value::Null, "{at}");
+}
+
 /// #1202 round 2: a model with no list price cannot be costed, so no limit can be enforced and
 /// typing a suggestion in is always refused. The pre-flight suggests none and says why.
 #[tokio::test]

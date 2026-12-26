@@ -34,6 +34,9 @@ mod cleanup;
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
+/// Words that sound like a certificate: a warning before the export, and a window to change them.
+#[path = "clickthrough/export_words.rs"]
+mod export_words;
 /// #1133: an undecided high blocks the export until it is decided.
 #[path = "clickthrough/major_held.rs"]
 mod major_held;

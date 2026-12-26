@@ -14,6 +14,7 @@ use crate::report_export::{finding_key, DispositionWire, ReportOptions, Reviewed
 use crate::scan_ledger::{FinderPieceCoverage, RuleTier};
 
 mod earlier;
+mod quotes;
 
 const REPO: &str = "acme/portal";
 /// When the holds of these tests were first recorded.
