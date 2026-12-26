@@ -1,0 +1,586 @@
+//! Both ends of AI tools held against each other. It sees the common form only.
+//!
+//! A difference is certain only when nothing on its way was left open. In every other case the
+//! tool is named with the line that was not understood.
+
+use std::collections::BTreeSet;
+
+use super::form::{Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
+use super::reasons::{
+    DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE, NOTHING_SEEN,
+    TWO_DESCRIPTIONS,
+};
+use super::services::Services;
+use crate::client_server::Place;
+
+/// What does not agree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// A model is told about the tool, and the code that runs others of its list has no such
+    /// name.
+    NothingRuns {
+        /// A name that is run and that no model is told about, when one is close.
+        run_instead: Option<String>,
+        /// How many others of its list that code runs.
+        others: usize,
+    },
+    /// The code needs a field that the description does not have, so the model never gives it.
+    FieldNotDescribed {
+        field: String,
+        /// A described field the code does not read, when one is close.
+        described_instead: Option<String>,
+    },
+}
+
+/// One difference between a tool's description and the code that runs it. Both places are named;
+/// which of them is wrong the code does not show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub tool: String,
+    pub kind: Kind,
+    pub described: Place,
+    /// Where the field is read, or the code that runs others of the list.
+    pub run: Place,
+}
+
+/// A tool that was not compared, or not in full.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotCompared {
+    pub tool: String,
+    /// Where it is described.
+    pub place: Place,
+    /// Why, with the line that was not understood.
+    pub reason: String,
+    /// What is known already speaks for a fault: a person looks at it first.
+    pub is_likely: bool,
+    /// Where the readers got stuck, and on what. `None`: they understood all of it.
+    pub stuck: Option<Unsure>,
+}
+
+/// What the comparison found.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Compared {
+    /// The two ends do not agree, and all of both was understood.
+    pub differences: Vec<Difference>,
+    /// The two names differ only in how they are spelled (`order_id`, `orderId`), so something
+    /// between the two ends may convert one into the other. A person decides.
+    pub held: Vec<Difference>,
+    /// "Can't tell".
+    pub not_compared: Vec<NotCompared>,
+    /// Parts of the repository that may hold tools and were not read.
+    pub not_read: Vec<NotRead>,
+    /// Leftovers that are no fault: a tool that is run and that no model is told about, a field
+    /// the code can do without.
+    pub notes: Vec<NotCompared>,
+    /// Tools whose two ends say the same.
+    pub agree: usize,
+}
+
+struct Comparison<'a> {
+    ends: &'a ToolEnds,
+    services: Services<'a>,
+    found: Compared,
+}
+
+/// Hold both ends against each other.
+pub fn compare(ends: &ToolEnds) -> Compared {
+    let mut comparison = Comparison {
+        ends,
+        services: Services::new(ends),
+        found: Compared::default(),
+    };
+    let mut seen: Vec<&Described> = Vec::new();
+    for tool in &ends.described {
+        let is_known = seen.iter().any(|other| {
+            other.name == tool.name && comparison.serves_both(&other.place, &tool.place)
+        });
+        if !is_known {
+            seen.push(tool);
+            comparison.tool(tool);
+        }
+    }
+    let mut found = comparison.found;
+    let mut noted: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
+    for run in ends.confirmed().flat_map(|d| &d.runs) {
+        if noted.insert(run.name.as_str()) {
+            let reason = if ends.unread.is_empty() {
+                "it is run, and no model is told about it"
+            } else {
+                "it is run, and no description we read has its name"
+            };
+            found.notes.push(NotCompared {
+                tool: run.name.clone(),
+                place: run.place.clone(),
+                reason: reason.to_string(),
+                is_likely: false,
+                stuck: None,
+            });
+        }
+    }
+    found.not_read.clone_from(&ends.unread);
+    found
+}
+
+impl<'a> Comparison<'a> {
+    fn serves_both(&self, one: &Place, other: &Place) -> bool {
+        self.services.may_serve(&one.file, &other.file)
+            || self.services.may_serve(&other.file, &one.file)
+    }
+
+    fn open(&mut self, tool: &Described, reason: String, stuck: Unsure) {
+        self.leave(tool, reason, false, Some(stuck));
+    }
+
+    fn leave(&mut self, tool: &Described, reason: String, is_likely: bool, stuck: Option<Unsure>) {
+        self.found.not_compared.push(NotCompared {
+            tool: tool.name.clone(),
+            place: tool.place.clone(),
+            reason,
+            is_likely,
+            stuck,
+        });
+    }
+
+    fn tool(&mut self, tool: &'a Described) {
+        match &tool.by {
+            RunBy::Code | RunBy::CodeForProvider => {
+                let runs: Vec<&Run> = self
+                    .dispatches(tool)
+                    .into_iter()
+                    .flat_map(|d| &d.runs)
+                    .filter(|r| r.name == tool.name)
+                    .collect();
+                if runs.is_empty() {
+                    self.nothing_runs(tool);
+                } else if tool.by == RunBy::CodeForProvider {
+                    self.found.agree += 1;
+                } else {
+                    self.fields(tool, &runs);
+                }
+            }
+            RunBy::Itself(Some(run)) => self.fields(tool, &[run]),
+            RunBy::NotShown => {
+                self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
+            }
+            RunBy::Itself(None) | RunBy::Elsewhere => {}
+        }
+    }
+
+    /// The code that can run `tool`: that of its own service, or any when it has none.
+    fn dispatches(&self, tool: &Described) -> Vec<&'a Dispatch> {
+        let others = self.others(tool);
+        let own: Vec<&Dispatch> = self
+            .ends
+            .confirmed()
+            .filter(|d| self.services.may_serve(&d.place.file, &tool.place.file))
+            .collect();
+        let runs_any = |d: &&Dispatch| {
+            d.runs
+                .iter()
+                .any(|r| r.name == tool.name || others.contains(r.name.as_str()))
+        };
+        if own.iter().any(runs_any) {
+            own
+        } else {
+            self.ends.confirmed().collect()
+        }
+    }
+
+    /// The names that stand in a list with `tool`.
+    fn others(&self, tool: &Described) -> BTreeSet<&'a str> {
+        let described = &self.ends.described;
+        let lists = self.ends.lists.iter().filter(|list| {
+            list.tools
+                .iter()
+                .any(|t| std::ptr::eq(&described[*t], tool))
+        });
+        lists
+            .flat_map(|list| &list.tools)
+            .map(|t| described[*t].name.as_str())
+            .filter(|name| *name != tool.name)
+            .collect()
+    }
+
+    /// A described tool under whose name nothing is run.
+    fn nothing_runs(&mut self, tool: &'a Described) {
+        let others = self.others(tool);
+        let dispatches = self.dispatches(tool);
+        let runs_others = |d: &&Dispatch| {
+            let names: BTreeSet<&str> = d.runs.iter().map(|r| r.name.as_str()).collect();
+            names.intersection(&others).count()
+        };
+        let runner = dispatches
+            .iter()
+            .copied()
+            .map(|d| (runs_others(&d), d))
+            .filter(|(count, _)| *count > 0)
+            .max_by(|(a, x), (b, y)| a.cmp(b).then(y.place.cmp(&x.place)));
+        if let Some(change) = tool.changed.as_ref().filter(|change| change.renames) {
+            self.open(tool, said(&change.unsure), change.unsure.clone());
+            return;
+        }
+        if let Some((reason, only_mentioned, at)) = self.why_open(tool) {
+            // Others of its list are run, and this name stands only where nothing is.
+            let is_likely = only_mentioned && runner.is_some();
+            self.leave(tool, reason, is_likely, Some(at));
+            return;
+        }
+        let Some((count, dispatch)) = runner else {
+            let is_listed = self.ends.lists.iter().any(|list| {
+                let mut tools = list.tools.iter();
+                tools.any(|t| std::ptr::eq(&self.ends.described[*t], tool))
+            });
+            let reason = if is_listed {
+                "no code we read runs a tool of its list"
+            } else {
+                "no code we read runs it, and it stands in no list the code writes out"
+            };
+            self.open(tool, reason.to_string(), stuck(tool, NOTHING_SEEN));
+            return;
+        };
+        let leftovers = dispatches
+            .iter()
+            .flat_map(|d| &d.runs)
+            .map(|run| run.name.as_str())
+            .filter(|name| !self.ends.described.iter().any(|d| d.name == *name));
+        let run_instead = closest(&tool.name, leftovers);
+        let is_spelling = run_instead.is_some_and(|other| spelled_alike(&tool.name, other));
+        let difference = Difference {
+            tool: tool.name.clone(),
+            kind: Kind::NothingRuns {
+                run_instead: run_instead.map(str::to_string),
+                others: count,
+            },
+            described: tool.place.clone(),
+            run: dispatch.place.clone(),
+        };
+        self.difference(difference, is_spelling);
+    }
+
+    fn difference(&mut self, difference: Difference, is_spelling: bool) {
+        if is_spelling {
+            self.found.held.push(difference);
+        } else {
+            self.found.differences.push(difference);
+        }
+    }
+
+    /// Why a tool that nothing is seen to run may still be run.
+    /// Whether its name standing somewhere is all there is, and the place, too.
+    fn why_open(&self, tool: &Described) -> Option<(String, bool, Unsure)> {
+        let may_serve = |file: &str| self.services.may_serve(file, &tool.place.file);
+        let shown = self
+            .ends
+            .dispatches
+            .iter()
+            .filter(|d| !d.uses_arguments && may_serve(&d.place.file))
+            .flat_map(|d| &d.runs)
+            .find(|r| r.name == tool.name);
+        let shown = shown.map(|run| {
+            let never = "the code asks for the name and never uses the arguments";
+            run.lost.clone().unwrap_or_else(|| Unsure {
+                place: run.place.clone(),
+                reason: never.to_string(),
+            })
+        });
+        let loose = self
+            .ends
+            .loose
+            .iter()
+            .filter(|l| l.names.has(&tool.name) && may_serve(&l.unsure.place.file))
+            .map(|l| &l.unsure)
+            .min_by_key(|u| (u.place.file != tool.place.file, &u.place));
+        let unread = self
+            .ends
+            .unread
+            .iter()
+            .find(|u| u.hides_code && may_serve(&u.place.file));
+        let mentioned = self.ends.mentions.get(&tool.name);
+        let mentioned = mentioned.into_iter().flatten().find(|p| may_serve(&p.file));
+        let not_understood = shown.or_else(|| loose.cloned()).or_else(|| {
+            unread.map(|u| Unsure {
+                place: u.place.clone(),
+                reason: u.reason.clone(),
+            })
+        });
+        if let Some(unsure) = not_understood {
+            return Some((said(&unsure), false, unsure));
+        }
+        let place = mentioned?.clone();
+        let reason = format!(
+            "the name also stands in {}, where nothing is seen to run it",
+            at(&place)
+        );
+        let unsure = Unsure {
+            place,
+            reason: NOTHING_SEEN.to_string(),
+        };
+        Some((reason, true, unsure))
+    }
+
+    /// The fields the code reads against the ones the model is told about.
+    fn fields(&mut self, tool: &'a Described, runs: &[&'a Run]) {
+        let same_name: Vec<&Described> = self
+            .ends
+            .described
+            .iter()
+            .filter(|other| other.name == tool.name && self.serves_both(&other.place, &tool.place))
+            .collect();
+        let is_damaged = |file: &str| {
+            let mut unread = self.ends.unread.iter();
+            unread.any(|u| u.hides_code && u.place.file == file)
+        };
+        if let Some(lost) = runs.iter().find_map(|run| run.lost.as_ref()) {
+            self.open(tool, said(lost), lost.clone());
+            return;
+        }
+        if is_damaged(&tool.place.file) {
+            let reason = DAMAGED_DESCRIPTION.to_string();
+            self.open(tool, reason, stuck(tool, DAMAGED));
+            return;
+        }
+        let change = same_name.iter().find_map(|d| d.changed.as_ref());
+        let is_whole = |d: &&Described| d.fields.whole && d.changed.is_none();
+        let more_at = change.map_or_else(
+            || stuck(tool, MAY_HAVE_MORE),
+            |change| change.unsure.clone(),
+        );
+        let more = change.map_or_else(|| MAY_HAVE_MORE.to_string(), |c| said(&c.unsure));
+        let mut is_silent = true;
+        let mut told = BTreeSet::new();
+        let mut taken = BTreeSet::new();
+        for run in runs {
+            for (field, read) in &run.reads {
+                let has = |d: &&&Described| d.fields.needed.contains_key(field);
+                let with = same_name.iter().filter(has).count();
+                if with == same_name.len() || !told.insert(field) {
+                    continue;
+                }
+                let place = at(&read.place);
+                let instead_of = read.instead_of.as_ref();
+                let is_old = instead_of.is_some_and(|key| {
+                    let mut described = same_name.iter();
+                    described.any(|d| d.fields.needed.contains_key(key))
+                });
+                if read.need == Need::Copes || is_old {
+                    self.found.notes.push(NotCompared {
+                        tool: tool.name.clone(),
+                        place: read.place.clone(),
+                        reason: format!("the code reads `{field}`, which the description does not have, and can do without it"),
+                        is_likely: false,
+                        stuck: None,
+                    });
+                    continue;
+                }
+                is_silent = false;
+                let described_instead = unread_instead(tool, runs, field);
+                let here = |reason: &str| Unsure {
+                    place: read.place.clone(),
+                    reason: reason.to_string(),
+                };
+                let reason = if with > 0 {
+                    let reason = format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}");
+                    Some((reason, here(TWO_DESCRIPTIONS)))
+                } else if !same_name.iter().all(is_whole) {
+                    let reason = format!("{more}, and the code reads `{field}` in {place}");
+                    Some((reason, more_at.clone()))
+                } else if read.need == Need::HandedOn && described_instead.is_none() {
+                    let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
+                    Some((reason, here(HANDED_ON)))
+                } else {
+                    None
+                };
+                if let Some((reason, stuck)) = reason {
+                    self.open(tool, reason, stuck);
+                    continue;
+                }
+                taken.extend(described_instead);
+                let is_spelling = described_instead.is_some_and(|o| spelled_alike(field, o));
+                let difference = Difference {
+                    tool: tool.name.clone(),
+                    kind: Kind::FieldNotDescribed {
+                        field: field.clone(),
+                        described_instead: described_instead.map(str::to_string),
+                    },
+                    described: tool.place.clone(),
+                    run: read.place.clone(),
+                };
+                self.difference(difference, is_spelling);
+            }
+        }
+        // The model must give it, so somebody wanted it. One description that asks for it is enough.
+        let needed: BTreeSet<&String> = same_name
+            .iter()
+            .flat_map(|d| &d.fields.needed)
+            .filter_map(|(field, needed)| needed.then_some(field))
+            .collect();
+        // Code that reads nothing at all may only stand in for what runs the tool.
+        let reads_any = runs.iter().any(|run| !run.reads.is_empty());
+        for field in needed {
+            let is_read = runs.iter().any(|run| run.reads.contains_key(field));
+            let is_told = same_name
+                .iter()
+                .all(|d| d.fields.needed.get(field) == Some(&true));
+            if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
+                is_silent = false;
+                let run = at(&runs[0].place);
+                self.leave(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"), reads_any, None);
+            }
+        }
+        if is_silent && same_name.iter().all(is_whole) {
+            self.found.agree += 1;
+        } else if is_silent {
+            self.open(tool, more, more_at);
+        }
+    }
+}
+
+/// Stuck on the description itself.
+fn stuck(tool: &Described, reason: &str) -> Unsure {
+    Unsure {
+        place: tool.place.clone(),
+        reason: reason.to_string(),
+    }
+}
+
+fn said(unsure: &Unsure) -> String {
+    format!("{} in {}", unsure.reason, at(&unsure.place))
+}
+
+/// The described field that `field` may have been: one that no code reads. It is the closest name,
+/// or the only one the model must give.
+fn unread_instead<'a>(tool: &'a Described, runs: &[&Run], field: &str) -> Option<&'a str> {
+    let unread: Vec<(&str, bool)> = tool
+        .fields
+        .needed
+        .iter()
+        .map(|(name, needed)| (name.as_str(), *needed))
+        .filter(|(name, _)| !runs.iter().any(|r| r.reads.contains_key(*name)))
+        .collect();
+    closest(field, unread.iter().map(|(name, _)| *name)).or_else(|| {
+        let mut needed = unread.iter().filter(|(_, needed)| *needed);
+        match (needed.next(), needed.next()) {
+            (Some((only, _)), None) => Some(*only),
+            _ => None,
+        }
+    })
+}
+
+/// The words of a name: `get_order`, `getOrder` and `GetOrder` have the same.
+pub(super) fn words(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = vec![String::new()];
+    let mut was_lower = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() || (was_lower && c.is_uppercase()) {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric() {
+            if let Some(last) = words.last_mut() {
+                last.extend(c.to_lowercase());
+            }
+        }
+        was_lower = c.is_lowercase() || c.is_numeric();
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
+fn spelled_alike(one: &str, other: &str) -> bool {
+    words(one).concat() == words(other).concat()
+}
+
+/// The name that shares the most words with `name`, one in another spelling before all. `None`
+/// when no name shares any.
+fn closest<'a>(name: &str, others: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let own = words(name);
+    others
+        .map(|other| {
+            let shared = words(other).iter().filter(|w| own.contains(w)).count();
+            let score = if spelled_alike(name, other) {
+                usize::MAX
+            } else {
+                shared
+            };
+            (score, other)
+        })
+        .filter(|(score, _)| *score > 0)
+        // The first of several that are equally close, whatever the order they were found in.
+        .max_by(|(a, x), (b, y)| a.cmp(b).then(y.cmp(x)))
+        .map(|(_, other)| other)
+}
+
+fn at(place: &Place) -> String {
+    format!("{}:{}", place.file, place.line)
+}
+
+/// One difference in a sentence for the reader.
+fn sentence(difference: &Difference) -> String {
+    let (tool, described) = (&difference.tool, at(&difference.described));
+    let run = at(&difference.run);
+    match &difference.kind {
+        Kind::NothingRuns {
+            run_instead,
+            others,
+        } => {
+            let instead = run_instead.as_ref().map_or(String::new(), |name| {
+                format!(", and `{name}`, which is not described")
+            });
+            let others = match others {
+                1 => "another tool".to_string(),
+                count => format!("{count} other tools"),
+            };
+            format!("`{tool}` is described in {described} and nothing runs it. {run} runs {others} of its list{instead}.")
+        }
+        Kind::FieldNotDescribed {
+            field,
+            described_instead,
+        } => {
+            let instead = described_instead.as_ref().map_or(String::new(), |name| {
+                format!(", but `{name}`, which the code does not read")
+            });
+            format!("`{tool}` needs `{field}` in {run}. Its description in {described} has no such field{instead}.")
+        }
+    }
+}
+
+impl Compared {
+    /// The result for the operator, one line each: what is certain, what a person decides, what
+    /// can't be told and what was not read.
+    pub fn lines(&self) -> Vec<String> {
+        let held = self.held.iter().map(|d| {
+            format!(
+                "For a person to decide: {} The two names differ only in spelling.",
+                sentence(d)
+            )
+        });
+        let (likely, open): (Vec<_>, Vec<_>) = self.not_compared.iter().partition(|n| n.is_likely);
+        let likely = likely.into_iter().map(|n| {
+            format!(
+                "Likely a fault, for a person to check: `{}` ({}): {}.",
+                n.tool,
+                at(&n.place),
+                n.reason
+            )
+        });
+        let open = open.into_iter().map(|n| {
+            format!(
+                "Can't tell whether both ends of `{}` ({}) say the same: {}.",
+                n.tool,
+                at(&n.place),
+                n.reason
+            )
+        });
+        let not_read = self
+            .not_read
+            .iter()
+            .map(|u| format!("Not read: {}, in {}.", u.reason, at(&u.place)));
+        self.differences
+            .iter()
+            .map(sentence)
+            .chain(held)
+            .chain(likely)
+            .chain(open)
+            .chain(not_read)
+            .collect()
+    }
+}
