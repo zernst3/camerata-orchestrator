@@ -8460,7 +8460,11 @@ problems never reads as one cause. Then:
   row's rule. A note of the run names every problem whose severity changed. After
   that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
   a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
-  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays.
+  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays,
+  but not for a row that only asks: an open question (`AI-OPEN-QUESTION`) or an `unsure` problem keeps
+  the severity it was given, and never less than its rule's minimum. A further place of a problem
+  that can't be found in the file is such an open question, with the severity of its problem after the
+  minimum and maximum of the problem's rule.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
 * **The injection backstop.** After the pieces and the joints, the finder runs the deterministic
@@ -13323,6 +13327,16 @@ state (running or paused).
 chosen for the next inspection (checks, run mode, Full inspection, spend limit, Deep) is therefore kept
 for each project above it (`cockpit/scan/run_choices.rs`, `KeptRunChoices`) while the app is open. It is
 not saved: after a restart the field is blank again and a client inspection asks for a limit.
+
+*Typed text and late redraws.* The app redraws a text field after each key, and the framework
+applies that redraw one animation frame later. A key pressed in between used to be lost, because the
+redraw wrote the older text over it: rarely on a fast screen, often on a busy one or in a window that
+is hidden. `typing_guard.js` (`desktop_chrome::TYPING_GUARD_SCRIPT`, in the head of every page that
+shows the app) leaves out a redraw that only brings back a text the person has already typed past.
+Any other write goes through, also one that empties the field after Enter or a press. Once the field
+has lost the focus every write is the app's own (another row in the same field), also one with a text
+typed a moment ago. Click-through:
+`fast_typing.rs`, with every redraw 120 ms late.
 
 *Ordered draft saves.* The server replaces the whole draft blob on every save, so two saves in
 flight could land out of order and an older draft could undo a decision. The draft's auto-save now

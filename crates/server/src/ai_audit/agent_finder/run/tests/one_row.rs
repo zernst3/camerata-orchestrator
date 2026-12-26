@@ -538,6 +538,7 @@ async fn a_model_place_on_a_line_that_does_not_exist_is_a_held_row_not_an_empty_
     assert!(held.needs_review && !held.located, "{held:?}");
     assert_eq!(held.rule_id, "AI-OPEN-QUESTION");
     assert!(held.detail.contains("needs a decision"));
+    assert_eq!(held.severity, "medium", "the severity of its problem");
     assert!(
         rows.iter().all(|f| !f.snippet.is_empty()),
         "no row with an empty snippet: {rows:?}"
@@ -545,6 +546,88 @@ async fn a_model_place_on_a_line_that_does_not_exist_is_a_held_row_not_an_empty_
     assert!(rows
         .iter()
         .all(|f| f.rule_id != "ARCH-ONE-1" || f.line == 4));
+}
+
+/// The question about a place that cannot be found names no rule, so the bounds of its problem's
+/// rule are applied where it is made: never less than the rule's minimum, never above its maximum.
+#[test]
+fn a_held_place_has_the_severity_its_problem_ends_with() {
+    for (min, max, rated, ends) in [
+        (Some("high"), None, "low", "high"),
+        (None, Some("medium"), "critical", "medium"),
+        (None, None, "low", "low"),
+    ] {
+        let mut rule = camerata_rules::bare_rule("BOUND-1", "universal");
+        rule.min_severity = min.map(str::to_string);
+        rule.max_severity = max.map(str::to_string);
+        let mut set = camerata_rules::RuleSet::default();
+        set.push(rule);
+        let mut p = crate::ai_audit::agent_finder::reply_tests::problem_for(1, "one title");
+        p.severity = rated.to_string();
+        p.places = vec![crate::ai_audit::agent_finder::reply::ProblemPlace {
+            path: "src/b.rs".to_string(),
+            line: 9999,
+            end_line: None,
+        }];
+        let mut problem_row = Finding {
+            repo: "acme/app".to_string(),
+            path: "src/a.rs".to_string(),
+            line: 4,
+            rule_id: "BOUND-1".to_string(),
+            severity: rated.to_string(),
+            located: true,
+            kind: Some(camerata_api_types::audit::FindingKind::Defect),
+            ..Finding::default()
+        };
+        let mut rows = Vec::new();
+        super::super::places_as_rows(
+            "acme/app",
+            std::slice::from_ref(&problem_row),
+            &[p],
+            &repo_files(),
+            &set,
+            &mut rows,
+        );
+        crate::severity_bounds::apply_corpus_severity_bounds(
+            std::slice::from_mut(&mut problem_row),
+            &set,
+        );
+        assert_eq!(problem_row.severity, ends, "the problem, rated {rated}");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].severity, ends, "its question, rated {rated}");
+    }
+}
+
+/// Two problems of one title that name the same unreadable place are one held row, with the
+/// severity of the more severe problem, in either order.
+#[test]
+fn a_held_place_named_by_two_problems_has_the_higher_severity() {
+    for (first, second) in [("medium", "critical"), ("critical", "medium")] {
+        let problems: Vec<_> = [first, second]
+            .iter()
+            .map(|severity| {
+                let mut p = crate::ai_audit::agent_finder::reply_tests::problem_for(1, "one title");
+                p.severity = severity.to_string();
+                p.places = vec![crate::ai_audit::agent_finder::reply::ProblemPlace {
+                    path: "src/b.rs".to_string(),
+                    line: 9999,
+                    end_line: None,
+                }];
+                p
+            })
+            .collect();
+        let mut rows = Vec::new();
+        super::super::places_as_rows(
+            "acme/app",
+            &[],
+            &problems,
+            &repo_files(),
+            &corpus(),
+            &mut rows,
+        );
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].severity, "critical", "{first} then {second}");
+    }
 }
 
 #[tokio::test]
@@ -644,7 +727,7 @@ fn a_held_place_row_holds_no_dash_from_the_problem_title() {
         }],
     };
     let mut out = Vec::new();
-    super::super::places_as_rows(REPO, &[], &[problem], &repo_files(), &mut out);
+    super::super::places_as_rows(REPO, &[], &[problem], &repo_files(), &corpus(), &mut out);
     assert_eq!(out.len(), 1, "{out:?}");
     // The detail's own headline separator is a dash by design; the title is what is checked.
     let detail = out[0]
@@ -717,7 +800,7 @@ fn when_findings_and_problems_do_not_line_up_each_listed_place_is_a_held_row() {
     ];
     let mut out = Vec::new();
     // No findings at all for two problems: the lengths differ.
-    super::super::places_as_rows(REPO, &[], &problems, &repo_files(), &mut out);
+    super::super::places_as_rows(REPO, &[], &problems, &repo_files(), &corpus(), &mut out);
     assert_eq!(out.len(), 3, "one held row for each listed place: {out:?}");
     assert!(out
         .iter()
