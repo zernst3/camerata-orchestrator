@@ -21,7 +21,8 @@ configs:
   gateway_key:
     content: |
       -----BEGIN PRIVATE KEY-----
-      MC4CAQAwBQYDK2VwBCIEIHniRMh6gwSVtBG/LxBlX6gmq7Cpyo45pvYIhNmCrG2C
+      MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCD6HudZ6EfVpL4Dq3on
+      yvcCJi9zYg5DYnyy+KXZfx2gFw==
       -----END PRIVATE KEY-----
 
   # Pelican Couriers sign their messages. This one checks those of their practice system,

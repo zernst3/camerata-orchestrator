@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import argon2 from "argon2";
 import express, { type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import nodemailer from "nodemailer";
 import pg from "pg";
 import { z } from "zod";
@@ -18,12 +18,19 @@ const settings = z
   .parse(process.env);
 
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+// The pool opens a new connection by itself when the database has closed an idle one.
+pool.on("error", (error) => console.error("idle connection lost", error.name));
 const mail = nodemailer.createTransport(settings.MAIL_SERVER_URL);
 const SENDER = "Wren Hall Orchestra <hello@wrenhall.example>";
 
+/** A body that is too long or isn't JSON is a mistake of the caller. */
+function badBody(_error: unknown, _req: Request, res: Response, _next: NextFunction) {
+  res.status(400).json({ problem: "body" });
+}
+
 const app = express();
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "20kb" }));
+app.use(express.json({ limit: "20kb" }), badBody);
 
 const uuid = z.uuid();
 const loginForm = z.object({ email: z.email().max(200), password: z.string().min(1).max(200) });
@@ -158,7 +165,7 @@ app.get("/recordings", async (req, res) => {
     return;
   }
   const found = await pool.query(
-    `SELECT r.id, p.title, r.rehearsed_on, r.minutes
+    `SELECT r.id, p.title, r.rehearsed_on::text, r.minutes
        FROM recordings r JOIN pieces p ON p.id = r.piece_id
       WHERE r.player_id = $1 ORDER BY r.rehearsed_on DESC, r.id LIMIT 100`,
     [me.id],

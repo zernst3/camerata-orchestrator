@@ -30,6 +30,8 @@ const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
 
 const app = Fastify({ bodyLimit: 64 * 1024, trustProxy: "uniquelocal", logger: { level: "warn" } });
 await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+// The pool opens a new connection by itself when the database has closed an idle one.
+pool.on("error", (error) => app.log.error({ kind: error.name }, "idle connection lost"));
 
 const page = z.object({
   kind: z.enum(["soap", "salt", "snack", "gift"]).optional(),

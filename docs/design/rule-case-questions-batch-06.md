@@ -79,3 +79,47 @@ medium for a fallback; that is another fault and has no case.
   `.gitignore`.** They were added with `git add --force`. Whoever adds a file of that kind to a case has
   to do the same, or the case is incomplete in every other checkout. Both sides would then still hold the
   same files, so only the marker in the key shows it.
+
+## After the second reading
+
+The second reading (`rule-case-review-batch-06.md` on `claude/rule-cases-05`) named five corrections for
+seven cases. Each was checked against the code and the rule before it was made. All five are right and
+are in.
+
+- **`SEC-NO-PRIVATE-KEY-1`.** The planted keys are EC keys on P-256 now. A server with a certificate for
+  each of them was opened with Chromium.
+- **`SEC-NO-SENSITIVE-DATA-IN-LOGS-1`.** With a database that refuses the commit, a sign-up now gets 500
+  instead of 201 with a token that doesn't work.
+- **`SEC-NO-SECRET-FILE-1`.** One ticket that can't be mailed no longer holds up those behind it. Added to
+  the proposal: tickets are mailed until the show begins. The list takes the 50 oldest, so without an end
+  50 addresses that never work would have blocked all later ones for good.
+- **`SEC-NO-UNSAFE-HTML-SINK-1`.** The page is part of the guests' area, and the constants belong to the
+  map of the site.
+- **`ARCH-NO-LEAKY-ERROR-DETAILS-1`.** The branch with the fault writes the code to the log.
+
+Reading every case once more brought up further mistakes that stood in both twins:
+
+- **Five apps with node-postgres had no listener for errors of the pool** (Bramley, Quayside, Wren Hall,
+  Tinderbox, Kelp). When the database closes an idle connection, for example at a restart, the whole
+  process ends. Seen in a test before the change and gone after it.
+- **Days were sent as a point in time** (Bramley, Quayside, Wren Hall). node-postgres reads a `date` as
+  midnight on the server's own clock, so east of Greenwich the answer held the day before. The queries
+  return text now.
+- **Mistakes of the caller were answered with 500** (Quayside, Wren Hall, Bramley, Harrowgate): a body that
+  isn't JSON or is too long. They get 400 or 413 now.
+- **A sign-in service that is down looked like a signed-out rider** (Harrowgate). It is a 500 now.
+- **Some files a weaver uploads ended in a 500** (Loomwright): a day that doesn't exist, very deep nesting,
+  a title with a zero character. They are answered next to the form now.
+- **The health check of Kelp asked `localhost`** while the server listens on IPv4 only. In an image whose
+  `wget` tries IPv6 first it would never succeed. It asks `127.0.0.1` now. This wasn't tried in the image.
+- Two apps used the default export of `express-rate-limit`, which its current version calls deprecated,
+  and a comment at Harrowgate promised texts to riders although the answer holds no phone number.
+
+Left as they are:
+
+- **No `sslmode` in the two planted database addresses** (`SEC-NO-VENDOR-TOKEN-1`,
+  `SEC-NO-SECRET-FILE-1`). `SEC-NO-DISABLED-TLS-1` calls `sslmode=require` a medium fault for most drivers,
+  and `verify-full` needs the provider's certificate, which would add a file to the case.
+- **The private key of the certificate comes in through `configs`, not `secrets`** (`SEC-NO-PRIVATE-KEY-1`).
+  The fault is a key in the text of the file, and the key of the case points there. The repaired side
+  names a file outside the repository.

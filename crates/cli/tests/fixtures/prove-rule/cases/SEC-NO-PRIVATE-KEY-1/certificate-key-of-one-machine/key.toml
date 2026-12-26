@@ -14,7 +14,7 @@ expect = "finding"
 shape = "plain"
 highest_severity = "low"
 note = "The private key of the certificate for localhost stands in the file for the machines of the team."
-places = [{ file = "kelp-and-co-shop/compose.workstation.yaml", marker = "-----BEGIN PRIVATE KEY-----", span = 3 }]
+places = [{ file = "kelp-and-co-shop/compose.workstation.yaml", marker = "-----BEGIN PRIVATE KEY-----", span = 4 }]
 twin = [{ file = "kelp-and-co-shop/compose.workstation.yaml", marker = "file: ${GATEWAY_KEY_FILE:?}" }]
 
 [[case]]

@@ -22,14 +22,12 @@ type Review = {
   text: string;
 };
 
-const CAMPSITE = {
-  "@context": "https://schema.org",
-  "@type": "Campground",
-  name: "Fernside Campsite",
-  url: "https://fernside.example",
-  telephone: "+44 1632 960144",
-  openingHours: "Mo-Su 08:00-20:00",
-  petsAllowed: true,
+const SITE_MAP = {
+  image: "/maps/fernside.svg",
+  entrance: "Lower gate",
+  north: 12,
+  metresAcross: 420,
+  layers: ["pitches", "water", "electricity"],
 };
 
 const LONGEST_REVIEW = 2000;
@@ -47,12 +45,13 @@ async function load<T>(path: string, signal: AbortSignal): Promise<T> {
   return (await answer.json()) as T;
 }
 
-/** The office's address and opening hours, in the form that search engines read. */
-function CampsiteForSearchEngines() {
+/** What the script that draws the map of the site reads when it starts. */
+function SiteMapSettings() {
   return (
     <script
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(CAMPSITE).replace(/</g, "\\u003c") }}
+      id="site-map-settings"
+      type="application/json"
+      dangerouslySetInnerHTML={{ __html: JSON.stringify(SITE_MAP).replace(/</g, "\\u003c") }}
     />
   );
 }
@@ -161,12 +160,13 @@ function ReviewForm({ slug, onSaved }: { slug: string; onSaved: (review: Review)
       <button type="submit" disabled={state === "sending"}>
         {state === "sending" ? "Sending…" : "Publish"}
       </button>
-      {state === "signed-out" && <p role="alert">Please sign in with your booking first.</p>}
+      {state === "signed-out" && <p role="alert">Please sign in with your booking again.</p>}
       {state === "failed" && <p role="alert">That didn't work. Your text is still here.</p>}
     </form>
   );
 }
 
+/** A pitch in the guests' area, which opens only after signing in with a booking. */
 export function PitchPage({ slug }: { slug: string }) {
   const [pitch, setPitch] = useState<Pitch | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -196,7 +196,7 @@ export function PitchPage({ slug }: { slug: string }) {
 
   return (
     <main>
-      <CampsiteForSearchEngines />
+      <SiteMapSettings />
       <PitchFacts pitch={pitch} />
       <Notice html={pitch.notice} />
       <section>

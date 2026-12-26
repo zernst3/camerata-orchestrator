@@ -33,7 +33,9 @@ async function rider(c: Context): Promise<Rider | null> {
     auth: noSession,
     global: { headers: { Authorization: `Bearer ${token}` } },
   });
-  const { data } = await db.auth.getUser(token);
+  const { data, error: refused } = await db.auth.getUser(token);
+  // Below 400 or above 499 the sign-in service had a problem, and the token may be fine.
+  if (refused && Math.floor((refused.status ?? 0) / 100) !== 4) throw refused;
   if (!data.user) return null;
   const { data: row, error } = await db
     .from("riders")
@@ -53,7 +55,9 @@ const feedForm = z.object({
 });
 
 const app = new Hono();
-app.use(bodyLimit({ maxSize: 20 * 1024 }));
+app.use(
+  bodyLimit({ maxSize: 20 * 1024, onError: (c) => c.json({ problem: "too-long" }, 413) }),
+);
 
 app.get("/healthz", (c) => c.json({ status: "ok" }));
 
@@ -135,7 +139,7 @@ function fromScheduler(c: Context): boolean {
   return sameText(c.req.header("authorization") ?? "", `Bearer ${settings.REMINDER_TOKEN}`);
 }
 
-/** The scheduler asks every morning which riders to remind, sends the texts and marks them. */
+/** The scheduler asks every morning which visits are close, tells the yards and marks them. */
 app.get("/office/reminders", async (c) => {
   if (!fromScheduler(c)) return c.json({ problem: "office-only" }, 401);
   const until = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);

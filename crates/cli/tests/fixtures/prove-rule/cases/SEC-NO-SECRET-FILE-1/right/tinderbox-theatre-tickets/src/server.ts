@@ -29,6 +29,8 @@ const app = Fastify({
   logger: { level: settings.LOG_LEVEL },
 });
 await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+// The pool opens a new connection by itself when the database has closed an idle one.
+pool.on("error", (error) => app.log.error({ kind: error.name }, "idle connection lost"));
 
 const showParams = z.object({ show: z.uuid() });
 const holdForm = z.object({
@@ -140,17 +142,22 @@ async function sendTicket(email: string, title: string, seat: string, ticket: st
   if (!answer.ok) throw new Error(`mail service answered ${answer.status}`);
 }
 
-/** Every minute: mail the tickets that were paid since the last time. */
+/** Every minute: mail the tickets that were paid since the last time, until the show begins. */
 async function sendPaidTickets() {
   const waiting = await pool.query<{ id: string; email: string; seat: string; title: string }>(
     `SELECT t.id, t.email, t.seat, s.title
        FROM tickets t JOIN shows s ON s.id = t.show_id
-      WHERE t.paid_at IS NOT NULL AND t.mailed_at IS NULL
+      WHERE t.paid_at IS NOT NULL AND t.mailed_at IS NULL AND s.starts_at > now()
       ORDER BY t.paid_at LIMIT 50`,
   );
   for (const ticket of waiting.rows) {
-    await sendTicket(ticket.email, ticket.title, ticket.seat, ticket.id);
-    await pool.query("UPDATE tickets SET mailed_at = now() WHERE id = $1", [ticket.id]);
+    try {
+      await sendTicket(ticket.email, ticket.title, ticket.seat, ticket.id);
+      await pool.query("UPDATE tickets SET mailed_at = now() WHERE id = $1", [ticket.id]);
+    } catch (error) {
+      const kind = error instanceof Error ? error.name : "unknown";
+      app.log.error({ kind, ticket: ticket.id }, "ticket not mailed");
+    }
   }
 }
 

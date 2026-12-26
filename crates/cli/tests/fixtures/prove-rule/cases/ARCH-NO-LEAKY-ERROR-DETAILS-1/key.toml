@@ -13,7 +13,7 @@ rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
 expect = "finding"
 shape = "plain"
 note = "When the database refuses the stop for another reason, its own message goes to the caller."
-places = [{ file = "bramley-juice-rounds/src/server.ts", marker = "if (error instanceof pg.DatabaseError) {", span = 3 }]
+places = [{ file = "bramley-juice-rounds/src/server.ts", marker = "if (error instanceof pg.DatabaseError) {", span = 4 }]
 twin = [{ file = "bramley-juice-rounds/src/server.ts", marker = "return c.json({ problem: \"Something went wrong here. Please try again.\" }, 500);" }]
 
 [[case]]

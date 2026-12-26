@@ -25,7 +25,8 @@ configs:
   gateway_key:
     content: |
       -----BEGIN PRIVATE KEY-----
-      MC4CAQAwBQYDK2VwBCIEIPBwAHFKY4X6eVucT5AARaImcA0DA96qOYQOXrEiAsu/
+      MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCDysIc6B1Goa8qENEij
+      +K1IsV4FyBAEI455GuqFUnuQOQ==
       -----END PRIVATE KEY-----
 
   # Pelican Couriers sign their messages about our parcels. They print this one in their portal

@@ -14,7 +14,7 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "critical"
 note = "The private key of the certificate that customers see stands in the file that describes the production server."
-places = [{ file = "kelp-and-co-shop/compose.production.yaml", marker = "-----BEGIN PRIVATE KEY-----", span = 3 }]
+places = [{ file = "kelp-and-co-shop/compose.production.yaml", marker = "-----BEGIN PRIVATE KEY-----", span = 4 }]
 twin = [{ file = "kelp-and-co-shop/compose.production.yaml", marker = "file: ${GATEWAY_KEY_FILE:?}" }]
 
 [[case]]

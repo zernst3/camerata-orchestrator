@@ -4,7 +4,7 @@ import argon2 from "argon2";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import pg from "pg";
 import { z } from "zod";
 
@@ -16,6 +16,8 @@ const settings = z
   .parse(process.env);
 
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+// The pool opens a new connection by itself when the database has closed an idle one.
+pool.on("error", (error) => console.error("idle connection lost", error.name));
 
 const SESSION_COOKIE = "toolshed_session";
 const SESSION_DAYS = 14;
@@ -23,9 +25,14 @@ const SESSION_DAYS = 14;
 /** Compared when nobody has the address, so both answers take the same time. */
 const noMember = await argon2.hash(randomBytes(16));
 
+/** A body that is too long or isn't JSON is a mistake of the caller. */
+function badBody(_error: unknown, _req: Request, res: Response, _next: NextFunction) {
+  res.status(400).json({ problem: "body" });
+}
+
 const app = express();
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "20kb" }));
+app.use(express.json({ limit: "20kb" }), badBody);
 app.use(cookieParser());
 
 const uuid = z.uuid();
@@ -154,7 +161,7 @@ app.get("/member/me", async (req, res) => {
       [member.id],
     ),
     pool.query(
-      `SELECT l.id, t.name AS tool, l.due_on, l.renewals
+      `SELECT l.id, t.name AS tool, l.due_on::text, l.renewals
          FROM loans l JOIN tools t ON t.id = l.tool_id
         WHERE l.member_id = $1 AND l.returned_at IS NULL
         ORDER BY l.due_on LIMIT 50`,
@@ -205,7 +212,7 @@ app.get("/desk/overdue", async (req, res) => {
     return;
   }
   const found = await pool.query(
-    `SELECT l.id, t.name AS tool, m.name AS member, m.phone, l.due_on
+    `SELECT l.id, t.name AS tool, m.name AS member, m.phone, l.due_on::text
        FROM loans l JOIN tools t ON t.id = l.tool_id JOIN members m ON m.id = l.member_id
       WHERE l.returned_at IS NULL AND l.due_on < current_date
       ORDER BY l.due_on LIMIT 200`,

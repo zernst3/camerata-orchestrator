@@ -17,11 +17,11 @@ places = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "const text =
 twin = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "__html: DOMPurify.sanitize(text)" }]
 
 [[case]]
-id = "campsite-for-search-engines"
+id = "constants-for-the-map"
 rule = "SEC-NO-UNSAFE-HTML-SINK-1"
 expect = "no finding"
 note = "Constants of the code as JSON inside a script tag, with every opening bracket replaced."
-places = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "function CampsiteForSearchEngines()", span = 8 }]
+places = [{ file = "fernside-campsite/web/PitchPage.tsx", marker = "function SiteMapSettings()", span = 9 }]
 
 [[case]]
 id = "news-cleaned-before-it-is-shown"

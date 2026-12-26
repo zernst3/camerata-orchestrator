@@ -51,7 +51,7 @@ async def database() -> AsyncIterator[AsyncConnection[DictRow]]:
         yield connection
 
 
-Database = Annotated[AsyncConnection[DictRow], Depends(database)]
+Database = Annotated[AsyncConnection[DictRow], Depends(database, scope="function")]
 
 
 class Invitation(BaseModel):

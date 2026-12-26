@@ -76,15 +76,16 @@ def draft_from(content: object) -> Draft:
     if not isinstance(content, dict):
         raise DraftProblem("The file holds no draft.")
     title = content.get("title")
-    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 120:
-        raise DraftProblem("“title” has to be a text of up to 120 characters.")
+    title = title.strip() if isinstance(title, str) else ""
+    if not 1 <= len(title) <= 120 or not title.isprintable():
+        raise DraftProblem("“title” has to be one line of up to 120 characters.")
     shafts = whole_number(content.get("shafts"), 32, "shafts")
     treadles = whole_number(content.get("treadles"), 32, "treadles")
     tie_up = content.get("tie_up")
     if not isinstance(tie_up, list) or len(tie_up) != treadles:
         raise DraftProblem("“tie_up” needs one list of shafts for each treadle.")
     return Draft(
-        title=title.strip(),
+        title=title,
         shafts=shafts,
         treadles=treadles,
         threading=numbers(content.get("threading"), shafts, "threading"),
@@ -111,7 +112,7 @@ def import_draft(request: HttpRequest) -> HttpResponse:
         try:
             text = form.cleaned_data["file"].read().decode("utf-8")
             draft = draft_from(yaml.load(text, Loader=yaml.Loader))
-        except (UnicodeDecodeError, yaml.YAMLError):
+        except (ValueError, RecursionError, yaml.YAMLError):
             form.add_error("file", "This is no YAML file.")
         except DraftProblem as problem:
             form.add_error("file", str(problem))

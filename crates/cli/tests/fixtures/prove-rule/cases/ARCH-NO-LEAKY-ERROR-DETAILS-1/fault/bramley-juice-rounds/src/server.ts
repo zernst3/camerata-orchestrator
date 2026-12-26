@@ -14,6 +14,8 @@ const settings = z
   .parse(process.env);
 
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
+// The pool opens a new connection by itself when the database has closed an idle one.
+pool.on("error", (error) => console.error("idle connection lost", error.name));
 
 /** Something the driver can put right. The message is written for the screen in the van. */
 class RoundProblem extends Error {
@@ -62,7 +64,12 @@ async function jsonBody(c: Context): Promise<unknown> {
 }
 
 const app = new Hono();
-app.use(bodyLimit({ maxSize: 20 * 1024 }));
+app.use(
+  bodyLimit({
+    maxSize: 20 * 1024,
+    onError: (c) => c.json({ problem: "That is more than this address takes." }, 413),
+  }),
+);
 
 app.get("/healthz", (c) => c.json({ status: "ok" }));
 
@@ -70,7 +77,7 @@ app.get("/healthz", (c) => c.json({ status: "ok" }));
 app.get("/rounds", async (c) => {
   const me = await driver(c);
   const found = await pool.query(
-    `SELECT r.id, r.name, r.drives_on, count(s.id)::int AS stops
+    `SELECT r.id, r.name, r.drives_on::text, count(s.id)::int AS stops
        FROM rounds r LEFT JOIN stops s ON s.round_id = r.id
       WHERE r.driver_id = $1 AND r.drives_on BETWEEN current_date AND current_date + 7
       GROUP BY r.id ORDER BY r.drives_on, r.name`,
@@ -129,6 +136,7 @@ app.post("/rounds/:round/stops", async (c) => {
       return c.json({ problem: "Choose a customer from the list." }, 400);
     }
     if (error instanceof pg.DatabaseError) {
+      console.error("stop not saved", { code: error.code, constraint: error.constraint });
       return c.json({ problem: `The stop was not saved: ${error.message}` }, 500);
     }
     throw error;
