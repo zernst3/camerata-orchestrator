@@ -7,7 +7,9 @@
     "node": "26.x"
   },
   "scripts": {
-    "build": "tsc"
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "pictures": "node dist/pictures.js"
   },
   "dependencies": {
     "express": "5.3.0",

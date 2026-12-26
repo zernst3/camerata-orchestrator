@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import json
 import logging
 import os
 import secrets
@@ -20,6 +21,7 @@ from psycopg.errors import ExclusionViolation
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, EmailStr, Field, ValidationError, model_validator
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 DATABASE_URL = os.environ["DATABASE_URL"]
@@ -49,6 +51,15 @@ app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024
 limiter = Limiter(get_remote_address, app=app, storage_uri=REDIS_URL)
+
+
+@app.errorhandler(HTTPException)
+def problem(error: HTTPException):
+    """Every refusal and every failure is JSON, as the other answers are."""
+    answer = error.get_response()
+    answer.data = json.dumps({"problem": error.name})
+    answer.content_type = "application/json"
+    return answer
 
 
 class BookingForm(BaseModel):
@@ -92,16 +103,16 @@ def public_link(path: str) -> str:
     return os.environ.get("PUBLIC_URL", "http://localhost:5000").rstrip("/") + path
 
 
-def send_confirmation(booking: BookingForm, code: str) -> bool:
-    """Tells the guest that the pitch is theirs. The booking stands when the mail server is away."""
+def send_confirmation(booking: dict, code: str) -> bool:
+    """Writes to the guest that the pitch is theirs, and says whether the mail server took it."""
     message = EmailMessage()
-    message["Subject"] = f"Your pitch at Wren's Nest from {booking.arrival:%d %B}"
+    message["Subject"] = f"Your pitch at Wren's Nest from {booking['arrival']:%d %B}"
     message["From"] = "Wren's Nest <hello@wrensnest.example>"
-    message["To"] = booking.email
+    message["To"] = booking["email"]
     message.set_content(
-        f"Hello {booking.name},\n\n"
-        f"Pitch {booking.pitch} is yours from {booking.arrival:%d %B} "
-        f"to {booking.departure:%d %B}. You pay when you arrive.\n\n"
+        f"Hello {booking['name']},\n\n"
+        f"Pitch {booking['pitch']} is yours from {booking['arrival']:%d %B} "
+        f"to {booking['departure']:%d %B}. You pay when you arrive.\n\n"
         "To change or cancel your booking, answer this mail or call the office.\n\n"
         "Wren's Nest"
     )
@@ -109,8 +120,8 @@ def send_confirmation(booking: BookingForm, code: str) -> bool:
         with smtplib.SMTP_SSL(SMTP_HOST, timeout=10) as server:
             server.login(SMTP_USER, SMTP_PASSWORD)
             server.send_message(message)
-    except (smtplib.SMTPException, OSError):
-        logger.exception("a confirmation was not sent")
+    except (smtplib.SMTPException, OSError) as error:
+        logger.error("a confirmation was not sent: %s", type(error).__name__)
         return False
     return True
 
@@ -147,7 +158,7 @@ def book():
             )
     except ExclusionViolation:
         return jsonify(problem="This pitch is taken on one of these nights"), 409
-    return jsonify(code=code, mailed=send_confirmation(booking, code)), 201
+    return jsonify(code=code), 201
 
 
 @app.get("/api/bookings/<code>")
@@ -162,6 +173,23 @@ def show_booking(code: str):
     if found is None:
         abort(404)
     return jsonify(found)
+
+
+@app.post("/api/bookings/<code>/mail")
+@limiter.limit("5 per hour")
+def mail_booking(code: str):
+    """The button "Send it to me by mail" on the page of a booking."""
+    with pool.connection() as db:
+        booking = db.execute(
+            """SELECT pitch, name, email, lower(nights) AS arrival, upper(nights) AS departure
+                 FROM bookings WHERE code = %s AND cancelled_at IS NULL""",
+            [code],
+        ).fetchone()
+    if booking is None:
+        abort(404)
+    if not send_confirmation(booking, code):
+        return jsonify(problem="The mail was not sent. Please try again."), 502
+    return "", 204
 
 
 @app.delete("/api/bookings/<code>")

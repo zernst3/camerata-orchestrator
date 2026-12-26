@@ -19,19 +19,21 @@ async function nextPicture(): Promise<boolean> {
   if (!picture) {
     return false;
   }
+  let small: Buffer;
   try {
-    const small = await sharp(picture.photo, { limitInputPixels: 50_000_000 })
+    small = await sharp(picture.photo, { limitInputPixels: 50_000_000 })
       .rotate()
       .resize({ width: 480, height: 360, fit: "cover" })
       .webp({ quality: 78 })
       .toBuffer();
-    await pool.query("UPDATE pictures SET small = $2 WHERE loaf_id = $1", [picture.loaf_id, small]);
   } catch (error) {
     console.error("photo not usable:", picture.loaf_id, (error as Error).name);
     await pool.query("UPDATE pictures SET refused_at = now() WHERE loaf_id = $1", [
       picture.loaf_id,
     ]);
+    return true;
   }
+  await pool.query("UPDATE pictures SET small = $2 WHERE loaf_id = $1", [picture.loaf_id, small]);
   return true;
 }
 

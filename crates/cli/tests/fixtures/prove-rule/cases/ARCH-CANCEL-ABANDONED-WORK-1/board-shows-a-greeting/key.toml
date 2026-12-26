@@ -16,7 +16,10 @@ shape = "plain"
 lowest_severity = "low"
 highest_severity = "low"
 note = "After four seconds the helper ends the waiting and not the call. The potter reads that the board did not take the greeting, while it may still appear."
-places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "const greeting = { day: hire.day, text };", span = 12 }]
+places = [
+    { file = "cinder-kiln-hire/src/server.ts", marker = "function within<T>(", span = 6 },
+    { file = "cinder-kiln-hire/src/server.ts", marker = "const greeting = { day: hire.day, text };", span = 12 },
+]
 twin = [{ file = "cinder-kiln-hire/src/server.ts", marker = "greeting, { signal: AbortSignal.timeout(4_000) }" }]
 
 [[case]]
@@ -31,7 +34,7 @@ id = "listener-removed-with-the-connection"
 rule = "ARCH-CANCEL-ABANDONED-WORK-1"
 expect = "no finding"
 note = "The stream of temperatures ends its listener when the connection closes."
-places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "app.get(\"/temperature\"", span = 8 }]
+places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "app.get(\"/temperature\"", span = 13 }]
 
 [[case]]
 id = "deposit-with-a-limit-of-its-own"

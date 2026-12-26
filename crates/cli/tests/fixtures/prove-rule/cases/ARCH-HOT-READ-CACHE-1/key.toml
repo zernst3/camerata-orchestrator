@@ -19,8 +19,8 @@ places = [
     { file = "hollin-timber-yard/src/app.ts", marker = "router.put(\"/prices/:sku\", officeOnly", span = 11 },
 ]
 twin = [
-    { file = "hollin-timber-yard/src/app.ts", marker = "await redis.set(\"price-list\", list, { expiration" },
-    { file = "hollin-timber-yard/src/app.ts", marker = "await redis.del(\"price-list\");" },
+    { file = "hollin-timber-yard/src/app.ts", marker = ".set(\"price-list\", list, { expiration" },
+    { file = "hollin-timber-yard/src/app.ts", marker = "await redis.del(\"price-list\")" },
 ]
 
 [[case]]
@@ -35,4 +35,4 @@ id = "metres-kept-for-two-minutes"
 rule = "ARCH-HOT-READ-CACHE-1"
 expect = "no finding"
 note = "An expiry alone, for a figure that may be a little old."
-places = [{ file = "hollin-timber-yard/src/app.ts", marker = "async function metresLeft(", span = 14 }]
+places = [{ file = "hollin-timber-yard/src/app.ts", marker = "async function metresLeft(", span = 16 }]

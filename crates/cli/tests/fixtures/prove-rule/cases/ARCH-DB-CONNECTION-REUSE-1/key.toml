@@ -21,4 +21,4 @@ id = "one-line-for-the-announcements"
 rule = "ARCH-DB-CONNECTION-REUSE-1"
 expect = "no finding"
 note = "The app opens this connection once when it starts and keeps it to listen for announcements, which a pool in turns can't do."
-places = [{ file = "fallow-field-gates/gates/main.py", marker = "async def follow_counts()", span = 15 }]
+places = [{ file = "fallow-field-gates/gates/main.py", marker = "async def follow_counts()", span = 18 }]

@@ -21,9 +21,14 @@ const settings = z
 const pool = new pg.Pool({ connectionString: settings.DATABASE_URL, max: 10 });
 pool.on("error", (error) => console.error("database connection lost:", error.name));
 
-const redis = createClient({ url: settings.REDIS_URL });
-redis.on("error", (error: Error) => console.error("redis connection lost:", error.name));
-await redis.connect();
+/** Redis only saves time. The shop goes on without it, and the client connects again by itself. */
+const redis = createClient({ url: settings.REDIS_URL, disableOfflineQueue: true });
+const withoutRedis = (error: Error) => {
+  console.error("redis not used:", error.name);
+  return null;
+};
+redis.on("error", withoutRedis);
+redis.connect().catch(withoutRedis);
 
 const app = new Koa();
 const router = new Router();
@@ -41,7 +46,7 @@ type Language = (typeof languages)[number];
 /** The words of the shop in one language. A release never changes its texts. */
 async function textsIn(language: Language): Promise<string> {
   const key = `texts:${settings.RELEASE}:${language}`;
-  const kept = await redis.get(key);
+  const kept = await redis.get(key).catch(withoutRedis);
   if (kept) {
     return kept;
   }
@@ -52,7 +57,7 @@ async function textsIn(language: Language): Promise<string> {
     throw new Error(`The texts answered ${answer.status}`);
   }
   const texts = JSON.stringify(await answer.json());
-  await redis.set(key, texts);
+  await redis.set(key, texts).catch(withoutRedis);
   return texts;
 }
 
@@ -70,7 +75,7 @@ async function officeOnly(ctx: Context, next: Next) {
 
 /** The price list of the start page: every wood in every profile, about three hundred lines. */
 async function priceList(): Promise<string> {
-  const kept = await redis.get("price-list");
+  const kept = await redis.get("price-list").catch(withoutRedis);
   if (kept) {
     return kept;
   }
@@ -78,7 +83,7 @@ async function priceList(): Promise<string> {
     "SELECT sku, wood, profile, cents_per_metre FROM prices WHERE sold ORDER BY wood, profile",
   );
   const list = JSON.stringify({ prices: prices.rows });
-  await redis.set("price-list", list);
+  await redis.set("price-list", list).catch(withoutRedis);
   return list;
 }
 
@@ -101,7 +106,7 @@ router.get("/prices", async (ctx) => {
 /** Metres on the racks. The saw books its cuts every few minutes, so two minutes are fine. */
 async function metresLeft(sku: string): Promise<number> {
   const key = `metres:${sku}`;
-  const kept = await redis.get(key);
+  const kept = await redis.get(key).catch(withoutRedis);
   if (kept !== null) {
     return Number(kept);
   }
@@ -110,7 +115,9 @@ async function metresLeft(sku: string): Promise<number> {
     [sku],
   );
   const metres = found.rows[0]?.metres ?? 0;
-  await redis.set(key, String(metres), { expiration: { type: "EX", value: 120 } });
+  await redis
+    .set(key, String(metres), { expiration: { type: "EX", value: 120 } })
+    .catch(withoutRedis);
   return metres;
 }
 

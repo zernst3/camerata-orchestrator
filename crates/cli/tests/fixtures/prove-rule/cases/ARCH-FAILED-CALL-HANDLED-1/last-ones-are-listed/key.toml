@@ -16,7 +16,7 @@ lowest_severity = "low"
 highest_severity = "low"
 note = "The error of the read is never looked at. The absence itself is saved, and the list below the form is empty when the read fails."
 places = [{ file = "pebble-lane-nursery/src/server.js", marker = "const { data: latest } = await supabase", span = 7 }]
-twin = [{ file = "pebble-lane-nursery/src/server.js", marker = "const { data: latest, error: notRead } = await supabase", span = 9 }]
+twin = [{ file = "pebble-lane-nursery/src/server.js", marker = "const { data: latest, error: notRead } = await supabase", span = 10 }]
 
 [[case]]
 id = "visits-counted-without-waiting"

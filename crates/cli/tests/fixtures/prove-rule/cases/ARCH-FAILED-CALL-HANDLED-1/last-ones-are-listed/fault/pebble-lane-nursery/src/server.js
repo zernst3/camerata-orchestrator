@@ -106,7 +106,10 @@ const absenceForm = z
   })
   .refine((form) => form.from <= form.until, "The last day comes before the first");
 
-/** A parent says that the child stays at home. The room sees it on its list in the morning. */
+/**
+ * A parent says that the child stays at home. The room sees it on its list in the morning.
+ * The page shows the last five below the form.
+ */
 app.post("/children/:childId/absences", parentOnly, ownChild, async (req, res) => {
   const form = absenceForm.parse(req.body);
   const { error: notSaved } = await supabase.from("absences").insert({

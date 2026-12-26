@@ -121,7 +121,12 @@ app.get("/temperature", async (request, reply) => {
   await signedInPotter(request);
   reply.hijack();
   reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-  const show = (reading: object) => reply.raw.write(`data: ${JSON.stringify(reading)}\n\n`);
+  const show = (reading: object) => {
+    // A phone that is behind leaves this reading out and gets the one of the next minute.
+    if (!reply.raw.writableNeedDrain) {
+      reply.raw.write(`data: ${JSON.stringify(reading)}\n\n`);
+    }
+  };
   temperatures.on("reading", show);
   reply.raw.on("close", () => temperatures.off("reading", show));
 });

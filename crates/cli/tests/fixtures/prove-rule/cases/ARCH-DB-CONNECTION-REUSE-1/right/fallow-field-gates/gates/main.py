@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import json
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -30,7 +29,7 @@ pool = AsyncConnectionPool(
     open=False,
 )
 
-#: People on the field by gate, as the database last announced them.
+#: People on the field by gate, counted again after each announcement of the database.
 on_the_field: dict[int, int] = {}
 
 
@@ -43,8 +42,12 @@ async def follow_counts() -> None:
                 rows = await line.execute("SELECT gate, count(*) FROM entries GROUP BY gate")
                 on_the_field.update({gate: entries async for gate, entries in rows})
                 async for announcement in line.notifies():
-                    count = json.loads(announcement.payload)
-                    on_the_field[count["gate"]] = count["entries"]
+                    gate = int(announcement.payload)
+                    async with pool.connection() as db:
+                        found = await db.execute(
+                            "SELECT count(*) AS entries FROM entries WHERE gate = %s", [gate]
+                        )
+                        on_the_field[gate] = (await found.fetchone())["entries"]
         except psycopg.OperationalError:
             logger.warning("the line for the counts was lost, trying again in five seconds")
         await asyncio.sleep(5)
@@ -141,12 +144,7 @@ async def scan_ticket(scan: Scan, gate: Annotated[int, Depends(scanner)]) -> Sca
             [ticket["id"], gate, result.result],
         )
         if result.result == "welcome":
-            await db.execute(
-                """SELECT pg_notify('gate_counts', json_build_object(
-                       'gate', %(gate)s::int,
-                       'entries', (SELECT count(*) FROM entries WHERE gate = %(gate)s))::text)""",
-                {"gate": gate},
-            )
+            await db.execute("SELECT pg_notify('gate_counts', %s)", [str(gate)])
     return result
 
 

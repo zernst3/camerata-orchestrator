@@ -18,6 +18,7 @@ note = "Without the setting the confirmation to the guest carries a link to loca
 places = [
     { file = "wrens-nest-campsite/campsite/app.py", marker = "os.environ.get(\"PUBLIC_URL\"" },
     { file = "wrens-nest-campsite/campsite/app.py", marker = "{public_link(f'/bookings/{code}')}" },
+    { file = "wrens-nest-campsite/campsite/app.py", marker = "page = public_link(f\"/bookings/{guest['code']}\")" },
 ]
 twin = [
     { file = "wrens-nest-campsite/campsite/app.py", marker = "PUBLIC_URL = os.environ[\"PUBLIC_URL\"]" },
