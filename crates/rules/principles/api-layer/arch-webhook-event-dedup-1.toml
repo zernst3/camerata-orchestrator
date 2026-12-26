@@ -1,5 +1,5 @@
 id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
-version = 9
+version = 10
 title = "A webhook event that arrives twice has its effect once"
 domain = "api-layer"
 layer = "universal"
@@ -9,6 +9,8 @@ inspectable = true
 default = true
 verification = "grounded"
 qualifies = "Applies to handlers of webhooks from an outside service, such as a payment provider, a sign-in service or a shop system. The fault is an effect that adds up or goes out again on each delivery (credit, a longer term, usage, a payout, a shipment, a second order or account) with nothing that recognizes the repeat, a look for the event's id followed by a separate save, and an id that is saved before the effect while nothing finishes the work after a stop. Not a fault: an effect that ends the same however often it runs, with no table of events; the id saved in one transaction with the effect; a step that only one delivery can win; a unique key on the payment; a stored event that the app's own worker finishes. When the code doesn't show whether a constraint or a called function stops the repeat, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+# The text names high, so a departure from the app's usual way can be high too.
+deviation_ceiling = "high"
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks#handle-duplicate-events"

@@ -1,5 +1,5 @@
 id = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
-version = 6
+version = 7
 title = "A FastAPI endpoint that isn't public verifies who is calling"
 domain = "python:fastapi"
 layer = "framework"
@@ -12,6 +12,8 @@ default = true
 cwe = ["CWE-306"]
 verification = "grounded"
 qualifies = "Applies to FastAPI endpoints that change data or return data that isn't for everyone. The fault is an endpoint that nobody checks the caller of, or one with something that only looks like a check. Whether the check stands in a dependency, a middleware or the function itself is a free choice. A question about the loaded record, such as who owns it, belongs in the function. Coverage is by review of the code."
+# The text names critical, so a departure from the app's usual way can be critical too.
+deviation_ceiling = "critical"
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/dependencies/"

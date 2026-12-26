@@ -1,5 +1,5 @@
 id = "ARCH-STATUS-TRANSITION-1"
-version = 4
+version = 5
 title = "A record with a life cycle only moves along the steps the business allows"
 domain = "api-layer"
 layer = "universal"
@@ -15,6 +15,8 @@ default = true
 cwe = ["CWE-841"]
 verification = "grounded"
 qualifies = "Applies to code that changes the status of a record with a life cycle: an order, a payment, a subscription, a booking or an approval. The fault is a status written straight from the request or from several places with no check of the status it comes from, or a first status taken from the request. Not a fault: a status with two values and no order between them, a status people set freely on which no money, access or delivery depends, the progress a job writes itself, a check in the database, one function that every change goes through, a first status the server sets, a correction by an administrator in a path of its own that leaves a record and a copy of a status that another system decides. When the code doesn't show whether the database checks the step, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+# The text names high, so a departure from the app's usual way can be high too.
+deviation_ceiling = "high"
 
 [[sources]]
 url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x11-V2-Validation-and-Business-Logic.md"

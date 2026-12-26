@@ -222,7 +222,14 @@ fn gaps_of(rule: &Rule, corpus: &RuleSet) -> Vec<Gap> {
                 ends,
                 "the row counts as a departure from the app's usual way",
                 "`crates/rules/src/severity_bounds.rs`",
-                format!("Set `deviation_ceiling = \"{severity}\"` in the rule."),
+                // A lower limit in the file is there on purpose: the usual way is a mere habit.
+                if rule.deviation_ceiling.is_some() {
+                    "Leave the limit: it is for the mere habit. Never count a finding of the \
+                     option that is marked as a fault as a departure."
+                        .to_string()
+                } else {
+                    format!("Set `deviation_ceiling = \"{severity}\"` in the rule.")
+                },
             );
         }
     }
@@ -463,6 +470,19 @@ async fn the_decided_severities_are_reached() {
         ("FIREBASE-RTDB-RULES-OPEN-1", "critical"),
         ("FIREBASE-STORAGE-RULES-OPEN-1", "critical"),
         ("AI-APP-NO-BROWSER-PROVIDER-CALLS-1", "critical"),
+        // As a departure from the app's usual way too (December 26, 2026).
+        ("ARCH-API-DTOS-1", "high"),
+        ("ARCH-DESTRUCTIVE-MIGRATION-1", "high"),
+        ("ARCH-FILTER-IN-DATABASE-1", "high"),
+        ("ARCH-STATUS-TRANSITION-1", "high"),
+        ("ARCH-WEBHOOK-EVENT-DEDUP-1", "high"),
+        ("ARCH-WORKFLOW-ONE-PATH-1", "high"),
+        ("CICD-PRIVILEGED-DEPLOY-GATE-1", "high"),
+        ("JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1", "high"),
+        ("JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1", "critical"),
+        ("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1", "critical"),
+        ("PYTHON-FASTAPI-AUTH-DEPENDENCY-1", "critical"),
+        ("PYTHON-NO-BARE-EXCEPT-1", "high"),
     ] {
         let rule = corpus.get_by_id(id).expect("the rule is in the library");
         assert_eq!(named(rule).map(|n| SEVERITIES[n.0]), Some(highest), "{id}");
@@ -470,6 +490,19 @@ async fn the_decided_severities_are_reached() {
     }
     let checks = gaps_of_checks(&corpus);
     assert!(!checks.iter().any(|g| g.rule.starts_with("AI-APP-")));
+}
+
+/// The clamp on CORS gives way to a rule that rates the fault itself, so the list of those that
+/// don't has to follow the texts.
+#[tokio::test]
+async fn the_cors_rules_that_rate_nothing_are_the_listed_ones() {
+    let corpus = library().await;
+    let silent: Vec<&str> = corpus
+        .iter()
+        .filter(|r| r.id.0.split('-').any(|w| w == "CORS") && named(r).is_none())
+        .map(|r| r.id.0.as_str())
+        .collect();
+    assert_eq!(silent, crate::ai_audit::CORS_RULES_THAT_RATE_NOTHING);
 }
 
 #[test]

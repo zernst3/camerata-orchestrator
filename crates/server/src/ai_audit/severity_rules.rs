@@ -858,6 +858,17 @@ pub(super) fn names_cors_class(f: &Finding) -> bool {
             .is_some_and(|c| c.to_ascii_lowercase().contains("cors"))
 }
 
+/// Rules on CORS in the library whose text names no severity, so the clamp still rates their
+/// findings. `severity_reach_tests` compares this list with the texts.
+pub(crate) const CORS_RULES_THAT_RATE_NOTHING: &[&str] = &["CSHARP-ASPNETCORE-CORS-EXPLICIT-1"];
+
+/// Whether the finding's own rule says how serious it is: a rule of the library, unless its text
+/// names no severity. An id that a model made up has no rule behind it.
+fn own_rule_rates_it(rule_id: &str) -> bool {
+    camerata_rules::rule_names::library().has_rule(rule_id)
+        && !CORS_RULES_THAT_RATE_NOTHING.contains(&rule_id)
+}
+
 /// Whether `f` is of the secret class: a committed credential, key or token. Decided by the
 /// row's category or rule id (the cockpit's own secret test, the secret-rule list), an exact
 /// KEY word in the rule id, or a snippet that holds a real secret value. Over-exempting is the
@@ -1023,7 +1034,14 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
     // R2 runs after the floor check and only for a finding that NAMES the CORS class (M1): a
     // floor-earned critical is never clamped, and CORS words in another rule's prose never
     // move its rating.
-    if names_cors_class(&f) && !floor_earned_critical && mentions_cors_misconfig(&text) {
+    //
+    // A rule of the library that rates this fault itself comes first (owner's decision of
+    // December 26, 2026): the clamp never lowers its finding. It still lifts one below medium.
+    if names_cors_class(&f)
+        && !floor_earned_critical
+        && mentions_cors_misconfig(&text)
+        && !(own_rule_rates_it(&f.rule_id) && severity_rank(&f.severity) >= severity_rank("medium"))
+    {
         clamp_to(
             &mut f,
             "medium",

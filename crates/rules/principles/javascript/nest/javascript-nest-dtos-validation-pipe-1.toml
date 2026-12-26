@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
-version = 9
+version = 10
 title = "Request values are checked before a NestJS handler uses them, and the check really runs"
 domain = "javascript:nest"
 layer = "framework"
@@ -9,6 +9,8 @@ inspectable = true
 security = true
 default = true
 verification = "grounded"
+# The text names high, so a departure from the app's usual way can be high too.
+deviation_ceiling = "high"
 
 [[sources]]
 url = "https://docs.nestjs.com/application/validation"

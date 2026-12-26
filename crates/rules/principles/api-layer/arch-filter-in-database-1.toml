@@ -1,5 +1,5 @@
 id = "ARCH-FILTER-IN-DATABASE-1"
-version = 2
+version = 3
 title = "The database filters, sorts, counts and adds up the rows of a growing table"
 domain = "api-layer"
 layer = "universal"
@@ -14,6 +14,8 @@ max_severity = "high"
 default = true
 verification = "grounded"
 qualifies = "Applies to code that reads rows of a table that grows with use. The fault is rows that are loaded only to be filtered, sorted, counted or added up in the code, a filter that comes after a page or a limit was read and a total made from a read that a platform cuts off. Not a fault: small fixed lists, rows that the page shows anyway, rules that the database can't express, data from elsewhere and jobs that read in batches. When the code doesn't show whether the table grows or whether the rows are used elsewhere, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+# The text names high, so a departure from the app's usual way can be high too.
+deviation_ceiling = "high"
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/5.2/topics/db/optimization/"
