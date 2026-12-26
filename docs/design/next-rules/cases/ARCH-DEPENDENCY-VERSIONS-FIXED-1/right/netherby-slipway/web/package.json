@@ -1,0 +1,12 @@
+{
+  "name": "slipway-board",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "mkdir -p dist && cp index.html board.js dist/ && cp node_modules/@picocss/pico/css/pico.min.css node_modules/dayjs/dayjs.min.js dist/"
+  },
+  "dependencies": {
+    "@picocss/pico": "^2.0.0",
+    "dayjs": "^1.11.0"
+  }
+}
