@@ -292,7 +292,8 @@ impl EditStore {
     }
 
     /// Record what the reviewer decided about texts a client reads, all of them or none. A choice
-    /// about a text the reviewer wrote here earlier continues that record.
+    /// about a text the reviewer wrote here earlier continues that record, and every one of them
+    /// when they wrote it in place of several.
     pub fn record_client_texts(
         &self,
         project_id: &str,
@@ -321,18 +322,27 @@ impl EditStore {
         self.mutate(project_id, |pd| {
             for c in choices {
                 let known = crate::client_wording::ClientTexts::of(&pd.client_texts);
-                let earlier = known.written(&c.shown).cloned();
-                pd.client_texts.push(ClientText {
-                    accepted: c.new.is_none(),
-                    new: match &c.new {
-                        Some(new) => Some(new.trim().to_string()),
-                        None => earlier.as_ref().and_then(|e| e.new.clone()),
-                    },
-                    shown: earlier.map_or_else(|| c.shown.clone(), |e| e.shown),
-                    by: by.to_string(),
-                    at: ctx.now.to_string(),
-                    run_id: ctx.run_id.to_string(),
-                });
+                // The text a record stands for, and what was written there until now.
+                let mut of: Vec<(String, Option<String>)> = known
+                    .written(&c.shown)
+                    .map(|e| (e.shown.clone(), e.new.clone()))
+                    .collect();
+                if of.is_empty() {
+                    of.push((c.shown.clone(), None));
+                }
+                for (shown, earlier) in of {
+                    pd.client_texts.push(ClientText {
+                        accepted: c.new.is_none(),
+                        new: match &c.new {
+                            Some(new) => Some(new.trim().to_string()),
+                            None => earlier,
+                        },
+                        shown,
+                        by: by.to_string(),
+                        at: ctx.now.to_string(),
+                        run_id: ctx.run_id.to_string(),
+                    });
+                }
             }
             Ok(())
         })

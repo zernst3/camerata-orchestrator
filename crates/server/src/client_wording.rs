@@ -53,8 +53,9 @@ fn context_of(report: &ScanReport) -> ClaimContext {
 #[derive(Debug, Clone, Default)]
 pub struct ClientTexts {
     by_shown: HashMap<String, ClientText>,
-    /// The texts the reviewer wrote, each with the text it stands for.
-    written: HashMap<String, String>,
+    /// The texts the reviewer wrote, each with every text it stands for: the same words may have
+    /// been written in place of several.
+    written: HashMap<String, Vec<String>>,
 }
 
 impl ClientTexts {
@@ -67,16 +68,20 @@ impl ClientTexts {
             r.new = r.new.map(|t| crate::client_text::plain(&t).into_owned());
             by_shown.insert(r.shown.clone(), r);
         }
-        let written = by_shown
-            .values()
-            .filter_map(|r| Some((r.new.clone()?, r.shown.clone())))
-            .collect();
+        let mut written: HashMap<String, Vec<String>> = HashMap::new();
+        for r in by_shown.values() {
+            if let Some(new) = &r.new {
+                written.entry(new.clone()).or_default().push(r.shown.clone());
+            }
+        }
+        written.values_mut().for_each(|shown| shown.sort());
         Self { by_shown, written }
     }
 
-    /// The record whose text `text` is, when the reviewer wrote it in place of another.
-    pub(crate) fn written(&self, text: &str) -> Option<&ClientText> {
-        self.by_shown.get(self.written.get(text)?)
+    /// The records whose text `text` is: the reviewer wrote it in place of another, or of several.
+    pub(crate) fn written(&self, text: &str) -> impl Iterator<Item = &ClientText> {
+        let shown = self.written.get(text).into_iter().flatten();
+        shown.filter_map(|shown| self.by_shown.get(shown))
     }
 
     /// The text the reviewer wrote in place of `shown`.
@@ -84,10 +89,11 @@ impl ClientTexts {
         self.by_shown.get(shown)?.new.as_deref()
     }
 
-    /// Whether the reviewer accepted `text` as it stands.
+    /// Whether the reviewer accepted `text` as it stands. Once is enough: they accept the words, and
+    /// those stand in every place.
     fn is_accepted(&self, text: &str) -> bool {
-        let of = self.written(text).or_else(|| self.by_shown.get(text));
-        of.is_some_and(|r| r.accepted && r.new.as_deref().unwrap_or(&r.shown) == text)
+        let mut of = self.written(text).chain(self.by_shown.get(text));
+        of.any(|r| r.accepted && r.new.as_deref().unwrap_or(&r.shown) == text)
     }
 
     /// Every text the reviewer accepted as it stands.
@@ -311,7 +317,7 @@ pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
         };
         let place_of = |n: &str| places.get(&(piece.clone(), n.to_string())).cloned();
         let put = |text: &mut String| {
-            if texts.written(text).is_none() {
+            if texts.written(text).next().is_none() {
                 if let Some(new) = with_problem_places(text, place_of) {
                     *text = new;
                 }
