@@ -2364,10 +2364,11 @@ no test can see. `CheckId::only_warns` marks the check: its problems are `GateRe
 
 1. `rule_talk_in_plain_words` (`crates/rules/src/frameworks/rule_talk.rs`) says a sentence about code
    that does what a rule asks in plain words ("conforms to the accepted way" becomes "matches the
-   accepted way"). It runs when a group review reply is read and again on the copy a package is built
-   from (`ReviewedReport::printed`), so a saved inspection reads well too. It changes nothing in a text
+   accepted way"). It runs when a reply of the finder or of the group review is read, never at export:
+   what the review screens showed is what the package prints. It changes nothing in a text
    that names a framework, a law, a standard, a policy, privacy or an audit, and never touches
-   "certified", "accredited" or a negative form. A text the reviewer wrote is never reworded.
+   "certified", "accredited", a negative form or a name such as "conformance test". A text the reviewer
+   wrote is never reworded, and in an older saved inspection such a sentence is listed like the rest.
 2. `words_to_change` lists every other text with such a word: the findings, the rule groups and the
    reasons of decisions a client reads. The same text in several places is one entry.
    `GET /api/projects/:id/client-texts` answers the list.

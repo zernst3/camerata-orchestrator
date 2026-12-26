@@ -11,11 +11,13 @@
 //! - a text that names a framework of the registry, a law, a regulation, a standard or an audit
 //!   ([`AUTHORITY_WORDS`]) is left exactly as it is, all of it;
 //! - "compliance" is rewritten only in front of a word such as "note" ([`NOTE_WORDS`]);
+//! - "conformance" is rewritten in front of such a word, of "to", "with" or "rather", or as the last
+//!   word of a sentence. In front of any other word it may be a name ("conformance test") and stays;
 //! - "compliant" is rewritten only in a sentence that says there is no fault ("compliant rather
 //!   than a fault") or as the label that opens a text ("Compliant: tests check ...");
 //! - "certified", "accredited" and every negative ("noncompliant") are never rewritten.
 //!
-//! What is left is refused at export as before.
+//! What is left is listed for the reviewer before an export.
 
 use std::borrow::Cow;
 
@@ -127,6 +129,10 @@ fn plain_for(text: &str, words: &[Word], i: usize, sentence: &[Word]) -> Option<
         .get(i + 1)
         .filter(|n| text[word.end..n.start].chars().all(char::is_whitespace));
     let next_is = |list: &[&str]| next.is_some_and(|n| list.contains(&n.lower.as_str()));
+    let ends_a_sentence = text[word.end..]
+        .chars()
+        .next()
+        .is_none_or(|c| matches!(c, '.' | ',' | ';' | '!' | '?'));
     let stay = |words| {
         Some(Plain {
             words,
@@ -153,7 +159,9 @@ fn plain_for(text: &str, words: &[Word], i: usize, sentence: &[Word]) -> Option<
         "conforming" => with_to("matching", "matching"),
         "conformance" | "conformances" | "conformity" if next_is(NOTE_WORDS) => stay("agreement"),
         "conformance" | "conformances" | "conformity" if next_is(&["with"]) => stay("agreement"),
-        "conformance" | "conformances" | "conformity" => {
+        "conformance" | "conformances" | "conformity"
+            if next_is(&["to", "rather"]) || ends_a_sentence =>
+        {
             with_to("agreement with", "agreement with the rule")
         }
         "conformant" if next_is(CODE_NOUNS) => stay("matching"),
@@ -317,6 +325,8 @@ mod tests {
             "It makes any compliance review much harder.",
             "The product is certified, not a fault.",
             "A noncompliant pattern, no fault.",
+            "There is no conformance test for the adapter.",
+            "The conformance suite is never run, which is a fault.",
         ] {
             assert_eq!(plain(claim), claim);
             assert!(

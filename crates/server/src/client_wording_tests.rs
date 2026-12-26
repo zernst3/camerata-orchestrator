@@ -5,7 +5,9 @@ use camerata_api_types::edits::{Edit, EditField};
 use super::*;
 use crate::onboard::SealedReport;
 use crate::report_export::{apply_overlay, summary_fingerprint};
-use crate::review_tree::{build_tree, Outlier, OutlierBy, OutlierReason, ReviewTree, ToolMap};
+use crate::review_tree::{
+    build_tree, Outlier, OutlierBy, OutlierReason, ReviewTree, ToolMap, TreeNode,
+};
 
 const SEP: &str = crate::ai_audit::HEADLINE_SEP;
 
@@ -79,60 +81,124 @@ fn edit(key: &str, field: EditField, new: &str, fingerprint: String) -> Edit {
     }
 }
 
+/// When a reply is read, so the review screens show what the package prints.
 #[test]
-fn a_sentence_about_our_rule_is_said_in_plain_words_in_every_text_of_the_ai() {
-    let sealed = report(|rows, tree| {
-        rows[0].detail = format!("Conformance note{SEP}It conforms to the accepted way.");
-        rows[0].fix_specific = Some("Keep it: it conforms to the rule.".to_string());
-        rows[0].captures.insert(
-            FINDER_BUSINESS_CAPTURE.to_string(),
-            "It records conformance rather than a violation.".to_string(),
-        );
-        let node = group(tree);
-        node.label = "Conformance note, no violation".to_string();
-        node.cause = Some("Both places match, which conforms to an accepted way.".to_string());
-        node.why_business = Some("A conformance note, no defect.".to_string());
-        node.why_technical = Some("Every call conforms.".to_string());
-        node.outliers = vec![Outlier {
-            key: rows[0].site_key.clone(),
-            reason: OutlierReason::Stage2Outlier,
-            by: OutlierBy::Model,
-            why: "Likely compliant rather than a fault.".to_string(),
-        }];
-    });
-    let (mut report, listed) = exported(&sealed, &[]);
-    assert_eq!(listed, vec![]);
-    let f = &report.findings[0];
+fn a_sentence_about_our_rule_is_said_in_plain_words_when_a_reply_is_read() {
+    let mut f = row(
+        "src/a.ts",
+        3,
+        &format!("Conformance note{SEP}It conforms to the accepted way."),
+    );
+    for (name, text) in [
+        (FINDER_FIX_CAPTURE, "Keep it: it conforms to the rule."),
+        (FINDER_WHY_CAPTURE, "There is no conformance test."),
+        (
+            FINDER_BUSINESS_CAPTURE,
+            "It records conformance rather than a violation.",
+        ),
+    ] {
+        f.captures.insert(name.to_string(), text.to_string());
+    }
+    put_reply(&mut f);
     assert_eq!(
         f.detail,
         format!("Agreement note{SEP}It matches the accepted way.")
     );
     assert_eq!(
-        f.fix_specific.as_deref(),
-        Some("Keep it: it matches the rule.")
+        f.captures[FINDER_FIX_CAPTURE],
+        "Keep it: it matches the rule."
+    );
+    assert_eq!(
+        f.captures[FINDER_WHY_CAPTURE],
+        "There is no conformance test."
     );
     assert_eq!(
         f.captures[FINDER_BUSINESS_CAPTURE],
         "It records agreement with the rule rather than a violation."
     );
+}
+
+/// An export rewrites no such text by itself: the reviewer sees each one in the list and decides.
+#[test]
+fn an_export_lists_a_text_of_an_older_inspection_and_does_not_reword_it() {
+    let sealed = report(|rows, tree| {
+        rows[0].detail = format!("Shared module{SEP}It conforms to the accepted way.");
+        group(tree).label = "Conformance note, no violation".to_string();
+    });
+    let (mut report, listed) = exported(&sealed, &[]);
+    let texts: Vec<&str> = listed.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Conformance note, no violation",
+            "It conforms to the accepted way."
+        ]
+    );
+    assert_eq!(report.findings[0].detail, sealed.findings[0].detail);
     let node = group(report.tree.as_mut().expect("a tree"));
-    assert_eq!(node.label, "Agreement note, no violation");
-    assert_eq!(
-        node.cause.as_deref(),
-        Some("Both places match, which matches an accepted way.")
-    );
-    assert_eq!(
-        node.why_business.as_deref(),
-        Some("An agreement note, no defect.")
-    );
-    assert_eq!(
-        node.why_technical.as_deref(),
-        Some("Every call follows the rule.")
-    );
-    assert_eq!(
-        node.outliers[0].why,
-        "Likely in line with the rule rather than a fault."
-    );
+    assert_eq!(node.label, "Conformance note, no violation");
+}
+
+/// Every text a client's file prints is listed and can be changed: the explanation the reviewer had
+/// edited in the table before, the technical reason of a row and the title of a finding merged
+/// into another.
+#[tokio::test]
+async fn a_text_changed_in_the_window_reaches_the_package_wherever_it_is_printed() {
+    const EDITED: &str = "My words on compliance in the table.";
+    const WHY: &str = "The technical words on compliance.";
+    const MERGED: &str = "A merged title on compliance";
+    let sealed = report(|rows, _| {
+        rows[0]
+            .captures
+            .insert(FINDER_WHY_CAPTURE.to_string(), WHY.to_string());
+        let first = &mut rows[0];
+        let site = crate::onboard::MergedLocation::site(
+            &first.repo,
+            &first.path,
+            first.line,
+            "ARCH-OTHER-1",
+            "call()",
+            false,
+        );
+        first
+            .also_locations
+            .push(site.with_rating("medium", MERGED));
+    });
+    let first = &sealed.findings[0];
+    let edits = [edit(
+        &first.site_key,
+        EditField::Detail,
+        EDITED,
+        camerata_api_types::fingerprint::fingerprint(&first.rule_id, &first.snippet),
+    )];
+    let (_, listed) = exported(&sealed, &edits);
+    let texts: Vec<&str> = listed.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(texts, [EDITED, WHY, MERGED]);
+
+    let new = |old: &str| old.replace("compliance", "the agreed way");
+    let records = [EDITED, WHY, MERGED].map(|old| record(old, Some(&new(old))));
+    let reviewed = apply_overlay(&sealed, &[], &edits, &[]).with_client_texts(&records);
+    assert_eq!(words_to_change(&reviewed), vec![]);
+    let row = &reviewed.report().findings[0];
+    assert!(row.detail.ends_with(&new(EDITED)), "{}", row.detail);
+    assert_eq!(row.captures[FINDER_WHY_CAPTURE], new(WHY));
+    assert_eq!(row.also_locations[0].headline, new(MERGED));
+
+    let package = crate::release_gate::build_product_package_with_stem(
+        &reviewed,
+        None,
+        &crate::release_gate::tests::client_options(),
+        "acme-inspection",
+    )
+    .await
+    .expect("the package builds");
+    let released = crate::release_gate::release(package).unwrap_or_else(|e| panic!("{e}"));
+    let left: Vec<_> = released.report.warnings().collect();
+    assert!(left.is_empty(), "{left:?}");
+    let entries = crate::release_gate::read_zip_entries(&released.bytes).expect("a zip");
+    let json = String::from_utf8_lossy(&entries["json/inspection.json"]).into_owned();
+    assert!(json.contains(&new(EDITED)), "the new words are printed");
+    assert!(!json.contains(EDITED), "the old ones are not");
 }
 
 /// A rule group's name, cause and differences can be changed on no screen but the export's own
@@ -281,8 +347,8 @@ async fn a_word_never_stops_the_package_and_is_named_until_it_is_changed_or_acce
                 .captures
                 .insert(FINDER_BUSINESS_CAPTURE.to_string(), business.to_string());
             let node = group(tree);
-            node.label = "Conformance note, no violation".to_string();
-            node.cause = Some("It pins versions, which conforms to an accepted way.".to_string());
+            node.label = "Agreement note, no violation".to_string();
+            node.cause = Some("It pins versions, which matches an accepted way.".to_string());
         });
         let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new())
             .with_client_texts(&records);
@@ -318,8 +384,8 @@ fn record(shown: &str, new: Option<&str>) -> ClientText {
     }
 }
 
-/// The reviewer answers the text they read, which is the one an export prints (in plain words, with
-/// places for numbers). Their text goes in for that one only, wherever it stands, is never reworded
+/// The reviewer answers the text they read, which is the one an export prints (with places for
+/// numbers). Their text goes in for that one only, wherever it stands, is never reworded
 /// after, and counts as no edit of a finding.
 #[test]
 fn a_text_the_reviewer_wrote_stands_in_every_place_of_the_one_it_replaces_and_in_no_other() {

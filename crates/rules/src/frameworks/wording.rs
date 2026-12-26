@@ -2,7 +2,7 @@
 //! compliant or certified with a framework.
 //!
 //! A package that implies it would create legal exposure for the client and for whoever prepared
-//! it, and would mislead the buyer who reads it. So the words are refused by construction, in one
+//! it, and would mislead the buyer who reads it. So the words are kept out by construction, in one
 //! place, and two gates hold every client-read text to them:
 //!
 //! - **The corpus test** (`crates/rules/tests/framework_wording.rs`, through
@@ -12,7 +12,7 @@
 //!   each option's label, directive, why and remediation, and each source's title.
 //! - **The release gate** (`framework_claim_words` in the server's text style family): the PDF's
 //!   text, every workbook cell, every `json/` and CSV dataset and the README of a client package.
-//!   A hit refuses the package, naming the file, the place and the word.
+//!   A hit is a warning beside the package, naming the file, the place and the word.
 //!
 //! The contract has two lists:
 //!

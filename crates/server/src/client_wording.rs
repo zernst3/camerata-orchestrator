@@ -5,9 +5,9 @@
 //! about a rule of the library ("conformance note"), in texts no test can see, so an export deals
 //! with them here. It never blocks on one (Zach, 2026-12-25):
 //!
-//! 1. A sentence about one of our rules is said in plain words
-//!    ([`camerata_rules::rule_talk_in_plain_words`]), when a reply is read and again on the copy an
-//!    export reads ([`put_report`]), so an inspection saved before this build reads well too.
+//! 1. A sentence about one of our rules is said in plain words when the AI's reply is read
+//!    ([`camerata_rules::rule_talk_in_plain_words`]), so the reviewer sees the text as it will be
+//!    printed. An export never rewrites one: what the review screens showed is what the client gets.
 //! 2. What is left is listed for the reviewer ([`words_to_change`]), who changes the text or
 //!    accepts it. The choice is kept with the project's edits ([`ClientTexts`]) and holds wherever
 //!    the same text stands.
@@ -19,7 +19,7 @@
 //! like the rest.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use camerata_api_types::decisions::{Decision, DecisionState};
@@ -28,13 +28,17 @@ use camerata_api_types::review_view::{WordToChange, WordToChangeField};
 use camerata_rules::FrameworkRegistry;
 
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_BUSINESS_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_BUSINESS_CAPTURE, FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_WHY_CAPTURE,
 };
 use crate::edits::ClientText;
 use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::release_gate::framework_claims::ClaimContext;
-use crate::report_export::{overlay::reviewer_edited_field, AppliedEdit, ReviewedReport};
-use crate::review_tree::{NodeLevel, TreeNode};
+use crate::report_export::overlay::{
+    reviewer_edited_field, REVIEWER_DETAIL_CAPTURE, REVIEWER_HEADLINE_CAPTURE,
+};
+use crate::report_export::ReviewedReport;
+use crate::review_tree::NodeLevel;
 
 /// The registry the contract reads. `None` when the compiled-in file does not parse: nothing is
 /// rewritten then, and the release gate reports that it could not check the package.
@@ -54,9 +58,21 @@ pub(crate) fn rule_talk(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn put(text: &mut String) {
-    if let Cow::Owned(plain) = rule_talk(text) {
-        *text = plain;
+/// The texts of a finding just read from a reply, with their sentences about a rule of ours in plain
+/// words ([`rule_talk`]).
+pub(crate) fn put_reply(f: &mut Finding) {
+    let put = |text: &mut String| {
+        if let Cow::Owned(plain) = rule_talk(text) {
+            *text = plain;
+        }
+    };
+    each_part_of_detail(f, &mut |_, text| put(text));
+    for name in [
+        FINDER_FIX_CAPTURE,
+        FINDER_WHY_CAPTURE,
+        FINDER_BUSINESS_CAPTURE,
+    ] {
+        f.captures.get_mut(name).into_iter().for_each(put);
     }
 }
 
@@ -158,7 +174,6 @@ fn is_reason_printed(d: &Decision) -> bool {
 pub(crate) fn with_written_texts(
     report: &SealedReport,
     printed: &SealedReport,
-    edits: &[AppliedEdit],
     texts: &ClientTexts,
 ) -> SealedReport {
     if texts.written.is_empty() {
@@ -167,12 +182,12 @@ pub(crate) fn with_written_texts(
     // Both hold the same texts in the same order: only words differ.
     let mut new: Vec<Option<String>> = Vec::new();
     let mut printed: ScanReport = printed.as_scan_report().clone();
-    each_text(&mut printed, edits, &mut |_, text, _, _| {
+    each_text(&mut printed, &mut |_, text, _| {
         new.push(texts.instead_of(text).map(str::to_string));
     });
     let mut new = new.into_iter();
     report.overlaid(|r| {
-        each_text(r, edits, &mut |_, text, _, _| {
+        each_text(r, &mut |_, text, _| {
             if let Some(Some(new)) = new.next() {
                 *text = new;
             }
@@ -180,39 +195,15 @@ pub(crate) fn with_written_texts(
     })
 }
 
-/// The AI's texts of `report` as a client file prints them, in plain words. Called on the copy an
-/// export reads, never on the stored run, with the edits applied to it. No row, key, count or
-/// decision changes, and no text of the reviewer's.
-pub(crate) fn put_report(report: &mut ScanReport, edits: &[AppliedEdit], texts: &ClientTexts) {
-    put_problem_places(report, texts);
-    each_text(report, edits, &mut |_, text, reviewers, _| {
-        if !reviewers && texts.written(text).is_none() {
-            put(text);
-        }
-    });
-}
-
-/// What [`each_text`] hands over: which text it is, the text, whether the reviewer wrote it in an
-/// edit, and where it is (asked for only when wanted: a report holds many texts).
-type Visit<'v> = dyn FnMut(WordToChangeField, &mut String, bool, &dyn Fn() -> WordToChange) + 'v;
+/// What [`each_text`] hands over: which text it is, the text, and where it is (asked for only when
+/// wanted: a report holds many texts).
+type Visit<'v> = dyn FnMut(WordToChangeField, &mut String, &dyn Fn() -> WordToChange) + 'v;
 
 /// Every text of `report` the AI or the reviewer wrote and a client's file prints: the rule groups
 /// in the order of the tree, then the rows. The one list, so a text that is listed is also one that
 /// can be changed.
-fn each_text(report: &mut ScanReport, edits: &[AppliedEdit], visit: &mut Visit<'_>) {
+fn each_text(report: &mut ScanReport, visit: &mut Visit<'_>) {
     use WordToChangeField as Field;
-    // The groups the reviewer named: those that hold a row the reviewer moved.
-    let moved: HashSet<&str> = edits
-        .iter()
-        .filter(|e| e.field == EditField::Subgroup)
-        .map(|e| e.key.as_str())
-        .collect();
-    let named: HashSet<String> = report
-        .findings
-        .iter()
-        .filter(|f| moved.contains(f.site_key.as_str()))
-        .filter_map(|f| f.group_path.get(2).cloned())
-        .collect();
     let nodes = report.tree.iter_mut().flat_map(|t| &mut t.nodes);
     for node in nodes.filter(|n| n.level == NodeLevel::Subgroup) {
         let name = node.label.clone();
@@ -223,84 +214,90 @@ fn each_text(report: &mut ScanReport, edits: &[AppliedEdit], visit: &mut Visit<'
             place: name.clone(),
             ..WordToChange::default()
         };
-        visit(Field::GroupName, &mut node.label, named.contains(&id), &at);
-        for (field, edit, text) in [
-            (Field::GroupCause, None, &mut node.cause),
-            (
-                Field::GroupSummary,
-                Some(EditField::Summary),
-                &mut node.summary,
-            ),
-            (
-                Field::WhyBusiness,
-                Some(EditField::WhyBusiness),
-                &mut node.why_business,
-            ),
-            (
-                Field::WhyTechnical,
-                Some(EditField::WhyTechnical),
-                &mut node.why_technical,
-            ),
+        visit(Field::GroupName, &mut node.label, &at);
+        for (field, text) in [
+            (Field::GroupCause, &mut node.cause),
+            (Field::GroupSummary, &mut node.summary),
+            (Field::WhyBusiness, &mut node.why_business),
+            (Field::WhyTechnical, &mut node.why_technical),
         ] {
-            let edited = edit.is_some_and(|e| edits.iter().any(|a| a.key == id && a.field == e));
             if let Some(text) = text {
-                visit(field, text, edited, &at);
+                visit(field, text, &at);
             }
         }
         for outlier in &mut node.outliers {
-            visit(Field::GroupDifference, &mut outlier.why, false, &at);
+            visit(Field::GroupDifference, &mut outlier.why, &at);
         }
     }
     for f in &mut report.findings {
         let place = at_row(f);
         let at = || place.clone();
-        let own = |f: &Finding, field| reviewers_own(f, field);
-        let (headline, detail) = (own(f, EditField::Headline), own(f, EditField::Detail));
-        each_part_of_detail(f, &mut |field, text| {
-            let edited = if field == Field::Headline {
-                headline
-            } else {
-                detail
-            };
-            visit(field, text, edited, &at);
-        });
-        let (fix, business) = (own(f, EditField::Fix), own(f, EditField::Business));
-        let group = f.group_path.get(2).is_some_and(|id| named.contains(id));
+        each_part_of_detail(f, &mut |field, text| visit(field, text, &at));
         if let Some(text) = f.fix_specific.as_mut() {
-            visit(Field::Fix, text, fix, &at);
+            visit(Field::Fix, text, &at);
         }
-        if let Some(text) = f.captures.get_mut(FINDER_BUSINESS_CAPTURE) {
-            visit(Field::Business, text, business, &at);
+        for (field, name) in [
+            (Field::Business, FINDER_BUSINESS_CAPTURE),
+            (Field::WhyTechnical, FINDER_WHY_CAPTURE),
+        ] {
+            if let Some(text) = f.captures.get_mut(name) {
+                visit(field, text, &at);
+            }
         }
         let notes = f
             .captures
             .get_mut(crate::severity_bounds::SEVERITY_ADJUSTMENTS_CAPTURE);
         for text in notes.into_iter().chain(f.calibration_rationale.as_mut()) {
-            visit(Field::SeverityReason, text, false, &at);
+            visit(Field::SeverityReason, text, &at);
         }
-        visit(Field::GroupName, &mut f.review.subgroup_label, group, &at);
-        visit(Field::GroupCause, &mut f.review.subgroup_cause, false, &at);
-        visit(
-            Field::GroupDifference,
-            &mut f.review.outlier_why,
-            false,
-            &at,
-        );
+        // The title of a finding merged into this one: "Also flagged here as ...".
+        for site in &mut f.also_locations {
+            visit(Field::Headline, &mut site.headline, &at);
+        }
+        visit(Field::GroupName, &mut f.review.subgroup_label, &at);
+        visit(Field::GroupCause, &mut f.review.subgroup_cause, &at);
+        visit(Field::GroupDifference, &mut f.review.outlier_why, &at);
     }
 }
 
-/// The title and the explanation of a row, each as a text of its own, written back together.
+/// The title and the explanation of a row, each as a text of its own, written back together. Where
+/// the reviewer edited one, the files print the copy the edit keeps, so that copy is the text, and a
+/// change goes into both.
 fn each_part_of_detail(f: &mut Finding, visit: &mut dyn FnMut(WordToChangeField, &mut String)) {
     let sep = crate::ai_audit::HEADLINE_SEP;
+    let captures = &mut f.captures;
+    let mut part = |field, copy: &str, text: &mut String| {
+        let shown = captures.get(copy).unwrap_or(&*text).clone();
+        let mut new = shown.clone();
+        visit(field, &mut new);
+        if new != shown {
+            if let Some(copy) = captures.get_mut(copy) {
+                copy.clone_from(&new);
+            }
+            *text = new;
+        }
+    };
     match f.detail.split_once(sep) {
         Some((title, body)) => {
             let (mut title, mut body) = (title.to_string(), body.to_string());
-            visit(WordToChangeField::Headline, &mut title);
-            visit(WordToChangeField::Detail, &mut body);
+            part(
+                WordToChangeField::Headline,
+                REVIEWER_HEADLINE_CAPTURE,
+                &mut title,
+            );
+            part(
+                WordToChangeField::Detail,
+                REVIEWER_DETAIL_CAPTURE,
+                &mut body,
+            );
             // A title with the separator in it would be read as two texts.
             f.detail = format!("{}{sep}{body}", title.replace(sep, " - "));
         }
-        None => visit(WordToChangeField::Detail, &mut f.detail),
+        None => part(
+            WordToChangeField::Detail,
+            REVIEWER_DETAIL_CAPTURE,
+            &mut f.detail,
+        ),
     }
 }
 
@@ -335,8 +332,9 @@ fn with_problem_places(text: &str, place_of: impl Fn(&str) -> Option<String>) ->
 }
 
 /// Every finding's text without the numbers the AI gave its problems. A number counts within one
-/// part of the inspection, so it is looked up among the rows of the same part.
-fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
+/// part of the inspection, so it is looked up among the rows of the same part. Called on the copy an
+/// export reads, never on the stored run, and never on a text the reviewer wrote.
+pub(crate) fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
     let mut places: HashMap<(String, String), String> = HashMap::new();
     for f in &report.findings {
         let of = |name| f.captures.get(name).cloned();
@@ -371,6 +369,10 @@ fn put_problem_places(report: &mut ScanReport, texts: &ClientTexts) {
         if !own[2] {
             f.fix_specific.iter_mut().for_each(put);
         }
+        f.captures
+            .get_mut(FINDER_WHY_CAPTURE)
+            .into_iter()
+            .for_each(put);
         if !own[3] {
             let business = f.captures.get_mut(FINDER_BUSINESS_CAPTURE);
             business.into_iter().for_each(put);
@@ -422,11 +424,7 @@ pub(crate) fn words_to_change(reviewed: &ReviewedReport) -> Vec<WordToChange> {
             ..at()
         });
     };
-    each_text(
-        &mut printed,
-        reviewed.applied_edits(),
-        &mut |field, text, _, at| check(field, text, at),
-    );
+    each_text(&mut printed, &mut |field, text, at| check(field, text, at));
     for d in reviewed.records().iter().filter(|d| is_reason_printed(d)) {
         let at = || WordToChange {
             place: "Reviewer decisions".to_string(),

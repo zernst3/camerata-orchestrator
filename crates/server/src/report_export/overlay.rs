@@ -181,9 +181,9 @@ impl ReviewedReport {
     }
 
     /// This reviewed report with the text a run saved before PR 1123 in today's words
-    /// ([`SealedReport::in_todays_words`]) and the AI's texts in the words a client file may use
-    /// ([`crate::client_wording::put_report`]). Decisions, edits and keys are unchanged, and so is
-    /// every text the reviewer wrote.
+    /// ([`SealedReport::in_todays_words`]) and the places of the problems the AI names by its own
+    /// numbers ([`crate::client_wording::put_problem_places`]). Decisions, edits and keys are
+    /// unchanged, and so is every text the reviewer wrote.
     pub(crate) fn in_todays_words(&self) -> ReviewedReport {
         ReviewedReport {
             report: self.printed(),
@@ -196,7 +196,7 @@ impl ReviewedReport {
     /// The rows as an export prints their texts ([`Self::in_todays_words`]).
     pub(crate) fn printed(&self) -> SealedReport {
         self.report.in_todays_words().overlaid(|r| {
-            crate::client_wording::put_report(r, &self.applied, &self.client_texts);
+            crate::client_wording::put_problem_places(r, &self.client_texts);
         })
     }
 
@@ -214,12 +214,8 @@ impl ReviewedReport {
             return self;
         }
         let texts = crate::client_wording::ClientTexts::of(records);
-        self.report = crate::client_wording::with_written_texts(
-            &self.report,
-            &self.printed(),
-            &self.applied,
-            &texts,
-        );
+        self.report =
+            crate::client_wording::with_written_texts(&self.report, &self.printed(), &texts);
         self.rule_outcomes = std::sync::OnceLock::new();
         self.client_texts = texts;
         self
