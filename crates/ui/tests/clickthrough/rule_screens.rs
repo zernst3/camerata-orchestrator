@@ -1,4 +1,4 @@
-//! What a person reads once rules are proposed, before anything was inspected.
+//! What a person reads and ticks once rules are proposed, before anything was inspected.
 
 use super::full_app::INSPECTION;
 use super::support::{Seed, Stack};
@@ -16,5 +16,59 @@ fn before_an_inspection_the_numbers_line_counts_files_found_and_names_no_finding
     assert!(!line.contains("finding"), "nothing was inspected: {line}");
     assert!(!line.contains("scanned"), "nothing was inspected: {line}");
     stack.press_inspect();
+    stack.assert_no_model_calls();
+}
+
+/// Marks the first open group that holds at least two rules, and its first rule's box, for clicks.
+const MARK_GROUP: &str = r#"(() => {
+  const heads = [...document.querySelectorAll('tr.chorale-group-header')];
+  const head = heads.find((h) => h.querySelector('input[type=checkbox]')
+    && Number((h.textContent.match(/\((\d+)\)/) || [])[1]) >= 2);
+  if (!head) { return false; }
+  head.setAttribute('data-test', 'group-head');
+  head.lastElementChild.setAttribute('data-test', 'group-name');
+  head.querySelector('input[type=checkbox]').setAttribute('data-test', 'group-box');
+  return true;
+})()"#;
+
+/// Marks the first rule row under the marked group.
+const MARK_ROW: &str = r#"(() => {
+  const head = document.querySelector("[data-test='group-head']");
+  const row = head && head.nextElementSibling;
+  const box = row && !row.classList.contains('chorale-group-header')
+    && row.querySelector('input[type=checkbox]');
+  if (!box) { return false; }
+  box.setAttribute('data-test', 'rule-box');
+  return true;
+})()"#;
+
+const GROUP: &str = "document.querySelector(\"[data-test='group-box']\")";
+
+#[test]
+fn the_box_of_a_rule_group_follows_each_rule_at_once() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    stack.wait_for("a group of at least two rules", MARK_GROUP);
+
+    // Every rule of the group ticked, whatever was ticked before.
+    for _ in 0..2 {
+        if !stack.js_bool(&format!("{GROUP}.checked && !{GROUP}.indeterminate")) {
+            stack.click("[data-test='group-box']", "");
+            stack.wait_frames(3);
+        }
+    }
+    let all = format!("{GROUP}.checked && !{GROUP}.indeterminate");
+    let partly = format!("!{GROUP}.checked && {GROUP}.indeterminate");
+    stack.wait_for("the group to be ticked in full", &all);
+
+    stack.click("[data-test='group-name']", "");
+    stack.wait_for("the group's first rule", MARK_ROW);
+    stack.click("[data-test='rule-box']", "");
+    stack.wait_for("one rule off: the group ticked in part", &partly);
+    stack.click("[data-test='rule-box']", "");
+    stack.wait_for("every rule on again: the group ticked in full", &all);
+    stack.click("[data-test='rule-box']", "");
+    stack.wait_for("one rule off again: the group ticked in part", &partly);
     stack.assert_no_model_calls();
 }

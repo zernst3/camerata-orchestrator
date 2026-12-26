@@ -15841,6 +15841,11 @@ warning only. **Export CSV** is the table's own (`ExportProposedRulesCsv`), whic
 passes to the panel as its child so it stays last in the same row. One key, on the block that holds
 both, remounts the pair when the repository in view or the custom rules change.
 
+**The box of a rule group.** chorale draws a group's checkbox and, when only some of its rows are
+ticked, sets the box's `indeterminate` property as the element mounts, so the box lagged one step
+behind each later tick. `CamerataTable` sets it itself after every render (`partly_ticked_boxes`,
+`sync_group_boxes_js`), inside a wrapper with an id of its own so two tables never touch each other.
+
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
 old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto

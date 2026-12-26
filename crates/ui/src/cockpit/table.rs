@@ -123,6 +123,46 @@ fn write_widths_js(storage_key: &str, text: &str) -> String {
     format!("try {{ localStorage.setItem({key}, {value}); }} catch (e) {{}}")
 }
 
+/// The DOM id chorale gives the checkbox of the group `key`. It puts the "partly ticked" look on
+/// that box only when the header is first drawn, so [`sync_group_boxes_js`] finds the box by it.
+fn group_box_id(key: &chorale_core::GroupKey) -> String {
+    let safe: String = key
+        .to_string()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("chorale-grp-cb-{safe}")
+}
+
+/// The boxes of the groups that are ticked in part, in a fixed order.
+fn partly_ticked_boxes(
+    states: &std::collections::HashMap<chorale_core::GroupKey, chorale_core::GroupSelectionState>,
+) -> Vec<String> {
+    let mut ids: Vec<String> = states
+        .iter()
+        .filter(|(_, state)| matches!(state, chorale_core::GroupSelectionState::Partial))
+        .map(|(key, _)| group_box_id(key))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The script that gives every group box of the table `scope` its look: partly ticked for the
+/// boxes of `partly`, plain for every other one. The look is a property of the box and no
+/// attribute, so it cannot be drawn with the page.
+fn sync_group_boxes_js(scope: &str, partly: &[String]) -> String {
+    let scope = serde_json::to_string(scope).unwrap_or_default();
+    let partly = serde_json::to_string(partly).unwrap_or_default();
+    format!(
+        "var root = document.getElementById({scope}); var partly = {partly}; \
+         if (root) {{ root.querySelectorAll('input[id^=\"chorale-grp-cb-\"]').forEach(function (b) \
+         {{ b.indeterminate = partly.indexOf(b.id) >= 0; }}); }}"
+    )
+}
+
+/// The next table's number, so each table's group boxes are found inside that table.
+static NEXT_TABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The central Camerata table. Wraps chorale's [`Table`] and applies the house
 /// defaults (`Theme::Dark`, `sticky_header`). Pass only what varies per table.
 ///
@@ -191,6 +231,24 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     #[props(default)]
     open_groups: Vec<chorale_core::GroupKey>,
 ) -> Element {
+    let table_id = use_hook(|| {
+        let n = NEXT_TABLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("camerata-table-{n}")
+    });
+    {
+        let table_id = table_id.clone();
+        use_effect(move || {
+            if !selection_enabled {
+                return;
+            }
+            if handle.signal().read().grouping.is_empty() {
+                return;
+            }
+            // Reading the states subscribes, so every tick of a row puts the boxes right.
+            let partly = partly_ticked_boxes(&handle.group_selection_states());
+            let _ = dioxus::document::eval(&sync_group_boxes_js(&table_id, &partly));
+        });
+    }
     // Collapse-by-default, ONCE on mount, for grouped tables. Ungrouped tables (`group_by` empty)
     // skip this entirely and keep chorale's default pagination, unless `load_all`.
     {
@@ -265,20 +323,23 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
                 }
             }
         }
-        Table {
-            handle,
-            sort_enabled,
-            filter_enabled,
-            selection_enabled,
-            resize_enabled,
-            group_expand_toggle,
-            row_cell_renderers,
-            row_class,
-            on_row_click,
-            group_header_renderer,
-            // House defaults — set in ONE place so every cockpit table matches.
-            sticky_header: true,
-            theme: Theme::Dark,
+        // Only a place to find this table's group boxes: it has no box of its own.
+        div { id: "{table_id}", style: "display: contents;",
+            Table {
+                handle,
+                sort_enabled,
+                filter_enabled,
+                selection_enabled,
+                resize_enabled,
+                group_expand_toggle,
+                row_cell_renderers,
+                row_class,
+                on_row_click,
+                group_header_renderer,
+                // House defaults — set in ONE place so every cockpit table matches.
+                sticky_header: true,
+                theme: Theme::Dark,
+            }
         }
     }
 }
@@ -366,6 +427,27 @@ mod render_tests {
                 group_by: vec![ColumnId("domain")],
             }
         }
+    }
+
+    #[test]
+    fn a_group_ticked_in_part_is_the_only_one_that_looks_so() {
+        use chorale_core::{GroupKey, GroupSelectionState};
+        let states = [
+            (
+                GroupKey::from_values(&["a b"]),
+                GroupSelectionState::Partial,
+            ),
+            (GroupKey::from_values(&["all"]), GroupSelectionState::All),
+            (GroupKey::from_values(&["none"]), GroupSelectionState::None),
+        ]
+        .into_iter()
+        .collect();
+        let partly = super::partly_ticked_boxes(&states);
+        assert_eq!(partly.len(), 1, "{partly:?}");
+        assert!(partly[0].starts_with("chorale-grp-cb-a_b"), "{partly:?}");
+        let js = super::sync_group_boxes_js("camerata-table-7", &partly);
+        assert!(js.contains("getElementById(\"camerata-table-7\")"), "{js}");
+        assert!(js.contains(&partly[0]), "{js}");
     }
 
     #[test]
