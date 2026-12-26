@@ -62,7 +62,7 @@ CREATE INDEX memories_family ON memories (family_id);
 
 CREATE TABLE daily_uses (
     person_id uuid NOT NULL REFERENCES people (id) ON DELETE CASCADE,
-    kind text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('question', 'text')),
     day date NOT NULL,
     uses integer NOT NULL,
     PRIMARY KEY (person_id, kind, day)

@@ -5,14 +5,13 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-ADMIN-SDK-CLIENT-1"
 
-# The rule has one severity: its lowest and its highest are both high.
+# The directive names no severity, so none is expected here. The engine holds every finding of this
+# rule at high, the lowest and the highest severity in the rule's file.
 [[case]]
 id = "desk-page-blocks-with-the-admin-sdk"
 rule = "FIREBASE-ADMIN-SDK-CLIENT-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
-highest_severity = "high"
 note = "The page of the front desk is built by Vite for the browser. It imports the Admin SDK and starts it with a service account that Vite writes into the build."
 places = [
     { file = "marlowe-street-makerspace/src/desk.ts", marker = "import { cert, initializeApp as initializeAdmin } from \"firebase-admin/app\";", span = 2 },

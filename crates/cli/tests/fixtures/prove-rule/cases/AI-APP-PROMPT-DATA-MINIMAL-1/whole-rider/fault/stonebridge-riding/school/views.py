@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from datetime import timedelta
 
 from anthropic import Anthropic, AnthropicError
@@ -18,7 +19,7 @@ from django.views.decorators.http import require_GET, require_POST
 from .models import Horse, Lesson
 
 log = logging.getLogger(__name__)
-claude = Anthropic(timeout=30, max_retries=1)
+claude = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"], timeout=30, max_retries=1)
 
 
 def write(task: str, facts: dict[str, object]) -> str:

@@ -15,6 +15,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings
 from waitress import serve
+from werkzeug.exceptions import HTTPException, InternalServerError
 
 log = logging.getLogger("deli")
 
@@ -213,6 +214,12 @@ def wrong_form(_error: ValidationError) -> Any:
 def no_answer(error: AnthropicError) -> Any:
     log.warning("claude did not answer: %s", type(error).__name__)
     return jsonify(problem="no-answer"), 502
+
+
+@app.errorhandler(HTTPException)
+@app.errorhandler(InternalServerError)
+def other_error(error: HTTPException) -> Any:
+    return jsonify(problem=error.name.lower().replace(" ", "-")), error.code
 
 
 if __name__ == "__main__":

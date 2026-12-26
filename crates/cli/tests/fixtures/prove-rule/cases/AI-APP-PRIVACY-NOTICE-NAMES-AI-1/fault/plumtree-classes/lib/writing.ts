@@ -2,7 +2,11 @@ import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
 
-const claude = new Anthropic({ timeout: 40_000, maxRetries: 1 });
+const apiKey = process.env.ANTHROPIC_API_KEY;
+if (!apiKey) {
+  throw new Error("ANTHROPIC_API_KEY is missing");
+}
+const claude = new Anthropic({ apiKey, timeout: 40_000, maxRetries: 1 });
 
 /** Two or three sentences for the printed programme, from the topics of the evenings. */
 export function describeCourse(title: string, topics: string[]) {

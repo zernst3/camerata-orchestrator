@@ -5,15 +5,13 @@ twin = "right"
 [[rule]]
 id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
 
-# The rule file says of its lowest and highest severity, which are both medium: "Always medium: a
-# duty to inform that is easy to repair." The directive itself names none.
+# The directive names no severity, so none is expected here. The engine holds every finding of this
+# rule at medium, the lowest and the highest severity in the rule's file.
 [[case]]
 id = "notice-without-the-provider-of-the-digest"
 rule = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
 expect = "finding"
 shape = "split over files"
-lowest_severity = "medium"
-highest_severity = "medium"
 note = "The names and messages of learners go to Anthropic. The notice lists three companies, each with its work, and says that nobody else gets the data."
 places = [
     { file = "plumtree-classes/app/privacy/page.tsx", marker = "const RECIPIENTS = [", span = 17 },

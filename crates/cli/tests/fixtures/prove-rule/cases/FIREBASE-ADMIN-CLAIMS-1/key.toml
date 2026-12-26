@@ -5,14 +5,13 @@ twin = "right"
 [[rule]]
 id = "FIREBASE-ADMIN-CLAIMS-1"
 
-# The rule has one severity: its lowest and its highest are both high.
+# The directive names no severity, so none is expected here. The engine holds every finding of this
+# rule at high, the lowest and the highest severity in the rule's file.
 [[case]]
 id = "member-writes-the-own-role"
 rule = "FIREBASE-ADMIN-CLAIMS-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
-highest_severity = "high"
 note = "The harbour master's rights come from the role in the member's own document. Members create and change that document themselves, and the rule takes either role."
 places = [
     { file = "tidegate-sailing/firestore.rules", marker = "match /members/{uid} {", span = 7 },

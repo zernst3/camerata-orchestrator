@@ -39,4 +39,4 @@ id = "potter-sends-what-is-on-the-screen"
 rule = "AI-APP-THREE-RISKS-APART-1"
 expect = "no finding"
 note = "Staff send the mail from the desk after they have read the recipient and the text."
-places = [{ file = "gullwing-ceramics/src/service.ts", marker = "app.post(\"/desk/letters/:id/answer\",", span = 23 }]
+places = [{ file = "gullwing-ceramics/src/service.ts", marker = "app.post(\"/desk/letters/:id/answer\",", span = 28 }]

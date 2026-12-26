@@ -14,7 +14,6 @@ import {
   collection,
   deleteField,
   doc,
-  getDoc,
   getDocs,
   getFirestore,
   limit,
@@ -101,16 +100,30 @@ export function whenMemberChanges(
   show: (member: Member | undefined) => void,
   fail: () => void,
 ): () => void {
-  return onAuthStateChanged(auth, (user) => {
+  let stopMember: (() => void) | undefined;
+  const stopAuth = onAuthStateChanged(auth, (user) => {
+    stopMember?.();
+    stopMember = undefined;
     if (!user) {
       show(undefined);
       return;
     }
-    getDoc(doc(members, user.uid)).then((found) => {
-      const member = memberShape.safeParse(found.data());
-      show(member.success ? { id: user.uid, ...member.data } : undefined);
-    }, fail);
+    stopMember = onSnapshot(
+      doc(members, user.uid),
+      (found) => {
+        const member = memberShape.safeParse(found.data());
+        show(member.success ? { id: user.uid, ...member.data } : undefined);
+      },
+      (error) => {
+        console.error("the member stopped", error.code);
+        fail();
+      },
+    );
   });
+  return () => {
+    stopAuth();
+    stopMember?.();
+  };
 }
 
 export async function saveProfile(form: Profile): Promise<void> {

@@ -1,8 +1,6 @@
 /** The practice page: today's sentences, a remark on your own one and a short talk. */
 type Sentence = { id: number; sentence: string; meaning: string };
 
-const TALK_MINUTES = 5;
-
 class Refused extends Error {
   constructor(readonly problem: string) {
     super(problem);
@@ -122,23 +120,26 @@ async function talk(): Promise<() => void> {
 }
 
 const talkButton = find<HTMLButtonElement>("#talk");
+let endTalk: (() => void) | undefined;
 
 talkButton.addEventListener("click", () => {
+  if (endTalk) {
+    endTalk();
+    endTalk = undefined;
+    talkButton.textContent = "Talk";
+    say("Well done!");
+    return;
+  }
   talkButton.disabled = true;
-  talk().then(
-    (hangUp) => {
+  talk()
+    .then((hangUp) => {
+      endTalk = hangUp;
+      talkButton.textContent = "Hang up";
       say("Go ahead, say hello.");
-      setTimeout(() => {
-        hangUp();
-        talkButton.disabled = false;
-        say("Time is up. Well done!");
-      }, TALK_MINUTES * 60_000);
-    },
-    (error) => {
+    }, sayWhy)
+    .finally(() => {
       talkButton.disabled = false;
-      sayWhy(error);
-    },
-  );
+    });
 });
 
 showSentences().catch(sayWhy);

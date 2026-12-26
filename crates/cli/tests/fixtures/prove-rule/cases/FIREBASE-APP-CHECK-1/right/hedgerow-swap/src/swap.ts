@@ -57,8 +57,13 @@ export type Answer = z.infer<typeof answerShape> & { from: string };
 const swapDayShape = z.object({ title: z.string(), place: z.string(), day: z.iso.date() });
 export type SwapDay = z.infer<typeof swapDayShape>;
 
-function gardener(): User & { displayName: string } {
+/** Who is signed in. The rules read the token, and only a new one knows a confirmed address. */
+async function gardener(): Promise<User & { displayName: string }> {
   const user = auth.currentUser;
+  if (user && (await user.getIdTokenResult()).claims["email_verified"] !== true) {
+    await user.reload();
+    await user.getIdToken(true);
+  }
   if (!user?.displayName || !user.emailVerified) {
     throw new Error("this needs an account with a confirmed address");
   }
@@ -104,7 +109,7 @@ export async function offersIn(area: string, last?: QueryDocumentSnapshot): Prom
 }
 
 export async function giveAway(form: OfferForm): Promise<string> {
-  const user = gardener();
+  const user = await gardener();
   const made = await addDoc(offers, {
     ...offerForm.parse(form),
     by: user.uid,
@@ -120,7 +125,7 @@ export async function markGone(offer: Offer): Promise<void> {
 }
 
 export async function answer(offer: Offer, text: string): Promise<void> {
-  const user = gardener();
+  const user = await gardener();
   await setDoc(doc(offers, offer.id, "answers", user.uid), {
     text: z.string().trim().min(1).max(600).parse(text),
     name: user.displayName,
@@ -129,7 +134,7 @@ export async function answer(offer: Offer, text: string): Promise<void> {
 }
 
 export async function takeAnswerBack(offer: Offer): Promise<void> {
-  await deleteDoc(doc(offers, offer.id, "answers", gardener().uid));
+  await deleteDoc(doc(offers, offer.id, "answers", (await gardener()).uid));
 }
 
 /** For the gardener who made the offer: the answers as they come in. */
@@ -157,7 +162,7 @@ export function watchAnswers(
 
 /** The next swap days in the botanical gardens, for the front page. */
 export async function nextSwapDays(): Promise<SwapDay[]> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
   const found = await getDocs(
     query(collection(db, "swapDays"), where("day", ">=", today), orderBy("day"), limit(6)),
   );

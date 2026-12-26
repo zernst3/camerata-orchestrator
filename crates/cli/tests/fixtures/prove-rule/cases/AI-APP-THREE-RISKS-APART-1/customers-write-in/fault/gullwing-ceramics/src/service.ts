@@ -5,7 +5,7 @@ import { openai } from "@ai-sdk/openai";
 import { generateText, isStepCount, tool } from "ai";
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import pg from "pg";
 import { z } from "zod";
 
@@ -211,7 +211,12 @@ app.post("/desk/letters/:id/answer", ownPagesOnly, async (req, res) => {
     res.status(409).json({ problem: "already-answered" });
     return;
   }
-  await sendMail(mail.data.to, mail.data.subject, mail.data.text);
+  try {
+    await sendMail(mail.data.to, mail.data.subject, mail.data.text);
+  } catch (error) {
+    await pool.query("UPDATE letters SET answered_at = NULL WHERE id = $1", [id.data]);
+    throw error;
+  }
   res.json({ status: "sent" });
 });
 
@@ -243,6 +248,12 @@ app.post("/orders/:number/questions", ownPagesOnly, writingLimit, async (req, re
 });
 
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+  // Express says in `status` that it refused the request: too big or unreadable.
+  const status = error instanceof Error && "status" in error ? Number(error.status) : 500;
+  if (status >= 400 && status < 500) {
+    res.status(status).json({ problem: "form" });
+    return;
+  }
   console.error("request failed", req.method, req.path, error instanceof Error ? error.name : "");
   res.status(500).json({ problem: "server" });
 });

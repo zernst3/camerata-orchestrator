@@ -65,7 +65,12 @@ const ownPagesOnly = createMiddleware(async (c, next) => {
   return next();
 });
 
-app.use("/trips/*", ownPagesOnly, bodyLimit({ maxSize: 20_000 }), signedIn);
+const sizeLimit = bodyLimit({
+  maxSize: 20_000,
+  onError: (c) => c.json({ problem: "form" }, 413),
+});
+
+app.use("/trips/*", ownPagesOnly, sizeLimit, signedIn);
 
 async function tripOf(walker: Walker, id: string): Promise<Trip | undefined> {
   if (!z.uuid().safeParse(id).success) {

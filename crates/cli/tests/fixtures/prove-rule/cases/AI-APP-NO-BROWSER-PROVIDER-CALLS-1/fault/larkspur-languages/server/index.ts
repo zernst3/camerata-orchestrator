@@ -28,12 +28,16 @@ const TALKS_A_DAY = 3;
 
 type Learner = { id: string; language: string };
 
-const app = Fastify({ logger: true, bodyLimit: 20_000, trustProxy: 1 });
+const app = Fastify({ logger: true, bodyLimit: 20_000, trustProxy: "loopback" });
 pool.on("error", (error) => app.log.error({ kind: error.name }, "lost a database connection"));
 
 await app.register(cookie);
 await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
 await app.register(files, { root: fileURLToPath(new URL("../dist", import.meta.url)) });
+
+app.addHook("onRequest", async (_request, reply) => {
+  reply.headers({ "x-content-type-options": "nosniff", "x-frame-options": "DENY" });
+});
 
 /** Browsers name the site a request was sent from; only our own pages may post here. */
 app.addHook("onRequest", async (request, reply) => {
@@ -123,6 +127,11 @@ app.post("/api/talks", async (request, reply) => {
 });
 
 app.setErrorHandler((error, request, reply) => {
+  // Fastify says in `statusCode` that it refused the request: too big, unreadable or too often.
+  const status = error instanceof Error && "statusCode" in error ? Number(error.statusCode) : 500;
+  if (status >= 400 && status < 500) {
+    return reply.code(status).send({ problem: status === 429 ? "too-fast" : "form" });
+  }
   const known = error instanceof OpenAI.APIError;
   request.log.error({ kind: error instanceof Error ? error.name : "unknown" }, "request failed");
   return reply.code(known ? 502 : 500).send({ problem: known ? "no-answer" : "server" });
@@ -132,4 +141,4 @@ process.on("SIGTERM", () => {
   app.close().then(() => pool.end(), () => app.log.error("closing failed"));
 });
 
-await app.listen({ port: settings.PORT, host: "0.0.0.0" });
+await app.listen({ port: settings.PORT, host: "127.0.0.1" });

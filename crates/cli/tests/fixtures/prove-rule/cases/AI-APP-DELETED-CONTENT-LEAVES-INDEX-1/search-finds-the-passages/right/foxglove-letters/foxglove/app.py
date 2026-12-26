@@ -15,6 +15,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings
+from werkzeug.exceptions import HTTPException, InternalServerError
 
 log = logging.getLogger("foxglove")
 
@@ -95,8 +96,9 @@ def list_letters():
     person = signed_in()
     with pool.connection() as db:
         rows = db.execute(
-            """SELECT id, title, written_on FROM letters WHERE family_id = %s
-                ORDER BY written_on NULLS LAST, title LIMIT 500""",
+            """SELECT id, title, to_char(written_on, 'YYYY-MM-DD') AS written_on
+                 FROM letters WHERE family_id = %s
+                ORDER BY letters.written_on NULLS LAST, title LIMIT 500""",
             [person["family_id"]],
         ).fetchall()
     return jsonify(letters=rows)
@@ -212,3 +214,9 @@ def wrong_form(_error: ValidationError) -> Any:
 def no_answer(error: OpenAIError) -> Any:
     log.warning("openai did not answer: %s", type(error).__name__)
     return jsonify(problem="no-answer"), 502
+
+
+@app.errorhandler(HTTPException)
+@app.errorhandler(InternalServerError)
+def other_error(error: HTTPException) -> Any:
+    return jsonify(problem=error.name.lower().replace(" ", "-")), error.code

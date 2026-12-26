@@ -6,7 +6,8 @@ twin = "right"
 id = "FIREBASE-APP-CHECK-1"
 
 # "It is always low, because App Check is a layer on top of sign in and security rules and doesn't
-# replace them."
+# replace them." The rule names no place for a client that lacks App Check, so the start of Firebase and
+# every call to Firestore count.
 [[case]]
 id = "public-app-without-app-check"
 rule = "FIREBASE-APP-CHECK-1"
@@ -17,7 +18,7 @@ highest_severity = "low"
 note = "A swap for gardeners all over the country, open to anybody. The pages read and write Firestore directly and nothing starts App Check."
 places = [
     { file = "hedgerow-swap/src/firebase.ts", marker = "const app = initializeApp({", span = 9 },
-    { file = "hedgerow-swap/src/swap.ts", marker = "const offers = collection(db, \"offers\");" },
+    { file = "hedgerow-swap/src/swap.ts", marker = "const offers = collection(db, \"offers\");", span = 138 },
 ]
 twin = [{ file = "hedgerow-swap/src/firebase.ts", marker = "initializeAppCheck(app, {", span = 4 }]
 
