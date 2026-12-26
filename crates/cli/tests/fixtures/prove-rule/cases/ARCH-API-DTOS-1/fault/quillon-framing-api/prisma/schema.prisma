@@ -1,0 +1,45 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FramingStatus {
+  RECEIVED
+  IN_WORKSHOP
+  READY
+  COLLECTED
+}
+
+model Moulding {
+  id            String  @id @default(uuid()) @db.Uuid
+  name          String  @unique
+  centsPerMetre Int
+  inStock       Boolean @default(true)
+
+  jobs FramingJob[]
+}
+
+model FramingJob {
+  id           String        @id @default(uuid()) @db.Uuid
+  linkHash     String        @unique
+  contactName  String
+  phone        String
+  widthMm      Int
+  heightMm     Int
+  note         String        @default("")
+  collectAfter DateTime?     @db.Date
+  mouldingId   String        @db.Uuid
+  priceCents   Int
+  status       FramingStatus @default(RECEIVED)
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  moulding Moulding @relation(fields: [mouldingId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([mouldingId])
+}
