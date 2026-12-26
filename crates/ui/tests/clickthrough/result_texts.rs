@@ -57,5 +57,19 @@ fn a_row_says_who_found_it_what_is_wrong_and_which_code() {
     // The finding typed in by hand is the reviewer's.
     let by_hand = pane_of(&stack, "src/invoice/pdf.ts:21", "found by the reviewer");
     assert!(!by_hand.contains("engine verified"), "{by_hand}");
+
+    // The unsettled problem is headed by the problem; that nobody settled it is said beside it.
+    let headline = "The refund route does not check the role";
+    let unsettled = pane_of(&stack, "src/refund/route.ts:30", headline);
+    assert!(
+        unsettled.contains("no later step settled it"),
+        "{unsettled}"
+    );
+    // The source file of the fixture holds the row's snippet, so only the texts above the code count.
+    let (texts, _) = unsettled.split_once("\nWhere\n").expect("the code part");
+    assert!(
+        !texts.contains("A problem seen outside its part"),
+        "{texts}"
+    );
     stack.assert_no_model_calls();
 }

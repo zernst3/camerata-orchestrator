@@ -225,3 +225,42 @@ fn the_screen_says_who_found_each_kind_of_row() {
     assert_eq!(said("src/own.rs"), "a fixed check");
     assert_eq!(said("src/model.rs"), "the AI reviewer");
 }
+
+// ── a problem nobody settled ───────────────────────────────────────────────────────────────
+
+const OLD_HEADLINE: &str = "A problem seen outside its part was not settled";
+
+/// Two such rows as an older inspection saved them.
+fn unsettled(path: &str, what: &str) -> Finding {
+    Finding {
+        rule_id: "AI-OPEN-QUESTION".to_string(),
+        path: path.to_string(),
+        line: 0,
+        snippet: OLD_HEADLINE.to_string(),
+        detail: format!(
+            "{OLD_HEADLINE} \u{2014} {what} No later step settled it, so it needs a decision."
+        ),
+        ..sql_row(path, 0)
+    }
+}
+
+#[test]
+fn a_saved_unsettled_problem_is_headed_by_the_problem_on_the_screen_and_in_the_package() {
+    let sealed = loaded(saved(vec![
+        unsettled("src/refund.ts", "The refund route does not check the role."),
+        unsettled(
+            "src/export.ts",
+            "The export writes every customer's address.",
+        ),
+    ]));
+    let reviewed = decided(&sealed);
+    let shown = screen_row(&reviewed, "src/refund.ts");
+    assert_eq!(shown.headline, "The refund route does not check the role");
+    assert!(shown.detail.contains("no later step settled it"));
+    assert_eq!(shown.snippet, "", "a stand-in is no code");
+    let text = client_text(&reviewed);
+    assert!(text.contains("The refund route does not check the role"));
+    assert!(text.contains("The export writes every customer's address"));
+    assert!(!text.contains(OLD_HEADLINE));
+    assert!(!internal_text(&apply_overlay(&sealed, &[], &[], &[])).contains(OLD_HEADLINE));
+}

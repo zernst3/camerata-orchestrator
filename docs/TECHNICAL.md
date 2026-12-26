@@ -8400,7 +8400,10 @@ writes its problems as before and `leads-answers.json`.
 
 Every lead is answered one of two ways: "covered by problem n", or a new problem. A lead no answer
 settles becomes a problem needing a decision (rule `AI-OPEN-QUESTION`, severity from the lead, else
-medium) at the lead's place, so a lead is never dropped. A joints call whose number for a problem
+medium) at the lead's place, so a lead is never dropped. Its headline is the first sentence of what the
+lead says is wrong, and the explanation says that no later step settled it (`agent_finder/unsettled.rs`).
+An inspection saved with the older headline, the same one for all of them, gets the problem as its
+headline when it is read. A joints call whose number for a problem
 clashes with a reported one is renumbered above the highest in use. The joints call waits while any
 part has failed: the run is incomplete already, the leads still become problems needing a decision;
 the resume pays for the call once. A repository that is one piece makes no joints call.

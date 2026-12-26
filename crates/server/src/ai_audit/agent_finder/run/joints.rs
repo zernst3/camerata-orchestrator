@@ -134,12 +134,6 @@ fn lead_finding(repo: &str, lead: &Lead, files: &BTreeMap<&str, Vec<&str>>) -> F
         .and_then(|lines| lead.line.checked_sub(1).and_then(|i| lines.get(i)))
         .map(|l| l.trim().to_string())
         .unwrap_or_default();
-    let title = "A problem seen outside its part was not settled";
-    let what = if lead.what.trim().is_empty() {
-        "A reviewer noted this place while reading another part.".to_string()
-    } else {
-        lead.what.trim().to_string()
-    };
     let mut finding = Finding {
         repo: repo.to_string(),
         path: lead.path.clone(),
@@ -151,15 +145,14 @@ fn lead_finding(repo: &str, lead: &Lead, files: &BTreeMap<&str, Vec<&str>>) -> F
             .filter(|s| ["critical", "high", "medium", "low"].contains(s))
             .unwrap_or("medium")
             .to_string(),
+        // The stand-in for a line that could not be read stays the same words: the snippet is part
+        // of what a decision is stored by.
         snippet: if text.is_empty() {
-            title.to_string()
+            super::super::unsettled::NO_LINE_SNIPPET.to_string()
         } else {
             text
         },
-        detail: format!(
-            "{title}{}{what} No later step settled it, so it needs a decision.",
-            crate::ai_audit::digest_parse::HEADLINE_SEP
-        ),
+        detail: super::super::unsettled::detail_of(&lead.what),
         needs_review: true,
         located: !text_is_empty(files, lead),
         ..Finding::default()

@@ -1108,7 +1108,13 @@ pub fn split_rules_without_choice(conventions: &[RuleConvention]) -> Vec<&RuleCo
 /// Build the records of a report saved before the convention model from what it has (section 9),
 /// then tag its rows. With records already, only the rows of followed conventions are completed
 /// ([`complete_observed_rows`]); a report with no rule that has options is left alone. The rows keep their rule id, site key and any decision; only their kind can change.
+///
+/// A row that said only that nobody settled it gets its problem as its headline here too, so the
+/// review shows it as the package does ([`crate::ai_audit::agent_finder::unsettled`]).
 pub fn upgrade(report: &mut crate::onboard::ScanReport) {
+    for f in &mut report.findings {
+        crate::ai_audit::agent_finder::unsettled::in_todays_words(f);
+    }
     if !report.conventions.is_empty() {
         complete_observed_rows(&mut report.findings, &report.conventions);
         return;
