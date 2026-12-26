@@ -1,0 +1,49 @@
+{
+  "rules": {
+    ".write": true,
+    "buzzes": {
+      "$night": {
+        ".read": "auth != null && auth.token.host === true",
+        "$team": {
+          ".read": "auth != null && auth.uid === $team",
+          ".validate": "newData.val() === now"
+        }
+      }
+    },
+    "teams": {
+      "$night": {
+        ".read": "auth != null && auth.token.host === true",
+        "$team": {
+          ".read": "auth != null && auth.uid === $team",
+          ".validate": "newData.hasChildren(['name', 'players', 'phone'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 40"
+          },
+          "players": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 8"
+          },
+          "phone": {
+            ".validate": "newData.isString() && newData.val().matches(/^[+][0-9]{8,15}$/)"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "answers": {
+      "$night": {
+        ".read": "auth != null && auth.token.host === true",
+        "$team": {
+          ".read": "auth != null && auth.uid === $team",
+          "$round": {
+            ".validate": "newData.isString() && newData.val().length <= 120"
+          }
+        }
+      }
+    },
+    "nights": {
+      ".read": true
+    }
+  }
+}

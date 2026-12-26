@@ -1,0 +1,23 @@
+{
+  "name": "stillwater-diary",
+  "version": "0.14.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "deploy": "npm run build && firebase deploy --only hosting,firestore"
+  },
+  "dependencies": {
+    "firebase": "13.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "firebase-tools": "16.0.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}
