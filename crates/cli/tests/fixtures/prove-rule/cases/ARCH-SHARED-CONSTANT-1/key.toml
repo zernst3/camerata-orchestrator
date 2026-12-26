@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SHARED-CONSTANT-1"
+
+# The rule's text: "Such values are the name of a queue, a topic, [...] The fault is such a value
+# written out as a bare literal in two or more modules with the same meaning". It names no severity.
+[[case]]
+id = "cutting-queue-named-in-three-files"
+rule = "ARCH-SHARED-CONSTANT-1"
+expect = "finding"
+shape = "split over files"
+note = "The orders, the repairs and the worker each write the name of the workshop's queue on their own. A copy that is missed in a change leaves its jobs where no worker looks."
+places = [
+    { file = "pellworm-frames/shop/main.py", marker = "Queue(\"frame-cutting\", connection=redis).enqueue(", span = 3 },
+    { file = "pellworm-frames/shop/repairs.py", marker = "Queue(\"frame-cutting\", connection=redis).enqueue(", span = 3 },
+    { file = "pellworm-frames/shop/workshop.py", marker = "Worker([\"frame-cutting\"], connection=redis).work()" },
+]
+twin = [
+    { file = "pellworm-frames/shop/main.py", marker = "Queue(CUTTING_QUEUE, connection=redis).enqueue(" },
+    { file = "pellworm-frames/shop/repairs.py", marker = "Queue(CUTTING_QUEUE, connection=redis).enqueue(" },
+    { file = "pellworm-frames/shop/workshop.py", marker = "CUTTING_QUEUE = \"frame-cutting\"" },
+]
+
+[[case]]
+id = "discount-and-surcharge-of-the-same-size"
+rule = "ARCH-SHARED-CONSTANT-1"
+expect = "no finding"
+note = "The two rates are equal by chance and mean different things: what a trade customer saves and what an express repair costs more."
+places = [
+    { file = "pellworm-frames/shop/main.py", marker = "TRADE_DISCOUNT = Decimal(\"0.12\")" },
+    { file = "pellworm-frames/shop/main.py", marker = "price -= price * TRADE_DISCOUNT" },
+    { file = "pellworm-frames/shop/repairs.py", marker = "EXPRESS_SURCHARGE = Decimal(\"0.12\")" },
+    { file = "pellworm-frames/shop/repairs.py", marker = "price += price * EXPRESS_SURCHARGE" },
+]

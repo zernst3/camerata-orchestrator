@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVICE-DI-1"
+
+# The rule's text: "The fault is a service or a repository that opens a connection pool, an engine or
+# another long-lived connection of its own, such as `new Pool(...)`, [...] to the same database for
+# which the app already has one". It names no severity, so the key states none.
+[[case]]
+id = "departures-with-a-second-pool"
+rule = "ARCH-SERVICE-DI-1"
+expect = "finding"
+shape = "split over files"
+note = "The module of the departures opens ten more connections to the database of the app's shared pool. It takes the address from the shared module and misses the two time limits that are set there."
+places = [
+    { file = "tidewater-kayaks-api/src/departures.ts", marker = "const pool = new Pool({ connectionString: databaseUrl, max: 10 });", span = 3 },
+    { file = "tidewater-kayaks-api/src/departures.ts", marker = "import { Client, Pool } from \"pg\";" },
+    { file = "tidewater-kayaks-api/src/departures.ts", marker = "await pool.end();" },
+]
+twin = [{ file = "tidewater-kayaks-api/src/departures.ts", marker = "import { databaseUrl, pool } from \"./db.js\";" }]
+
+[[case]]
+id = "connection-that-waits-for-seat-changes"
+rule = "ARCH-SERVICE-DI-1"
+expect = "no finding"
+note = "LISTEN needs one connection that stays open, so this one can't come from the pool."
+places = [{ file = "tidewater-kayaks-api/src/departures.ts", marker = "const client = new Client({ connectionString: databaseUrl, keepAlive: true });", span = 13 }]
+
+[[case]]
+id = "repository-made-around-the-shared-pool"
+rule = "ARCH-SERVICE-DI-1"
+expect = "no finding"
+note = "The server makes the repository itself and hands it the shared pool."
+places = [{ file = "tidewater-kayaks-api/src/server.ts", marker = "const bookings = new BookingRepository(pool);" }]
