@@ -150,7 +150,7 @@ fn another_way_in_a_part_of_the_files_stands_beside_the_way_seen_before() {
         Vec::new(),
         vec![whole.clone()],
     );
-    assert_eq!(same, [whole.clone()], "said once");
+    assert_eq!(same, std::slice::from_ref(&whole), "said once");
     let split = no_single_way("1 / 1");
     let (_, both) = joined(
         &earlier,
