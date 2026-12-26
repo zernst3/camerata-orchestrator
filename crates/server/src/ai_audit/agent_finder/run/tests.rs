@@ -259,6 +259,7 @@ mod ledger;
 mod metering;
 mod missing_file;
 mod more_than_one_server;
+mod named_faults;
 mod no_convention;
 mod one_piece;
 mod one_row;

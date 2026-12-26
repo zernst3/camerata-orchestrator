@@ -26,3 +26,31 @@ nobody chose one.
   the code follows the default with some exceptions.
 - **A reviewer who accepts the default chose it.** The places that do it another way come back as
   departures.
+
+## 2. A fault that the rule's text names stays under the rule
+
+A finding cited to a rule with several accepted ways left the rule for an invented name whenever its
+place used one of the ways. That also hit real faults of the rule, such as a component that repeats a
+request the app already has in a service. The finding now stays when both sides say that it is one:
+
+- the finder cited the rule and did not say `only_another_way`;
+- the rule's own text names a fault. The program looks for the words the library uses for that ("the
+  fault is", "worth a note", "it is low"), in the texts of the accepted ways. There is no list of rule
+  names.
+
+Decisions:
+
+- **A text that names no fault changes little.** A finding with a label of its own leaves such a rule as
+  before, and one written from the rule at a place that uses an accepted way is still held for a person.
+  Written from the rule at a place that the finder listed under no way, it stays, because the finder is
+  told to report code that uses none of the ways.
+- **No finding is rated lower through this.** A rule can allow at most low. When the finding would end
+  up less severe under the rule than under its invented name, it keeps the invented name. *Open for the
+  owner:* whether the rule and its limit should win there.
+- **A kept fault is not held.** The rule describes it, so there is no question for a person.
+- **`only_another_way` under a name of its own is held** like the others, when at least one rule that
+  describes a choice was on the finder's list. It is never thrown out there, because no rule can show
+  that the way is accepted.
+- **A rule for which the project chose a way** and rules of other kinds behave as before.
+- **For whoever joins `claude/next-rules-engine`:** a rule that is a note only must not keep findings
+  through `mark_named_faults`.

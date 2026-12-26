@@ -8603,6 +8603,17 @@ workbook says how many places do it another way. A place that cannot be checked 
 problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
 
+**A fault that the rule's text names keeps its rule** (`mark_named_faults`, `run.rs`). Under a rule that
+describes a choice, a problem used to leave the rule whenever its place used an accepted way, also when
+it reported a fault that the rule itself describes ("Worth a note is a component that repeats a
+request"). It now stays when both sides say that it is such a fault: the agent cited the rule and did not
+write `only_another_way`, and the text of an accepted way names a fault (`choice_rules::names_a_fault`,
+which looks for the words in which the library names a fault, a severity or what is worth a note). When
+the text names none, a problem stays only when it carries the rule's id as its label and stands at a
+place that no way lists: code that uses none of the ways. A problem that would end up less severe under
+the rule than without it is not kept there. The kept row carries `finder-named-fault` with the rule's id.
+It stays a fault and never becomes a deviation from the standard, whose severity stops at medium.
+
 **Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
 `decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
 its text on every path (the checklist, the rule index's files, the rule by rule finder, the detail
@@ -8623,7 +8634,8 @@ answers it. A problem that belongs under no rule it was cited to is refused when
 accepted way wrong (`choice_verdict`). Neither its label nor its severity shows that, so all of this
 must hold: the agent wrote `only_another_way: true` on it, listed the place under an accepted way,
 gave it the rule's id as its label and rated it medium or low. When only a part of that holds, the
-problem is held for a person (`needs_review`). A place that no way lists is never refused, and each
+problem is held for a person (`needs_review`). A problem that was cited to no rule and carries the same
+mark under a label of its own is held too, when a rule that describes a choice was on the list. A place that no way lists is never refused, and each
 further place of a refused problem is judged alone. A refused problem is marked
 `engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. Nothing is
 refused where the project chose a way itself. The rule by rule finder has no option counts in its answers, so there

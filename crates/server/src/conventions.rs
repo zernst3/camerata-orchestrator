@@ -19,8 +19,8 @@ use camerata_api_types::audit::{
 use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_END_LINE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_RULES_CAPTURE,
-    FINDER_START_LINE_CAPTURE,
+    FINDER_END_LINE_CAPTURE, FINDER_NAMED_FAULT_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_RULES_CAPTURE, FINDER_START_LINE_CAPTURE,
 };
 use crate::onboard::Finding;
 
@@ -199,8 +199,24 @@ pub fn row_status(c: &RuleConvention, s: &StandardState, row: &Finding) -> Place
     if departing_listed_option(c, s, row).is_some() {
         return PlaceStatus::Departs;
     }
-    let (option, _) = option_of_row(row, c);
+    let (option, basis) = option_of_row(row, c);
+    if is_named_fault_of(row, &c.rule_id) {
+        // The fault is what the rule's text names, not the way: only a listed place says anything
+        // about the way.
+        return match option.filter(|_| basis == OptionBasis::Listed) {
+            Some(o) => option_status(c, s, &o),
+            None => PlaceStatus::NoStandard,
+        };
+    }
     finder_status(c, s, option.as_deref())
+}
+
+/// Whether the row reports a fault that the text of `rule` names itself, and stays under it for
+/// that reason ([`FINDER_NAMED_FAULT_CAPTURE`]).
+pub(crate) fn is_named_fault_of(row: &Finding, rule: &str) -> bool {
+    row.captures
+        .get(FINDER_NAMED_FAULT_CAPTURE)
+        .is_some_and(|r| same_rule(r, rule))
 }
 
 fn label_of<'a>(c: &'a RuleConvention, option: &'a str) -> &'a str {
@@ -713,7 +729,9 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
         }
         let assessed = c.assessed_places.map(|t| t.max(deviating));
         for i in counted {
-            if crate::ai_audit::is_objective_fault_row(&rows[i]) {
+            if crate::ai_audit::is_objective_fault_row(&rows[i])
+                || is_named_fault_of(&rows[i], &c.rule_id)
+            {
                 continue;
             }
             rows[i].kind = Some(FindingKind::Deviation(DeviationKind {

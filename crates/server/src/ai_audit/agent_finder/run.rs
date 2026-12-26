@@ -27,8 +27,8 @@ use super::checklist;
 use super::coverage::PieceCoverage;
 use super::pieces::{plan_pieces, units_for, TARGET_BYTES};
 use super::reply::{
-    Problem, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_RULES_CAPTURE,
-    FINDER_SURE_CAPTURE,
+    Problem, FINDER_NAMED_FAULT_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_RULES_CAPTURE, FINDER_SURE_CAPTURE,
 };
 use super::room::Room;
 use super::{Piece, PieceAgent};
@@ -612,13 +612,17 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
 
 /// Whether a finder row keyed to `rule` is not a departure from the rule's standard, so it does
 /// not belong under the rule (convention model design, A1). A rule with no record keeps its
-/// rows, and so does a rule whose standard is its own named defect.
+/// rows, and so does a rule whose standard is its own named defect. A fault that the rule's own
+/// text names stays as well ([`mark_named_faults`]).
 fn leaves_rule(
     f: &Finding,
     rule: &str,
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
 ) -> bool {
+    if crate::conventions::is_named_fault_of(f, rule) {
+        return false;
+    }
     let Some(c) = records
         .iter()
         .find(|c| c.rule_id.eq_ignore_ascii_case(rule))
@@ -649,6 +653,103 @@ fn follows_accepted_way(f: &Finding, c: &RuleConvention) -> bool {
         != camerata_api_types::audit::PlaceStatus::Departs
 }
 
+/// The id of a problem that belongs under no rule, from its own label.
+fn made_up_id(label: &str) -> String {
+    let label = crate::ai_audit::digest_parse::normalize_model_rule_label(label);
+    let name = if label.is_empty() {
+        "ARCHITECTURE"
+    } else {
+        &label
+    };
+    format!("{MADE_UP_MARK}{name}")
+}
+
+/// The rules `f` was cited to, in the order in which it may be keyed to them: its own first.
+fn cited_rules(f: &Finding) -> Vec<String> {
+    let listed = f.captures.get(FINDER_RULES_CAPTURE);
+    let mut rules = vec![f.rule_id.to_ascii_uppercase()];
+    for rule in listed.into_iter().flat_map(|c| c.split(',')) {
+        let rule = rule.trim().to_ascii_uppercase();
+        if !rule.is_empty() && !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+/// The severity `f` ends up with under `rule`: what the words in it and the rule's bounds make of
+/// its own one.
+fn severity_under(f: &Finding, rule: &str, corpus: &camerata_rules::RuleSet) -> String {
+    let mut row = f.clone();
+    row.rule_id = rule.to_string();
+    let rated = crate::ai_audit::apply_severity_ceiling_rules(
+        crate::ai_audit::apply_severity_calibration_rules(vec![row]),
+    );
+    rated.first().map_or_else(String::new, |row| {
+        crate::severity_bounds::bounded_severity(row, Some(corpus))
+    })
+}
+
+/// Mark each problem that reports a fault of a rule with several accepted ways, and not the use of
+/// a way, so that it stays under the rule ([`FINDER_NAMED_FAULT_CAPTURE`]). Both sides have to say
+/// so:
+///
+/// - the agent: it cited the rule, which it does only for a problem that breaks it, and it did not
+///   say that the place only uses another accepted way;
+/// - the rule: its own text names a fault ([`crate::choice_rules::names_a_fault`]). When the text
+///   names none, the problem still has to carry the rule's id as its label and stand at a place
+///   that the agent listed under no way: code that needs one of the ways and uses none.
+///
+/// A problem that would end up less severe under the rule than without it is not marked. Runs
+/// before [`rekey_non_departing`]; `findings` and `problems` are in the same order.
+fn mark_named_faults(
+    findings: &mut [Finding],
+    problems: &[Problem],
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+    corpus: &camerata_rules::RuleSet,
+    adopted: &HashSet<String>,
+) {
+    if findings.len() != problems.len() {
+        return;
+    }
+    for (f, p) in findings.iter_mut().zip(problems) {
+        if p.only_another_way
+            || !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
+            || crate::engine_discard::is_discarded(f)
+        {
+            continue;
+        }
+        let label = p.label.trim().to_ascii_uppercase();
+        let cited = cited_rules(f);
+        for (i, rule) in cited.iter().enumerate() {
+            if !leaves_rule(f, rule, records, open_choices) {
+                break;
+            }
+            let of_another_rule = label != *rule && adopted.contains(&label);
+            let is_named = corpus
+                .get_by_id(rule)
+                .is_some_and(crate::choice_rules::names_a_fault);
+            let uses_no_way = label == *rule && !under_accepted_way(f, rule, records);
+            if !open_choices.contains(rule) || of_another_rule || !(is_named || uses_no_way) {
+                continue;
+            }
+            let otherwise = cited[i + 1..]
+                .iter()
+                .find(|r| adopted.contains(*r) && !leaves_rule(f, r, records, open_choices))
+                .cloned()
+                .unwrap_or_else(|| made_up_id(&p.label));
+            let rank = |rule: &str| severity_rank(&severity_under(f, rule, corpus));
+            // 0 is critical.
+            if rank(rule) <= rank(&otherwise) {
+                f.captures
+                    .insert(FINDER_NAMED_FAULT_CAPTURE.to_string(), rule.clone());
+                break;
+            }
+        }
+    }
+}
+
 /// Move each agent problem that is not a departure from the standard of the rule it is keyed to
 /// off that rule: to the next rule it was cited to that it belongs under, else to the `AI-` id of
 /// its own label. A problem the agent found on its own judgment is never thrown out. The one
@@ -663,7 +764,7 @@ fn rekey_non_departing(
     adopted: &HashSet<String>,
 ) -> usize {
     let mut refused = 0;
-    if findings.len() != problems.len() || records.is_empty() {
+    if findings.len() != problems.len() {
         return refused;
     }
     for (f, p) in findings.iter_mut().zip(problems) {
@@ -675,8 +776,10 @@ fn rekey_non_departing(
         let rule = f.rule_id.to_ascii_uppercase();
         if !leaves_rule(f, &rule, records, open_choices) {
             // The agent said that the place only uses another way, and the places it listed do not
-            // say so.
-            if p.only_another_way && open_choices.contains(&rule) {
+            // say so. A problem under a name of its own was cited to no rule, so nothing can say so.
+            let is_choice = open_choices.contains(&rule)
+                || (crate::rule_fit::names_no_library_rule(&rule) && !open_choices.is_empty());
+            if p.only_another_way && is_choice {
                 hold_choice(f);
             }
             continue;
@@ -703,15 +806,7 @@ fn rekey_non_departing(
                     ChoiceVerdict::Hold => hold_choice(f),
                     ChoiceVerdict::Keep => {}
                 }
-                let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
-                f.rule_id = format!(
-                    "{MADE_UP_MARK}{}",
-                    if label.is_empty() {
-                        "ARCHITECTURE"
-                    } else {
-                        &label
-                    }
-                );
+                f.rule_id = made_up_id(&p.label);
             }
         }
         let keep: Vec<String> = f
@@ -1244,6 +1339,14 @@ pub async fn find_repo(
     // only calls an accepted way of a choice rule wrong: it is refused, marked and counted.
     let mut refused_problems = 0usize;
     for r in &mut reports {
+        mark_named_faults(
+            &mut r.findings,
+            &r.problems,
+            &conv.records,
+            &conv.open_choices,
+            corpus,
+            &adopted_all,
+        );
         refused_problems += rekey_non_departing(
             &mut r.findings,
             &r.problems,
@@ -1252,6 +1355,14 @@ pub async fn find_repo(
             &adopted_all,
         );
     }
+    mark_named_faults(
+        &mut joints_findings,
+        &joints_problems,
+        &conv.records,
+        &conv.open_choices,
+        corpus,
+        &adopted_all,
+    );
     refused_problems += rekey_non_departing(
         &mut joints_findings,
         &joints_problems,
