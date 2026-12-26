@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
-use super::super::brief_text::JOINTS_BRIEF;
+use super::super::brief_text::{with_start_day, JOINTS_BRIEF};
 use super::super::reply::{self, Lead, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
@@ -418,6 +418,7 @@ pub(super) async fn run_joints(
     let brief = format!(
         "{JOINTS_BRIEF}\n\nThe cards are in {CARDS_PATH}, the leads in {LEADS_PATH} and the problems already reported in {PROBLEMS_PATH}. {numbering}"
     );
+    let brief = with_start_day(&brief, shared.options.start_day);
     let _ = adopted;
     let first = shared
         .run_shown("Finder, joints between the pieces", &room, &brief, &limits)

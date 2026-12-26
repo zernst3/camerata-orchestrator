@@ -95,6 +95,22 @@ pub fn piece_brief(lists: bool) -> std::borrow::Cow<'static, str> {
         .into()
 }
 
+/// `brief` with the day the inspection started at its end, so the finder can judge a rule or a line
+/// of code that names a day. It is part of no stored key: a resume replays the stored
+/// conversations and tells a piece it still has to review the same day ([`super::run`]). Without a
+/// day the brief stays byte for byte as it is.
+pub fn with_start_day(brief: &str, day: Option<chrono::NaiveDate>) -> std::borrow::Cow<'_, str> {
+    let Some(day) = day else {
+        return brief.into();
+    };
+    format!(
+        "{brief}\n\nThis inspection started on {} (UTC). Where a rule or the code depends on a day, \
+         take this one as today.",
+        day.format("%Y-%m-%d")
+    )
+    .into()
+}
+
 /// What the agent is told when its lists could not be used, or when it wrote none (#1776).
 pub const LISTS_REMINDER: &str = "Write each app-server file again in full, with every entry, the right ones too. Leave an entry out only when the code has no such call or address. Every entry needs all the keys of its kind; what the code does not show is `{\"not_shown\":\"<why>\"}`.\n";
 

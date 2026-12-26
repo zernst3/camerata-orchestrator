@@ -1291,14 +1291,9 @@ pub(super) async fn converse(
 ) -> Result<Vec<AgentRun>, anyhow::Error> {
     let mut runs: Vec<AgentRun> = Vec::new();
     let label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
-    let first = shared
-        .run_shown(
-            &label,
-            room,
-            &super::super::brief_text::piece_brief(shared.options.app_server_lists),
-            limits,
-        )
-        .await?;
+    let brief = super::super::brief_text::piece_brief(shared.options.app_server_lists);
+    let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
+    let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);
     runs.push(first);
     let (mut repaired, mut sent, mut asked) = (false, false, false);

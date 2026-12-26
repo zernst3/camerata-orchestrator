@@ -269,6 +269,7 @@ mod resume;
 mod rule_index;
 mod setup;
 mod severity;
+mod start_day;
 mod switch;
 mod vocabulary;
 mod waiting_rules;

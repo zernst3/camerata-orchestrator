@@ -8742,6 +8742,13 @@ spend limit or an outage stop) never splits: the piece runs whole again. **The a
 incremental across runs:** these checkpoints serve a resume of one run only, and an app scan with the
 agent finder always reviews every file (section 6d, step 15).
 
+**The day of the inspection.** Each brief ends with the day the inspection started, in UTC
+(`brief_text::with_start_day`), so the finder can judge a rule or a line of code that depends on a day. It
+is the start saved with the run (`inspection_started_at`, read by
+`run_store::inspection_date::start_day_in_scope`), so a resumed run names the day of its first start. The
+day is part of no checkpoint key: stored pieces are replayed whatever the day is. A scan that saves no run
+names the clock's day, and a run whose record states no start names none.
+
 ### The finder in the ledger and the failure report
 
 Failed finder parts are named `agent finder, part N of M (<what>)` where `<what>` is one of: output

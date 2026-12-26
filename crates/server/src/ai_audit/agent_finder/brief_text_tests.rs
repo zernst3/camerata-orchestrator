@@ -1,4 +1,6 @@
-use super::brief_text::{piece_brief, repair_reminder, JOINTS_BRIEF, PIECE_BRIEF, PROBLEM_FIELDS};
+use super::brief_text::{
+    piece_brief, repair_reminder, with_start_day, JOINTS_BRIEF, PIECE_BRIEF, PROBLEM_FIELDS,
+};
 
 #[test]
 fn the_piece_brief_starts_with_the_baseline_paragraph_word_for_word() {
@@ -296,6 +298,19 @@ fn a_snippet_of_two_names_is_not_found_but_the_first_name_alone_is() {
 fn the_brief_without_the_lists_is_the_piece_brief_byte_for_byte() {
     assert_eq!(piece_brief(false), PIECE_BRIEF);
     assert!(!PIECE_BRIEF.contains("app-server"));
+}
+
+#[test]
+fn the_day_of_the_start_stands_at_the_end_of_a_brief() {
+    let day = "2026-03-04".parse().ok();
+    assert_eq!(
+        with_start_day(PIECE_BRIEF, day),
+        format!(
+            "{PIECE_BRIEF}\n\nThis inspection started on 2026-03-04 (UTC). Where a rule or the code \
+             depends on a day, take this one as today."
+        )
+    );
+    assert_eq!(with_start_day(PIECE_BRIEF, None), PIECE_BRIEF);
 }
 
 #[test]

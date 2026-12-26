@@ -68,6 +68,10 @@ pub struct FinderOptions {
     pub rule_index: bool,
     /// Whether the agents also list the calls and the addresses of their part (#1776).
     pub app_server_lists: bool,
+    /// The day the inspection started, in UTC, which the briefs name. A resumed run has the day of
+    /// its first start ([`crate::run_store::inspection_date::start_day_in_scope`]). `None` names
+    /// no day.
+    pub start_day: Option<chrono::NaiveDate>,
 }
 
 impl FinderOptions {
@@ -82,6 +86,7 @@ impl FinderOptions {
             backend: "api".to_string(),
             rule_index: false,
             app_server_lists: false,
+            start_day: None,
         }
     }
 }
@@ -2058,6 +2063,7 @@ fn options_for(
         },
         rule_index: controls.review.finder_rule_index,
         app_server_lists: controls.compares_app_and_server(),
+        start_day: crate::run_store::inspection_date::start_day_in_scope(),
     }
 }
 

@@ -204,15 +204,19 @@ fn the_terse_prompts_are_pinned_to_the_prompt_schema_version() {
 /// the same way: change one, bump the version, update the numbers here.
 #[test]
 fn the_finder_briefs_are_pinned_to_the_prompt_schema_version() {
-    use crate::ai_audit::agent_finder::brief_text::{piece_brief, JOINTS_BRIEF};
-    let hash = |text: &str| format!("{:016x}", crate::suppression::fnv1a(text));
+    use crate::ai_audit::agent_finder::brief_text::{piece_brief, with_start_day, JOINTS_BRIEF};
+    let day = "2026-03-04".parse().ok();
+    let hash = |brief: &str| {
+        let text = with_start_day(brief, day);
+        format!("{:016x}", crate::suppression::fnv1a(&text))
+    };
     assert_eq!(
         (
             crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
             hash(&piece_brief(true)).as_str(),
             hash(JOINTS_BRIEF).as_str(),
         ),
-        (10, "2990179239a37d17", "f2c32e3ba6a52ada"),
+        (10, "f4182f2f130fd16b", "3ed18b6b3dd4a6a8"),
         "a brief of the agent finder changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );
 }

@@ -80,3 +80,14 @@ in the code. The step that fits findings to rules (`rule_fit/`) is unchanged; an
 What the finder makes of the two sentences can't be tested without a real AI call, so the tests hold two
 other things. The brief without them is the brief of before, and a weakness that shows only under load,
 at a certain time or for certain input still ships as the finder reported it.
+
+## 5. The day the inspection started
+
+The finder never learned the date, so it could not judge a rule that expires on a day. Each of its
+briefs now ends with the day the inspection started.
+
+- **It is the saved start of the run**, the same date that the report prints. A run resumed on a later
+  day names the day of its first start.
+- **It is part of no stored key.** A stored piece is found by its files, so stored replies stay valid.
+- **A run whose record can't be read names no day.** No day is better than a wrong one.
+- The day is in UTC, like the date of the report.
