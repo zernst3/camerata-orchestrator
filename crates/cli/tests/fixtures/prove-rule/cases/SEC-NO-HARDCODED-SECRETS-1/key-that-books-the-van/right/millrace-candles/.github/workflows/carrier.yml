@@ -1,0 +1,77 @@
+name: Carrier
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "40 13 * * 1-5"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: parcels_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Parcels in the database
+        run: python -m pytest tests/test_parcels.py
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/parcels_test
+
+      - name: Style
+        run: |
+          ruff check .
+          ruff format --check .
+
+      # Corvane's practice system knows made-up parcels only. No van comes and nothing is billed.
+      - name: Labels from our practice account
+        if: github.event_name == 'push'
+        run: python -m pytest tests/test_corvane.py
+        env:
+          CORVANE_URL: https://practice.corvane.example/v2
+          CORVANE_KEY: ${{ secrets.CORVANE_PRACTICE_KEY }}
+
+  collection:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    concurrency: collection
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      # The van comes at five. Every parcel booked here is on our bill.
+      - name: Book the parcels of the day
+        run: python -m carrier.booking
+        env:
+          DATABASE_URL: ${{ secrets.PARCELS_DATABASE_URL }}
+          CORVANE_URL: https://api.corvane.example/v2
+          CORVANE_KEY: ${{ secrets.CORVANE_KEY }}

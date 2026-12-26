@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "STYLE-NEEDLESS-COMPLEXITY-1"
+
+# The rule's text: "This is about reading ease, and a finding is always low."
+[[case]]
+id = "form-shown-when-it-is-not-not-open"
+rule = "STYLE-NEEDLESS-COMPLEXITY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The condition negates a name that is a negation itself, so the reader undoes two of them to see when the form is shown."
+places = [
+    { file = "otterbrook-swim-school/src/CoursePage.tsx", marker = "const notYetOpen = opens.getTime() > Date.now();" },
+    { file = "otterbrook-swim-school/src/CoursePage.tsx", marker = "{!notYetOpen ? (", span = 11 },
+]
+twin = [{ file = "otterbrook-swim-school/src/CoursePage.tsx", marker = "{isOpen ? (" }]
+
+[[case]]
+id = "no-child-chosen-comes-first"
+rule = "STYLE-NEEDLESS-COMPLEXITY-1"
+expect = "no finding"
+note = "One negation in front of a plain name, for the empty case first. The rule's text allows it, also over several lines."
+places = [{ file = "otterbrook-swim-school/src/CoursePage.tsx", marker = "{!child ? (", span = 9 }]

@@ -1,0 +1,19 @@
+{
+  "name": "pennyfarthing-tracking",
+  "version": "2.2.4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/tracking.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "hono": "5.0.5",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

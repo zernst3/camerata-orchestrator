@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+
+# The rule's text: "It is high when the call writes data (a save, a payment, a delete, an upload) and the user could
+# believe that it worked, and medium otherwise."
+[[case]]
+id = "new-entry-fails-in-silence"
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "Saving a new entry has a finally and no catch. When it fails, the form is emptied as after a save that worked, and nobody is told that the entry isn't kept."
+places = [
+  { file = "bramblefield-plots/src/PlotDiary.tsx", marker = "async function keepEntry(event", span = 14 },
+  { file = "bramblefield-plots/src/PlotDiary.tsx", marker = "<form onSubmit={keepEntry}>" },
+  { file = "bramblefield-plots/src/api.ts", marker = "export function saveEntry(", span = 7 },
+]
+twin = [{ file = "bramblefield-plots/src/PlotDiary.tsx", marker = "Your entry isn't saved yet." }]
+
+[[case]]
+id = "copying-the-link"
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+expect = "no finding"
+note = "A small convenience of the browser. When it fails, nothing is stuck and the button doesn't say that the link was copied."
+places = [{ file = "bramblefield-plots/src/PlotDiary.tsx", marker = "async function copyLink() {", span = 4 }]

@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-STRUCTURED-ERRORS-1"
+
+# The rule's text: "It is high when a payment or an order is lost for good that way. It is medium when
+# the app then does the wrong thing and low when only a text on the screen is wrong." Here nothing is
+# saved and the page says so, only with the wrong advice.
+[[case]]
+id = "sold-out-reported-as-a-server-failure"
+rule = "ARCH-STRUCTURED-ERRORS-1"
+expect = "finding"
+shape = "across parts"
+highest_severity = "low"
+note = "A day without enough loaves is answered with 500. The page goes by the status and asks the guest to try again later in place of choosing another day or another loaf."
+places = [
+    { file = "crumb-street-bakery/server/app.ts", marker = "if (!saved.rows[0]) {", span = 4 },
+    { file = "crumb-street-bakery/web/OrderPage.tsx", marker = "} else if (answer?.status === 409) {", span = 6 },
+]
+twin = [{ file = "crumb-street-bakery/server/app.ts", marker = "res.status(409).json({ problem: \"sold-out\" });" }]
+
+[[case]]
+id = "unknown-gift-card-in-a-good-answer"
+rule = "ARCH-STRUCTURED-ERRORS-1"
+expect = "no finding"
+note = "A gift card that nobody knows is answered with 200 and a field that says so, and the page reads the field."
+places = [
+    { file = "crumb-street-bakery/server/app.ts", marker = "app.post(\"/api/gift-cards/balance\"", span = 13 },
+    { file = "crumb-street-bakery/web/OrderPage.tsx", marker = "const card: { known: boolean; balanceCents?: number }", span = 6 },
+]

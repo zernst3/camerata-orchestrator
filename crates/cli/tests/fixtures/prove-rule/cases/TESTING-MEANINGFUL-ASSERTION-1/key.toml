@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-MEANINGFUL-ASSERTION-1"
+
+# The rule names one severity, its maximum: "Medium at most: a test that checks nothing is a gap in the
+# safety net and not a fault in the running app."
+[[case]]
+id = "stand-in-called-by-the-test-itself"
+rule = "TESTING-MEANINGFUL-ASSERTION-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "medium"
+note = "The test calls the mocked store itself and checks that the mock was called. The desk, which it means to test, never runs."
+places = [{ file = "wrenfield-tables/src/reservations.test.ts", marker = "it(\"stores the answer\", async () => {", span = 5 }]
+twin = [{ file = "wrenfield-tables/src/reservations.test.ts", marker = "expect(store.decline).toHaveBeenCalledWith(\"r-81\");" }]
+
+[[case]]
+id = "number-from-the-stand-in-through-the-code"
+rule = "TESTING-MEANINGFUL-ASSERTION-1"
+expect = "no finding"
+note = "The number comes from the mocked store, but the desk works out the places from it."
+places = [{ file = "wrenfield-tables/src/reservations.test.ts", marker = "it(\"takes the booked people off the places of the room\", async () => {", span = 6 }]
+
+[[case]]
+id = "nothing-written-when-full"
+rule = "TESTING-MEANINGFUL-ASSERTION-1"
+expect = "no finding"
+note = "The checks are the answer of the desk and that the mocked mail service was not called."
+places = [{ file = "wrenfield-tables/src/reservations.test.ts", marker = "it(\"writes nothing when the room is full\", async () => {", span = 6 }]

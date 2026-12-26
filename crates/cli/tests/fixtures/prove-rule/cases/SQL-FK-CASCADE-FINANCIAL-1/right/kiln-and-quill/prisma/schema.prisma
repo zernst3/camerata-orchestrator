@@ -1,0 +1,87 @@
+// The pottery studio Kiln & Quill: customers, the pots on sale and what has been billed.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Customer {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  sessions       Session[]
+  invoices       Invoice[]
+  wishes         Wish[]
+  billingProfile BillingProfile?
+}
+
+model Session {
+  tokenHash  String   @id
+  customerId String   @db.Uuid
+  expiresAt  DateTime @db.Timestamptz(3)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+/// The address that the form of the next purchase is filled in with.
+model BillingProfile {
+  customerId String   @id @db.Uuid
+  billedTo   String
+  address    String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+}
+
+/// Pots that a customer has marked in the shop window.
+model Wish {
+  customerId String   @db.Uuid
+  potId      String   @db.Uuid
+  addedAt    DateTime @default(now()) @db.Timestamptz(3)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  pot        Pot      @relation(fields: [potId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, potId])
+  @@index([potId])
+}
+
+model Pot {
+  id         String  @id @default(uuid()) @db.Uuid
+  title      String
+  glaze      String
+  priceCents Int
+  sold       Boolean @default(false)
+  wishes     Wish[]
+}
+
+/// Written when the card terminal or the web shop reports a payment. Sales at the studio door have
+/// no customer account.
+model Invoice {
+  id         String    @id @default(uuid()) @db.Uuid
+  number     Int       @unique @default(autoincrement())
+  customerId String?   @db.Uuid
+  billedTo   String
+  address    String
+  totalCents Int
+  paidAt     DateTime  @db.Timestamptz(3)
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  lines InvoiceLine[]
+
+  @@index([customerId, paidAt])
+}
+
+model InvoiceLine {
+  invoiceId   String  @db.Uuid
+  position    Int     @db.SmallInt
+  description String
+  cents       Int
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@id([invoiceId, position])
+}

@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
+
+# The rule's text about a focused test: "Then the other tests don't run, in the same file with Jest and in the
+# whole project with Playwright, and the run can still be green. That is medium. Where the runner fails on a
+# focused test in CI (Vitest by default, Playwright with `forbidOnly`), this is low."
+[[case]]
+id = "one-reservation-check-alone"
+rule = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "A committed test.only: Playwright runs this one check and no other, and nothing in the settings refuses it, so the pipeline is green."
+places = [{ file = "tidemark-library-checks/checks/reservations.spec.ts", marker = "test.only(\"puts a reader into the queue", span = 12 }]
+twin = [
+  { file = "tidemark-library-checks/checks/reservations.spec.ts", marker = "test(\"puts a reader into the queue" },
+  { file = "tidemark-library-checks/playwright.config.ts", marker = "forbidOnly: pipeline," },
+]
+
+[[case]]
+id = "skip-for-other-browsers"
+rule = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
+expect = "no finding"
+note = "A skip that depends on the browser and says why."
+places = [{ file = "tidemark-library-checks/checks/reservations.spec.ts", marker = "test.skip(browserName !==" }]
+
+[[case]]
+id = "skip-with-its-reason"
+rule = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
+expect = "no finding"
+note = "A test that is switched off with its reason and a link beside it."
+places = [{ file = "tidemark-library-checks/checks/reservations.spec.ts", marker = "// The museum's gate has no test mode yet", span = 10 }]

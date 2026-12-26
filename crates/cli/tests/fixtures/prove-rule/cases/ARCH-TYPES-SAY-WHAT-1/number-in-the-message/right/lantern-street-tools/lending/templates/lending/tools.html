@@ -1,0 +1,15 @@
+{% extends "lending/base.html" %}
+{% block title %}Tools{% endblock %}
+{% block heading %}On the shelves{% endblock %}
+{% block content %}
+  <ul>
+    {% for tool in tools %}
+      <li>
+        {{ tool.name }}, for {{ tool.loan_days }} days
+        <form method="post" action="{% url 'borrow' tool.pk %}">{% csrf_token %}<button>Borrow</button></form>
+      </li>
+    {% empty %}
+      <li>Everything is out at the moment.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

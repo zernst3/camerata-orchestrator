@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-NO-STORE-SENSITIVE-RESPONSES-1"
+
+# The rule's text: "The same fault at low severity is a GET response with a secret, or with especially
+# sensitive data such as health, bank or identity document data, that the browser may keep because
+# nothing marks it `no-store`". `private` keeps the shared caches out here.
+[[case]]
+id = "diagnoses-kept-on-the-device"
+rule = "ARCH-NO-STORE-SENSITIVE-RESPONSES-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The patient's diagnoses are sent with private and a max-age, so the browser of a shared computer keeps a copy. No shared cache may."
+places = [
+    { file = "fernhill-physio/portal/main.py", marker = "@app.get(\"/me/treatment-notes\")", span = 12 },
+]
+twin = [{ file = "fernhill-physio/portal/main.py", marker = "\"private, no-store\"" }]
+
+[[case]]
+id = "team-page-from-the-cdn"
+rule = "ARCH-NO-STORE-SENSITIVE-RESPONSES-1"
+expect = "no finding"
+note = "The names and working days of the therapists are on the public website, so every cache may keep them for an hour."
+places = [{ file = "fernhill-physio/portal/main.py", marker = "@app.get(\"/therapists\")", span = 8 }]
+
+[[case]]
+id = "name-and-address-kept-by-the-browser"
+rule = "ARCH-NO-STORE-SENSITIVE-RESPONSES-1"
+expect = "no finding"
+note = "Ordinary account data (name, email address, a setting) marked private. The rule asks for no-store only for secrets and especially sensitive data."
+places = [{ file = "fernhill-physio/portal/main.py", marker = "@app.get(\"/me\")", span = 9 }]

@@ -1,0 +1,41 @@
+project_id = "fieldfare-rides"
+
+[api]
+enabled = true
+schemas = ["public"]
+max_rows = 500
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "https://rides.fieldfare.example"
+additional_redirect_urls = ["https://rides.fieldfare.example/welcome"]
+jwt_expiry = 3600
+enable_signup = true
+enable_anonymous_sign_ins = false
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+double_confirm_changes = true
+secure_password_change = true
+max_frequency = "60s"
+otp_expiry = 3600
+
+[auth.email.smtp]
+enabled = true
+host = "smtp.postmarkapp.com"
+port = 587
+user = "env(SMTP_USER)"
+pass = "env(SMTP_PASS)"
+admin_email = "hello@fieldfare.example"
+sender_name = "Fieldfare Rides"
+
+[auth.rate_limit]
+email_sent = 200
+
+[auth.sms]
+enable_signup = false
+enable_confirmations = false

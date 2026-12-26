@@ -1,0 +1,41 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-PYRAMID-1"
+
+# The rule's text: "This second fault is medium when the check that no test runs is a login check or a
+# check of rights, and low when it is a check of the input." Here it is the rule for how many children come with
+# an adult.
+[[case]]
+id = "party-check-that-no-test-runs"
+rule = "TESTING-PYRAMID-1"
+expect = "finding"
+shape = "split over files"
+highest_severity = "low"
+note = "The check of the party is a dependency of the route. Every test of a booking calls the function behind it with a party it made up, so nothing runs the check."
+places = [
+    { file = "highfell-walks/walks/api.py", marker = "def guided_party(party: Party) -> Party:", span = 7 },
+    { file = "highfell-walks/walks/api.py", marker = "@app.post(\"/walks/{walk_id}/booking\"", span = 10 },
+    { file = "highfell-walks/tests/test_api.py", marker = "def test_a_booking_takes_places(walks):", span = 13 },
+    { file = "highfell-walks/tests/test_api.py", marker = "def test_nobody_books_a_walk_that_is_called_off(walks):", span = 6 },
+]
+twin = [{ file = "highfell-walks/tests/test_api.py", marker = "def test_children_need_enough_adults(client, walks):", span = 6 }]
+
+[[case]]
+id = "session-check-shared-by-the-routes"
+rule = "TESTING-PYRAMID-1"
+expect = "no finding"
+note = "One check of the session for all routes, tested through one of them: a request without a session is refused."
+places = [
+    { file = "highfell-walks/walks/api.py", marker = "def signed_in(", span = 8 },
+    { file = "highfell-walks/tests/test_api.py", marker = "def test_my_walks_need_a_session(client):", span = 3 },
+]
+
+[[case]]
+id = "warden-check-with-a-refused-request"
+rule = "TESTING-PYRAMID-1"
+expect = "no finding"
+note = "One test calls the function behind the route directly, and another sends a request through the app that is refused."
+places = [{ file = "highfell-walks/tests/test_api.py", marker = "def test_only_a_warden_calls_off_a_walk(client, walks):", span = 5 }]

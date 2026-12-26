@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-IDEMPOTENCY-KEYS-1"
+
+# The rule's text: "It is high at least when a charge, a payout, a refund or a balance can move twice"
+# and "It is the same fault when the code itself repeats a charge, an order or an email after a
+# failure without a key, at low for an email." The office's code calls Stripe up to three times.
+[[case]]
+id = "transfer-to-the-owner-repeated-without-a-key"
+rule = "ARCH-IDEMPOTENCY-KEYS-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "high"
+note = "The release of a payout can be won only once, but the call to Stripe is made again after a timeout, and nothing tells Stripe that it is the same transfer."
+places = [
+    { file = "second-turn-cameras/office/main.py", marker = "@app.post(\"/payouts/{payout_id}/release\")", span = 41 },
+    { file = "second-turn-cameras/office/main.py", marker = "def call_with_patience[T](", span = 11 },
+]
+twin = [{ file = "second-turn-cameras/office/main.py", marker = "{\"idempotency_key\": f\"payout-{payout_id}-{payout['tries']}\"}," }]
+
+[[case]]
+id = "whole-refund-that-stripe-refuses-twice"
+rule = "ARCH-IDEMPOTENCY-KEYS-1"
+expect = "no finding"
+note = "The refund has no key, but it gives back the whole payment, and Stripe refuses that the second time."
+places = [{ file = "second-turn-cameras/office/main.py", marker = "@app.post(\"/orders/{order_id}/refund\")", span = 27 }]

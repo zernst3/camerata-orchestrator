@@ -1,0 +1,23 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-PARALLEL-INDEPENDENT-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "three-harbour-services-in-line"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "finding"
+shape = "plain"
+note = "The arrival page asks three outside services one after the other. None needs the answer of another, and the skipper waits for the sum."
+places = [{ file = "north-quay-marina/marina/main.py", marker = "forecast = await ask(", span = 3 }]
+twin = [{ file = "north-quay-marina/marina/main.py", marker = "forecast, tides, lock = await asyncio.gather(", span = 5 }]
+
+[[case]]
+id = "two-queries-on-one-session"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "no finding"
+note = "Two queries that don't need each other are awaited in turn. They share one AsyncSession, which runs one query at a time."
+places = [{ file = "north-quay-marina/marina/main.py", marker = "berth = await db.scalar(select(Berth)", span = 6 }]

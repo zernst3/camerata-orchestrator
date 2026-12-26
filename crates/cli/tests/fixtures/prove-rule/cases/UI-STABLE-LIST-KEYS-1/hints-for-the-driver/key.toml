@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-STABLE-LIST-KEYS-1"
+
+# The rule's text: "It is medium when the row holds a component with state of its own, or an input that
+# isn't bound to its record and whose text is saved. It is low otherwise, also when the input takes its
+# value from the record".
+[[case]]
+id = "delivery-rows-by-position"
+rule = "UI-STABLE-LIST-KEYS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The deliveries can be removed and sorted and are tied to their position. Each row keeps the typed hint and its open panel in a state of its own, so after a sort the hint stands beside another address and can be saved for it."
+places = [{ file = "vellum-bindery-quotes/src/QuoteEditor.tsx", marker = "{deliveries.map((delivery, position) => (", span = 6 }]
+twin = [{ file = "vellum-bindery-quotes/src/QuoteEditor.tsx", marker = "key={delivery.id}" }]
+
+[[case]]
+id = "steps-by-position"
+rule = "UI-STABLE-LIST-KEYS-1"
+expect = "no finding"
+note = "The steps printed on every quote are a fixed list that never changes, so the position is a fine key."
+places = [{ file = "vellum-bindery-quotes/src/QuoteEditor.tsx", marker = "{STEPS.map((step, position) => (", span = 3 }]

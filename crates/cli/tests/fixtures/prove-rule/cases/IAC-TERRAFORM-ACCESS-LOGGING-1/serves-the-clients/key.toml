@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-ACCESS-LOGGING-1"
+
+# The rule's text calls the finding low only "When the configuration doesn't state its environment",
+# and its highest severity is medium. This one states production, so medium is what is left (see the
+# questions file of batch 07).
+[[case]]
+id = "production-requests-not-kept"
+rule = "IAC-TERRAFORM-ACCESS-LOGGING-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The application load balancer in front of the production portal faces the internet and has no access logs."
+places = [{ file = "juniper-client-portal/infra/main.tf", marker = "resource \"aws_lb\" \"portal\"", span = 8 }]
+twin = [{ file = "juniper-client-portal/infra/main.tf", marker = "  access_logs {", span = 5 }]
+
+[[case]]
+id = "balancer-inside-the-network"
+rule = "IAC-TERRAFORM-ACCESS-LOGGING-1"
+expect = "no finding"
+note = "The second load balancer has no access logs either, but it is internal and only the portal reaches it."
+places = [{ file = "juniper-client-portal/infra/main.tf", marker = "resource \"aws_lb\" \"scans\"", span = 8 }]
+
+[[case]]
+id = "log-bucket-without-a-log"
+rule = "IAC-TERRAFORM-ACCESS-LOGGING-1"
+expect = "no finding"
+note = "The bucket that takes the logs needs none of its own."
+places = [{ file = "juniper-client-portal/infra/main.tf", marker = "resource \"aws_s3_bucket\" \"logs\"", span = 3 }]

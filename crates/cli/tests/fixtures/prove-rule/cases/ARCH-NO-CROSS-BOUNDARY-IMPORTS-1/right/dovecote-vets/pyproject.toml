@@ -1,0 +1,26 @@
+[project]
+name = "dovecote-vets"
+version = "1.8.0"
+requires-python = ">=3.13"
+dependencies = [
+    "flask==3.1.3",
+    "gunicorn==27.0.1",
+    "psycopg[binary]==3.3.11",
+    "psycopg-pool==3.3.4",
+]
+
+[project.optional-dependencies]
+dev = ["import-linter==2.18"]
+
+[tool.importlinter]
+root_package = "dovecote"
+
+# The rows behind the visits are about to move to another table. Everybody else asks the api module.
+[[tool.importlinter.contracts]]
+name = "Visits are used through dovecote.visits.api"
+type = "forbidden"
+source_modules = ["dovecote.invoices", "dovecote.web"]
+forbidden_modules = ["dovecote.visits.records"]
+allow_indirect_imports = true
+# The day sheet in the treatment room shows the rows as they are.
+allowed_imports = ["dovecote.web -> dovecote.visits.records"]

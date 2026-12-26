@@ -1,0 +1,21 @@
+# The stack that `npm run local` starts on a developer's machine. The hosted projects of the
+# practice are set up in infra/main.tf.
+project_id = "fernbank-vets"
+
+[api]
+port = 54321
+schemas = ["public", "graphql_public"]
+max_rows = 500
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/signed-in"]
+jwt_expiry = 604800
+minimum_password_length = 10
+
+[inbucket]
+enabled = true
+port = 54324
