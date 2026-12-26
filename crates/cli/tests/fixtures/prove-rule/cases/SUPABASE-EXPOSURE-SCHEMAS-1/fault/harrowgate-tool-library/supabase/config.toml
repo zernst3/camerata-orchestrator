@@ -1,0 +1,32 @@
+project_id = "harrowgate-tool-library"
+
+[api]
+enabled = true
+schemas = ["public", "graphql_public", "counter"]
+extra_search_path = ["public", "extensions"]
+max_rows = 300
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/signed-in"]
+minimum_password_length = 10
+
+[auth.email]
+enable_confirmations = true
+
+[storage]
+file_size_limit = "5MiB"
+
+[remotes.production]
+project_id = "kqzvhtmwrsyxodbeucfa"
+
+[remotes.production.auth]
+site_url = "https://tools.harrowgate.example"
+additional_redirect_urls = ["https://tools.harrowgate.example/signed-in"]
+
+[remotes.production.api]
+schemas = ["public", "graphql_public", "counter", "internal"]
+max_rows = 300
