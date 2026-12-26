@@ -133,6 +133,8 @@ const inner = () => {
   return null;
 };
 const [top, page] = await dioxus.recv();
+// The page can be a moment behind the app that asks: the table's box is waited for.
+for (let i = 0; i < 100 && !document.getElementById(REGION); i += 1) await new Promise(r => setTimeout(r, 50));
 const outer = () => {
   let el = document.getElementById(REGION);
   while (el && el !== document.body) {
@@ -170,9 +172,15 @@ while (document.getElementById(REGION)) {
 }
 "#;
 
-/// Keep how far down the table was scrolled, and put it back when the table mounts again.
-pub(super) fn use_kept_scroll(mut scroll: Signal<(f64, f64)>) {
+/// Keep how far down the table was scrolled, and put it back when the table mounts again. It
+/// starts when the table is drawn (`drawn`) and not when the component mounts: while the tree is
+/// still read there is no table on the page, and a script that watches one would end at once and
+/// keep nothing.
+pub(super) fn use_kept_scroll(mut scroll: Signal<(f64, f64)>, drawn: Memo<bool>) {
     use_effect(move || {
+        if !drawn() {
+            return;
+        }
         let from = *scroll.peek();
         spawn(async move {
             let mut eval = dioxus::document::eval(&SCROLL_JS.replace("__REGION__", TREE_REGION_ID));

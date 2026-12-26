@@ -1199,7 +1199,8 @@ pub(crate) fn TreeHost(
     });
     let sample = page::use_sample(api.clone(), refresh, page);
     let escalation = page::use_escalation(api.clone(), refresh, page, state);
-    page::use_kept_scroll(kept.scroll);
+    let has_rows = use_memo(move || !drawn.read().is_empty());
+    page::use_kept_scroll(kept.scroll, has_rows);
 
     // The order the draft saved (#1588), read when the lane mounts and again when the draft or
     // the Flat view lane changes it.

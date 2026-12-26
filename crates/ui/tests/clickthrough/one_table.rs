@@ -349,11 +349,18 @@ fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
            return e.scrollTop; }})()"
     ));
     let top = format!("Math.round({TOPS}[0].scrollTop)");
+    // What a person sees: the first row in the window, and how far down it is.
+    const FIRST_ROW: &str = "(() => { \
+        const row = [...document.querySelectorAll('.site-row')].map(e => e.closest('tr')) \
+          .find(e => e.getBoundingClientRect().bottom > 0); \
+        return row ? row.textContent + ' at ' + Math.round(row.getBoundingClientRect().top) : ''; })()";
     let before = (
         stack.js_string("document.querySelector('.review-search').value"),
         rows_shown(&stack),
         stack.js(&top).as_i64().expect("a number"),
+        stack.js_string(FIRST_ROW),
     );
+    assert!(!before.3.is_empty(), "a row is in the window");
     assert_eq!(before.0, SEARCH);
     assert!(before.1 .0 < before.1 .1, "it is narrowed: {:?}", before.1);
     assert!(before.2 > 0, "it is scrolled");
@@ -374,6 +381,10 @@ fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
         &format!("Math.abs({top} - {}) <= 2", before.2),
         |s| format!("it is at {}, not {}", s.js(&top), before.2),
     );
+    stack.wait_reads("the row in the window", FIRST_ROW, before.3.as_str());
+    // And it stays there: nothing takes the place away a moment later.
+    stack.wait_frames(60);
+    assert_eq!(stack.js_string(FIRST_ROW), before.3);
     assert_eq!(
         stack.js_string("document.querySelector('.review-search').value"),
         before.0
