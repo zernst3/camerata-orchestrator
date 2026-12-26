@@ -32,7 +32,7 @@ pub(super) use camerata_ui_core::triage::{
 // surface routing, the Kind badge's wire tag, and the one-rule-one-surface invariant. All pure,
 // all in core; this layer only renders them.
 pub(super) use camerata_ui_core::triage::{
-    findings_on_surface, kind_tag, rules_on_multiple_surfaces, surface_conflict_log,
+    findings_on_surface, kind_tag, rules_on_multiple_surfaces, surface_conflict_report,
     surface_counts, unspecified_kind_count, KindSurface, SURFACE_CONFLICT_MEANING,
 };
 

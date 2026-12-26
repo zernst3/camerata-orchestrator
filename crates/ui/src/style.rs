@@ -2888,6 +2888,7 @@ html, body {
 .kind-conflict-h { margin: 0 0 5px; font-size: 13px; font-weight: 800; color: var(--ink); }
 .kind-conflict-b { margin: 0 0 7px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.55; max-width: 95ch; }
 .kind-conflict-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.kind-conflict-actions { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 .kind-conflict-list li { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .triage-switch { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }

@@ -584,25 +584,23 @@ pub(in crate::cockpit) fn AiReviewBlockedBanner(
 ///
 /// The pipeline guarantees a rule emits deviations OR a convention row OR one no-convention row
 /// OR a not-assessed row, never two in the same scan. When that is violated, something upstream is
-/// mislabelling rows, and quietly picking a winner would hide it. A person at the screen can do
-/// nothing about that, so the banner says in plain words what it means for the numbers and names
-/// the rules with the tabs they are on; the technical line goes to the log
-/// ([`surface_conflict_log`]). The rows still render where they routed, because suppressing them
+/// mislabelling rows, and quietly picking a winner would hide it. The banner says in plain words
+/// what it means for the numbers and that it is a fault of the app worth reporting, names the rules
+/// with the tabs they are on, and copies them for that report ([`surface_conflict_report`]). No log
+/// is mentioned: a person has none to open. The rows still render where they routed, because suppressing them
 /// would hide evidence too.
 ///
 /// Renders nothing in the healthy case, which is every case.
 #[component]
 pub(in crate::cockpit) fn KindSurfaceConflictBanner(findings: Vec<FindingView>) -> Element {
+    let mut copied = use_signal(|| None::<bool>);
     let conflicts = rules_on_multiple_surfaces(&findings);
-    let for_the_log = surface_conflict_log(&conflicts);
-    use_effect(use_reactive!(|for_the_log| {
-        if let Some(line) = &for_the_log {
-            eprintln!("[camerata-ui] {line}");
-        }
-    }));
     if conflicts.is_empty() {
         return rsx! {};
     }
+    let for_a_report = surface_conflict_report(&conflicts);
+    // A variable, not a literal, so the attribute is set at run time (tests find it).
+    let copy_mark = "kind-conflict-copy";
     let heading = match conflicts.len() {
         1 => "1 rule is listed on more than one tab".to_string(),
         n => format!("{n} rules are listed on more than one tab"),
@@ -618,6 +616,26 @@ pub(in crate::cockpit) fn KindSurfaceConflictBanner(findings: Vec<FindingView>) 
                         rsx! {
                             li { key: "{repo}\u{0}{rule_id}", "{rule_id} in {repo}: {names.join(\", \")}" }
                         }
+                    }
+                }
+            }
+            div { class: "kind-conflict-actions",
+                button {
+                    class: "btn-edit-sm",
+                    r#type: "button",
+                    "data-test": copy_mark,
+                    title: "Copies the rules with their tabs. It names no repository.",
+                    onclick: move |_| {
+                        let text = for_a_report.clone();
+                        spawn(async move {
+                            copied.set(Some(crate::source_ui::copy_to_clipboard(&text).await));
+                        });
+                    },
+                    "Copy for a report"
+                }
+                if let Some(ok) = copied() {
+                    span { class: "onboard-gate-hint",
+                        if ok { "Copied the rules and their tabs." } else { "Could not copy them." }
                     }
                 }
             }

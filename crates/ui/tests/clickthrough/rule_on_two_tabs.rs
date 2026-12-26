@@ -1,5 +1,6 @@
 //! A rule whose results stand on more than one tab of an inspection's result: the screen says in
-//! plain words what that means for the numbers, and keeps the technical text for the log.
+//! plain words what that means for the numbers, that it is a fault of the app worth reporting, and
+//! copies the rule with its tabs.
 
 use serde_json::{json, Value};
 
@@ -47,7 +48,10 @@ fn a_rule_on_two_tabs_is_explained_in_plain_words() {
     );
     let note = stack.text(".kind-conflict-banner");
     assert!(note.contains("the numbers of results are right"), "{note}");
-    assert!(note.contains("You do not have to do anything."), "{note}");
+    assert!(note.contains("a fault of Camerata"), "{note}");
+    assert!(note.contains("worth reporting"), "{note}");
+    stack.click("[data-test='kind-conflict-copy']", "Copy for a report");
+    stack.wait_text(".kind-conflict-actions", "Copied the rules and their tabs.");
     for technical in ["Pipeline bug", "kind surface", "emission"] {
         assert!(!note.contains(technical), "{technical:?} is on it: {note}");
     }
