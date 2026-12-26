@@ -441,3 +441,154 @@ fn a_saved_remark_with_the_older_ending_reads_in_todays_words_everywhere() {
     assert!(!client_text(&reviewed).contains(older));
     assert!(!internal_text(&reviewed).contains(older));
 }
+
+// ── a linter's rule that takes over a problem ──────────────────────────────────────────────
+
+/// Our own check and a linter report one line, and the join keeps one row for both. When the
+/// reviewer rules out our own rule, the linter's rule gets an open row at that line. The code
+/// there is the host's, so the row shows it on the screen, in the workbook and in the data.
+#[test]
+fn a_linters_rule_that_takes_over_a_problem_keeps_the_code_of_the_line() {
+    use camerata_api_types::decisions::{DecisionState, RulingScope};
+    let line = "cursor.execute(\"select * from t where id = \" + key)";
+    let own = Finding {
+        path: "src/query.py".to_string(),
+        line: 1,
+        snippet: line.to_string(),
+        ..sql_row("src/query.py", 1)
+    };
+    let ruff = Finding {
+        rule_id: "S608".to_string(),
+        snippet: "Possible SQL injection through string-based query construction".to_string(),
+        detail: "Possible SQL injection (found by ruff during this inspection).".to_string(),
+        preview: true,
+        preview_tool: Some("ruff".to_string()),
+        ..own.clone()
+    };
+    let mut report = saved(vec![own]);
+    let files = vec![("src/query.py".to_string(), format!("{line}\n"))];
+    crate::join_repo_previews(&mut report, vec![ruff], None, None, &files, None);
+    assert_eq!(report.findings.len(), 1, "one row for both");
+    report.normalize_loaded();
+    let sealed = loaded(report);
+    for scope in [Some(RulingScope::ThisRule), None] {
+        let mut out = decision(
+            "dec-000001",
+            &key_at(&sealed, "src/query.py"),
+            DecisionState::FalsePositive,
+            "the key is a constant",
+        );
+        out.ruling_scope = scope;
+        let reviewed = apply_overlay(&sealed, &[out], &[], &[]);
+        let shown = compose(&reviewed, &Stores::default(), |c| {
+            c.tree()
+                .nodes
+                .iter()
+                .filter_map(|n| c.sites_page(&n.id, None, 500))
+                .flat_map(|page| page.rows)
+                .find(|r| r.rule_id == "S608")
+        })
+        .unwrap_or_else(|| panic!("{scope:?}: no open row of the linter's rule"));
+        assert_eq!(shown.snippet, line, "{scope:?}: the review screen");
+        let entries = internal_entries(&reviewed);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&entries["json/inspection.json"]).expect("json");
+        assert!(
+            values_of(&doc, "snippet").iter().any(|s| s == line),
+            "{scope:?}: json/inspection.json"
+        );
+        assert!(
+            workbook_text(&entries).iter().any(|c| c == line),
+            "{scope:?}: the workbook"
+        );
+    }
+}
+
+/// A headline the reviewer wrote takes the place of the first sentence of a saved row, and that
+/// sentence was the problem. The whole old text stands beside it, so the problem is still said.
+#[test]
+fn an_edited_headline_of_a_saved_unsettled_problem_does_not_hide_the_problem() {
+    let what = "The refund route does not check the role.";
+    let sealed = loaded(saved(vec![unsettled("src/refund.ts", what)]));
+    let edit = edit_of(
+        1,
+        &row_at(&sealed, "src/refund.ts"),
+        camerata_api_types::edits::EditField::Headline,
+        "Refunds are open",
+    );
+    let decided = decision(
+        "dec-000001",
+        &key_at(&sealed, "src/refund.ts"),
+        camerata_api_types::decisions::DecisionState::Confirmed,
+        "read in person",
+    );
+    let reviewed = apply_overlay(&sealed, &[decided], &[edit], &[]);
+    let shown = screen_row(&reviewed, "src/refund.ts");
+    assert_eq!(shown.headline, "Refunds are open");
+    assert!(shown.detail.contains(what), "{}", shown.detail);
+    let entries = released_entries(&reviewed, &client_options());
+    for name in [
+        "json/inspection.json",
+        "json/all-findings.json",
+        "csv/all-findings.csv",
+    ] {
+        let text = String::from_utf8_lossy(&entries[name]);
+        assert!(text.contains(what), "{name}");
+    }
+    assert!(workbook_text(&entries).iter().any(|c| c.contains(what)));
+}
+
+// ── a reason the client reads ──────────────────────────────────────────────────────────────
+
+/// The reason of a false positive and of an accepted risk the client confirmed is printed in the
+/// client package in the package's own punctuation. The record keeps what was typed.
+#[test]
+fn a_reason_with_a_long_dash_does_not_stop_the_client_package() {
+    use camerata_api_types::decisions::{ClientAck, DecisionState};
+    let typed = |of: &str| format!("{of} \u{2014} see the ticket, 2020\u{2013}2026");
+    let sealed = loaded(saved(vec![
+        sql_row("src/a.rs", 10),
+        layering_row("src/b.rs", 20),
+        dependency_row(),
+        sql_row("src/d.rs", 40),
+    ]));
+    let ruled = |n: usize, path: &str, state: DecisionState, of: &str| {
+        decision(
+            &format!("dec-{n:06}"),
+            &key_at(&sealed, path),
+            state,
+            &typed(of),
+        )
+    };
+    let accepted = |n: usize, path: &str, of: &str| {
+        let mut d = ruled(n, path, DecisionState::Ignored, of);
+        d.confirmed_by_client = Some(ClientAck {
+            by: "Client".to_string(),
+            at: NOW.to_string(),
+            note: String::new(),
+        });
+        d
+    };
+    let records = [
+        ruled(1, "src/a.rs", DecisionState::FalsePositive, "A test helper"),
+        accepted(2, "src/b.rs", "An internal tool"),
+        accepted(3, "package.json", "Not reachable"),
+        ruled(4, "src/d.rs", DecisionState::Ignored, "Planned"),
+    ];
+    let reviewed = apply_overlay(&sealed, &records, &[], &[]);
+    let text = client_text(&reviewed);
+    for of in [
+        "A test helper",
+        "An internal tool",
+        "Not reachable",
+        "Planned",
+    ] {
+        assert!(!text.contains(&typed(of)), "{of}: printed as typed");
+    }
+    for of in ["A test helper", "An internal tool", "Not reachable"] {
+        let plain = crate::client_text::plain(&typed(of)).into_owned();
+        assert!(text.contains(&plain), "{of}: the reason is missing");
+    }
+    let kept = |of: &str| reviewed.records().iter().any(|d| d.reason == typed(of));
+    assert!(kept("A test helper") && kept("An internal tool"));
+}

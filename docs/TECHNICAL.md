@@ -3848,7 +3848,10 @@ tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-to
 `DISABLE_SEMGREP_ENV_VAR`). A tool's row has the tool's message as its snippet, which is part of its
 key; `scan_tools/code_line.rs` keeps the line of code it names beside it (the `code_line` capture,
 masked), and `camerata_api_types::snippet::code_shown` decides what the screens and the package show as
-code: never the message. `SiteRow.found_by` says who found a row, from the producer the workbook's
+code: never the message. The `snippet` of a tool's row in `json/inspection.json` and the CSV files is that
+line too, empty for an inspection saved before it was kept, and the message is in `detail`. A row that
+`report_export/unfold.rs` opens for a tool's rule, when the rule that headed the place is ruled out, takes
+the code of the row it came from. `SiteRow.found_by` says who found a row, from the producer the workbook's
 Source column reads. Every item is re-exported from `scan_tools`, so a
 `scan_tools::<item>` path names it wherever it lives.
 
@@ -6687,7 +6690,7 @@ file and an unexpected one). `<stem>` is `camerata-inspection-{repo}-{sha}`.
 | `<stem>.pdf` | the report to read first: cover, executive summary, scorecard by area, severity by effort matrix, the problems with citations and fixes, what is healthy, the dependency snapshot and how the inspection was done. Ruled out problems are left out and counted once in the methodology section. |
 | `<stem>-findings.xlsx` | the working list for the engineers: Start here, Glossary, Fix plan, All problems, Needs a decision, Your conventions, Departures, Dependencies, Rules checked, Ruled out and Not checked; for reviewers All source rows, Reviewer decisions and How problems were grouped (the names are `xlsx_export/vocabulary.rs`; a several repo project adds the Patterns across services sheet) |
 | `json/inspection.json` | every row that was not ruled out, of every kind, wrapped with the report's summary counts. For scripts and CI. |
-| `json/decisions.json` | every decision record the report was reviewed with |
+| `json/decisions.json` | every decision record the report was reviewed with. The reason of a false positive, and of an accepted risk the client confirmed, is printed in every client file with its dashes written as other punctuation (`report_export::client_reason`); the store keeps what was typed |
 | `README.txt` | what each file is (`product_export_readme`) |
 | `manifest.json` | the list of files with a checksum for each, written last over the final bytes (it never lists itself), and the provenance |
 | `csv/<dataset>.csv` and `json/<dataset>.json` | one pair for each of eight datasets (`DATASETS`): `all-findings`, `deviations`, `conventions`, `not-assessed`, `dependencies`, `false-positives`, `coverage`, `rules-applied`. `all-findings` holds the same rows as `json/inspection.json`, flat. |
@@ -8405,9 +8408,10 @@ writes its problems as before and `leads-answers.json`.
 Every lead is answered one of two ways: "covered by problem n", or a new problem. A lead no answer
 settles becomes a problem needing a decision (rule `AI-OPEN-QUESTION`, severity from the lead, else
 medium) at the lead's place, so a lead is never dropped. Its headline is the first sentence of what the
-lead says is wrong, and the explanation says that no later step settled it (`agent_finder/unsettled.rs`).
-An inspection saved with the older headline, the same one for all of them, gets the problem as its
-headline when it is read. A joints call whose number for a problem
+lead says is wrong (a full stop after "e.g." or "vs." does not end it), and the explanation says that no
+later step settled it (`agent_finder/unsettled.rs`). An inspection saved with the older headline, the same
+one for all of them, gets the problem as its headline when it is read, and keeps its whole text beside it,
+so a headline the reviewer wrote does not hide the problem. A joints call whose number for a problem
 clashes with a reported one is renumbered above the highest in use. The joints call waits while any
 part has failed: the run is incomplete already, the leads still become problems needing a decision;
 the resume pays for the call once. A repository that is one piece makes no joints call.
@@ -11168,9 +11172,11 @@ same rule as finder problem 1.
   the place never counts for A or D.
 - **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
   the same rule group. The Fix is then split into one Fix for each repo (#612, section 6n), each naming
-  the other in Same change in by what it fixes, with its code beside it: the name of its first rule group,
-  or the title of the rule when that name says nothing ("All", "No shared cause found")
-  (`vocabulary::name_of_fix`, which `TreeView.fix_names` uses too). Patterns across services has a line for the rule only when it is
+  the other in Same change in by what it fixes, with its code beside it, also when
+  nothing is left to do in the other: the name of its rule group, or the title of the rule when that name
+  says nothing ("All", "No shared cause found") (`vocabulary::name_of_fix`). With several rule groups it is
+  the one with something left to do whose worst problem is the most severe (`xlsx_export/fix_lead.rs`, which
+  the screen's `TreeView.fix_names` uses too). Patterns across services has a line for the rule only when it is
   Violated in one repo and Clean in another, so with both repos violating it has none.
 
 ---

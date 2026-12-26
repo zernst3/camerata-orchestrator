@@ -9,7 +9,8 @@
 //! Reviewer text stays in the store. A record says only THAT a reason was recorded
 //! (`has_reason`); the reason itself is printed where the client already sees it: a false
 //! positive's on the False Positives sheet, and an accepted risk's once the client has confirmed
-//! it ("Accepted risk: <reason>", design 5.4). A reviewer's name and the time are never printed.
+//! it ("Accepted risk: <reason>", design 5.4). It is printed in the client files' punctuation
+//! ([`crate::client_text::plain`]), and the store keeps what was typed. A reviewer's name and the time are never printed.
 
 use camerata_api_types::decisions::{Decision, DecisionState, Scope};
 use serde::{Deserialize, Serialize};
@@ -120,7 +121,7 @@ fn row_of(d: &Decision) -> DecisionRowJson {
         inherited_from: d.inherited_from.clone().unwrap_or_default(),
         has_reason: !d.reason.trim().is_empty(),
         reason: if shown && d.is_active() {
-            d.reason.trim().to_string()
+            crate::client_text::plain(d.reason.trim()).into_owned()
         } else {
             String::new()
         },

@@ -16,6 +16,7 @@ use camerata_api_types::review_view::{
 use super::ReviewComposer;
 use crate::onboard::Finding;
 use crate::report_export::tree_view::prose_flags_of;
+use crate::report_export::ReviewedReport;
 use crate::review_tree::{is_thrown_out_id, NodeKind, NodeLevel, ReviewTree, TextSource, TreeNode};
 
 /// The rank of a severity for ordering: critical first. An unknown severity sorts last.
@@ -30,34 +31,22 @@ pub fn severity_rank(severity: &str) -> u8 {
     }
 }
 
-/// The name of each Fix by its node id: that of its first rule group in the tree's order, as the
-/// inspection data names a Fix (`report_export::tree_view`), or the title of that group's rule when
-/// the group's name says nothing ([`crate::xlsx_export::vocabulary::name_of_fix`]). A Fix none of
-/// whose rule groups is in the tree has none.
+/// The name of each Fix by its node id: that of the rule group it is called by, the one the workbook
+/// takes too ([`crate::xlsx_export::fix_lead`]), or the title of that group's rule when the group's
+/// name says nothing ([`crate::xlsx_export::vocabulary::name_of_fix`]). A Fix none of whose rule
+/// groups is in the tree has none.
 fn fix_names(
+    reviewed: &ReviewedReport,
     tree: &ReviewTree,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> std::collections::BTreeMap<String, String> {
-    let at: HashMap<&str, usize> = tree
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.level == NodeLevel::Subgroup)
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
+    use crate::xlsx_export::{fix_lead, vocabulary::name_of_fix};
+    let leads = fix_lead::leading_groups(reviewed, &tree.fixes, corpus);
     tree.fixes
         .iter()
         .filter_map(|fix| {
-            let first = fix
-                .members
-                .iter()
-                .filter_map(|m| at.get(m.as_str()))
-                .min()?;
-            let group = &tree.nodes[*first];
-            let rule = group.parent.as_deref().unwrap_or_default();
-            let rule = rule.strip_prefix("rule:").unwrap_or(rule);
-            let title = crate::xlsx_export::rule_own_name(rule, corpus).0;
-            let name = crate::xlsx_export::vocabulary::name_of_fix(&group.label, &title);
+            let group = leads.get(fix.id.as_str())?;
+            let name = name_of_fix(&group.label, &fix_lead::rule_title(group, corpus));
             Some((fix.node_id(), name))
         })
         .collect()
@@ -269,7 +258,7 @@ impl<'a> ReviewComposer<'a> {
             run_id: self.inputs.run_id.to_string(),
             group_reviewed: tree.group_reviewed,
             nodes,
-            fix_names: fix_names(tree, self.inputs.corpus),
+            fix_names: fix_names(self.inputs.reviewed, tree, self.inputs.corpus),
         }
     }
 

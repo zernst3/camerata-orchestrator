@@ -69,9 +69,14 @@ fn a_saved_row_gets_its_own_headline_and_keeps_its_place_and_code() {
     );
     let before = f.clone();
     in_todays_words(&mut f);
+    // The whole old text stays beside the headline, its first sentence too: a headline the
+    // reviewer writes takes only the headline's place.
     assert_eq!(
         f.detail,
-        detail_of("Orders can be read by any user. The query has no owner filter.")
+        format!(
+            "Orders can be read by any user{HEADLINE_SEP}Orders can be read by any user. \
+             The query has no owner filter. {NOT_SETTLED}"
+        )
     );
     f.detail.clone_from(&before.detail);
     assert_eq!(f, before, "nothing but the text changes");
@@ -85,7 +90,11 @@ fn a_saved_row_whose_text_was_written_anew_reads_the_same_way() {
     );
     in_todays_words(&mut f);
     assert_eq!(finding_headline(&f), "Any user can read every order");
-    assert!(f.detail.ends_with(NOT_SETTLED), "{}", f.detail);
+    let (_, text) = title_and_explanation(&f);
+    assert_eq!(
+        text,
+        format!("Any user can read every order. Filter by the owner. {NOT_SETTLED}")
+    );
     let once = f.detail.clone();
     in_todays_words(&mut f);
     assert_eq!(f.detail, once, "a second reading changes nothing");
@@ -115,4 +124,52 @@ fn a_text_written_anew_still_says_that_nobody_settled_it() {
     assert!(after.ends_with(NOT_SETTLED), "{after}");
     assert_eq!(still_said(&before, after.clone()), after);
     assert_eq!(still_said("Another text.", "New.".to_string()), "New.");
+}
+
+#[test]
+fn an_abbreviation_does_not_end_the_headline() {
+    for (what, headline) in [
+        (
+            "The admin routes (e.g. `/admin/users`) have no check of the role.",
+            "The admin routes (e.g. `/admin/users`) have no check of the role",
+        ),
+        (
+            "Routes, e.g. AdminController, skip the check. More.",
+            "Routes, e.g. AdminController, skip the check",
+        ),
+        (
+            "The owner, i.e. Account, is not read. More.",
+            "The owner, i.e. Account, is not read",
+        ),
+        (
+            "The timeout is 5 s vs. 30 s in the client, so requests pile up.",
+            "The timeout is 5 s vs. 30 s in the client, so requests pile up",
+        ),
+        (
+            "Names, mails, etc. (All of them) reach the log. More.",
+            "Names, mails, etc. (All of them) reach the log",
+        ),
+        (
+            "The limit is wrong, Cf. RFC 9110. More.",
+            "The limit is wrong, Cf. RFC 9110",
+        ),
+        (
+            "It holds approx. 40 keys. More.",
+            "It holds approx. 40 keys",
+        ),
+        (
+            "Rule no. 4 is not applied. More.",
+            "Rule no. 4 is not applied",
+        ),
+    ] {
+        let f = row(&detail_of(what));
+        assert_eq!(finding_headline(&f), headline, "{what}");
+        assert!(!title_and_explanation(&f).1.is_empty());
+    }
+    // A word that only ends like one of them is the end of a sentence.
+    let f = row(&detail_of("The route reads the casino. Nobody checks it."));
+    assert_eq!(finding_headline(&f), "The route reads the casino");
+    // One at the very end is where the text ends.
+    let f = row(&detail_of("The log holds names, mails, etc."));
+    assert_eq!(title_and_explanation(&f).1, NOT_SETTLED);
 }

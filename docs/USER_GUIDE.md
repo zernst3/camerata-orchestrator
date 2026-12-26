@@ -2141,6 +2141,8 @@ server refuses a blank reason either way.
     the client acknowledged it, with a line "Confirmed by <who> on <date>: <note>". **record
     acknowledgement** opens a form ("Who at the client acknowledged this accepted risk (required)",
     "name or email", "Note (optional)") with **Record**. Only an Ignored row can be acknowledged.
+    The package prints a reason with a comma or a colon where you typed a long dash. Your own record
+    keeps what you typed.
 12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."

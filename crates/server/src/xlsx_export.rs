@@ -244,7 +244,8 @@ pub struct FindingRow {
     /// definition, [`crate::report_export::fix_type_label`].
     fix_type: String,
     is_fp: bool,
-    /// The auditor's FP reason (`DispositionWire.reason`), populated only when `is_fp`.
+    /// The auditor's FP reason as a client file prints it
+    /// ([`crate::report_export::client_reason`]), populated only when `is_fp`.
     fp_reason: String,
     /// M4: the review flags the engine left on the row, comma separated. Written ONLY to the
     /// "Review flags" column of an INTERNAL workbook (A2b: engine notes are never client output),
@@ -768,12 +769,12 @@ fn partition_rows_for(
                 None,
                 "Ruled out (excluded from every working sheet, see the Ruled out sheet)"
                     .to_string(),
-                wire.map(|d| d.reason.clone()).unwrap_or_default(),
+                crate::report_export::client_reason(wire),
                 None,
             )
         } else {
             let disposition = classify(f, wire);
-            let reason = wire.map(|d| d.reason.clone()).unwrap_or_default();
+            let reason = crate::report_export::client_reason(wire);
             // C3-6: THE single bucket computation, shared verbatim with `build_report_json`'s
             // matrix pass and curated-findings label — never this module's own
             // severity-only `matrix_bucket` call (that was the root cause of the xlsx's
@@ -3769,6 +3770,7 @@ pub fn build_csv_exports(
     Ok(csv)
 }
 
+pub(crate) mod fix_lead;
 mod framework_items_sheet;
 pub mod review_sheets;
 mod scorecard;
@@ -3809,6 +3811,7 @@ mod tests {
     mod dependency_via_fix;
     mod export_scale;
     mod fix_fold_scale;
+    mod fix_names;
     mod fix_rule_places;
     mod places_departing;
     mod related_citation;

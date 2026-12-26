@@ -38,6 +38,8 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
     // full fidelity. `also_matches` carries the other rule ids the location-merge folded in,
     // so no rule is dropped from the export (space-separated; the grouping the UI shows is
     // recoverable from rule_id + also_matches + path + line).
+    // `snippet` is the code the screens show: on a linter's row the line it named, and the
+    // linter's message is in `detail`.
     // `preview`/`preview_tool` carry the scan-time deterministic-preview provenance (Part B):
     // a preview finding is deterministic but NOT enforced until the CI story wires it.
     let mut out = String::from(

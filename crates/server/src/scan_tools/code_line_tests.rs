@@ -69,3 +69,19 @@ fn a_secret_on_the_line_is_masked() {
     assert!(shown.starts_with("const t = "), "{shown}");
     assert!(!shown.contains(&secret), "{shown}");
 }
+
+/// The word that makes a wallet key a secret can stand on the line above it, so the whole file is
+/// masked before the one line is taken.
+#[test]
+fn a_key_named_on_the_line_above_is_masked() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(611);
+    let files = vec![(
+        "src/a.ts".to_string(),
+        format!("// payout wallet\nconst k = \"{key}\";\n"),
+    )];
+    let mut rows = [row("eslint", 2)];
+    record_code_lines(&mut rows, &files, None);
+    let shown = shown_code(&rows[0]);
+    assert!(shown.starts_with("const k = "), "the line is kept");
+    assert!(!shown.contains(&key[2..]), "the key is in the row");
+}

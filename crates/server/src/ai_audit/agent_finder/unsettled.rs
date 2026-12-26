@@ -46,7 +46,7 @@ fn split(what: &str) -> (String, String) {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let headline = crate::report_export::first_sentences(&flat, 1, MAX_HEADLINE_CHARS);
+    let headline = first_sentence(&flat);
     let Some(rest) = flat.strip_prefix(headline.as_str()) else {
         // Cut at the limit: the text beside it holds the whole.
         return (headline, ended(&flat));
@@ -54,6 +54,34 @@ fn split(what: &str) -> (String, String) {
     let rest = ended(rest.trim());
     let headline = headline.trim_end_matches('.').trim_end().to_string();
     (headline, rest)
+}
+
+/// The words written with a full stop that does not end a sentence.
+const ABBREVIATIONS: [&str; 7] = ["e.g.", "i.e.", "vs.", "etc.", "cf.", "approx.", "no."];
+
+/// The first sentence of `flat`. A full stop after an abbreviation reads like the end of one
+/// ("e.g. `/admin`", "vs. 30 s"), so the headline then goes on to the next.
+fn first_sentence(flat: &str) -> String {
+    let take = |n| crate::report_export::first_sentences(flat, n, MAX_HEADLINE_CHARS);
+    let mut sentences = 1;
+    let mut headline = take(sentences);
+    while ends_in_an_abbreviation(&headline) {
+        sentences += 1;
+        let longer = take(sentences);
+        if longer == headline {
+            break;
+        }
+        headline = longer;
+    }
+    headline
+}
+
+/// Whether the last word of `text` is one of [`ABBREVIATIONS`], an opening bracket or quote before
+/// it aside.
+fn ends_in_an_abbreviation(text: &str) -> bool {
+    let word = text.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+    ABBREVIATIONS.iter().any(|a| word.eq_ignore_ascii_case(a))
 }
 
 /// `text` with a full stop, unless it is empty or already ends a sentence.
@@ -67,7 +95,9 @@ fn ended(text: &str) -> String {
 
 /// Give a row of an inspection saved before its own headline. Its text is the reviewer's own words
 /// with the old ending, or the explanation a later stage wrote; either way its first sentence says
-/// what the problem is. A row with any other headline is left as it is.
+/// what the problem is. The whole of it stays beside the headline: a headline the reviewer wrote
+/// takes the headline's place, and the problem must still be said. A row with any other headline is
+/// left as it is.
 pub(crate) fn in_todays_words(f: &mut Finding) {
     if f.rule_id != "AI-OPEN-QUESTION" {
         return;
@@ -80,10 +110,12 @@ pub(crate) fn in_todays_words(f: &mut Finding) {
         return;
     };
     let what = body.replace(SAVED_ENDING, "");
-    f.detail = if what.trim() == SAVED_NOTED_ONLY {
+    let what = what.trim();
+    f.detail = if what.is_empty() || what == SAVED_NOTED_ONLY {
         detail_of("")
     } else {
-        detail_of(&what)
+        let (headline, _) = split(what);
+        format!("{headline}{HEADLINE_SEP}{} {NOT_SETTLED}", ended(what))
     };
 }
 

@@ -321,7 +321,7 @@ fn subgroup_facts_with(
                 .copied()
                 .filter(|d| fix_repo.as_ref().is_none_or(|x| d.repo == *x))
                 .collect();
-            let label = client_text("label", &node.label);
+            let label = super::fix_lead::client_label(node);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
             let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
             let why_business = client_text(
@@ -332,11 +332,6 @@ fn subgroup_facts_with(
                 "why_technical",
                 node.why_technical.as_deref().unwrap_or_default(),
             );
-            let label = if label.flags.is_empty() {
-                label.text
-            } else {
-                vocabulary::H_FIX.to_string()
-            };
             if !dep_in_group.is_empty() {
                 // An advisory the reviewer, the baseline or a waiver accepted is shown in the Fix (it is
                 // still a row of the group) and is never a change to make: it drives no severity, no
@@ -869,6 +864,7 @@ pub(crate) fn fix_severity_rank<'a>(
 fn fold_fix(
     id: &str,
     mut members: Vec<SubgroupFacts>,
+    lead: Option<&str>,
     node: Option<&crate::review_tree::FixNode>,
     rows: &[&RowPlaces],
     multi_repo: bool,
@@ -880,9 +876,11 @@ fn fold_fix(
         places
     };
     let (found_places, to_do_places) = (list(Listed::Found), list(Listed::ToDo));
-    // The primary: the worst severity, then the earliest fix order, then the id.
+    // The primary: the group the Fix is called by (`fix_lead`), then the worst severity, then the
+    // earliest fix order, then the id.
     members.sort_by_key(|m| {
         (
+            lead != Some(m.id.as_str()),
             severity_rank(&m.severity.to_ascii_lowercase()),
             m.class,
             m.id.clone(),
@@ -1255,12 +1253,14 @@ pub(crate) fn fix_facts(
         };
         rows_of.entry(id).or_default().push(places);
     }
+    let leads = super::fix_lead::leading_groups(reviewed, fixes.fixes(), corpus);
     let mut all: Vec<FixFacts> = by_fix
         .into_iter()
         .map(|(id, members)| {
             let node = nodes.get(id.as_str()).copied();
             let rows = rows_of.get(id.as_str()).map_or(&[][..], Vec::as_slice);
-            fold_fix(&id, members, node, rows, multi_repo)
+            let lead = leads.get(id.as_str()).map(|n| n.id.as_str());
+            fold_fix(&id, members, lead, node, rows, multi_repo)
         })
         .collect();
     let named: HashMap<String, String> = all
@@ -1273,10 +1273,14 @@ pub(crate) fn fix_facts(
         })
         .collect();
     let name_of = |id: &str| {
-        named
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| vocabulary::fix_named("", id))
+        named.get(id).cloned().unwrap_or_else(|| {
+            // A Fix the list leaves out, for nothing is left to do there, has its name too.
+            let name = leads.get(id).map(|group| {
+                let title = super::fix_lead::rule_title(group, corpus);
+                vocabulary::name_of_fix(&super::fix_lead::client_label(group), &title)
+            });
+            vocabulary::fix_named(&name.unwrap_or_default(), id)
+        })
     };
     // The same change in another repository, each named by its repository and what it fixes.
     for g in &mut all {
