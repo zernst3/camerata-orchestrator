@@ -374,10 +374,10 @@ fn subgroup_facts_with(
                     review_level: d.facts.review_level.clone(),
                     escalated: d.facts.escalated,
                     // Empty while nobody decided it, as on any other site.
-                    decided: if super::sheets::dependency_is_decided(d) {
-                        d.disposition_label.clone()
-                    } else {
+                    decided: if vocabulary::is_undecided(&d.disposition_label) {
                         String::new()
+                    } else {
+                        d.disposition_label.clone()
                     },
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),

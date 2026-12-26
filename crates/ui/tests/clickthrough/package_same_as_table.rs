@@ -6,12 +6,12 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::framework_refs::{mapped_rules, HTML_RULE};
+use super::framework_refs::{mapped_rules, zip_json, HTML_RULE};
 use super::major_held::site_key;
 use super::result_texts::pane_of;
 use super::review_queue_parity::{pick_order, wait_flat};
 use super::support::{Seed, SeededProject, Stack};
-use super::{export_zip, pdf_text, workbook_sheet_rows, zip_json};
+use super::{export_zip, pdf_text, workbook_sheet_rows};
 
 /// A row of the HTML rule the inspection rated medium.
 const RAISED: (&str, u64) = ("web/src/profile.js", 61);

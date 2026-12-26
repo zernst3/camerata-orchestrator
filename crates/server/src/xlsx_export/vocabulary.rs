@@ -543,6 +543,11 @@ pub const NOT_INDIVIDUALLY_REVIEWED: &str = "Reported by the inspection, not ind
 /// Glossary and in `json/inspection.json`.
 pub const NOT_INDIVIDUALLY_REVIEWED_MEANING: &str = "The inspection reported it, and no reviewer \
      has confirmed it, ruled it out or decided it in any other way.";
+/// Whether a row's decision text says that nobody decided it. The counts, the workbook and the
+/// release gate's own recount all read this one text.
+pub fn is_undecided(decision: &str) -> bool {
+    decision.starts_with(NOT_INDIVIDUALLY_REVIEWED)
+}
 /// What a problem reads as when the reviewer wrote it and recorded no other decision on it.
 pub const ADDED_BY_REVIEWER: &str = "Added by the reviewer";
 /// Why the severity of a row is not the inspection's, when the reviewer changed it and gave no

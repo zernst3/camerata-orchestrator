@@ -82,18 +82,18 @@ fn holding<'f>(files: &'f BTreeMap<String, String>, text: &str) -> Vec<&'f str> 
         .collect()
 }
 
-fn false_positive(key: &str, reason: &str) -> Decision {
+fn decision(key: &str, state: DecisionState, reason: &str) -> Decision {
     serde_json::from_value(serde_json::json!({
-        "id": "d-1", "key": key, "state": DecisionState::FalsePositive, "reason": reason,
+        "id": "d-1", "key": key, "state": state, "reason": reason,
         "scope": "site", "decided_by": "reviewer", "decided_at": "2026-12-25T12:00:00Z",
         "run_id": "insp-1", "engine_version": ""
     }))
     .expect("a decision")
 }
 
-#[tokio::test]
-async fn every_text_the_window_changes_is_changed_in_every_file_that_carries_it() {
-    let sealed = report(|rows, tree| {
+/// The report whose first row and rule group hold a text in every field, at `severity`, as `kind`.
+fn every_field_filled(severity: &str, kind: serde_json::Value) -> SealedReport {
+    report(|rows, tree| {
         let node = group(tree);
         node.label = text("group name");
         node.cause = Some(text("group cause"));
@@ -101,12 +101,14 @@ async fn every_text_the_window_changes_is_changed_in_every_file_that_carries_it(
         node.why_business = Some(text("group business reason"));
         node.why_technical = Some(text("group technical reason"));
         node.outliers = vec![Outlier {
-            site_key: rows[1].site_key.clone(),
+            key: rows[1].site_key.clone(),
             why: text("group difference"),
             reason: OutlierReason::DifferentObject,
             by: OutlierBy::Model,
         }];
         let row = &mut rows[0];
+        row.severity = severity.to_string();
+        row.kind = serde_json::from_value(kind).expect("a kind");
         row.detail = format!("{}{SEP}{}", text("headline"), text("detail"));
         row.fix_specific = Some(text("fix"));
         row.calibration_rationale = Some(text("rating reason"));
@@ -126,29 +128,68 @@ async fn every_text_the_window_changes_is_changed_in_every_file_that_carries_it(
         );
         row.also_locations
             .push(site.with_rating("medium", &text("merged headline")));
+    })
+}
+
+#[tokio::test]
+async fn every_text_the_window_changes_is_changed_in_every_file_that_carries_it() {
+    let defect = || serde_json::json!({ "kind": "defect" });
+    let departure = serde_json::json!({
+        "kind": "deviation", "deviating_sites": 1, "convention_label": "The usual way"
     });
-    let (first, second) = (&sealed.findings[0], &sealed.findings[1]);
+    let convention = serde_json::json!({
+        "kind": "convention_observed", "convention_option_id": "o",
+        "convention_label": "The usual way", "exception_count": 0
+    });
+    let medium = every_field_filled("medium", defect());
+    let first = &medium.findings[0];
     let print = camerata_api_types::fingerprint::fingerprint(&first.rule_id, &first.snippet);
     let by_hand = |field, words: &str| edit(&first.site_key, field, &text(words), print.clone());
-    let ruled_out = [false_positive(&second.site_key, &text("decision reason"))];
-    let cases: [(&str, Vec<Decision>, Vec<Edit>); 3] = [
-        ("the AI's texts", vec![], vec![]),
-        ("a ruled out row", ruled_out.to_vec(), vec![]),
+    let decided = |state, reason: &str| vec![decision(&first.site_key, state, reason)];
+    let edited = vec![
+        by_hand(EditField::Headline, "edited headline"),
+        by_hand(EditField::Detail, "edited detail"),
+        by_hand(EditField::Fix, "edited fix"),
+        by_hand(EditField::Business, "edited business impact"),
+    ];
+    let seen = || decided(DecisionState::Confirmed, "read it");
+    let cases = [
+        ("the AI's texts", medium.clone(), vec![], vec![]),
+        ("the reviewer's texts", medium.clone(), vec![], edited),
         (
-            "the reviewer's texts",
+            "a row beside a ruled out one",
+            medium.clone(),
+            vec![decision(
+                &medium.findings[1].site_key,
+                DecisionState::FalsePositive,
+                &text("decision reason"),
+            )],
             vec![],
-            vec![
-                by_hand(EditField::Headline, "edited headline"),
-                by_hand(EditField::Detail, "edited detail"),
-                by_hand(EditField::Fix, "edited fix"),
-                by_hand(EditField::Business, "edited business impact"),
-            ],
+        ),
+        (
+            "a critical row",
+            every_field_filled("critical", defect()),
+            seen(),
+            vec![],
+        ),
+        (
+            "a departure",
+            every_field_filled("medium", departure),
+            seen(),
+            vec![],
+        ),
+        (
+            "a convention",
+            every_field_filled("info", convention),
+            vec![],
+            vec![],
         ),
     ];
     let mut wrong = Vec::new();
-    for (case, decisions, edits) in &cases {
-        let (mut listed, before) = files(&sealed, decisions, edits, &[]).await;
+    for (case, sealed, decisions, edits) in &cases {
+        let (mut listed, before) = files(sealed, decisions, edits, &[]).await;
         listed.extend(decisions.iter().map(|d| d.reason.clone()));
+        listed.retain(|text| text.starts_with("Old words"));
         listed.sort();
         listed.dedup();
         assert!(listed.len() > 5, "{case}: {listed:?}");
@@ -156,21 +197,20 @@ async fn every_text_the_window_changes_is_changed_in_every_file_that_carries_it(
             .iter()
             .map(|old| record(old, Some(&changed(old))))
             .collect();
-        let (_, after) = files(&sealed, decisions, edits, &records).await;
+        let (_, after) = files(sealed, decisions, edits, &records).await;
         for old in &listed {
             let (had, has) = (holding(&before, old), holding(&after, &changed(old)));
-            let left = holding(&after, old);
             println!("{case}: {old}: {had:?}");
-            if had != has || !left.is_empty() {
+            if had != has {
                 wrong.push(format!(
-                    "{case}: {old}\n  was in {had:?}\n  changed in {has:?}\n  still in {left:?}"
+                    "{case}: {old}\n  was in {had:?}\n  changed in {has:?}"
                 ));
             }
         }
-        // No file holds a text the window does not list.
+        // Neither a file that keeps an old text, nor one with a text the window does not list.
         for (name, held) in &after {
-            for at in held.match_indices("Old words of the ") {
-                let words: String = held[at.0..].chars().take(60).collect();
+            for (at, _) in held.match_indices("Old words of the ") {
+                let words: String = held[at..].chars().take(60).collect();
                 wrong.push(format!("{case}: {name} still holds: {words}"));
             }
         }

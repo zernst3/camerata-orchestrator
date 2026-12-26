@@ -87,7 +87,7 @@ pub(super) fn is_suppressed_row(row: &Value) -> bool {
 
 /// Whether the files say of the row that nobody decided it, in the one wording for that.
 fn is_undecided(row: &Value) -> bool {
-    text(row, "disposition_label").starts_with(v::NOT_INDIVIDUALLY_REVIEWED)
+    v::is_undecided(&text(row, "disposition_label"))
 }
 
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {

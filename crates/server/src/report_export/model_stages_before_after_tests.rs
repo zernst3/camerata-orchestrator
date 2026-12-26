@@ -75,6 +75,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         before[name]["pdf"]["disclaimer"] =
             Value::String(disclaimer.replace("not a certification,", "not an assurance,"));
         let was = &before[name];
+        undo::take_back(&mut after, was, name);
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.
         let added = after["pdf"]["cover"]
@@ -589,3 +590,6 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         );
     }
 }
+
+#[path = "model_stages_before_after_undo.rs"]
+mod undo;

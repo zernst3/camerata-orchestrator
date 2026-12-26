@@ -149,9 +149,14 @@ async fn a_more_severe_added_finding_leads_and_names_the_other() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_decided_problem_leaves_needs_a_decision_and_the_claim_follows_the_rows() {
+    let found_by_the_ai = |path| {
+        let mut f = row(PLAIN_RULE, path, 4, "medium");
+        f.confidence = Some("high".to_string());
+        f
+    };
     let t = triaged(vec![
-        row("AI-MADEUP-1", "src/seen.rs", 4, "medium"),
-        row("AI-MADEUP-1", "src/open.rs", 4, "medium"),
+        found_by_the_ai("src/seen.rs"),
+        found_by_the_ai("src/open.rs"),
     ]);
     let seen = t.row_at("src/seen.rs").await.site_key;
     t.decide(json!("site"), &seen, "confirmed", "read it").await;
@@ -380,7 +385,8 @@ async fn the_package_states_when_it_was_inspected_and_when_it_was_made() {
             "{label}: {start:?}"
         );
     }
-    let manifest: Value = serde_json::from_slice(&files["json/manifest.json"]).unwrap();
+    let manifest: Value =
+        serde_json::from_slice(&files[camerata_api_types::package_paths::MANIFEST_JSON]).unwrap();
     assert_eq!(manifest["inspection"]["package_made_on"], made.as_str());
     assert_eq!(
         manifest["inspection"]["inspection_date"],

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use camerata_api_types::review_view::SiteRow;
 use serde_json::{json, Value};
 
 use super::triaged::{self, dependency, row, triaged, Triaged, FLOOR_RULE, PLAIN_RULE};
@@ -113,6 +114,26 @@ fn words_of(state: Option<camerata_api_types::decisions::DecisionState>) -> &'st
     }
 }
 
+/// The row's title and explanation as one text: how the files write an explanation, and how a
+/// headline goes on when its rule has no text of its own.
+fn in_one(shown: &SiteRow) -> String {
+    let title = shown.headline.trim_end_matches([':', '.']);
+    format!("{title}: {}", shown.detail)
+}
+
+/// Whether a file's headline is the table's: the same title, alone or with the start of the same
+/// explanation after it.
+fn same_headline(printed: &str, shown: &SiteRow) -> bool {
+    printed == shown.headline
+        || (printed.starts_with(shown.headline.trim_end_matches([':', '.']))
+            && in_one(shown).starts_with(printed.trim_end_matches('.')))
+}
+
+/// Whether a file's explanation is the table's, alone or after the same title.
+fn same_detail(printed: &str, shown: &SiteRow) -> bool {
+    printed == shown.detail || printed == in_one(shown)
+}
+
 /// The triaged project: decided and undecided rows, a raised one of an older inspection, edited
 /// ones, two problems of one rule at one line, an unsure one, a text changed for the client.
 async fn made_up_project() -> Triaged {
@@ -211,8 +232,12 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
                 .find(|r| r["site_id"] == shown.site_key.as_str())
                 .unwrap_or_else(|| panic!("{at} is not in {name}"));
             assert_eq!(r["severity"], shown.severity.as_str(), "{at} in {name}");
-            assert_eq!(r["headline"], shown.headline.as_str(), "{at} in {name}");
-            assert_eq!(r["detail"], shown.detail.as_str(), "{at} in {name}");
+            let (headline, detail) = (r["headline"].as_str(), r["detail"].as_str());
+            assert!(
+                same_headline(headline.unwrap(), shown),
+                "{at} in {name}: {r}"
+            );
+            assert!(same_detail(detail.unwrap(), shown), "{at} in {name}: {r}");
             let label = r["disposition_label"].as_str().unwrap();
             assert!(label.starts_with(decision), "{at} in {name}: {label}");
         }
@@ -222,8 +247,11 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
             .find(|r| r["site_id"] == shown.site_key)
             .unwrap_or_else(|| panic!("{at} is not in the CSV"));
         assert_eq!(r["severity"], shown.severity, "{at} in the CSV");
-        assert_eq!(r["headline"], shown.headline, "{at} in the CSV");
-        assert_eq!(r["detail"], shown.detail, "{at} in the CSV");
+        assert!(
+            same_headline(&r["headline"], shown),
+            "{at} in the CSV: {r:?}"
+        );
+        assert!(same_detail(&r["detail"], shown), "{at} in the CSV: {r:?}");
         assert!(r["disposition_label"].starts_with(decision), "{at}: {r:?}");
 
         let r = files
@@ -248,12 +276,12 @@ async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
         printed_at(&files.pdf_data, &shown.path, &mut printed);
         assert!(!printed.is_empty(), "{at} is not in the PDF's data");
         assert!(
-            printed
-                .iter()
-                .any(|p| p["headline"] == shown.headline.as_str()
-                    && p["severity"]
-                        .as_str()
-                        .is_some_and(|s| s.eq_ignore_ascii_case(&shown.severity))),
+            printed.iter().any(|p| p["headline"]
+                .as_str()
+                .is_some_and(|h| same_headline(h, shown))
+                && p["severity"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&shown.severity))),
             "{at} in the PDF's data: {printed:?}"
         );
     }

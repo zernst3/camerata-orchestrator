@@ -1780,7 +1780,7 @@ pub(crate) fn counting_view(
             tool_preview: r.provenance.starts_with("Preview:"),
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
-            undecided: !r.is_fp && !sheets::row_is_decided(r),
+            undecided: !r.is_fp && vocabulary::is_undecided(&r.disposition_label),
             unsure: r.needs_review || r.bucket == "held",
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
@@ -1793,7 +1793,7 @@ pub(crate) fn counting_view(
         dependency_rows: dep_rows.len(),
         dependencies_undecided: dep_rows
             .iter()
-            .filter(|d| !sheets::dependency_is_decided(d))
+            .filter(|d| vocabulary::is_undecided(&d.disposition_label))
             .count(),
         fix_ids_to_do,
         fix_severities_to_do,

@@ -360,6 +360,6 @@ fn an_empty_dependencies_csv_gets_the_full_header_with_the_new_columns_last() {
         .map(str::to_string)
         .collect();
     let mut want: Vec<String> = OLD_COLUMNS.iter().map(|s| s.to_string()).collect();
-    want.extend(["scope", "severity_adjustments"].map(String::from));
+    want.extend(NEW_COLUMNS.map(String::from));
     assert_eq!(headers, want);
 }
