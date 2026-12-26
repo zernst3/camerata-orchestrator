@@ -7,6 +7,12 @@ use crate::reinspection::delivered::{
 };
 use crate::test_git::{commit_all, git, init_repo, write_file};
 
+/// The registry's own limits: these repositories belong to no project.
+#[allow(clippy::disallowed_methods)]
+pub(super) fn limits() -> Limits {
+    Limits::defaults()
+}
+
 /// `n` lines that no other file has.
 pub(super) fn code(name: &str, n: usize) -> String {
     (1..=n)
@@ -61,7 +67,7 @@ impl Repo {
 
     async fn choose(&self, purpose: &Purpose) -> RepoChoice {
         let repos = [self.compared()];
-        let mut chosen = choose(&repos, purpose, &Limits::defaults()).await.unwrap();
+        let mut chosen = choose(&repos, purpose, &limits()).await.unwrap();
         chosen.remove(0).choice
     }
 }
@@ -228,7 +234,7 @@ async fn several_repositories_are_each_compared_and_one_without_changes_says_so(
     app.put("src/a.rs", "fn a() {}\n");
     app.commit();
     let repos = [app.compared(), web.compared()];
-    let chosen = choose(&repos, &Purpose::ChangedCode, &Limits::defaults())
+    let chosen = choose(&repos, &Purpose::ChangedCode, &limits())
         .await
         .unwrap();
     let said: Vec<String> = chosen.iter().map(|c| c.choice.sentence()).collect();
@@ -267,7 +273,7 @@ async fn a_rewritten_history_is_refused_in_the_words_of_the_rescan() {
     let gone = "0123456789abcdef0123456789abcdef01234567";
     web.earlier = CommitId::new(gone).unwrap();
     let repos = [app.compared(), web.compared()];
-    let refused = choose(&repos, &Purpose::ChangedCode, &Limits::defaults()).await;
+    let refused = choose(&repos, &Purpose::ChangedCode, &limits()).await;
     assert_eq!(
         refused.err().unwrap().to_string(),
         format!(
@@ -281,12 +287,7 @@ async fn a_rewritten_history_is_refused_in_the_words_of_the_rescan() {
 async fn code_that_was_not_committed_is_refused() {
     let repo = Repo::new("acme/app");
     repo.put("src/a.rs", "fn edited() {}\n");
-    let refused = choose(
-        &[repo.compared()],
-        &Purpose::ChangedCode,
-        &Limits::defaults(),
-    )
-    .await;
+    let refused = choose(&[repo.compared()], &Purpose::ChangedCode, &limits()).await;
     assert_eq!(
         refused.err().unwrap().to_string(),
         "acme/app: The folder has changes that are not in the commit: src/a.rs."
@@ -295,7 +296,7 @@ async fn code_that_was_not_committed_is_refused() {
     git(repo.dir.path(), &["checkout", "-q", "--", "src/a.rs"]);
     std::fs::remove_file(repo.dir.path().join("src/b.rs")).unwrap();
     let repos = [repo.compared()];
-    let refused = choose(&repos, &Purpose::ChangedCode, &Limits::defaults()).await;
+    let refused = choose(&repos, &Purpose::ChangedCode, &limits()).await;
     let refused = refused.err().unwrap().to_string();
     assert!(
         refused.ends_with("not in the commit: src/b.rs."),

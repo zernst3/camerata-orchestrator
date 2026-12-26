@@ -1,9 +1,7 @@
 //! The estimate of an inspection of changed code.
 
-use camerata_api_types::limits::Limits;
-
 use super::estimate::estimate;
-use super::tests::{code, Repo};
+use super::tests::{code, limits, Repo};
 use super::{choose, Purpose};
 use crate::ai_audit::agent_finder::run::scoped::{Question, QuestionId};
 
@@ -17,7 +15,7 @@ async fn the_chosen_files_are_priced_beside_the_full_inspection() {
     app.put("src/a.rs", &code("other", 12));
     app.commit();
     let repos = [app.compared(), web.compared()];
-    let chosen = choose(&repos, &Purpose::ChangedCode, &Limits::defaults())
+    let chosen = choose(&repos, &Purpose::ChangedCode, &limits())
         .await
         .unwrap();
     let none = estimate(&[(&chosen[0], &[]), (&chosen[1], &[])], None, None);
@@ -53,13 +51,9 @@ async fn every_file_chosen_costs_what_a_full_inspection_costs() {
         repo.put(&format!("src/{file}.rs"), &code(&format!("{file}_new"), 11));
     }
     repo.commit();
-    let chosen = choose(
-        &[repo.compared()],
-        &Purpose::ChangedCode,
-        &Limits::defaults(),
-    )
-    .await
-    .unwrap();
+    let chosen = choose(&[repo.compared()], &Purpose::ChangedCode, &limits())
+        .await
+        .unwrap();
     let both = estimate(&[(&chosen[0], &[])], Some(2), None);
     assert_eq!(both.chosen, both.full);
     assert_eq!(both.full.joints_calls, 1);
