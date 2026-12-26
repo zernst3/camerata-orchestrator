@@ -11687,13 +11687,30 @@ a bad list is not a fit, and that `null` is always safe.
   pinned before rule fit existed has none: the first recheck that asks the judge pins the model it
   asks on (`RunStore::pin_rule_fit_model`), so every later recheck uses the same.
 * **Plumbing:** the shared runner (`stage_batch::run_stage`), so it has the run's spend limit, the
-  outage stop, one re-ask of a rejected reply, the stage checkpoint (`rule-fit`), stage telemetry and
-  the Message Batch path on a batch run on the API backend, like the duplicate check. Its text is
-  framed as untrusted data (section 15).
-* **It never guesses.** A reply that names a rule the item was not shown, skips an item or cannot be
-  read is turned down. A call that still has no usable reply, or was stopped by the spend limit, a
-  cost checkpoint, an outage or a cancel, leaves its ids **not judged**: they stay as found and are
-  listed as rule candidates marked not judged.
+  outage stop, the stage checkpoint (`rule-fit`), stage telemetry and the Message Batch path on a
+  batch run on the API backend, like the duplicate check. Its text is framed as untrusted data
+  (section 15).
+* **A reply is read item by item** (`rule_fit::reply`). An item that is damaged, cut off or left out,
+  or that names a rule it was not shown, has no answer; the items around it keep theirs. After a
+  damaged item the reading goes on where a list item can start, never at a brace inside the damaged
+  text, which may quote audited code that looks like an answer. An item with no `rule` key is
+  damaged, not "no fit". A number nobody asked about is ignored and put in a run note. Two answers
+  for one id are none, the same one twice included.
+* **Only what has no answer is asked again, once** (`rule_fit::rounds`). The second call is an
+  ordinary call of the stage that holds only those items, on the CLI, the API and in a batch alike:
+  metered, held by the spend limit, a cost checkpoint, an outage and Stop. An id with two answers is
+  not asked again in the same run.
+* **It never guesses.** An id that still has no answer, that got two, or whose call was stopped by
+  the spend limit, a cost checkpoint, an outage or a cancel is **not judged**: it stays as found, is
+  listed as a rule candidate marked not judged, and is named in the failed part and a run note (the
+  first 20 by name).
+* **A resume pays only for what was not judged.** A reply that answered at least one item is kept, by
+  the stage checkpoint and as a good reply in the run's journal (`journal::reply_is_good`), and a
+  failed rule fit part does not set it aside. The resume first reads every kept reply, those of the
+  second calls included, then asks once about the items none of them answered (an id with two answers
+  too), and once more about what that reply leaves open. A second call whose batch was still running
+  is polled, not sent again. The resume estimate counts a kept reply that left items open as one call
+  owed (`resume_cost`).
 * **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
   is not judged (`rule_fit::not_judged_ids`: recorded not judged, or with no decision at all, #742), `ScanReport::incomplete_reasons` carries one
   hold (`rule_fit::hold_reason_for`): "N problem name(s) the finder made up were not compared with
@@ -11747,15 +11764,16 @@ a bad list is not a fit, and that `null` is always safe.
   is saved. A run with no decision and no mark of who ran it (stored before rule fit existed) names
   both ways, each for its kind of run (`rule_fit::HoldWay::Either`), so an app run is never sent
   only to a recheck that refuses it.
-* **A failed call is also a failed part**: one `rule fit` entry on the report's failed parts
-  (`judge::FAILED_PASS_NAME`), with the failure's class and attempts, so the failure report names it.
+* **An id left not judged by the judge is also a failed part**: one `rule fit` entry on the report's failed parts
+  (`judge::FAILED_PASS_NAME`), with the ids, the first one's failure class and attempts, so the failure
+  report names it.
   A recheck with `--judge-rule-fits` redoes exactly that part: it asks about the ids left not judged
   and no others, and the entry and the hold go when every one has an answer.
 * **A client recheck without the flag** is refused before anything is asked or written while any
   id is undecided (recorded not judged, or with no decision at all), and the refusal names the flag.
   An internal recheck without it goes ahead and records the ids not judged, so the run reads as held.
 * **A rerun** (`--rerun-deterministic`) never asks a model: it reads the judge replies the saved run
-  holds and leaves any id without one not judged, so a run saved before this stage reruns as before.
+  holds, first and second calls alike, and leaves any id without one not judged, so a run saved before this stage reruns as before.
 
 **What is recorded** (`RuleFitBlock`, the `rule_fit` field of the scan ledger, absent from a ledger
 that has none). One decision for each finder-named id: `fit` with the rule, `no_fit`, or

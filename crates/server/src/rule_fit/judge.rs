@@ -27,9 +27,9 @@
 //! marked not judged, and the run names it. An answer to a number nobody asked about is ignored,
 //! and the run notes it.
 //!
-//! An id left not judged is a failed part of the run (PO ruling on #695): one [`FAILED_PASS_NAME`] entry
-//! joins the report's failed parts, so the run is incomplete and a client export is refused, like
-//! any other failed part. A recheck with `--judge-rule-fits` asks again about exactly the ids
+//! An id the judge left not judged is a failed part of the run (PO ruling on #695): one
+//! [`FAILED_PASS_NAME`] entry joins the report's failed parts, so the run is incomplete and a client
+//! export is refused, like any other failed part. A recheck with `--judge-rule-fits` asks again about exactly the ids
 //! left not judged, and the entry goes when every one of them has an answer. A rerun
 //! (`--rerun-deterministic`) never asks a model: it reads the replies the saved run holds and
 //! leaves any id without one not judged, which is not a failed part (nothing was asked).

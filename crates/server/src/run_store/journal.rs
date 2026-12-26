@@ -3,9 +3,10 @@
 //!
 //! A reply is "good" when the model finished (it was not cut off at the output limit) and the
 //! text holds a JSON object that parses. That is what every stage asks for, so a malformed or cut
-//! off reply is never stored as good and is asked again on a resume. A reply that parses but that
-//! a later step then rejects (no usable fix in it, no estimate in it) is set aside at the end of
-//! the attempt ([`quarantine_rejected`]) for the same reason.
+//! off reply is never stored as good and is asked again on a resume. (The one exception is the rule
+//! fit judge, which reads its reply item by item: one that holds a sound answer is good.) A reply
+//! that parses but that a later step then rejects (no usable fix in it, no estimate in it) is set
+//! aside at the end of the attempt ([`quarantine_rejected`]) for the same reason.
 //!
 //! A request is named by a digest of everything the model sees (model, system prompt, prompt,
 //! output limit, cache breakpoints, effort, temperature). The same request asked twice in one
