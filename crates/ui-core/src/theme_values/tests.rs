@@ -549,3 +549,40 @@ fn a_ground_counts_with_its_worst_place() {
     let red = Color::parse("#f00").unwrap().hue().unwrap();
     assert!(red.abs() < 0.01 && Color::parse("#777").unwrap().hue().is_none());
 }
+
+#[test]
+fn the_preview_page_shows_these_values_and_no_others() {
+    let page = include_str!("../../../../docs/design/theme-preview/index.html");
+    let (_, rest) = page.split_once("/* values: start */\n").unwrap();
+    let (values, page) = rest.split_once("/* values: end */").unwrap();
+    assert!(
+        values == preview_css(),
+        "the preview is out of date, run: cargo run -p camerata-ui-core --example theme_values -- \
+         preview docs/design/theme-preview/index.html"
+    );
+    let (style, _) = page.split_once("</style>\n</head>").unwrap();
+    assert_eq!(fixed_colours_in(style), Vec::<String>::new());
+    for reaching_out in ["http:", "https:", "@import", "url(//", "src="] {
+        assert!(
+            !page.contains(reaching_out),
+            "{reaching_out} in the preview"
+        );
+    }
+    for used in page.split("var(--cam-").skip(1) {
+        let name = used.split([')', ',']).next().unwrap();
+        assert!(
+            find(name).is_some(),
+            "the preview uses {name}, which is no value"
+        );
+    }
+}
+
+/// The declarations of the preview's own rules that hold a fixed colour.
+fn fixed_colours_in(style: &str) -> Vec<String> {
+    let fixed = |d: &&str| d.contains("rgb(") || d.contains("rgba(") || d.contains(": #");
+    style
+        .split([';', '{'])
+        .filter(fixed)
+        .map(str::to_owned)
+        .collect()
+}

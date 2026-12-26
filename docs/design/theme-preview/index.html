@@ -1,0 +1,1294 @@
+<!doctype html>
+<html lang="en" data-look="scifi" data-hover="fade">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camerata theme preview</title>
+<!--
+  One page, three looks, the same elements at the same places. Every colour, size and time comes
+  from crates/ui-core/src/theme_values. After a change there, run
+    cargo run -p camerata-ui-core --example theme_values -- preview docs/design/theme-preview/index.html
+  A test of ui-core fails when the block below is not what the values say.
+  Projects, people, files and findings on this page are made up.
+-->
+<style id="values">
+/* values: start */
+[data-look="today"] {
+  color-scheme: normal;
+  /* Text, surfaces and lines */
+  --cam-text: #f1ede9;
+  --cam-text-heading: #f1ede9;
+  --cam-text-soft: #c2b7ad;
+  --cam-text-faint: #8c8075;
+  --cam-text-label: #b07803;
+  --cam-text-disabled: #8c8075;
+  --cam-text-on-solid: #fff;
+  --cam-ground: #1a1816;
+  --cam-window: radial-gradient(circle at center, #242220 0%, #121110 100%);
+  --cam-window-brightest: #242220;
+  --cam-page-tint: rgba(20,18,17,0.66);
+  --cam-side-tint: rgba(20,18,17,0.92);
+  --cam-panel: rgba(26,24,22,0.78);
+  --cam-panel-solid: #16130f;
+  --cam-well: #11100f;
+  --cam-control: #2a2825;
+  --cam-control-low: #1c1a18;
+  --cam-control-quiet: rgba(26,24,22,0.78);
+  --cam-control-line: #3a3530;
+  --cam-control-quiet-line: #2e2a25;
+  --cam-field-line: #2e2a25;
+  --cam-panel-line: #2e2a25;
+  --cam-divider: #2e2a25;
+  --cam-divider-soft: #252220;
+  --cam-shade: rgba(0,0,0,0.5);
+  --cam-sheen: rgba(255,255,255,0.04);
+  --cam-key-text: #c2b7ad;
+  --cam-key-line: #2e2a25;
+  /* Actions, hover, focus, selected and messages */
+  --cam-action: #ca8a04;
+  --cam-action-low: #b07803;
+  --cam-action-text: #ca8a04;
+  --cam-action-text-low: #b07803;
+  --cam-action-line: #ca8a04;
+  --cam-action-fill: rgba(202,138,4,0.12);
+  --cam-hover-action: #b07803;
+  --cam-hover-text: #b07803;
+  --cam-hover-outline: #ca8a04;
+  --cam-hover-edge: #ca8a04;
+  --cam-hover-fill: rgba(202,138,4,0.12);
+  --cam-focus: #ca8a04;
+  --cam-focus-ring: rgba(202,138,4,0.12);
+  --cam-selected: #ca8a04;
+  --cam-selected-low: #ca8a04;
+  --cam-selected-text: #fff;
+  --cam-selected-fill: rgba(202,138,4,0.12);
+  --cam-selected-ink: #ca8a04;
+  --cam-selected-outline: #ca8a04;
+  --cam-selected-edge: #ca8a04;
+  --cam-selected-glow: none;
+  --cam-good: #4ade80;
+  --cam-good-strong: #16a34a;
+  --cam-good-solid: #16a34a;
+  --cam-good-fill: rgba(22,163,74,0.18);
+  --cam-good-line: rgba(22,163,74,0.35);
+  --cam-warn: #fbbf24;
+  --cam-warn-strong: #ea580c;
+  --cam-warn-solid: #d9a441;
+  --cam-warn-fill: rgba(202,138,4,0.10);
+  --cam-warn-line: rgba(202,138,4,0.35);
+  --cam-danger: #f87171;
+  --cam-danger-strong: #dc2626;
+  --cam-danger-solid: #b91c1c;
+  --cam-danger-fill: rgba(220,38,38,0.10);
+  --cam-danger-line: rgba(220,38,38,0.4);
+  --cam-info: #7ca8e0;
+  --cam-info-solid: #4a90e2;
+  --cam-info-fill: rgba(47,95,158,0.18);
+  --cam-info-line: rgba(59,130,246,0.35);
+  --cam-question: #c4b5fd;
+  --cam-question-fill: rgba(167,139,250,0.12);
+  --cam-question-line: #a78bfa;
+  /* Severity, decisions and markers */
+  --cam-severity-critical: #fca5a5;
+  --cam-severity-critical-fill: rgba(220,38,38,.18);
+  --cam-severity-critical-line: rgba(220,38,38,.5);
+  --cam-severity-critical-edge: #dc2626;
+  --cam-severity-critical-row: rgba(212,51,43,0.06);
+  --cam-severity-critical-sign: "";
+  --cam-severity-high: #fdba74;
+  --cam-severity-high-fill: rgba(234,88,12,.18);
+  --cam-severity-high-line: rgba(234,88,12,.5);
+  --cam-severity-high-edge: #ea580c;
+  --cam-severity-high-sign: "";
+  --cam-severity-medium: #fde68a;
+  --cam-severity-medium-fill: rgba(202,138,4,.18);
+  --cam-severity-medium-line: rgba(202,138,4,.5);
+  --cam-severity-medium-edge: #ca8a04;
+  --cam-severity-medium-sign: "";
+  --cam-severity-low: #c2b7ad;
+  --cam-severity-low-fill: rgba(140,128,117,.18);
+  --cam-severity-low-line: #2e2a25;
+  --cam-severity-low-edge: #8c8075;
+  --cam-severity-low-sign: "";
+  --cam-severity-info: #c2b7ad;
+  --cam-severity-info-fill: rgba(140,128,117,.18);
+  --cam-severity-info-line: #2e2a25;
+  --cam-severity-info-edge: #8c8075;
+  --cam-severity-info-sign: "";
+  --cam-badge-fill: rgba(140,128,117,0.18);
+  --cam-decision-undecided: #8c8075;
+  --cam-decision-confirmed: #16a34a;
+  --cam-decision-ignored: #16a34a;
+  --cam-decision-false-positive: #16a34a;
+  --cam-decision-debt-now: #16a34a;
+  --cam-decision-debt-later: #16a34a;
+  --cam-decision-merged: #16a34a;
+  --cam-decision-put-back: #16a34a;
+  --cam-decision-stale: #ea580c;
+  --cam-marker-escalated-fill: #ca8a04;
+  --cam-marker-escalated-text: #1a1816;
+  --cam-marker-escalated-edge: #ca8a04;
+  --cam-marker-candidate: #ca8a04;
+  --cam-marker-held: #dc2626;
+  --cam-marker-outlier: #ea580c;
+  --cam-marker-new: #ea580c;
+  --cam-marker-stale-fill: #3a3530;
+  --cam-marker-edited: #16a34a;
+  /* The table */
+  --chorale-surface: rgba(22,19,15,0.78);
+  --chorale-text: #d4d4d4;
+  --chorale-text-muted: #a0a0a0;
+  --chorale-text-subtle: #8a8a8a;
+  --chorale-text-disabled: #6b6b6b;
+  --chorale-border: #3c3c3c;
+  --chorale-divider: #2e2e2e;
+  --chorale-separator-color: #2e2a25;
+  --chorale-header-bg: rgba(16,13,11,0.88);
+  --chorale-toolbar-bg: rgba(16,13,11,0.88);
+  --chorale-row-bg: rgba(22,19,15,0.60);
+  --chorale-row-hover-bg: #2a2d2e;
+  --chorale-row-selected-bg: #264f78;
+  --chorale-row-selected-divider: #3a5a80;
+  --chorale-accent: #64a4ec;
+  --chorale-accent-contrast: #10243e;
+  --chorale-accent-strong: #4d7fd6;
+  --chorale-active-cell-outline: #3794ff;
+  --chorale-range-bg: rgba(55,148,255,0.18);
+  --chorale-input-bg: #3c3c3c;
+  --chorale-input-border: #4f4f4f;
+  --chorale-popover-bg: #252526;
+  --chorale-popover-shadow: 0 2px 8px rgba(0,0,0,0.6);
+  --chorale-frozen-shadow-color: rgba(0,0,0,0.55);
+  --chorale-frozen-divider-shadow: 3px 0 4px -2px rgba(0,0,0,0.5);
+  --chorale-button-bg: #2d2d30;
+  --chorale-button-disabled-bg: #2a2a2a;
+  --chorale-group-header-bg: #263246;
+  --chorale-group-header-border: #3a4a66;
+  --chorale-error: #f48771;
+  --chorale-badge-green-bg: #1c3d31;
+  --chorale-badge-green-text: #6ee7b7;
+  --chorale-badge-yellow-bg: #3d3320;
+  --chorale-badge-yellow-text: #fcd34d;
+  --chorale-badge-red-bg: #421c1c;
+  --chorale-badge-red-text: #fca5a5;
+  --chorale-badge-gray-bg: #34373c;
+  --chorale-badge-gray-text: #d1d5db;
+  --chorale-badge-default-bg: #3a3d41;
+  --chorale-badge-default-text: #e5e7eb;
+  --chorale-badge-orange-bg: #ffedd5;
+  --chorale-badge-orange-text: #9a3412;
+  --chorale-badge-blue-bg: #dbeafe;
+  --chorale-badge-blue-text: #1e40af;
+  --chorale-badge-purple-bg: #ede9fe;
+  --chorale-badge-purple-text: #5b21b6;
+  --cam-table-backdrop: rgba(26,24,22,0.78);
+  --cam-table-frame: #2e2a25;
+  --cam-table-head-text: #d4d4d4;
+  --cam-row-hover-band: rgba(255,255,255,0.03);
+  --cam-row-hover-edge: transparent;
+  --cam-row-selected-band: #264f78;
+  --cam-row-selected-text: #d4d4d4;
+  --cam-row-selected-edge: transparent;
+  /* Type, spacing, corners and shadows */
+  --cam-font-text: "Inter", "Camerata Sans Fallback", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --cam-font-title: "Courier Prime", ui-monospace, monospace;
+  --cam-font-code: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --cam-heading-case: none;
+  --cam-label-case: uppercase;
+  --cam-heading-spacing: -.02em;
+  --cam-label-spacing: .04em;
+  --cam-table-head-spacing: .02em;
+  --cam-control-spacing: .02em;
+  --cam-size-mark: 10px;
+  --cam-size-label: 11px;
+  --cam-size-small: 12px;
+  --cam-size-body: 13px;
+  --cam-size-lead: 14px;
+  --cam-size-field: 16px;
+  --cam-size-heading: 18px;
+  --cam-size-figure: 22px;
+  --cam-size-title: 34px;
+  --cam-space-1: 2px;
+  --cam-space-2: 4px;
+  --cam-space-3: 6px;
+  --cam-space-4: 8px;
+  --cam-space-5: 10px;
+  --cam-space-6: 12px;
+  --cam-space-7: 16px;
+  --cam-space-8: 24px;
+  --cam-space-9: 32px;
+  --cam-corner-small: 5px;
+  --cam-corner-medium: 8px;
+  --cam-corner-large: 12px;
+  --cam-corner-pill: 999px;
+  --cam-raise-panel: 0 1px 2px rgba(0,0,0,.18), 0 10px 30px rgba(0,0,0,.28);
+  --cam-raise-over: 0 15px 40px rgba(0,0,0,0.75), inset 0 2px 0 rgba(255,255,255,0.05);
+  --cam-raise-control: 0 2px 6px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+  --cam-raise-pressed: 0 1px 3px rgba(0,0,0,0.4), inset 0 2px 5px rgba(0,0,0,0.5);
+  --cam-sink-field: inset 0 2px 4px rgba(0,0,0,0.7);
+  --cam-glow-heading: none;
+  --cam-glow-button: 0 1px 2px rgba(0,0,0,0.5);
+  /* Motion, screens, overlays and the machine */
+  --cam-time-touch: .15s;
+  --cam-time-hover: .25s;
+  --cam-time-move: .6s;
+  --cam-curve: cubic-bezier(.22,.61,.36,1);
+  --cam-row-light-time: 0s;
+  --cam-menu-bar-time: 0s;
+  --cam-menu-bar-curve: cubic-bezier(.22,.61,.36,1);
+  --cam-screen-in-time: 0s;
+  --cam-screen-out-time: 0s;
+  --cam-screen-shift: 0px;
+  --cam-overlay-in-time: 0s;
+  --cam-overlay-out-time: 0s;
+  --cam-overlay-shift: 0px;
+  --cam-overlay-tint: rgba(27,26,24,.34);
+  --cam-overlay-blur: none;
+  --cam-recede-opacity: 1;
+  --cam-recede-scale: 1;
+  --cam-recede-shift: 0px;
+  --cam-machine-cabinet: #121110;
+  --cam-machine-drum-face: #732218;
+  --cam-machine-light: #ffe2b0;
+  --cam-machine-shadow: 0.95;
+  --cam-machine-veil: 0.28;
+  --cam-machine-veil-running: 0.10;
+}
+[data-look="scifi"] {
+  color-scheme: dark;
+  /* Text, surfaces and lines */
+  --cam-text: #dbe8fb;
+  --cam-text-heading: #eef5ff;
+  --cam-text-soft: #a9c2e8;
+  --cam-text-faint: #8fabd6;
+  --cam-text-label: #8fb4ea;
+  --cam-text-disabled: #6f8fbf;
+  --cam-text-on-solid: #04122a;
+  --cam-ground: #050b18;
+  --cam-window: radial-gradient(ellipse 55% 60% at 66% 40%, #0e2246 0%, #050d1f 42%, #010307 78%);
+  --cam-window-brightest: #1b3158;
+  --cam-page-tint: radial-gradient(ellipse 75% 65% at 45% 45%, rgba(1,4,12,0.62), rgba(1,4,12,0.34) 65%, rgba(1,4,12,0.2) 100%);
+  --cam-side-tint: rgba(4,10,23,0.88);
+  --cam-panel: linear-gradient(rgba(175,218,255,0.85), rgba(175,218,255,0.85)) left top / 2px 100% no-repeat, linear-gradient(rgba(175,218,255,0.85), rgba(175,218,255,0.85)) left top / 16px 2px no-repeat, linear-gradient(rgba(175,218,255,0.85), rgba(175,218,255,0.85)) left bottom / 16px 2px no-repeat, linear-gradient(90deg, rgba(50,105,190,0.26) 0%, rgba(50,105,190,0.07) 55%, rgba(50,105,190,0) 100%);
+  --cam-panel-solid: #0a162c;
+  --cam-well: rgba(4,10,23,0.72);
+  --cam-control: rgba(20,40,80,0.62);
+  --cam-control-low: rgba(20,40,80,0.62);
+  --cam-control-quiet: transparent;
+  --cam-control-line: rgba(124,170,230,0.6);
+  --cam-control-quiet-line: transparent;
+  --cam-field-line: rgba(124,170,230,0.6);
+  --cam-panel-line: transparent;
+  --cam-divider: rgba(92,134,201,0.45);
+  --cam-divider-soft: rgba(92,134,201,0.22);
+  --cam-shade: rgba(0,3,10,0.6);
+  --cam-sheen: rgba(180,220,255,0.035);
+  --cam-key-text: #eef5ff;
+  --cam-key-line: rgba(92,134,201,0.9);
+  /* Actions, hover, focus, selected and messages */
+  --cam-action: #8fcaff;
+  --cam-action-low: #6fb4f2;
+  --cam-action-text: #9fd0ff;
+  --cam-action-text-low: #8fbdf0;
+  --cam-action-line: rgba(124,196,255,0.6);
+  --cam-action-fill: rgba(124,196,255,0.1);
+  --cam-hover-action: #b5deff;
+  --cam-hover-text: #ffffff;
+  --cam-hover-outline: rgba(159,208,255,0.75);
+  --cam-hover-edge: rgba(200,228,255,0.6);
+  --cam-hover-fill: rgba(124,196,255,0.16);
+  --cam-focus: #bfe2ff;
+  --cam-focus-ring: rgba(159,208,255,0.3);
+  --cam-selected: linear-gradient(0deg, rgba(255,154,60,0.42) 0%, rgba(255,154,60,0.05) 65%);
+  --cam-selected-low: #8a4a14;
+  --cam-selected-text: #ffffff;
+  --cam-selected-fill: linear-gradient(90deg, rgba(255,154,60,0.28) 0%, rgba(255,154,60,0.12) 55%, rgba(255,154,60,0) 100%);
+  --cam-selected-ink: #ffc48a;
+  --cam-selected-outline: transparent;
+  --cam-selected-edge: #ff9a3c;
+  --cam-selected-glow: inset 14px 0 18px -14px rgba(255,170,90,0.75);
+  --cam-good: #8fe0a8;
+  --cam-good-strong: #8fe0a8;
+  --cam-good-solid: #7fd69a;
+  --cam-good-fill: rgba(143,224,168,0.12);
+  --cam-good-line: rgba(143,224,168,0.45);
+  --cam-warn: #ffd968;
+  --cam-warn-strong: #ffd968;
+  --cam-warn-solid: #ffd968;
+  --cam-warn-fill: rgba(255,217,104,0.1);
+  --cam-warn-line: rgba(255,217,104,0.45);
+  --cam-danger: #ff9d98;
+  --cam-danger-strong: #ff9d98;
+  --cam-danger-solid: #ff9d98;
+  --cam-danger-fill: rgba(255,125,120,0.12);
+  --cam-danger-line: rgba(255,125,120,0.5);
+  --cam-info: #9fd0ff;
+  --cam-info-solid: #8fcaff;
+  --cam-info-fill: rgba(124,196,255,0.1);
+  --cam-info-line: rgba(124,196,255,0.45);
+  --cam-question: #d0c5ff;
+  --cam-question-fill: rgba(185,166,255,0.12);
+  --cam-question-line: rgba(185,166,255,0.7);
+  /* Severity, decisions and markers */
+  --cam-severity-critical: #ffb8b4;
+  --cam-severity-critical-fill: rgba(255,125,120,0.16);
+  --cam-severity-critical-line: rgba(255,125,120,0.6);
+  --cam-severity-critical-edge: #ff7d78;
+  --cam-severity-critical-row: rgba(255,125,120,0.05);
+  --cam-severity-critical-sign: "▲";
+  --cam-severity-high: #ffe08a;
+  --cam-severity-high-fill: rgba(255,217,104,0.13);
+  --cam-severity-high-line: rgba(255,217,104,0.55);
+  --cam-severity-high-edge: #ffd968;
+  --cam-severity-high-sign: "◆";
+  --cam-severity-medium: #8fdcf0;
+  --cam-severity-medium-fill: rgba(110,205,232,0.12);
+  --cam-severity-medium-line: rgba(110,205,232,0.5);
+  --cam-severity-medium-edge: #6ecde8;
+  --cam-severity-medium-sign: "●";
+  --cam-severity-low: #b6c6e2;
+  --cam-severity-low-fill: rgba(150,175,215,0.1);
+  --cam-severity-low-line: rgba(150,175,215,0.35);
+  --cam-severity-low-edge: #93a9cf;
+  --cam-severity-low-sign: "○";
+  --cam-severity-info: #b6c6e2;
+  --cam-severity-info-fill: transparent;
+  --cam-severity-info-line: rgba(150,175,215,0.35);
+  --cam-severity-info-edge: #93a9cf;
+  --cam-severity-info-sign: "□";
+  --cam-badge-fill: rgba(150,175,215,0.1);
+  --cam-decision-undecided: #dbe8fb;
+  --cam-decision-confirmed: #8fe0a8;
+  --cam-decision-ignored: #a9b8d6;
+  --cam-decision-false-positive: #d0c5ff;
+  --cam-decision-debt-now: #ffe08a;
+  --cam-decision-debt-later: #e3d6a4;
+  --cam-decision-merged: #8fdcf0;
+  --cam-decision-put-back: #9fd0ff;
+  --cam-decision-stale: #ffd968;
+  --cam-marker-escalated-fill: #ffd968;
+  --cam-marker-escalated-text: #04122a;
+  --cam-marker-escalated-edge: #ffd968;
+  --cam-marker-candidate: #ffe08a;
+  --cam-marker-held: #ffb8b4;
+  --cam-marker-outlier: #ffd968;
+  --cam-marker-new: #ffd968;
+  --cam-marker-stale-fill: rgba(150,175,215,0.16);
+  --cam-marker-edited: #8fe0a8;
+  /* The table */
+  --chorale-surface: rgba(3,9,22,0.62);
+  --chorale-text: #dbe8fb;
+  --chorale-text-muted: #a9c2e8;
+  --chorale-text-subtle: #9db6dd;
+  --chorale-text-disabled: #6f8fbf;
+  --chorale-border: rgba(124,196,255,0.45);
+  --chorale-divider: rgba(92,134,201,0.2);
+  --chorale-separator-color: rgba(92,134,201,0.2);
+  --chorale-header-bg: rgba(5,11,24,0.97);
+  --chorale-toolbar-bg: transparent;
+  --chorale-row-bg: transparent;
+  --chorale-row-hover-bg: rgba(130,185,255,0.14);
+  --chorale-row-selected-bg: rgba(255,154,60,0.12);
+  --chorale-row-selected-divider: rgba(255,154,60,0.4);
+  --chorale-accent: #9fd0ff;
+  --chorale-accent-contrast: #04122a;
+  --chorale-accent-strong: #7cc4ff;
+  --chorale-active-cell-outline: #bfe2ff;
+  --chorale-range-bg: rgba(255,154,60,0.12);
+  --chorale-input-bg: #08142a;
+  --chorale-input-border: rgba(124,170,230,0.6);
+  --chorale-popover-bg: #0a162c;
+  --chorale-popover-shadow: 0 10px 34px rgba(0,3,10,0.8);
+  --chorale-frozen-shadow-color: rgba(0,3,10,0.6);
+  --chorale-frozen-divider-shadow: 3px 0 4px -2px rgba(0,3,10,0.6);
+  --chorale-button-bg: rgba(20,40,80,0.62);
+  --chorale-button-disabled-bg: transparent;
+  --chorale-group-header-bg: linear-gradient(90deg, rgba(40,80,150,0.55) 0%, rgba(40,80,150,0) 100%);
+  --chorale-group-header-border: rgba(92,134,201,0.3);
+  --chorale-error: #ff9d98;
+  --chorale-badge-green-bg: rgba(143,224,168,0.12);
+  --chorale-badge-green-text: #8fe0a8;
+  --chorale-badge-yellow-bg: rgba(255,217,104,0.13);
+  --chorale-badge-yellow-text: #ffe08a;
+  --chorale-badge-red-bg: rgba(255,125,120,0.16);
+  --chorale-badge-red-text: #ffb8b4;
+  --chorale-badge-gray-bg: rgba(150,175,215,0.1);
+  --chorale-badge-gray-text: #b6c6e2;
+  --chorale-badge-default-bg: rgba(150,175,215,0.1);
+  --chorale-badge-default-text: #b6c6e2;
+  --chorale-badge-orange-bg: rgba(255,217,104,0.13);
+  --chorale-badge-orange-text: #ffe08a;
+  --chorale-badge-blue-bg: rgba(124,196,255,0.12);
+  --chorale-badge-blue-text: #9fd0ff;
+  --chorale-badge-purple-bg: rgba(185,166,255,0.12);
+  --chorale-badge-purple-text: #d0c5ff;
+  --cam-table-backdrop: radial-gradient(ellipse 90% 90% at 40% 45%, rgba(1,4,12,0.72), rgba(1,4,12,0.45) 70%, rgba(1,4,12,0.3) 100%);
+  --cam-table-frame: transparent;
+  --cam-table-head-text: #8fb4ea;
+  --cam-row-hover-band: linear-gradient(90deg, rgba(130,185,255,0.26) 0%, rgba(130,185,255,0.08) 60%, rgba(130,185,255,0) 100%);
+  --cam-row-hover-edge: rgba(200,228,255,0.6);
+  --cam-row-selected-band: linear-gradient(90deg, rgba(255,154,60,0.28) 0%, rgba(255,154,60,0.12) 60%, rgba(255,154,60,0) 100%);
+  --cam-row-selected-text: #ffffff;
+  --cam-row-selected-edge: #ff9a3c;
+  /* Type, spacing, corners and shadows */
+  --cam-font-text: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", "Camerata Sans Fallback", system-ui, sans-serif;
+  --cam-font-title: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", "Camerata Sans Fallback", system-ui, sans-serif;
+  --cam-font-code: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --cam-heading-case: uppercase;
+  --cam-label-case: uppercase;
+  --cam-heading-spacing: .06em;
+  --cam-label-spacing: .16em;
+  --cam-table-head-spacing: .02em;
+  --cam-control-spacing: .06em;
+  --cam-size-mark: 10px;
+  --cam-size-label: 11px;
+  --cam-size-small: 12px;
+  --cam-size-body: 13px;
+  --cam-size-lead: 14px;
+  --cam-size-field: 16px;
+  --cam-size-heading: 18px;
+  --cam-size-figure: 22px;
+  --cam-size-title: 34px;
+  --cam-space-1: 2px;
+  --cam-space-2: 4px;
+  --cam-space-3: 6px;
+  --cam-space-4: 8px;
+  --cam-space-5: 10px;
+  --cam-space-6: 12px;
+  --cam-space-7: 16px;
+  --cam-space-8: 24px;
+  --cam-space-9: 32px;
+  --cam-corner-small: 0;
+  --cam-corner-medium: 0;
+  --cam-corner-large: 0;
+  --cam-corner-pill: 0;
+  --cam-raise-panel: none;
+  --cam-raise-over: 0 10px 34px rgba(0,3,10,0.8);
+  --cam-raise-control: none;
+  --cam-raise-pressed: none;
+  --cam-sink-field: none;
+  --cam-glow-heading: 0 0 16px rgba(140,200,255,0.5);
+  --cam-glow-button: none;
+  /* Motion, screens, overlays and the machine */
+  --cam-time-touch: .14s;
+  --cam-time-hover: .25s;
+  --cam-time-move: .4s;
+  --cam-curve: cubic-bezier(.55,0,.1,1);
+  --cam-row-light-time: .45s;
+  --cam-menu-bar-time: .22s;
+  --cam-menu-bar-curve: cubic-bezier(.2,.8,.2,1);
+  --cam-screen-in-time: .45s;
+  --cam-screen-out-time: .3s;
+  --cam-screen-shift: 40px;
+  --cam-overlay-in-time: .4s;
+  --cam-overlay-out-time: .3s;
+  --cam-overlay-shift: -28px;
+  --cam-overlay-tint: linear-gradient(180deg, rgba(3,9,22,0.55) 0%, rgba(2,6,16,0.8) 100%);
+  --cam-overlay-blur: blur(12px) saturate(.85);
+  --cam-recede-opacity: .12;
+  --cam-recede-scale: .97;
+  --cam-recede-shift: -24px;
+  --cam-machine-cabinet: #1d3a6b;
+  --cam-machine-drum-face: #21407a;
+  --cam-machine-light: #d4e7ff;
+  --cam-machine-shadow: .85;
+  --cam-machine-veil: .28;
+  --cam-machine-veil-running: .10;
+}
+[data-look="cantus-works"] {
+  color-scheme: light;
+  /* Text, surfaces and lines */
+  --cam-text: #0F1826;
+  --cam-text-heading: #0F1826;
+  --cam-text-soft: #47536A;
+  --cam-text-faint: #5C6781;
+  --cam-text-label: #2B5580;
+  --cam-text-disabled: #6B7690;
+  --cam-text-on-solid: #FFFFFF;
+  --cam-ground: #F7F7F7;
+  --cam-window: #F7F7F7;
+  --cam-window-brightest: #E9F0FA;
+  --cam-page-tint: rgba(247,247,247,0.86);
+  --cam-side-tint: rgba(247,247,247,0.94);
+  --cam-panel: #FFFFFF;
+  --cam-panel-solid: #FFFFFF;
+  --cam-well: #EFF1F5;
+  --cam-control: #FFFFFF;
+  --cam-control-low: #FFFFFF;
+  --cam-control-quiet: #FFFFFF;
+  --cam-control-line: #7A859B;
+  --cam-control-quiet-line: rgba(15,24,38,0.14);
+  --cam-field-line: #7A859B;
+  --cam-panel-line: rgba(15,24,38,0.08);
+  --cam-divider: rgba(15,24,38,0.14);
+  --cam-divider-soft: rgba(15,24,38,0.08);
+  --cam-shade: rgba(15,24,38,0.12);
+  --cam-sheen: rgba(255,255,255,0);
+  --cam-key-text: #0F1826;
+  --cam-key-line: #7A859B;
+  /* Actions, hover, focus, selected and messages */
+  --cam-action: #2B5580;
+  --cam-action-low: #2B5580;
+  --cam-action-text: #2B5580;
+  --cam-action-text-low: #2B5580;
+  --cam-action-line: #2B5580;
+  --cam-action-fill: #E9F0FA;
+  --cam-hover-action: #1B3A56;
+  --cam-hover-text: #1B3A56;
+  --cam-hover-outline: #2B5580;
+  --cam-hover-edge: #2B5580;
+  --cam-hover-fill: #E9F0FA;
+  --cam-focus: #0C22F2;
+  --cam-focus-ring: rgba(12,34,242,0.18);
+  --cam-selected: #2B5580;
+  --cam-selected-low: #2B5580;
+  --cam-selected-text: #FFFFFF;
+  --cam-selected-fill: #E9F0FA;
+  --cam-selected-ink: #2B5580;
+  --cam-selected-outline: #2B5580;
+  --cam-selected-edge: #2B5580;
+  --cam-selected-glow: none;
+  --cam-good: #1F6B45;
+  --cam-good-strong: #1F6B45;
+  --cam-good-solid: #1F6B45;
+  --cam-good-fill: rgba(31,107,69,0.08);
+  --cam-good-line: rgba(31,107,69,0.4);
+  --cam-warn: #7A5000;
+  --cam-warn-strong: #7A5000;
+  --cam-warn-solid: #7A5000;
+  --cam-warn-fill: rgba(122,80,0,0.08);
+  --cam-warn-line: rgba(122,80,0,0.4);
+  --cam-danger: #A3262A;
+  --cam-danger-strong: #A3262A;
+  --cam-danger-solid: #A3262A;
+  --cam-danger-fill: rgba(163,38,42,0.07);
+  --cam-danger-line: rgba(163,38,42,0.4);
+  --cam-info: #2B5580;
+  --cam-info-solid: #2B5580;
+  --cam-info-fill: #E9F0FA;
+  --cam-info-line: rgba(43,85,128,0.4);
+  --cam-question: #5B3FA0;
+  --cam-question-fill: rgba(91,63,160,0.07);
+  --cam-question-line: rgba(91,63,160,0.6);
+  /* Severity, decisions and markers */
+  --cam-severity-critical: #0C22F2;
+  --cam-severity-critical-fill: #E5E8FE;
+  --cam-severity-critical-line: rgba(12,34,242,0.4);
+  --cam-severity-critical-edge: #0C22F2;
+  --cam-severity-critical-row: rgba(12,34,242,0.03);
+  --cam-severity-critical-sign: "▲";
+  --cam-severity-high: #2B5580;
+  --cam-severity-high-fill: rgba(43,85,128,0.1);
+  --cam-severity-high-line: rgba(43,85,128,0.45);
+  --cam-severity-high-edge: #2B5580;
+  --cam-severity-high-sign: "◆";
+  --cam-severity-medium: #47536A;
+  --cam-severity-medium-fill: rgba(15,24,38,0.07);
+  --cam-severity-medium-line: rgba(15,24,38,0.3);
+  --cam-severity-medium-edge: #47536A;
+  --cam-severity-medium-sign: "●";
+  --cam-severity-low: #47536A;
+  --cam-severity-low-fill: rgba(15,24,38,0.045);
+  --cam-severity-low-line: rgba(15,24,38,0.14);
+  --cam-severity-low-edge: #6B7690;
+  --cam-severity-low-sign: "○";
+  --cam-severity-info: #47536A;
+  --cam-severity-info-fill: transparent;
+  --cam-severity-info-line: rgba(15,24,38,0.14);
+  --cam-severity-info-edge: #6B7690;
+  --cam-severity-info-sign: "□";
+  --cam-badge-fill: rgba(15,24,38,0.045);
+  --cam-decision-undecided: #0F1826;
+  --cam-decision-confirmed: #1F6B45;
+  --cam-decision-ignored: #47536A;
+  --cam-decision-false-positive: #5B3FA0;
+  --cam-decision-debt-now: #7A5000;
+  --cam-decision-debt-later: #665A2E;
+  --cam-decision-merged: #2B5580;
+  --cam-decision-put-back: #1B3A56;
+  --cam-decision-stale: #7A5000;
+  --cam-marker-escalated-fill: #0F1826;
+  --cam-marker-escalated-text: #FFFFFF;
+  --cam-marker-escalated-edge: #0F1826;
+  --cam-marker-candidate: #7A5000;
+  --cam-marker-held: #A3262A;
+  --cam-marker-outlier: #7A5000;
+  --cam-marker-new: #7A5000;
+  --cam-marker-stale-fill: rgba(15,24,38,0.07);
+  --cam-marker-edited: #1F6B45;
+  /* The table */
+  --chorale-surface: #FFFFFF;
+  --chorale-text: #0F1826;
+  --chorale-text-muted: #47536A;
+  --chorale-text-subtle: #5C6781;
+  --chorale-text-disabled: #6B7690;
+  --chorale-border: rgba(15,24,38,0.14);
+  --chorale-divider: rgba(15,24,38,0.08);
+  --chorale-separator-color: rgba(15,24,38,0.08);
+  --chorale-header-bg: #FFFFFF;
+  --chorale-toolbar-bg: #FFFFFF;
+  --chorale-row-bg: #FFFFFF;
+  --chorale-row-hover-bg: #E9F0FA;
+  --chorale-row-selected-bg: #DCE7F8;
+  --chorale-row-selected-divider: #2B5580;
+  --chorale-accent: #2B5580;
+  --chorale-accent-contrast: #FFFFFF;
+  --chorale-accent-strong: #1B3A56;
+  --chorale-active-cell-outline: #0C22F2;
+  --chorale-range-bg: rgba(43,85,128,0.12);
+  --chorale-input-bg: #FFFFFF;
+  --chorale-input-border: #7A859B;
+  --chorale-popover-bg: #FFFFFF;
+  --chorale-popover-shadow: 0 6px 20px rgba(15,24,38,0.14);
+  --chorale-frozen-shadow-color: rgba(15,24,38,0.12);
+  --chorale-frozen-divider-shadow: 3px 0 4px -2px rgba(15,24,38,0.12);
+  --chorale-button-bg: #FFFFFF;
+  --chorale-button-disabled-bg: #F7F7F7;
+  --chorale-group-header-bg: #E9F0FA;
+  --chorale-group-header-border: rgba(15,24,38,0.14);
+  --chorale-error: #A3262A;
+  --chorale-badge-green-bg: rgba(31,107,69,0.08);
+  --chorale-badge-green-text: #1F6B45;
+  --chorale-badge-yellow-bg: rgba(122,80,0,0.08);
+  --chorale-badge-yellow-text: #7A5000;
+  --chorale-badge-red-bg: rgba(163,38,42,0.07);
+  --chorale-badge-red-text: #A3262A;
+  --chorale-badge-gray-bg: rgba(15,24,38,0.045);
+  --chorale-badge-gray-text: #47536A;
+  --chorale-badge-default-bg: rgba(15,24,38,0.045);
+  --chorale-badge-default-text: #47536A;
+  --chorale-badge-orange-bg: rgba(122,80,0,0.08);
+  --chorale-badge-orange-text: #7A5000;
+  --chorale-badge-blue-bg: #E9F0FA;
+  --chorale-badge-blue-text: #2B5580;
+  --chorale-badge-purple-bg: rgba(91,63,160,0.07);
+  --chorale-badge-purple-text: #5B3FA0;
+  --cam-table-backdrop: #FFFFFF;
+  --cam-table-frame: rgba(15,24,38,0.08);
+  --cam-table-head-text: #1B3A56;
+  --cam-row-hover-band: #E9F0FA;
+  --cam-row-hover-edge: rgba(43,85,128,0.45);
+  --cam-row-selected-band: #DCE7F8;
+  --cam-row-selected-text: #0F1826;
+  --cam-row-selected-edge: #2B5580;
+  /* Type, spacing, corners and shadows */
+  --cam-font-text: "Inter", "Camerata Sans Fallback", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --cam-font-title: "Inter", "Camerata Sans Fallback", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --cam-font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --cam-heading-case: none;
+  --cam-label-case: uppercase;
+  --cam-heading-spacing: -0.024em;
+  --cam-label-spacing: 0.09em;
+  --cam-table-head-spacing: .02em;
+  --cam-control-spacing: 0;
+  --cam-size-mark: 10px;
+  --cam-size-label: 11px;
+  --cam-size-small: 12px;
+  --cam-size-body: 13px;
+  --cam-size-lead: 14px;
+  --cam-size-field: 16px;
+  --cam-size-heading: 18px;
+  --cam-size-figure: 22px;
+  --cam-size-title: 34px;
+  --cam-space-1: 2px;
+  --cam-space-2: 4px;
+  --cam-space-3: 6px;
+  --cam-space-4: 8px;
+  --cam-space-5: 10px;
+  --cam-space-6: 12px;
+  --cam-space-7: 16px;
+  --cam-space-8: 24px;
+  --cam-space-9: 32px;
+  --cam-corner-small: 4px;
+  --cam-corner-medium: 8px;
+  --cam-corner-large: 12px;
+  --cam-corner-pill: 999px;
+  --cam-raise-panel: none;
+  --cam-raise-over: 0 6px 20px rgba(15,24,38,0.14);
+  --cam-raise-control: none;
+  --cam-raise-pressed: none;
+  --cam-sink-field: none;
+  --cam-glow-heading: none;
+  --cam-glow-button: none;
+  /* Motion, screens, overlays and the machine */
+  --cam-time-touch: .12s;
+  --cam-time-hover: .15s;
+  --cam-time-move: .25s;
+  --cam-curve: cubic-bezier(.22,.61,.36,1);
+  --cam-row-light-time: .15s;
+  --cam-menu-bar-time: .15s;
+  --cam-menu-bar-curve: cubic-bezier(.22,.61,.36,1);
+  --cam-screen-in-time: .2s;
+  --cam-screen-out-time: .15s;
+  --cam-screen-shift: 12px;
+  --cam-overlay-in-time: .2s;
+  --cam-overlay-out-time: .15s;
+  --cam-overlay-shift: 0px;
+  --cam-overlay-tint: rgba(15,24,38,0.32);
+  --cam-overlay-blur: blur(4px);
+  --cam-recede-opacity: 1;
+  --cam-recede-scale: 1;
+  --cam-recede-shift: 0px;
+  --cam-machine-cabinet: #C9D3E2;
+  --cam-machine-drum-face: #FFFFFF;
+  --cam-machine-light: #FFFFFF;
+  --cam-machine-shadow: .3;
+  --cam-machine-veil: .6;
+  --cam-machine-veil-running: .45;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-look] {
+    --cam-time-touch: 0s;
+    --cam-time-hover: 0s;
+    --cam-time-move: 0s;
+    --cam-row-light-time: 0s;
+    --cam-menu-bar-time: 0s;
+    --cam-screen-in-time: 0s;
+    --cam-screen-out-time: 0s;
+    --cam-screen-shift: 0px;
+    --cam-overlay-in-time: 0s;
+    --cam-overlay-out-time: 0s;
+    --cam-overlay-shift: 0px;
+    --cam-recede-scale: 1;
+    --cam-recede-shift: 0px;
+  }
+}
+/* values: end */
+</style>
+<style>
+*, ::before, ::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid; grid-template-rows: 44px minmax(0, 1fr); overflow: hidden;
+  background: var(--cam-window); color: var(--cam-text);
+  font: 400 var(--cam-size-body)/1.5 var(--cam-font-text);
+}
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--cam-focus); outline-offset: 2px; box-shadow: 0 0 0 5px var(--cam-focus-ring); }
+
+/* The bar of the preview itself. It is not part of the app. */
+.preview-bar {
+  z-index: 3; display: flex; align-items: center; gap: var(--cam-space-8); padding: 0 var(--cam-space-7);
+  background: var(--cam-panel-solid); border-bottom: 1px solid var(--cam-divider); white-space: nowrap;
+}
+.preview-bar b { font-size: var(--cam-size-small); color: var(--cam-text-heading); }
+.preview-bar fieldset { display: flex; align-items: center; gap: var(--cam-space-4); margin: 0; padding: 0; border: 0; }
+.preview-bar legend { float: left; margin-right: var(--cam-space-4); color: var(--cam-text-soft); font-size: var(--cam-size-small); }
+.preview-bar label { display: flex; align-items: center; gap: var(--cam-space-2); font-size: var(--cam-size-small); cursor: pointer; }
+.preview-bar input { accent-color: var(--cam-action); margin: 0; }
+
+/* The window. */
+.stage { position: relative; min-height: 0; overflow: hidden; isolation: isolate; }
+.machine { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; }
+.machine .body { fill: var(--cam-machine-cabinet); }
+.machine .face { fill: var(--cam-machine-drum-face); }
+.machine .mark { stroke: var(--cam-machine-light); stroke-width: 2; opacity: .22; }
+.machine .lit { stop-color: var(--cam-machine-light); }
+.machine .dark { fill: black; opacity: calc(var(--cam-machine-shadow) * .55); }
+.machine .drum { transform-box: fill-box; transform-origin: center; animation: turn 48s linear infinite; }
+.machine .drum:nth-child(3n) { animation-duration: 36s; animation-direction: reverse; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.veil { position: absolute; inset: 0; z-index: -1; }
+.veil::before { content: ""; position: absolute; inset: 0; background: var(--cam-ground); opacity: calc(.3 + var(--cam-machine-veil)); }
+.veil::after { content: ""; position: absolute; inset: 0; background: var(--cam-page-tint); }
+
+.app {
+  height: 100%; display: grid; grid-template: 44px minmax(0, 1fr) 40px / 190px minmax(0, 1fr);
+  grid-template-areas: "crumbs crumbs" "menu page" "keys keys";
+  transition: opacity var(--cam-overlay-out-time) var(--cam-curve), transform var(--cam-overlay-out-time) var(--cam-curve);
+}
+/* An open overlay lets the screen under it step back. */
+.app.receded { opacity: var(--cam-recede-opacity); transform: translateX(var(--cam-recede-shift)) scale(var(--cam-recede-scale)); transition-duration: var(--cam-overlay-in-time); }
+
+.crumbs { grid-area: crumbs; display: flex; align-items: center; gap: var(--cam-space-4); padding: 0 var(--cam-space-7); font-size: var(--cam-size-small); color: var(--cam-text-soft); }
+.crumbs span + span::before { content: "/"; margin-right: var(--cam-space-4); color: var(--cam-text-faint); }
+.crumbs [aria-current] { color: var(--cam-text-heading); }
+
+/* The menu, with both ways to show what one points at. */
+.menu { grid-area: menu; position: relative; padding: var(--cam-space-7) 0; }
+.menu-bar { position: absolute; left: 0; right: 0; top: 0; height: 36px; background: var(--cam-row-hover-band); opacity: 0; transition: transform var(--cam-menu-bar-time) var(--cam-menu-bar-curve), opacity var(--cam-menu-bar-time); }
+.menu-bar::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--cam-row-hover-edge); }
+[data-hover="slide"] .menu-bar.shown { opacity: 1; }
+.menu button {
+  position: relative; display: block; width: 100%; height: 36px; padding: 0 var(--cam-space-7); border: 0; background: none;
+  text-align: left; cursor: pointer; color: var(--cam-text-soft); font-family: var(--cam-font-title); font-weight: 600;
+  font-size: var(--cam-size-body); letter-spacing: var(--cam-control-spacing); text-transform: var(--cam-heading-case);
+  transition: color var(--cam-time-hover) var(--cam-curve);
+}
+.menu button:focus-visible { outline-offset: -3px; box-shadow: none; }
+.menu button:hover, .menu button[aria-current] { color: var(--cam-text-heading); }
+.menu button span { position: relative; }
+
+/* The light on a line: a band from the left that fades out, and a thin bright edge. */
+.lit-line::before, .lit-line::after { content: ""; position: absolute; opacity: 0; transition: opacity var(--cam-row-light-time) var(--cam-curve); }
+.lit-line::before { inset: 0; background: var(--cam-row-hover-band); }
+.lit-line::after { inset: 0 auto 0 0; width: 3px; background: var(--cam-row-hover-edge); }
+.lit-line:hover::before, .lit-line:hover::after, .lit-line.is-hover::before, .lit-line.is-hover::after { opacity: 1; }
+[data-hover="slide"] .menu .lit-line:not([aria-current])::before, [data-hover="slide"] .menu .lit-line:not([aria-current])::after { opacity: 0; }
+.lit-line[aria-current]::before, .lit-line[aria-selected="true"]::before { opacity: 1; background: var(--cam-row-selected-band); box-shadow: var(--cam-selected-glow); }
+.lit-line[aria-current]::after, .lit-line[aria-selected="true"]::after { opacity: 1; background: var(--cam-row-selected-edge); }
+
+/* Screens lie on one another; one is shown. */
+.page { grid-area: page; min-width: 0; min-height: 0; display: grid; overflow: hidden; }
+.screen {
+  grid-area: 1 / 1; min-width: 0; min-height: 0; padding: var(--cam-space-7); visibility: hidden; opacity: 0; transform: translateX(var(--cam-screen-shift));
+  transition: opacity var(--cam-screen-out-time) var(--cam-curve), transform var(--cam-screen-out-time) var(--cam-curve), visibility 0s var(--cam-screen-out-time);
+}
+.screen.gone { transform: translateX(calc(var(--cam-screen-shift) * -1)); }
+.screen.on { visibility: visible; opacity: 1; transform: none; transition-duration: var(--cam-screen-in-time), var(--cam-screen-in-time), 0s; transition-delay: 0s; }
+
+h1, h2, h3, .label { font-family: var(--cam-font-title); font-weight: 600; color: var(--cam-text-heading); }
+h1 { font-size: var(--cam-size-heading); line-height: 28px; letter-spacing: var(--cam-heading-spacing); text-transform: var(--cam-heading-case); text-shadow: var(--cam-glow-heading); }
+h2 { font-size: var(--cam-size-lead); line-height: 20px; }
+h3, .label { font-size: var(--cam-size-label); line-height: 16px; letter-spacing: var(--cam-label-spacing); text-transform: var(--cam-label-case); color: var(--cam-text-label); }
+.soft { color: var(--cam-text-soft); }
+.faint { color: var(--cam-text-faint); }
+code, .code { font-family: var(--cam-font-code); font-size: var(--cam-size-small); }
+
+/* Findings: the filters, the one table, the details. */
+.findings { display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 370px; grid-template-areas: "head head" "filters details" "table details"; gap: var(--cam-space-6) var(--cam-space-8); }
+.head { grid-area: head; display: flex; align-items: center; gap: var(--cam-space-6); height: 32px; }
+.head p { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.filters { grid-area: filters; display: grid; gap: var(--cam-space-4); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--cam-space-3); }
+.chip {
+  height: 26px; padding: 0 var(--cam-space-5); border: 1px solid var(--cam-control-quiet-line); border-radius: var(--cam-corner-pill); background: var(--cam-control-quiet);
+  color: var(--cam-text-soft); font-size: var(--cam-size-small); cursor: pointer; white-space: nowrap;
+  transition: color var(--cam-time-hover) var(--cam-curve), border-color var(--cam-time-hover) var(--cam-curve), background-color var(--cam-time-hover) var(--cam-curve);
+}
+.chip:hover, .chip.is-hover { color: var(--cam-hover-text); border-color: var(--cam-hover-outline); }
+.chip[aria-pressed="true"] { background: var(--cam-selected); border-color: var(--cam-selected-outline); color: var(--cam-selected-text); box-shadow: inset 0 -2px 0 var(--cam-selected-edge); }
+.chip b { font-weight: 600; margin-left: var(--cam-space-2); font-variant-numeric: tabular-nums; }
+
+.table { grid-area: table; min-height: 0; overflow: auto; background: var(--cam-table-backdrop); border: 1px solid var(--cam-table-frame); border-radius: var(--cam-corner-medium); }
+.row { position: relative; display: grid; grid-template-columns: 96px minmax(0, 1fr) 210px 124px; align-items: center; height: 40px; padding: 0 var(--cam-space-6); gap: var(--cam-space-6); border-bottom: 1px solid var(--chorale-divider); color: var(--chorale-text); background: var(--chorale-row-bg); cursor: pointer; }
+.row > * { position: relative; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row:focus-visible { outline: 2px solid var(--chorale-active-cell-outline); outline-offset: -2px; box-shadow: none; }
+.row[aria-selected="true"] { color: var(--cam-row-selected-text); border-bottom-color: var(--chorale-row-selected-divider); }
+.row .code { color: var(--chorale-text-muted); }
+.row[aria-selected="true"] .code { color: inherit; }
+.row.top { position: sticky; top: 0; z-index: 1; height: 30px; cursor: default; background: var(--chorale-header-bg); border-bottom-color: var(--chorale-border); color: var(--cam-table-head-text); font-family: var(--cam-font-title); font-weight: 600; font-size: var(--cam-size-label); letter-spacing: var(--cam-table-head-spacing); text-transform: var(--cam-heading-case); }
+
+/* Badges: a word, a colour and in the new looks a sign. */
+.badge { display: inline-flex; align-items: center; justify-content: center; height: 20px; min-width: 84px; padding: 0 var(--cam-space-4); border: 1px solid; border-radius: var(--cam-corner-small); font-size: var(--cam-size-label); font-weight: 600; }
+.badge::before { white-space: pre; }
+.badge.critical { color: var(--cam-severity-critical); background: var(--cam-severity-critical-fill); border-color: var(--cam-severity-critical-line); }
+.badge.critical::before { content: var(--cam-severity-critical-sign) " "; }
+.badge.high { color: var(--cam-severity-high); background: var(--cam-severity-high-fill); border-color: var(--cam-severity-high-line); }
+.badge.high::before { content: var(--cam-severity-high-sign) " "; }
+.badge.medium { color: var(--cam-severity-medium); background: var(--cam-severity-medium-fill); border-color: var(--cam-severity-medium-line); }
+.badge.medium::before { content: var(--cam-severity-medium-sign) " "; }
+.badge.low { color: var(--cam-severity-low); background: var(--cam-severity-low-fill); border-color: var(--cam-severity-low-line); }
+.badge.low::before { content: var(--cam-severity-low-sign) " "; }
+.badge.info { color: var(--cam-severity-info); background: var(--cam-severity-info-fill); border-color: var(--cam-severity-info-line); }
+.badge.info::before { content: var(--cam-severity-info-sign) " "; }
+.decision { font-size: var(--cam-size-small); font-weight: 600; }
+.decision.undecided { color: var(--cam-decision-undecided); font-weight: 400; }
+.decision.confirmed { color: var(--cam-decision-confirmed); }
+.decision.ignored { color: var(--cam-decision-ignored); }
+.decision.false-positive { color: var(--cam-decision-false-positive); }
+.decision.debt-now { color: var(--cam-decision-debt-now); }
+.decision.debt-later { color: var(--cam-decision-debt-later); }
+.decision.merged { color: var(--cam-decision-merged); }
+.decision.put-back { color: var(--cam-decision-put-back); }
+.decision.stale { color: var(--cam-decision-stale); }
+.marker { font-size: var(--cam-size-label); font-weight: 600; }
+.marker.escalated { padding: 1px var(--cam-space-4); border-radius: var(--cam-corner-pill); background: var(--cam-marker-escalated-fill); color: var(--cam-marker-escalated-text); }
+.marker.held { color: var(--cam-marker-held); }
+.marker.new { color: var(--cam-marker-new); }
+.marker.edited { color: var(--cam-marker-edited); }
+.marker.moved { padding: 1px var(--cam-space-4); background: var(--cam-marker-stale-fill); border-radius: var(--cam-corner-pill); }
+
+.panel { background: var(--cam-panel); border: 1px solid var(--cam-panel-line); border-radius: var(--cam-corner-medium); box-shadow: var(--cam-raise-panel); padding: var(--cam-space-7) var(--cam-space-7) var(--cam-space-7) var(--cam-space-8); }
+.details { grid-area: details; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--cam-space-6); }
+.details h2 { min-height: 40px; }
+.details .line { display: flex; align-items: center; gap: var(--cam-space-5); }
+.details section { display: grid; gap: var(--cam-space-2); }
+.well { padding: var(--cam-space-5) var(--cam-space-6); background: var(--cam-well); border: 1px solid var(--cam-panel-line); border-radius: var(--cam-corner-small); overflow: auto; white-space: pre; }
+.well mark { display: inline-block; min-width: 100%; background: var(--cam-action-fill); color: inherit; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--cam-space-4); }
+.details .actions { margin-top: auto; padding-top: var(--cam-space-6); border-top: 1px solid var(--cam-divider); }
+
+/* Buttons and fields. */
+.btn {
+  height: 32px; padding: 0 var(--cam-space-7); border: 1px solid var(--cam-control-line); border-radius: var(--cam-corner-medium); cursor: pointer;
+  background: linear-gradient(180deg, var(--cam-control), var(--cam-control-low)); color: var(--cam-text); box-shadow: var(--cam-raise-control); white-space: nowrap;
+  font-family: var(--cam-font-title); font-weight: 600; font-size: var(--cam-size-small); letter-spacing: var(--cam-control-spacing);
+  transition: border-color var(--cam-time-hover) var(--cam-curve), color var(--cam-time-hover) var(--cam-curve), background-color var(--cam-time-hover) var(--cam-curve);
+}
+.btn:hover, .btn.is-hover { border-color: var(--cam-hover-outline); color: var(--cam-hover-text); }
+.btn:active, .btn.is-pressed { box-shadow: var(--cam-raise-pressed); }
+.btn.main { background: linear-gradient(180deg, var(--cam-action), var(--cam-action-low)); border-color: transparent; color: var(--cam-text-on-solid); text-shadow: var(--cam-glow-button); }
+.btn.main:hover, .btn.main.is-hover { background: var(--cam-hover-action); }
+.btn.danger { background: var(--cam-danger-solid); border-color: transparent; color: var(--cam-text-on-solid); }
+.btn.is-focus, .field.is-focus { outline: 2px solid var(--cam-focus); outline-offset: 2px; box-shadow: 0 0 0 5px var(--cam-focus-ring); }
+.btn:disabled { background: transparent; border-color: var(--cam-divider); color: var(--cam-text-disabled); box-shadow: none; text-shadow: none; cursor: default; }
+.link { padding: 0; border: 0; background: none; color: var(--cam-action-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link:hover { color: var(--cam-hover-text); }
+.field { width: 100%; height: 32px; padding: 0 var(--cam-space-5); background: var(--cam-well); border: 1px solid var(--cam-field-line); border-radius: var(--cam-corner-small); box-shadow: var(--cam-sink-field); font-size: var(--cam-size-body); }
+textarea.field { height: 84px; padding: var(--cam-space-4) var(--cam-space-5); resize: none; }
+.field::placeholder { color: var(--cam-text-faint); opacity: 1; }
+.field:hover { border-color: var(--cam-hover-outline); }
+.field.bad { border-color: var(--cam-danger-strong); }
+.field:disabled { color: var(--cam-text-disabled); border-color: var(--cam-divider-soft); }
+.search { width: 210px; height: 28px; }
+.form { display: grid; gap: var(--cam-space-2); }
+.form.check { display: flex; align-items: center; gap: var(--cam-space-4); }
+.form.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--cam-action); }
+
+/* What a page says when there is nothing or when it failed. */
+.message { display: grid; align-content: center; justify-items: start; gap: var(--cam-space-6); max-width: 560px; height: 100%; margin-left: 8%; }
+.note { padding: var(--cam-space-4) var(--cam-space-6); border: 1px solid; border-radius: var(--cam-corner-small); font-size: var(--cam-size-small); }
+.note.good { color: var(--cam-good); background: var(--cam-good-fill); border-color: var(--cam-good-line); }
+.note.warn { color: var(--cam-warn); background: var(--cam-warn-fill); border-color: var(--cam-warn-line); }
+.note.danger { color: var(--cam-danger); background: var(--cam-danger-fill); border-color: var(--cam-danger-line); }
+.note.info { color: var(--cam-info); background: var(--cam-info-fill); border-color: var(--cam-info-line); }
+.note.question { color: var(--cam-question); background: var(--cam-question-fill); border-color: var(--cam-question-line); }
+.none { padding: var(--cam-space-9); display: grid; justify-items: start; gap: var(--cam-space-5); color: var(--chorale-text-muted); }
+
+/* All the parts on one page. */
+.parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cam-space-8); align-content: start; overflow: auto; }
+.parts > * { display: grid; gap: var(--cam-space-5); align-content: start; }
+.parts .wide { grid-column: 1 / -1; }
+.parts .table { grid-area: auto; }
+.parts .row { cursor: default; }
+.wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cam-space-5); }
+.swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--cam-space-5); font-size: var(--cam-size-label); }
+.swatches i { display: block; height: 28px; border: 1px solid var(--cam-divider); }
+
+.keys { grid-area: keys; display: flex; align-items: center; justify-content: flex-end; gap: var(--cam-space-8); padding: 0 var(--cam-space-7); font-size: var(--cam-size-small); color: var(--cam-text-soft); border-top: 1px solid var(--cam-divider-soft); white-space: nowrap; }
+kbd { display: inline-block; min-width: 22px; height: 20px; padding: 0 var(--cam-space-3); margin-right: var(--cam-space-3); border: 1px solid var(--cam-key-line); border-radius: var(--cam-corner-small); color: var(--cam-key-text); font: 600 var(--cam-size-label)/18px var(--cam-font-text); text-align: center; }
+
+/* The overlay. */
+.overlay {
+  position: absolute; inset: 0; z-index: 2; display: grid; align-content: center; padding-left: 14%; visibility: hidden; opacity: 0;
+  background: var(--cam-overlay-tint); backdrop-filter: var(--cam-overlay-blur);
+  transition: opacity var(--cam-overlay-out-time) var(--cam-curve), visibility 0s var(--cam-overlay-out-time);
+}
+.overlay.open { visibility: visible; opacity: 1; transition-duration: var(--cam-overlay-in-time), 0s; transition-delay: 0s; }
+.sheet {
+  width: 520px; display: grid; gap: var(--cam-space-7); padding: var(--cam-space-8); background: var(--cam-panel); border: 1px solid var(--cam-panel-line); border-radius: var(--cam-corner-large); box-shadow: var(--cam-raise-over);
+  transform: translateX(var(--cam-overlay-shift)); transition: transform var(--cam-overlay-out-time) var(--cam-curve);
+}
+/* Where a panel lets the page through, the overlay's own tint does the covering. */
+[data-look="today"] .sheet { background: var(--cam-panel-solid); }
+.overlay.open .sheet { transform: none; transition-duration: var(--cam-overlay-in-time); }
+.choices { display: grid; }
+.choices button { position: relative; height: 36px; padding: 0 var(--cam-space-6); border: 0; background: none; text-align: left; cursor: pointer; }
+.choices button > * { position: relative; }
+
+@media (max-width: 1200px) {
+  .app { grid-template-columns: 160px minmax(0, 1fr); }
+  .findings { grid-template-columns: minmax(0, 1fr) 300px; column-gap: var(--cam-space-7); }
+  .row { grid-template-columns: 92px minmax(0, 1fr) 112px; }
+  .row .place { display: none; }
+  .preview-bar { gap: var(--cam-space-7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="preview-bar">
+  <b>Preview</b>
+  <fieldset id="looks"><legend>Look</legend>
+    <label><input type="radio" name="look" value="today"> Today</label>
+    <label><input type="radio" name="look" value="scifi" checked> Sci-fi</label>
+    <label><input type="radio" name="look" value="cantus-works"> Cantus Works</label>
+  </fieldset>
+  <fieldset id="hovers"><legend>Menu, when pointing</legend>
+    <label><input type="radio" name="hover" value="fade" checked> Fades in place</label>
+    <label><input type="radio" name="hover" value="slide"> Bar slides along</label>
+  </fieldset>
+</header>
+
+<div class="stage">
+  <svg class="machine" viewBox="0 0 1440 856" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <radialGradient id="glow" cx="62%" cy="34%" r="62%"><stop class="lit" offset="0" stop-opacity=".34"/><stop class="lit" offset="1" stop-opacity="0"/></radialGradient>
+    </defs>
+    <rect class="body" width="1440" height="856"/>
+    <g id="drums"></g>
+    <rect width="1440" height="856" fill="url(#glow)"/>
+  </svg>
+  <div class="veil"></div>
+
+  <div class="app" id="app">
+    <nav class="crumbs" aria-label="Where you are"><span>Projects</span><span>Tidewater Shop</span><span aria-current="page" id="crumb">Findings</span></nav>
+    <nav class="menu" aria-label="Pages" id="menu">
+      <div class="menu-bar" id="bar"></div>
+      <button class="lit-line" data-page="findings" aria-current="page"><span>Findings</span></button>
+      <button class="lit-line" data-page="parts"><span>Parts</span></button>
+      <button class="lit-line" data-page="empty"><span>Nothing found</span></button>
+      <button class="lit-line" data-page="error"><span>Stopped</span></button>
+    </nav>
+
+    <main class="page">
+      <section class="screen findings on" id="findings" aria-label="Findings">
+        <div class="head">
+          <h1>Findings</h1><p class="soft" id="count" role="status"></p>
+          <input class="field search" id="search" type="search" placeholder="Search rule, file or text" aria-label="Search">
+        </div>
+        <div class="filters">
+          <div class="chips" id="by-decision" role="group" aria-label="Decision"></div>
+          <div class="chips" id="by-severity" role="group" aria-label="Severity"></div>
+        </div>
+        <div class="table" role="grid" aria-label="Findings" id="table"></div>
+        <aside class="panel details" aria-label="The finding" id="details"></aside>
+      </section>
+
+      <section class="screen parts" id="parts" aria-label="Parts" tabindex="-1">
+        <div><h3>Buttons</h3>
+          <div class="wrap"><button class="btn main">Confirm</button><button class="btn main is-hover">Pointed at</button><button class="btn main is-focus">Keyboard</button><button class="btn main" disabled>Off</button></div>
+          <div class="wrap"><button class="btn">Export</button><button class="btn is-hover">Pointed at</button><button class="btn is-focus">Keyboard</button><button class="btn" disabled>Off</button></div>
+          <div class="wrap"><button class="btn danger">Delete inspection</button><button class="link">Show the rule</button></div>
+          <div class="wrap"><button class="chip" aria-pressed="false">At rest</button><button class="chip is-hover" aria-pressed="false">Pointed at</button><button class="chip" aria-pressed="true">Selected</button></div>
+        </div>
+        <div><h3>Fields</h3>
+          <input class="field" aria-label="Empty field" placeholder="Name of the client">
+          <input class="field is-focus" aria-label="Field with the keyboard" value="Tidewater Shop">
+          <div class="form"><input class="field bad" aria-label="Field with a mistake" aria-describedby="bad" value="31 June"><span class="faint" id="bad" style="color: var(--cam-danger)">June has 30 days.</span></div>
+          <div class="wrap" style="flex-wrap: nowrap"><select class="field" aria-label="Order"><option>Critical first</option><option>Area first</option></select><input class="field" aria-label="Field that is off" value="Off" disabled></div>
+          <label class="form check"><input type="checkbox" checked> Add the evidence</label>
+        </div>
+        <div><h3>Severity</h3>
+          <div class="wrap"><span class="badge critical">Critical</span><span class="badge high">High</span><span class="badge medium">Medium</span><span class="badge low">Low</span><span class="badge info">Info</span></div>
+          <h3>Decisions</h3>
+          <div class="wrap"><span class="decision undecided">Unresolved</span><span class="decision confirmed">Confirmed</span><span class="decision ignored">Ignored</span><span class="decision false-positive">False positive</span><span class="decision debt-now">Tech debt now</span><span class="decision debt-later">Tech debt later</span><span class="decision merged">Merged</span><span class="decision put-back">Put back</span></div>
+          <h3>Markers</h3>
+          <div class="wrap"><span class="marker escalated">Escalated</span><span class="marker held">Held</span><span class="marker new">New since 11-05</span><span class="marker moved">Moved</span><span class="marker edited">Edited</span><span class="decision stale">Decision is out of date</span></div>
+        </div>
+        <div><h3>Messages</h3>
+          <div class="note good">The export is saved.</div><div class="note warn">Two places changed after the decision.</div><div class="note danger">The report could not be written.</div><div class="note info">The next inspection reads only what changed.</div><div class="note question">One rule is waiting for an answer.</div>
+        </div>
+        <div class="wide"><h3>A line at rest, pointed at and selected</h3>
+          <div class="table" role="grid" aria-label="The three states of a line" id="states"></div>
+        </div>
+        <div class="wide"><h3>The background: cabinet, drum face, light</h3>
+          <div class="swatches"><div><i style="background: var(--cam-machine-cabinet)"></i>Cabinet</div><div><i style="background: var(--cam-machine-drum-face)"></i>Drum face</div><div><i style="background: var(--cam-machine-light)"></i>Light</div><div><i style="background: rgb(0 0 0 / var(--cam-machine-shadow))"></i>Shadow strength</div></div>
+        </div>
+      </section>
+
+      <section class="screen" id="empty" aria-label="Nothing found" tabindex="-1">
+        <div class="message"><h3>Inspection 4</h3><h1>Nothing found</h1>
+          <p class="soft">All 48 rules were checked in 212 files, and every place follows them. The report says so and lists what was read.</p>
+          <div class="actions"><button class="btn main">Export the report</button><button class="btn">See what was read</button></div></div>
+      </section>
+
+      <section class="screen" id="error" aria-label="Stopped" tabindex="-1">
+        <div class="message"><h3>Inspection 5</h3><h1>The inspection stopped</h1>
+          <div class="note danger" role="alert">The connection was lost after 31 of 48 rules.</div>
+          <p class="soft">The 31 finished rules are saved. Going on checks only the other 17.</p>
+          <div class="actions"><button class="btn main">Go on</button><button class="btn">Show the log</button></div></div>
+      </section>
+    </main>
+
+    <footer class="keys" aria-label="Keys"><span><kbd>↑</kbd><kbd>↓</kbd>Move</span><span><kbd>Enter</kbd>Decide</span><span><kbd>/</kbd>Search</span><span><kbd>Esc</kbd>Back</span></footer>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="form"><h3 id="sheet-rule"></h3><h1 id="sheet-title">Decide</h1></div>
+      <div class="choices" role="listbox" aria-label="Decision" id="choices"></div>
+      <label class="form"><span class="label">Reason</span><textarea class="field" id="reason" placeholder="Goes into the report"></textarea></label>
+      <div class="actions"><button class="btn main" id="save">Save</button><button class="btn" id="cancel">Cancel</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+const SEVERITIES = ["Critical", "High", "Medium", "Low", "Info"];
+const DECISIONS = ["Unresolved", "Confirmed", "Ignored", "False positive", "Tech debt now", "Tech debt later"];
+const CLASS = { "Unresolved": "undecided", "Confirmed": "confirmed", "Ignored": "ignored", "False positive": "false-positive", "Tech debt now": "debt-now", "Tech debt later": "debt-later" };
+const row = (severity, title, place, rule, decision, why, fix, code) => ({ severity, title, place, rule, decision, why, fix, code });
+const PAY = ["async function refund(id) {", "  const order = await find(id);", "  return pay(order.total);", "}"];
+const LIST = ["export function OrderList({ orders }) {", "  const open = orders.filter(isOpen);", "  return open.map(toLine);", "}"];
+const FINDINGS = [
+  row("Critical", "Refunds do not check who is asking", "src/pay/refund.ts:41", "Access", "Unresolved", "Anyone who is signed in can send money back for any order.", "Check that the order belongs to the shop of the person who asks.", PAY),
+  row("Critical", "A payment key is in the source code", "src/pay/client.ts:7", "Secrets", "Confirmed", "Everyone with the code can use the key.", "Read it from the settings of the server and replace the key.", PAY),
+  row("High", "Orders load customers one by one", "src/orders/list.tsx:88", "Speed", "Unresolved", "A page with 50 orders asks the database 51 times.", "Load the customers with the orders in one question.", LIST),
+  row("High", "A failed payment is shown as done", "src/pay/result.ts:23", "Errors", "Unresolved", "The shop sends goods that were not paid for.", "Show the failure and keep the order open.", PAY),
+  row("High", "Uploads have no size limit", "src/files/upload.ts:15", "Input", "Tech debt now", "One large file can stop the server.", "Refuse files over 20 MB before reading them.", PAY),
+  row("Medium", "Prices are added as fractions", "src/cart/total.ts:12", "Numbers", "Unresolved", "Totals can be off by a cent.", "Count in cents.", LIST),
+  row("Medium", "Two dialogs trap the keyboard", "src/ui/dialog.tsx:60", "Keyboard", "Unresolved", "People without a mouse cannot leave them.", "Close them with Escape and give the keyboard back.", LIST),
+  row("Medium", "The search asks on every letter", "src/search/box.tsx:34", "Speed", "Tech debt later", "Slow typing makes many needless requests.", "Wait until the typing stops.", LIST),
+  row("Medium", "Old orders are never removed", "src/orders/archive.ts:9", "Data", "Confirmed", "Personal data stays longer than the policy says.", "Remove them after the time the policy gives.", PAY),
+  row("Low", "Three names for the same date format", "src/util/date.ts:18", "Naming", "Ignored", "One has to look up which one is meant.", "Keep one name.", LIST),
+  row("Low", "A test sleeps for two seconds", "test/cart.test.ts:71", "Tests", "Unresolved", "The tests take longer than they need to.", "Wait for the event itself.", LIST),
+  row("Low", "The empty cart has no way back", "src/cart/empty.tsx:5", "Screens", "False positive", "People have to use the browser's back button.", "Add a link to the shop.", LIST),
+  row("Info", "The shop uses two icon sets", "src/ui/icons.ts:1", "Look", "Unresolved", "Nothing breaks. It is good to know for the next redesign.", "Pick one when the screens are redone.", LIST),
+];
+let chosen = FINDINGS[0], decision = "All", severity = "All", words = "";
+
+const badge = (s) => el("span", `badge ${s.toLowerCase()}`, s);
+const verdict = (d) => el("span", `decision ${CLASS[d]}`, d);
+function line(f) {
+  const r = el("div", "row lit-line");
+  r.setAttribute("role", "row");
+  const first = el("span"); first.append(badge(f.severity));
+  const last = el("span"); last.append(verdict(f.decision));
+  r.append(first, el("span", "", f.title), el("span", "place code", f.place), last);
+  for (const c of r.children) c.setAttribute("role", "gridcell");
+  return r;
+}
+function head() {
+  const r = el("div", "row top");
+  r.setAttribute("role", "row");
+  r.append(el("span", "", "Severity"), el("span", "", "Finding"), el("span", "place", "Place"), el("span", "", "Decision"));
+  for (const c of r.children) c.setAttribute("role", "columnheader");
+  return r;
+}
+const fits = (f) => (decision === "All" || f.decision === decision) && (severity === "All" || f.severity === severity) && `${f.title} ${f.place} ${f.rule}`.toLowerCase().includes(words);
+
+function chips(box, names, now, count, pick) {
+  box.replaceChildren(...names.map((n) => {
+    const b = el("button", "chip", n);
+    b.append(el("b", "", count(n)));
+    b.setAttribute("aria-pressed", n === now);
+    b.onclick = () => { pick(n); draw(); [...box.children].find((c) => c.firstChild.data === n).focus(); };
+    return b;
+  }));
+}
+function draw(focus) {
+  const shown = FINDINGS.filter(fits);
+  if (!shown.includes(chosen)) chosen = shown[0] || null;
+  const open = FINDINGS.filter((f) => f.decision === "Unresolved").length;
+  $("count").textContent = `${shown.length} of ${FINDINGS.length} shown, ${open} without a decision`;
+  chips($("by-decision"), ["All", ...DECISIONS], decision, (n) => FINDINGS.filter((f) => n === "All" || f.decision === n).length, (n) => (decision = n));
+  chips($("by-severity"), ["All", ...SEVERITIES], severity, (n) => FINDINGS.filter((f) => n === "All" || f.severity === n).length, (n) => (severity = n));
+  const rows = shown.map((f) => {
+    const r = line(f);
+    r.setAttribute("aria-selected", f === chosen);
+    r.tabIndex = f === chosen ? 0 : -1;
+    r.onclick = () => { chosen = f; draw(true); };
+    return r;
+  });
+  $("table").replaceChildren(head(), ...rows);
+  if (!shown.length) {
+    const none = el("div", "none");
+    const clear = el("button", "btn", "Clear the filters");
+    clear.onclick = () => { decision = severity = "All"; words = $("search").value = ""; draw(true); };
+    none.append(el("p", "", "No finding matches these filters."), clear);
+    $("table").append(none);
+  }
+  if (focus && chosen) rows[shown.indexOf(chosen)].focus();
+  details();
+}
+function part(title, ...inside) { const s = el("section"); s.append(el("h3", "", title), ...inside); return s; }
+function details() {
+  if (!chosen) { $("details").replaceChildren(el("h2", "", "No finding selected"), el("p", "soft", "Pick a line of the table to read it here.")); return; }
+  const f = chosen, top = el("div", "line"), code = el("div", "well code");
+  top.append(badge(f.severity), verdict(f.decision));
+  f.code.forEach((text, i) => code.append(i ? "\n" : "", i === 2 ? el("mark", "", text) : text));
+  const actions = el("div", "actions");
+  const yes = el("button", "btn main", "Confirm"), more = el("button", "btn", "Decide");
+  yes.onclick = () => { f.decision = "Confirmed"; draw(true); };
+  more.onclick = openSheet;
+  actions.append(yes, more);
+  $("details").replaceChildren(top, el("h2", "", f.title), part("Place", el("span", "code", f.place), code), part("Why it matters", el("p", "", f.why)), part("What to do", el("p", "", f.fix)), actions);
+}
+
+// The overlay: the screen under it steps back and cannot be used until it closes.
+let picked = "Ignored", back = null;
+function openSheet() {
+  back = document.activeElement;
+  picked = "Ignored";
+  $("sheet-rule").textContent = chosen.title;
+  $("reason").value = "";
+  drawChoices();
+  $("app").inert = true;
+  $("app").classList.add("receded");
+  $("overlay").classList.add("open");
+  $("choices").querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+}
+function closeSheet() {
+  $("app").inert = false;
+  $("app").classList.remove("receded");
+  $("overlay").classList.remove("open");
+  if (back && back.isConnected) back.focus(); else draw(true);
+}
+function drawChoices(focus) {
+  $("choices").replaceChildren(...DECISIONS.slice(1).map((d) => {
+    const b = el("button", "lit-line");
+    b.append(verdict(d));
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", d === picked);
+    b.tabIndex = d === picked ? 0 : -1;
+    b.onclick = () => { picked = d; drawChoices(true); };
+    return b;
+  }));
+  if (focus) $("choices").querySelector('[aria-selected="true"]').focus();
+}
+$("save").onclick = () => { chosen.decision = picked; draw(); back = null; closeSheet(); };
+$("cancel").onclick = closeSheet;
+
+// Pages and the menu's sliding bar.
+function show(name) {
+  const now = document.querySelector(".screen.on");
+  if (now.id === name) return;
+  for (const s of document.querySelectorAll(".screen")) s.classList.remove("gone");
+  now.classList.replace("on", "gone");
+  $(name).classList.add("on");
+  for (const b of $("menu").querySelectorAll("button")) {
+    if (b.dataset.page === name) { b.setAttribute("aria-current", "page"); $("crumb").textContent = b.textContent; } else b.removeAttribute("aria-current");
+  }
+}
+const slideTo = (b) => { $("bar").style.transform = `translateY(${b.offsetTop}px)`; $("bar").classList.add("shown"); };
+const rest = () => { slideTo($("menu").querySelector("[aria-current]")); $("bar").classList.remove("shown"); };
+for (const b of $("menu").querySelectorAll("button")) {
+  b.onclick = () => show(b.dataset.page);
+  b.onpointerenter = b.onfocus = () => slideTo(b);
+}
+$("menu").onpointerleave = rest;
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && $("overlay").classList.contains("open")) {
+    // Keep the keyboard inside the overlay, the preview's own bar included.
+    const stops = [...$("overlay").querySelectorAll("button, textarea")].filter((b) => b.tabIndex >= 0);
+    const at = stops.indexOf(document.activeElement);
+    e.preventDefault();
+    stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length].focus();
+    return;
+  }
+  const typing = e.target.matches("input:not([type=radio]):not([type=checkbox]), textarea, select");
+  if (e.key === "Escape") { if ($("overlay").classList.contains("open")) closeSheet(); else show("findings"); return; }
+  if (typing || e.target.type === "radio") return;
+  const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+  if ($("overlay").classList.contains("open")) {
+    if (step && e.target.closest("#choices")) { const all = DECISIONS.slice(1); picked = all[(all.indexOf(picked) + step + all.length) % all.length]; drawChoices(true); e.preventDefault(); }
+    return;
+  }
+  if (step && e.target.closest("#menu")) { const all = [...$("menu").querySelectorAll("button")]; all[(all.indexOf(e.target.closest("button")) + step + all.length) % all.length].focus(); e.preventDefault(); return; }
+  if (!$("findings").classList.contains("on")) return;
+  if (step && chosen) { const all = FINDINGS.filter(fits); chosen = all[Math.min(all.length - 1, Math.max(0, all.indexOf(chosen) + step))]; draw(true); e.preventDefault(); }
+  if (e.key === "Enter" && e.target.closest(".row")) { openSheet(); e.preventDefault(); }
+  if (e.key === "/") { $("search").focus(); e.preventDefault(); }
+});
+$("search").oninput = (e) => { words = e.target.value.toLowerCase(); draw(); };
+$("looks").onchange = (e) => { document.documentElement.dataset.look = e.target.value; };
+$("hovers").onchange = (e) => { document.documentElement.dataset.hover = e.target.value; rest(); };
+
+// A flat stand-in for the 3D machine (#1176): only to see its four colours behind the screens.
+const drums = [];
+for (let y = 0; y < 4; y++) for (let x = 0; x < 8; x++) {
+  const cx = 90 + x * 180, cy = 100 + y * 218;
+  const ticks = Array.from({ length: 26 }, (_, i) => { const a = (i / 26) * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a); return `<path class="mark" d="M${cx + c * 62} ${cy + s * 62}L${cx + c * 72} ${cy + s * 72}"/>`; }).join("");
+  drums.push(`<g><circle class="dark" cx="${cx + 6}" cy="${cy + 10}" r="86"/><g class="drum"><circle class="face" cx="${cx}" cy="${cy}" r="80"/>${ticks}<path class="mark" d="M${cx} ${cy}V${cy - 50}"/></g></g>`);
+}
+$("drums").innerHTML = drums.join("");
+
+const three = [FINDINGS[0], FINDINGS[2], FINDINGS[5]].map(line);
+three[1].classList.add("is-hover");
+three[2].setAttribute("aria-selected", "true");
+$("states").append(head(), ...three);
+draw();
+rest();
+</script>
+</body>
+</html>

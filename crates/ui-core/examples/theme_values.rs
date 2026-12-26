@@ -5,7 +5,7 @@
 //!     cargo run -q -p camerata-ui-core --example theme_values -- still ':root'
 
 use camerata_ui_core::theme_values::{
-    css_variables, groups, reduced_motion_css, Light, Look, Source, NEAR,
+    css_variables, groups, preview_css, reduced_motion_css, Light, Look, Source, NEAR,
 };
 use serde_json::{json, Value as Json};
 
@@ -46,6 +46,12 @@ fn main() {
     let look = |key: &str| Look::ALL.into_iter().find(|l| l.key() == key);
     match args.as_slice() {
         ["json"] => println!("{:#}", as_json()),
+        ["preview", page] => {
+            if let Err(e) = write_preview(page) {
+                eprintln!("{page}: {e}");
+                std::process::exit(1);
+            }
+        }
         ["still", selector] => print!("{}", reduced_motion_css(selector)),
         ["css", key, selector] if look(key).is_some() => {
             print!(
@@ -56,8 +62,26 @@ fn main() {
             );
         }
         _ => {
-            eprintln!("usage: theme_values json | css <today|scifi|cantus-works> <selector> | still <selector>");
+            eprintln!("usage: theme_values json | css <today|scifi|cantus-works> <selector> | still <selector> | preview <page>");
             std::process::exit(2);
         }
     }
+}
+
+/// Puts the values between the two marks of the preview page.
+fn write_preview(page: &str) -> std::io::Result<()> {
+    let html = std::fs::read_to_string(page)?;
+    let parts = html
+        .split_once("/* values: start */\n")
+        .and_then(|(before, rest)| Some((before, rest.split_once("/* values: end */")?.1)));
+    let Some((before, after)) = parts else {
+        return Err(std::io::Error::other(
+            "the two marks for the values are missing",
+        ));
+    };
+    let values = preview_css();
+    std::fs::write(
+        page,
+        format!("{before}/* values: start */\n{values}/* values: end */{after}"),
+    )
 }

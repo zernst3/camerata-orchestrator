@@ -248,6 +248,21 @@ pub fn css_variables(look: Look, selector: &str) -> String {
     out
 }
 
+/// The three looks for `docs/design/theme-preview/index.html`, which shows the named values alone.
+#[must_use]
+pub fn preview_css() -> String {
+    let mut out = String::new();
+    for look in Look::ALL {
+        let block = css_variables(look, &format!("[data-look=\"{}\"]", look.key()));
+        out.push_str(&block);
+    }
+    out.push_str(&reduced_motion_css("[data-look]"));
+    // The near duplicates only exist for style.rs; every one of them has "-near-" in its name.
+    let mut named: Vec<&str> = out.lines().collect();
+    named.retain(|l| !l.contains("-near-") && !l.contains("/* Near duplicates */"));
+    named.join("\n") + "\n"
+}
+
 /// What reduced motion changes, for the same selector: nothing takes time, moves or shrinks.
 ///
 /// Today's app has no such rule. Adding this for today's look is a visible change for people who

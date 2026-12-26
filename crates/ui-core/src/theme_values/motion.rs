@@ -66,7 +66,7 @@ pub(super) const ROWS: &[Value] = &[
         proposal("0px")),
     row("overlay-tint", Paint, "Over the screen while an overlay is open.",
         rule(".rule-modal-overlay", "background", "rgba(27,26,24,.34)"),
-        "linear-gradient(180deg, rgba(3,9,22,0.76) 0%, rgba(2,6,16,0.9) 100%)",
+        "linear-gradient(180deg, rgba(3,9,22,0.55) 0%, rgba(2,6,16,0.8) 100%)",
         proposal("rgba(15,24,38,0.32)")),
     row("overlay-blur", Filter, "What an overlay does to the screen under it.",
         new_here("none"),
