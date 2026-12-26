@@ -2641,7 +2641,8 @@ command line's pre-flight prints the whole figure ("finder: agent. Estimated cos
 The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
 $0.40, the rule fit judge about $0.30, the duplicate check about $0.50, the fix stage about
 $0.60"). It prices the rule fit judge and the duplicate check from the problems a run of that size
-usually finds, one invented id for the rule fit judge per problem and, for the duplicate check, what
+usually finds, one invented id for the rule fit judge per problem (with the check of the rules it
+names and a small share of second calls) and, for the duplicate check, what
 recorded inspections needed, at each stage's own model. Its range is the finder stage's. The
 finder stage is priced for the Finder
 model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
@@ -5294,7 +5295,14 @@ to `ARCH-NO-RETRY-LOOP-1`; the judge decides them). `MISSING` alone fits a rule 
 the inspection checked the repository for is never matched by name alone. Then the **rule fit judge**, a model (the **Rule fit model** row of the
 Inspection settings, Claude Sonnet 5.5 unless set, or `--rule-fit-model`): it is shown the name, a few
 of its findings and a short list of library rules, ten names a call, and answers with one of those
-rules or none. Rules on the repository's own checklist are on that list too. When the judge fits a
+rules or none. That answer is only a proposal, because it was made from the rule's title. A second
+call shows the judge the rule's **full text** beside every finding of the name and their code, and the
+findings are filed under the rule only when the text covers all of them. When the text names such a
+case as correct, does not cover it, or the judge is not certain, the findings stay under their own
+name, with the reason on the run. No finding is dropped or lowered by this. When the finder had
+reviewed the same place with that rule and found nothing wrong, the judge is told so, and must then
+point to the words of the rule that say otherwise. Once a finding is filed under a library rule, that
+rule's severity limits hold for it, and a severity that changed says why. Rules on the repository's own checklist are on that list too. When the judge fits a
 finding to one of them, the Rules checked sheet shows that rule with what it found ("Found 1 place"),
 never "Clean". Every answer is saved on the run, so a name is asked about once. The judge's model is
 fixed when the run starts: a resume or a recheck uses the same model, whatever the project names now.
@@ -5303,9 +5311,11 @@ the model it asks on, and every later recheck uses it.
 
 In a new inspection both steps run on their own, before the group reviewer. The judge's answer is
 read name by name. When part of it is damaged, cut off or missing, the good answers are kept and the
-judge is asked once more about the other names only; both calls count toward the cost and the spend
-limit. A name that still has no answer, that got two answers, or whose call failed is marked **not
-judged**: nothing is guessed, the findings stay as found, and the run lists the name. A name not judged holds the run, however it came about (a failed call, a recheck
+judge is asked once more about the other names only; every call counts toward the cost and the spend
+limit. The same answer given twice counts as one, and two different ones are asked again. A judge that
+twice names a rule that was not on its list has said that no listed rule fits, and the run notes the
+name and the rule. A name that still has no answer, whose rule was not checked before the run
+stopped, or whose call failed is marked **not judged**: nothing is guessed, the findings stay as found, and the run lists the name. A name not judged holds the run, however it came about (a failed call, a recheck
 without the flag, a run saved before rule fit existed, an inspection stored in the app before rule
 fit, a run with no rule library): a name with no decision at all counts as not judged. A name that
 is left only as a place merged into another finding is compared too, and once it fits, that place
@@ -6262,7 +6272,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   It may become a library rule later; that is the owner's decision. Listed for the operator by
   `camerata run rule-candidates`, never in a client package. Not the same as a proposed rule.
 - **Rule fit**: the step that moves a finding the finder named itself under a library rule when that
-  rule genuinely describes it, and leaves it as found when none does.
+  rule's full text covers it, and leaves it as found when none does.
 - **Area**: the part of the system a rule belongs to, one of nine: Security, Sign-in and permissions,
   Database, API and server, Architecture, AI, Interface, Tests, Build and delivery. **Other** holds what
   none of them fits.

@@ -554,6 +554,10 @@ async fn a_filed_finding_is_held_to_its_rules_severity_limits_and_says_why() {
             assert!(notes[0].contains(verb), "{notes:?}");
             assert_eq!(of(2).severity, "medium", "{way:?}");
             assert!(crate::severity_bounds::recorded_adjustments(of(2)).is_empty());
+            // The next recheck applies the same decisions: nothing moves and no note is doubled.
+            let mut again = report.clone();
+            fit_without_judge(&mut again, Some(&run.library), &[], "not asked");
+            assert_eq!(again.findings, report.findings, "{way:?}");
             for n in [1, 2] {
                 assert_eq!(
                     crate::severity_bounds::bounded_severity(of(n), Some(&run.library)),

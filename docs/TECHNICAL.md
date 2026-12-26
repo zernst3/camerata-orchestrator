@@ -10317,7 +10317,12 @@ problems: every problem the run estimate expects (`estimated_sites` for the agen
 as one invented id for the rule fit judge. The rule fit judge
 sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at `RULE_FIT_INPUT_TOKENS_PER_CALL`
 (11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000) output tokens a call, plus the
-thinking allowance when its effort is raised above medium. The duplicate check is priced by what 21
+thinking allowance when its effort is raised above medium. Each such call is followed by one that
+checks the rules it named, priced full at `RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL` (14,000) and
+`RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL` (1,400), an upper bound read off the prompt's own limits.
+Both are raised by `RULE_FIT_SECOND_CALL_SHARE` (5 in 100) for the second calls about items a reply
+left open: about 2 in 100 inspections were seen to need one, rounded up because two different
+answers and a rule that was not listed are asked again too. The duplicate check is priced by what 21
 recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
 tokens. The ceiling beside the estimate uses the highest figures of any of these runs
 (`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
@@ -11672,10 +11677,41 @@ share at least one word with the id or those headlines, most shared words first,
 the rows' own category; each with its id, title and summary. The category only orders the list: it
 is worked out from a rule's id alone, too coarse to keep a rule from a judge who reads the rule). An id whose shortlist is empty is recorded as no fit by the engine and no call
 is made for it. The judge answers, for each id, one of the listed rule ids or `null`, with one
-sentence. Its prompt says a rule that is only related, about the same technology, or the closest of
+sentence. That answer is only a **proposal**: it was made from a title and a summary, and only a
+rule's full text says what the rule does not call a fault. Its prompt says a rule that is only related, about the same technology, or the closest of
 a bad list is not a fit, and that `null` is always safe.
 
-* **Batch size:** 10 ids a call (`IDS_PER_CALL`), so 1,000 undecided ids are 100 calls. Ten ids keep a
+* **The check of a proposed rule** (`judge::check_system_prompt`, `reply::read_check`). A second call
+  holds, for each id with a proposal, every finding of the id (the first 5, `FULL_PLACES`, with
+  headline, explanation of 1,200 characters and code of 1,200; each further one by headline and file)
+  and the **whole text** of that one rule: the text the inspection used, or the library's default,
+  as the finder reads it (`choice_rules::text_for_model`), and when the rule applies. It is never
+  clipped. The answer is one of four: `covered` (the text describes the fault of every finding of
+  the id), `correct` (the text names such a case as correct), `not_covered` or `unsure`. Only
+  `covered` files the id under the rule. After any other answer the id is recorded as no fit, with
+  the reason ("the text of RULE names this as correct: ..."), keeps its own name and is a rule
+  candidate. No finding is dropped, changed or lowered by it.
+* **Where the finder answered clean.** The agent finder's pieces record the rules they answered
+  clean with their files on the scan ledger (`FinderPieceCoverage::files`, `clean_rules`, read by
+  `ScanLedger::finder_answered_clean`). When a finding of the id is in a file such a piece reviewed
+  with the proposed rule, the check is told which findings, and `covered` files the id only when the
+  `words` it copied (at least three) really are in the rule's text. A run stored before the ledger
+  held this, and the engine finder, have no such record: the check then reads the text alone.
+* **Why the full texts are in a call of their own.** A rule's text is about 570 tokens on average
+  (466 inspectable rules). The texts of all eight listed rules in the first call would add about
+  45,000 input tokens for ten ids; the check adds at most about 14,000 input and 1,400 output tokens
+  for ten ids, and nothing for an id with no proposal. At the default model's list price that is at
+  most about $0.06 for ten ids.
+* **An id left between the two calls** (the spend limit, Stop, an outage) is not judged; its decision
+  keeps the named rule (`RuleFitDecision::proposed`), and a resume or a recheck goes straight to the
+  check. Neither the proposal nor a check that was answered is paid for twice.
+* **The severity limits run again once the ids are final** (`rule_fit::finish`): each fitted row is
+  held to its library rule's limits (`apply_scan_severity_bounds`), and a row raised or lowered says
+  why, like any other. The app's job, the command line, a rule's proof and a recheck all go through
+  it. The screen, the exports and the reviewer's edits resolve a fitted row to the same rule
+  (`grouping_rule_id`), so they show the same severity.
+* **Batch size:** 10 ids a call (`IDS_PER_CALL`), so 1,000 undecided ids are 100 calls and at most as
+  many checks. Ten ids keep a
   call near eleven thousand input tokens and its reply under a thousand, the size at which every
   numbered item comes back answered. (The duplicate check asks 20 at a time, of items a third the size.)
 * **Model and effort:** the Rule fit model row of the Inspection settings or `--rule-fit-model`,
@@ -11691,24 +11727,28 @@ a bad list is not a fit, and that `null` is always safe.
   batch run on the API backend, like the duplicate check. Its text is framed as untrusted data
   (section 15).
 * **A reply is read item by item** (`rule_fit::reply`). An item that is damaged, cut off or left out,
-  or that names a rule it was not shown, has no answer; the items around it keep theirs. After a
+  that names a rule it was not shown, or that has two answers that do not agree, has no answer; the
+  items around it keep theirs. Two answers that decide the same count as one. After a
   damaged item the reading goes on where a list item can start, never at a brace inside the damaged
   text, which may quote audited code that looks like an answer. An item with no `rule` key is
-  damaged, not "no fit". A number nobody asked about is ignored and put in a run note. Two answers
-  for one id are none, the same one twice included.
+  damaged, not "no fit". A number nobody asked about is ignored and put in a run note. A check is
+  read the same way.
 * **Only what has no answer is asked again, once** (`rule_fit::rounds`). The second call is an
   ordinary call of the stage that holds only those items, on the CLI, the API and in a batch alike:
-  metered, held by the spend limit, a cost checkpoint, an outage and Stop. An id with two answers is
-  not asked again in the same run.
-* **It never guesses.** An id that still has no answer, that got two, or whose call was stopped by
+  metered, held by the spend limit, a cost checkpoint, an outage and Stop. A rule the
+  second call names is checked like any other, and a check's open items are asked again the same way.
+* **An unlisted rule named twice is "no listed rule fits".** An item that names the same rule it was
+  not shown in both calls has said that none of the listed ones fits: it is recorded as no fit, and a
+  run note names the id and the rule. Two different ones say nothing, and the id stays not judged.
+* **It never guesses.** An id that still has no answer, or whose call was stopped by
   the spend limit, a cost checkpoint, an outage or a cancel is **not judged**: it stays as found, is
   listed as a rule candidate marked not judged, and is named in the failed part and a run note (the
   first 20 by name).
 * **A resume pays only for what was not judged.** A reply that answered at least one item is kept, by
   the stage checkpoint and as a good reply in the run's journal (`journal::reply_is_good`), and a
   failed rule fit part does not set it aside. The resume first reads every kept reply, those of the
-  second calls included, then asks once about the items none of them answered (an id with two answers
-  too), and once more about what that reply leaves open. A second call whose batch was still running
+  second calls included, then asks once about the items none of them answered (and sends the checks
+  that follow from them), and once more about what that reply leaves open. A second call whose batch was still running
   is polled, not sent again. The resume estimate counts a kept reply that left items open as one call
   owed (`resume_cost`).
 * **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
