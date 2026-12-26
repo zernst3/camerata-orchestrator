@@ -399,6 +399,46 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 | `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`, in any letter case). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
 | `SEC-NO-GIT-STATE-MUTATION-1` | content | File content containing a git command that mutates working-tree state (`git stash`, `git reset --hard`, `git clean -f/-d`, `git checkout -- ` / `git checkout .`, `git rebase`, `git restore`, `git worktree remove`). Agents have no shell access but could encode these in a script. |
 
+**Whose value a long literal is (`crates/secrets/src/own_name.rs`).** The named-literal shape matches a
+credential name with a quoted text of 24 or more characters within 40 characters after it. Masking (for a
+model and for a client), the export's release gate and the write gate use every match. An inspection's rows
+(`match_lines_for_rule`, `match_lines_for_rule_in_file`) start from every match too, and leave one out only
+when its own line proves that the text is another field's value: in
+`{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to `x-api-host`. There is no
+list of what stays; what can't be shown stays. The proof has two parts:
+
+- **The text is what its own name says.** It is the whole value of a field, quoted, and it is a host name
+  under `host`, `hostname`, `domain` or `server` (with anything in front, as in `authDomain`), or the name of
+  a model under `model`. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
+  long run, or a UUID) is neither, whatever its name.
+- **Nothing is written out for any credential name on the whole line.** Its value is one of these: empty or
+  `null`; a placeholder (`${API_KEY}`, `{{ token }}`, `Bearer ${token}`); a known lookup of a setting
+  (`LOOKUPS`: `process.env`, `Deno.env.get`, `os.environ`, `getenv`, `env` and the like, with the setting's
+  name in capitals and no default other than an empty one); a number under a name that counts (`max_tokens`);
+  or a variable, that is, plain names joined by dots with at most two digits.
+
+A bare word is a variable only where the file is certainly code (`own_name/language.rs`). That module reads
+JavaScript, TypeScript, Python and Go from the top of the file and knows their comments, texts, templates and
+patterns. No other kind of file has a certain place, and neither has a file that reads strangely (a text that
+is not closed, brackets that don't pair). In JavaScript and `.tsx` files reading stops at the first markup
+(JSX), so what stands behind it is not certain either.
+
+The price is that some harmless texts stay rows: a host in a Rust, Java, PHP, Ruby or Vue file whose key is a
+bare variable, one behind markup, one under `baseUrl`, a long table or bucket name, and one whose key goes
+through a call (`String(KEY)`). `tests/own_name.rs` compares the old rule with this one, line by line: a row
+that is gone needs its reason in the table, and a sweep of written out values over kinds of files, comments and
+texts checks that none is lost.
+
+**Values with dots in Terraform (`.tf`, `.hcl`, `.tfvars`).** For an inspection's rows and the write gate a
+value of words joined by dots is taken for a reference there (`var.db_password`, `random_password.x.result`)
+and left out. A quoted one is a text, so it is left out only when it holds no long random run
+(`has_long_random_run`: 16 or more letters and digits with at least three digits, some between the letters), or
+when it is a host name under a name that ends in `domain`, `host` or `server`. That keeps lists of services,
+`depends_on`, an ARN reference, a class name (`com.acme.auth.OAuth2Client`) and a login domain quiet. What
+stays unseen there is a quoted secret with dots that is made of words only (`"correct.horse.battery.staple"`),
+or whose random part is shorter than 16 characters, holds fewer than three digits or has them only at its start
+or end. Masking does not go by the file and hides all of these.
+
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
 `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`,
 `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`,
@@ -10831,9 +10871,31 @@ model at one line. Two rows collapse only when all of these hold:
    place too. `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
-   same credential (`same_credential`), because a collapse lets one decision dispose of both.
+   same credential (`same_credential`), because a collapse lets one decision dispose of both. Standing on
+   one line shows that only when that line was named for both, not when a row was moved there; then the
+   quotes have to show the same credential.
 5. Both are eligible: a real line (not 0), `located` (the quoted code is in the file,
    `mark_located`) and not informational.
+
+A check's row and a reviewer's row of the same rule are also joined by the lines the reviewer names
+(`review_tree/check_and_reviewer.rs`), because a reviewer often quotes several lines, and
+such a row is not `located`. Its quote is looked up first, as the evidence check does it later: a row whose
+quote is not in the file at its place stays a row of its own, so the evidence check holds it. The two
+become one when the check's line is the reviewer's own line, or the only place of that check inside the
+lines the reviewer named (`finder-start-line` and `finder-end-line`, which stay on the row through the step
+that holds bookkeeping aside). They stay two when the quote starts below the first of these lines and does
+not show the check's line: then the reviewer means another fault of the same rule. A row that was moved to
+where its quote starts has no line of its own here: it is joined only to the one place of the check among
+the lines it named, together with the first line of its quote when that is at most `EVIDENCE_WINDOW_LINES`
+lines away. A row whose quote stands further off, outside the lines it named, is joined to nothing by this
+step.
+
+Condition 4 holds here too. Two secrets off the same line need the same credential. A reviewer's quote that
+shows the check's line, and no other place of the check, proves it, also for a password that shows no part
+of its value. Two quotes that show different credentials are not joined by this step on the same line
+either. Off the same line, rows whose detectors named different objects stay apart. A check's row takes in
+one reviewer's row this way, so two statements of the reviewer stay two. Lines that are
+only near each other, and not covered, are not enough.
 
 Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most
 `MAX_FOLLOWERS` (64) later rows inside the line window, so a hostile pile of rows stays linear. A miss
@@ -10844,7 +10906,9 @@ the comparisons.
 The survivor of a component is the row with the highest `survivor_rank`: kind actionability, asserted
 rank, a real secret over a placeholder, class, tier (deterministic floor, then the model, then an
 outside tool), severity, confidence, then the earliest row. The survivor takes the highest severity of
-the component (recorded as a severity adjustment), a fix from a folded source when it has none, and the
+the component (recorded as a severity adjustment), a fix from a folded source when it has none, the
+reviewer's explanation behind a check's own text when both report the same rule (with its reason, its
+business sentence and its last line, where the check's row has none), and the
 evidence-unverified and stage 1 marks of its sources (a collapse never launders a held row). Every
 folded source stays on the survivor in `flagged_by` with its own rule, tool, path, line and site key,
 so a decision on the survivor covers the source by key. The source row leaves the row list: the stage's

@@ -849,8 +849,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    - **Deterministic floor** (`SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`,
      `ARCH-NO-SECRETS-IN-URL-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`,
      `SEC-NO-SECRET-FILE-1`, `SEC-NO-DISABLED-TLS-1`), pure regex/logic, no LLM. **Repeatable**
-     (same code → same result, same rule-id, same line) and these are the exact checks the layer-1
-     gate enforces on new writes. Treat their rule-ids as **stable/canonical**. In the triage table
+     (same code → same result, same rule-id, same line) and these are the checks the layer-1
+     gate enforces on new writes. One differs: a host name or a model
+     name that its line proves to be another field's value (beside `'x-api-key': FORECAST_KEY`) is no finding of
+     an inspection, but the gate still refuses it and Camerata still masks it. Without that proof it stays a
+     finding, so check a long host name reported as a key before you pass it on. Treat their rule-ids as **stable/canonical**. In the triage table
      they carry a green **"Rule · enforced"** badge.
    - **Deterministic preview**: findings from the **scan-time preview** (below): the operator's selected
      mechanical rules' own linters, run by Camerata during the scan. **Deterministic** (stable
@@ -2136,6 +2139,11 @@ server refuses a blank reason either way.
    rule. In the exported report that rule's standard fix
    text stays beside the written fix, so a run made before the fix stage did this still shows a fix
    for every merged rule.
+   When a check and the reviewer report the same rule at the same place, or the check found it once
+   inside the lines the reviewer names, they are one row: the check's line, the higher severity and
+   the reviewer's explanation behind the rule's own text. When the reviewer quotes other code further
+   down in these lines, they stay two rows. A reviewer's row whose quote is not in the
+   file stays a row of its own and is held for you.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
    for instance).
 10. **Decision.** The row's decision in words with its reason; `inherited from its group` when it came

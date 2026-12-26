@@ -1627,7 +1627,7 @@ fn post_judge_steps(
     );
     let tool_map = crate::review_tree::ToolMap::from_corpus(corpus);
     let rows_in = rows.len();
-    let collapse = crate::review_tree::collapse_identical(rows, &tool_map);
+    let collapse = crate::review_tree::collapse_identical_in(rows, &tool_map, files);
     let acc = collapse.accounting();
     let collapsed_out = collapse.rows.len();
     report

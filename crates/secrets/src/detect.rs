@@ -9,6 +9,9 @@ use regex::Regex;
 
 use crate::firebase::{TwinContext, LINE_PREFIX_CAP, WINDOW};
 use crate::key_material;
+use crate::own_name::{
+    belongs_to_another_name, has_long_random_run, is_host_name, language::Language, names_a_host,
+};
 use crate::shapes::{self, is_supabase_dsn, shapes_for_rule, SecretShape};
 use crate::twins::{classify, is_sealed_ciphertext, names_a_secret, Twin};
 
@@ -471,7 +474,31 @@ fn is_dotted_reference(value: &str) -> bool {
     segments >= 2
 }
 
-fn collect(out: &mut Vec<SecretMatch>, text: &str, shapes: &[SecretShape], path: Option<&str>) {
+/// A quoted value of dotted parts that is no name of something, `before` being what the pattern
+/// read in front of it (`auth_domain = "`).
+fn is_random_text(before: &str, value: &str) -> bool {
+    let name = before.trim_end_matches(['"', '\'', ' ', '\t', '=', ':']);
+    has_long_random_run(value) && !(names_a_host(name) && is_host_name(value))
+}
+
+/// What a search is for. Masking may hide too much and never too little; a finding tells a client
+/// that a text is a credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// Everything of a shape: what is masked, and what the write gate refuses.
+    Match,
+    /// The rows of an inspection: a named literal that its own line shows to be the value of
+    /// another name is left out, before overlaps are settled, so it hides no other shape.
+    Finding,
+}
+
+fn collect(
+    out: &mut Vec<SecretMatch>,
+    text: &str,
+    shapes: &[SecretShape],
+    path: Option<&str>,
+    purpose: Purpose,
+) {
     let mut jwt_done = false;
     for &shape in shapes {
         match shape {
@@ -537,17 +564,34 @@ fn collect(out: &mut Vec<SecretMatch>, text: &str, shapes: &[SecretShape], path:
                 collect_candidates(out, text, shape, key_material::keystore_ciphertexts(text))
             }
             SecretShape::NamedSecretLiteral => {
+                let quoted = out.len();
+                let from = out.len();
                 collect_group(out, text, shape, shapes::re_named_literal(), false);
+                if purpose == Purpose::Finding {
+                    let mut language = Language::of(text, path);
+                    let mut index = 0;
+                    out.retain(|m| {
+                        index += 1;
+                        index <= from
+                            || !belongs_to_another_name(text, m.value.clone(), &mut language)
+                    });
+                }
                 let from = out.len();
                 collect_group(out, text, shape, shapes::re_named_literal_unquoted(), false);
                 if is_expression_language(path) {
                     // Unquoted is an expression there, but a heredoc body is plain text: only a
-                    // dotted reference (`var.x`, `random_password.x.result`) is cleared.
-                    let mut index = from;
+                    // dotted reference (`var.x`, `random_password.x.result`) is cleared. Quoted,
+                    // it is a text: cleared as well, unless it holds a long random run and is no
+                    // host name under a host's name.
+                    let mut index = 0;
                     out.retain(|m| {
-                        let keep = index < from || !is_dotted_reference(&text[m.value.clone()]);
+                        let value = &text[m.value.clone()];
+                        let is_reference = index >= quoted
+                            && is_dotted_reference(value)
+                            && (index >= from
+                                || !is_random_text(&text[m.start..m.value.start], value));
                         index += 1;
-                        keep
+                        !is_reference
                     });
                 }
             }
@@ -643,29 +687,41 @@ pub fn first_secret(text: &str) -> Option<SecretMatch> {
 
 /// `detect_all` restricted to `shapes`, twins included.
 pub fn detect_shapes(text: &str, shapes: &[SecretShape]) -> Vec<SecretMatch> {
-    detect_shapes_in(text, shapes, None)
+    detect_shapes_in(text, shapes, None, Purpose::Match)
 }
 
-fn detect_shapes_in(text: &str, shapes: &[SecretShape], path: Option<&str>) -> Vec<SecretMatch> {
+fn detect_shapes_in(
+    text: &str,
+    shapes: &[SecretShape],
+    path: Option<&str>,
+    purpose: Purpose,
+) -> Vec<SecretMatch> {
     let mut candidates = Vec::new();
-    collect(&mut candidates, text, shapes, path);
+    collect(&mut candidates, text, shapes, path, purpose);
     resolve(candidates, text)
 }
 
 /// The matches a corpus rule governs: `detect_shapes` over `shapes_for_rule`, plus the
-/// `SEC-NO-VENDOR-TOKEN-1` rule's Supabase-host filter on connection strings.
+/// `SEC-NO-VENDOR-TOKEN-1` rule's Supabase-host filter on connection strings. This is what the
+/// write gate refuses; the rows of an inspection are [`match_lines_for_rule`], which also asks
+/// whose value a named literal is.
 pub fn detect_for_rule(text: &str, rule_id: &str) -> Vec<SecretMatch> {
-    detect_for_rule_in(text, rule_id, None)
+    detect_for_rule_in(text, rule_id, None, Purpose::Match)
 }
 
 /// [`detect_for_rule`] for the content of the file at `path`: the path tells the detector which
 /// language the text is, so a form that only makes sense in another one is not read.
 pub fn detect_for_rule_in_file(text: &str, rule_id: &str, path: &str) -> Vec<SecretMatch> {
-    detect_for_rule_in(text, rule_id, Some(path))
+    detect_for_rule_in(text, rule_id, Some(path), Purpose::Match)
 }
 
-fn detect_for_rule_in(text: &str, rule_id: &str, path: Option<&str>) -> Vec<SecretMatch> {
-    let mut matches = detect_shapes_in(text, shapes_for_rule(rule_id), path);
+fn detect_for_rule_in(
+    text: &str,
+    rule_id: &str,
+    path: Option<&str>,
+    purpose: Purpose,
+) -> Vec<SecretMatch> {
+    let mut matches = detect_shapes_in(text, shapes_for_rule(rule_id), path, purpose);
     if rule_id == "SEC-NO-VENDOR-TOKEN-1" {
         matches.retain(|m| {
             m.shape != SecretShape::ConnectionStringPassword
@@ -698,9 +754,15 @@ pub fn match_lines(text: &str, shapes: &[SecretShape], twins_count: bool) -> Vec
     lines_of(text, &detect_shapes(text, shapes), twins_count)
 }
 
-/// [`match_lines`] for a corpus rule id, with the rule's host filter applied.
+/// The lines a corpus rule reports in an inspection: [`match_lines`] with the rule's host filter
+/// applied and without the named literals that are another name's value ([`crate::own_name`]). With
+/// no path nobody knows whether a bare word is a variable, so more stays than with one.
 pub fn match_lines_for_rule(text: &str, rule_id: &str, twins_count: bool) -> Vec<usize> {
-    lines_of(text, &detect_for_rule(text, rule_id), twins_count)
+    lines_of(
+        text,
+        &detect_for_rule_in(text, rule_id, None, Purpose::Finding),
+        twins_count,
+    )
 }
 
 /// [`match_lines_for_rule`] for the content of the file at `path` (see [`detect_for_rule_in_file`]).
@@ -712,7 +774,7 @@ pub fn match_lines_for_rule_in_file(
 ) -> Vec<usize> {
     lines_of(
         text,
-        &detect_for_rule_in_file(text, rule_id, path),
+        &detect_for_rule_in(text, rule_id, Some(path), Purpose::Finding),
         twins_count,
     )
 }

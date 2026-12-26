@@ -198,3 +198,108 @@ fn a_word_ending_in_from_is_not_a_module_import() {
     assert_eq!(lines(&format!("tokenfrom \"{opaque}/{opaque}\"")), vec![1]);
     assert!(lines("import TokenListPanel from './components/TokenListPanel';").is_empty());
 }
+
+/// A made-up value of dotted parts, one of them random; no provider's keys look like it.
+fn dotted() -> String {
+    let random = body(20, "abcdefghijkmnpqrstuvwxyz23456789", 51);
+    format!("harbor.m{random}.lantern")
+}
+
+#[test]
+fn a_quoted_dotted_value_that_looks_like_a_key_is_reported_in_terraform() {
+    let value = dotted();
+    for path in ["infra/main.tf", "infra/main.hcl", "infra/prod.tfvars"] {
+        for name in ["api_key", "db_password", "client_secret"] {
+            let text = format!("region = \"north\"\n{name} = \"{value}\"\n");
+            assert_eq!(in_file(path, &text), vec![2], "{path}: {name}");
+            assert!(is_refused(path, &text), "{path}: {name}");
+        }
+    }
+}
+
+/// Whether the write gate refuses `text`.
+fn is_refused(path: &str, text: &str) -> bool {
+    !crate::detect_for_rule_in_file(text, "SEC-NO-HARDCODED-SECRETS-1", path).is_empty()
+}
+
+/// Lines of ordinary Terraform with a quoted text of words and dots near a name that sounds secret.
+/// `~` stands for a dot, so this file holds no line the detector would flag.
+const ORDINARY_TERRAFORM: &[&str] = &[
+    r#"services = ["secretmanager~googleapis~com", "cloudresourcemanager~googleapis~com"]"#,
+    r#"depends_on = ["aws_secretsmanager_secret~app", "aws_secretsmanager_secret_version~app"]"#,
+    r#"ignore_changes = ["master_password", "aws_db_instance~reporting~password"]"#,
+    r#"secret_arn = "aws_iam_role~application~arn""#,
+    r#"kms_key_id = "aws_kms_key~reporting_database_2024~arn""#,
+    r#"secret_name = "prod~reporting-2024~database~password""#,
+    r#"auth_domain = "login~accounts~example-weather~com""#,
+    r#"auth_server = "sso-01~eu-west-1~weathervendor~io""#,
+    r#"credentials_provider = "com~amazonaws~auth~profile~ProfileCredentialsProvider""#,
+    r#"credentials_provider = "org~apache~iceberg~aws~s3~S3FileIO""#,
+    r#"token_provider = "com~acme~auth~OAuth2Client""#,
+    r#"token_decoder = "com~acme~security~Base64Codec""#,
+    r#"auth_domain = "dev-x7k2m9q4r8t1v5w3~us~auth0~com""#,
+];
+
+#[test]
+fn ordinary_names_with_dots_stay_clear_in_terraform() {
+    let mut wrong = Vec::new();
+    for path in ["infra/main.tf", "infra/main.hcl", "infra/prod.tfvars"] {
+        for line in ORDINARY_TERRAFORM {
+            let text = line.replace('~', ".");
+            if !in_file(path, &text).is_empty() || is_refused(path, &text) {
+                wrong.push((path, line));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Only a real host name, and only under a host's name.
+#[test]
+fn a_random_host_name_stays_clear_in_terraform_only_under_its_own_name() {
+    let label = body(20, "abcdefghijkmnpqrstuvwxyz23456789", 51);
+    for (name, value, is_a_row) in [
+        ("auth_domain", format!("m{label}.auth0.com"), false),
+        ("auth_token", format!("m{label}.auth0.com"), true),
+        ("auth_domain", dotted(), true),
+    ] {
+        let text = format!("{name} = \"{value}\"\n");
+        assert_eq!(
+            !in_file("infra/main.tf", &text).is_empty(),
+            is_a_row,
+            "{name}"
+        );
+        assert_eq!(is_refused("infra/main.tf", &text), is_a_row, "{name}");
+    }
+}
+
+#[test]
+fn a_quoted_dotted_value_is_masked() {
+    let value = dotted();
+    let text = format!("api_key = \"{value}\"\n");
+    assert!(!crate::redact_str(&text).contains(&value));
+    assert!(!crate::redact_str_for_client(&text).contains(&value));
+}
+
+#[test]
+fn an_unquoted_reference_in_terraform_stays_clear_beside_a_quoted_value() {
+    let value = dotted();
+    for path in ["infra/main.tf", "infra/main.hcl", "infra/prod.tfvars"] {
+        for reference in [
+            "var.reporting_reader_password",
+            "local.reporting_reader_password",
+            "module.reporting_database.reader_password",
+            "data.cloud_secret.reporting_reader.value",
+            "aws_secretsmanager_secret_version.x.secret_string",
+            "\"${var.reporting_reader_api_key}\"",
+            "\"${module.reporting_database.reader_password}\"",
+        ] {
+            let text = format!("db_password = {reference}\n");
+            assert!(in_file(path, &text).is_empty(), "{path}: {reference}");
+            let both = format!("db_password = {reference}\napi_key = \"{value}\"\n");
+            assert_eq!(in_file(path, &both), vec![2], "{path}: {reference}");
+            let one_line = format!("{{ db_password = {reference}, api_key = \"{value}\" }}\n");
+            assert_eq!(in_file(path, &one_line), vec![1], "{path}: {reference}");
+        }
+    }
+}

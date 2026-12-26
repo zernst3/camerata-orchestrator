@@ -1391,7 +1391,7 @@ pub(crate) fn is_secret_exposure(f: &Finding) -> bool {
 /// short to show a tail the prefix and the length (`…|12`). A raw value is redacted first, so a
 /// floor row that kept the raw line and an AI row that quoted the redacted line give the same
 /// fingerprint. Empty when the snippet holds no credential value.
-pub(super) fn credential_fingerprints(f: &Finding) -> std::collections::BTreeSet<String> {
+pub(crate) fn credential_fingerprints(f: &Finding) -> std::collections::BTreeSet<String> {
     const ELLIPSIS: char = '\u{2026}';
     let redacted = camerata_secrets::redact_str(&f.snippet);
     let chars: Vec<char> = redacted.chars().collect();
@@ -1431,12 +1431,14 @@ pub(super) fn credential_fingerprints(f: &Finding) -> std::collections::BTreeSet
 
 /// Whether two secret rows are the same credential: the same exact location in one repository,
 /// or a shared redacted fingerprint ([`credential_fingerprints`]). A row that cites no credential
-/// value, at a different place, is not proven to be the same credential.
+/// value, at a different place, is not proven to be the same credential. A line proves it only when
+/// it was named for both rows: one that was moved there ([`told_line`]) goes by what it shows.
 pub(crate) fn same_credential(a: &Finding, b: &Finding) -> bool {
     if a.repo != b.repo {
         return false;
     }
-    if a.path == b.path && a.line != 0 && a.line == b.line {
+    let one_line = a.path == b.path && a.line != 0 && a.line == b.line;
+    if one_line && told_line(a) == told_line(b) {
         return true;
     }
     let a_prints = credential_fingerprints(a);
