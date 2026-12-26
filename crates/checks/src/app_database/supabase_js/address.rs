@@ -4,7 +4,8 @@
 //! With one address in the whole app every client is the app's own. With more, these are known to
 //! be the project the files describe: the one that the command line tool itself names
 //! (`SUPABASE_URL`, with the prefix of any framework), the one on the developer's machine and a
-//! host that a `supabase/config.toml` names by its `project_id`.
+//! host that the Supabase settings (`config.toml`, `config.jsonc` or `config.json`) name by their
+//! `project_id`.
 //!
 //! A repository may hold more than one project, each in a `supabase` folder of its own. The host of
 //! a client then says which one it asks, and without a host the folder does that its code stands in.
@@ -16,6 +17,7 @@ use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::text::{plain, ParamRef, Piece, Reader};
+use crate::supabase::config::{project_ids, settings_file};
 use crate::supabase::replay_files::series;
 
 /// The variable that holds the address of the project of a repository.
@@ -165,20 +167,15 @@ impl Addresses {
     }
 }
 
-/// The projects that each `supabase/config.toml` names, with its folder.
-fn projects(files: &[(String, String)]) -> BTreeMap<&str, BTreeSet<String>> {
-    let mut found: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+/// The projects that the Supabase settings of each folder name, with the folder. Every settings
+/// file of a folder counts: an old one beside a new one still names the app's own project.
+fn projects(files: &[(String, String)]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (path, text) in files {
-        let folder = path.strip_suffix("config.toml");
-        let Some(folder) = folder.filter(|f| *f == "supabase/" || f.ends_with("/supabase/")) else {
+        let Some((folder, name)) = settings_file(path) else {
             continue;
         };
-        let values = text.lines().filter_map(|line| {
-            let value = line.trim().strip_prefix("project_id")?.trim_start();
-            let value = value.strip_prefix('=')?.trim_start();
-            value.strip_prefix('"')?.split('"').next()
-        });
-        for project in values.filter(|value| !value.is_empty()) {
+        for project in project_ids(name, text) {
             found.entry(project).or_default().insert(folder.to_string());
         }
     }

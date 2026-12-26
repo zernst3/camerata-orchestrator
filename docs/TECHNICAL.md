@@ -3266,7 +3266,7 @@ not call it before they are there.
 | Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
 | Screens | The Next.js app and pages routers, also of several apps below one package file |
 | Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas with their `@@schema` |
-| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Buckets | `insert into storage.buckets` and the Supabase settings: `config.toml`, `config.jsonc` or `config.json` (#1638), from the one file the Supabase command line reads |
 | Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) with each environment, the `schedule` of a GitHub workflow and `cron.schedule` in SQL |
 | Outside services | The libraries a file imports and the addresses in its requests, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
 
@@ -8074,10 +8074,10 @@ and every repository read, each difference gets a second look, and a confirmed o
   some from the repository, the line says that the code does not show where the component comes from.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
   these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
-  framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
-  `supabase/config.toml`. Every other address "may be another project", and the queries of its client are
+  framework's prefix), one on the developer's machine, and a host that is a `project_id` in the Supabase
+  settings (`config.toml`, `config.jsonc` or `config.json`, also below `remotes`). Every other address "may be another project", and the queries of its client are
   not compared. A fixed address beside edge functions alone is such an address.
-* **Two projects in one repository.** Each host belongs to the folder of the `config.toml` that names it, and
+* **Two projects in one repository.** Each host belongs to the folder of the settings file that names it, and
   a client without a host of its own to the project it stands beside. `Query::database` holds that folder. A
   name that is only in the files of another project is no difference: it stays open and says where it is.
 * **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
