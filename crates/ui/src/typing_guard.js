@@ -12,9 +12,17 @@
   var redrawing = 0;
   var compared = null; // the field a redraw has just read and not written: it shows the app's text
 
+  // A redraw found its text in the field already. Several redraws can be on their way, so only the
+  // texts up to that one are over: a later redraw can still bring one of the texts after it.
   function caughtUp() {
-    if (compared) typed.delete(compared);
+    var field = compared;
     compared = null;
+    var seen = field && typed.get(field);
+    if (!seen) return;
+    var shown = own(field).get.call(field);
+    var at = seen.texts.findIndex(function (e) { return e.text === shown; });
+    if (at >= 0) seen.texts.splice(0, at + 1);
+    if (at < 0 || !seen.texts.length) typed.delete(field);
   }
 
   function countFrames(entry, left) {
@@ -33,7 +41,8 @@
     if (!seen) return false;
     var now = Date.now();
     seen.texts = seen.texts.filter(function (e) { return !e.drawn || now - e.at < OLD_AFTER_MS; });
-    // The field was emptied after Enter or a press: that is the app's own doing.
+    // The field was emptied after Enter or a press: that is the app's own doing. Any other older
+    // text can still be a late redraw, also after a press.
     if (text === '' && seen.sent) return false;
     for (var i = 0; i < seen.texts.length - 1; i++) {
       if (seen.texts[i].text === text) {
@@ -44,8 +53,17 @@
     return false;
   }
 
-  [HTMLInputElement.prototype, HTMLTextAreaElement.prototype].forEach(function (proto) {
-    var own = Object.getOwnPropertyDescriptor(proto, 'value');
+  var values = [HTMLInputElement.prototype, HTMLTextAreaElement.prototype].map(function (proto) {
+    return { proto: proto, own: Object.getOwnPropertyDescriptor(proto, 'value') };
+  });
+  // The browser's own `value` of this kind of field.
+  function own(field) {
+    return values[field instanceof HTMLTextAreaElement ? 1 : 0].own;
+  }
+
+  values.forEach(function (kind) {
+    var proto = kind.proto;
+    var own = kind.own;
     Object.defineProperty(proto, 'value', {
       configurable: true,
       enumerable: own.enumerable,
@@ -80,6 +98,8 @@
   }
   document.addEventListener('keydown', function (e) { if (e.key === 'Enter') mark(); }, true);
   document.addEventListener('pointerdown', mark, true);
+  // Nobody types in a field that has lost the focus: whatever the app writes there is its own.
+  document.addEventListener('focusout', function (e) { typed.delete(e.target); }, true);
 
   // The page's script makes `window.interpreter` after this one ran. All redraws go through its
   // `run_from_bytes`.

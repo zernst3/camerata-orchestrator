@@ -20,12 +20,14 @@ fn make_redraws_late(stack: &Stack) {
     ));
 }
 
-/// Type into the focused field key by key. `\u{8}` is Backspace, `\n` in a field that sends is Enter.
+/// Type into the focused field key by key. `\u{8}` is Backspace, a tab is a press in the field.
 fn type_fast(stack: &Stack, selector: &str, keys: &str) {
     stack.js(&format!(
         "(async () => {{ const f = document.querySelector({sel}); f.focus(); \
          for (const k of {keys}) {{ \
          if (k === '\\b') document.execCommand('delete'); \
+         else if (k === '\\t') \
+         f.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); \
          else document.execCommand('insertText', false, k); \
          await new Promise(r => setTimeout(r, {KEY_MS})); }} }})()",
         sel = js_str(selector),
@@ -53,11 +55,13 @@ fn a_project_name_typed_fast_keeps_every_letter() {
     stack.wait_text(".pg-card-name", "Acme Portal");
     make_redraws_late(&stack);
 
-    type_fast(&stack, FIELD, "Northwind round 1");
+    // With a press in the field on the way, as somebody does who sets the cursor.
+    type_fast(&stack, FIELD, "Northwind\t round 1");
     holds(&stack, FIELD, "Northwind round 1");
     // Correcting the end, back over texts the field has shown before.
-    type_fast(&stack, FIELD, "\u{8}\u{8}\u{8}d 2");
-    holds(&stack, FIELD, "Northwind round 2");
+    // More letters follow, so a redraw that repaired the field at the end can't hide a lost one.
+    type_fast(&stack, FIELD, "\u{8}\u{8}\u{8}d 2 and");
+    holds(&stack, FIELD, "Northwind round 2 and");
 
     // The app holds the same text: it is the name the project gets.
     stack.click(".pg-create .btn-run", "Create & open");
@@ -65,7 +69,7 @@ fn a_project_name_typed_fast_keeps_every_letter() {
     let all = get_json(&format!("{}/api/projects", stack.server));
     assert!(
         all.as_array()
-            .is_some_and(|l| l.iter().any(|p| p["name"] == "Northwind round 2")),
+            .is_some_and(|l| l.iter().any(|p| p["name"] == "Northwind round 2 and")),
         "{all}"
     );
 }
@@ -91,4 +95,32 @@ fn the_app_can_still_change_and_empty_a_field_that_was_typed_into() {
         &format!("document.querySelector({}).value === ''", js_str(FIELD)),
     );
     assert_ne!(stack.js("1"), Value::Null, "the page still answers");
+}
+
+/// A field can be reused for another row, and the text the app writes then can be one the person typed
+/// a moment ago. While they are still in the field it is an old redraw, also after a press.
+#[test]
+fn a_text_the_app_writes_in_a_field_that_was_left_always_shows() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.wait_text(".pg-card-name", "Acme Portal");
+    for (between, shown) in [
+        ("", "123"),
+        ("f.blur();", "12"),
+        (
+            "f.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));",
+            "123",
+        ),
+    ] {
+        // A field of its own, redrawn through an interpreter of its own, all before one frame.
+        let value = stack.js_string(&format!(
+            "(() => {{ const page = window.interpreter; \
+             const f = document.body.appendChild(document.createElement('input')); f.focus(); \
+             for (const k of '123') document.execCommand('insertText', false, k); \
+             {between} \
+             window.interpreter = {{ run_from_bytes() {{ if (f.value !== '12') f.value = '12'; }} }}; \
+             window.interpreter.run_from_bytes(); \
+             const shown = f.value; f.remove(); window.interpreter = page; return shown; }})()"
+        ));
+        assert_eq!(value, shown, "after {between:?}");
+    }
 }
