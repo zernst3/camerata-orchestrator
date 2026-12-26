@@ -2,6 +2,8 @@
 
 use camerata_api_types::inspection_estimate::EstimateKind;
 
+use crate::inspection_history::{HistoryRow, HistoryState};
+
 use super::*;
 
 const PARTS: Parts = Parts {
@@ -33,6 +35,7 @@ fn stopped() -> Run {
     Run::Stopped {
         parts: PARTS,
         cost_usd: Some(12.4),
+        can_resume: true,
     }
 }
 
@@ -157,6 +160,7 @@ fn each_slot_in_each_state() {
             Run::Stopped {
                 parts: Parts { done: 0, total: 0 },
                 cost_usd: None,
+                can_resume: false,
             },
             [
                 ("Stopped", ""),
@@ -734,7 +738,7 @@ fn every_other_notice() -> Vec<(Notice, &'static str)> {
             "Something went wrong here.",
         ),
         (
-            Notice::UnfinishedInspection,
+            Notice::UnfinishedInspection { can_resume: true },
             "An earlier inspection of this project did not finish.",
         ),
         (
@@ -844,12 +848,145 @@ fn a_run_that_needs_the_person_always_has_its_notice() {
     for run in [
         Run::NotRun,
         running(PARTS),
-        stopped(),
         finished(Completeness::Complete),
     ] {
         assert_eq!(in_order(&run, &[]), []);
         // One left over from before the run went on is not shown again.
         assert_eq!(notice_line(&run, &[of_run(&paused())]), None);
+    }
+}
+
+/// A run the person stopped and one cut off by a crash look the same to the server. Both offer to go
+/// on with what is paid for already, except where this app cannot.
+#[test]
+fn a_stopped_run_offers_to_run_what_remains() {
+    let line = |can_resume, others: &[Notice]| {
+        let run = Run::Stopped {
+            parts: PARTS,
+            cost_usd: Some(12.4),
+            can_resume,
+        };
+        notice_line(&run, others).expect("a line")
+    };
+    let text = "The inspection stopped before it finished. What was finished is kept.";
+    for (can_resume, button) in [(true, Some("Run what remains")), (false, None)] {
+        let line = line(can_resume, &[]);
+        assert_eq!((line.text.as_str(), line.button), (text, button));
+    }
+    let unfinished = |can_resume| Notice::UnfinishedInspection { can_resume }.button();
+    assert_eq!(unfinished(true), Some("Run what remains"));
+    assert_eq!(unfinished(false), None);
+    // It needs the folder, so what is in its way comes first. Nothing less serious does.
+    let blocked = Notice::SourceBlocked {
+        sentence: "Gone.".to_string(),
+    };
+    for first in [Notice::NotLinked { repos: 1 }, blocked] {
+        let line = line(true, std::slice::from_ref(&first));
+        assert_eq!((line.text, line.button), (first.text(), first.button()));
+    }
+    let after = [
+        Notice::CountsNotCertain { rules: 1 },
+        Notice::ScreenSwitchedOff,
+    ];
+    assert_eq!(line(true, &after).text, text);
+}
+
+/// Going on with a saved run needs its source on this machine. It brings its own rules and files.
+#[test]
+fn what_remains_is_held_only_by_what_it_needs() {
+    let every = StartFacts {
+        readiness: Some(ProjectReadiness::Partial),
+        source_deleted: true,
+        exclusions_hold: true,
+        rules: 0,
+        ..READY
+    };
+    assert_eq!(resume_holds(&every), [Hold::NotLinked, Hold::SourceDeleted]);
+    assert_eq!(resume_holds(&READY), []);
+    let no_rules = StartFacts { rules: 0, ..READY };
+    assert_eq!(resume_holds(&no_rules), []);
+    let no_repository = StartFacts { repos: 0, ..READY };
+    assert_eq!(resume_holds(&no_repository), [Hold::NoRepository]);
+}
+
+/// What the server says of an inspection in `state`, with everything it can say.
+fn of_server(state: HistoryState, has_report: bool) -> ServerRun {
+    ServerRun {
+        parts: PARTS,
+        ended: "2026-12-24T10:00:00Z".to_string(),
+        cost_usd: Some(12.4),
+        limit_usd: Some(50.0),
+        files_not_read: Some(12),
+        reason: "the key was refused.".to_string(),
+        can_resume: true,
+        ..ServerRun::new(state, has_report)
+    }
+}
+
+#[test]
+fn every_state_of_the_server_becomes_one_run() {
+    use HistoryState as S;
+    let missing_26 = Completeness::Incomplete {
+        missing_parts: 26,
+        total_parts: 40,
+    };
+    let ended = |completeness| Run::Finished {
+        at: "2026-12-24T10:00:00Z".to_string(),
+        cost_usd: Some(12.4),
+        completeness,
+        files_not_read: Some(12),
+    };
+    for (state, has_report, run) in [
+        (S::Running, false, running(PARTS)),
+        // A run that goes on with what remained has a report already.
+        (S::Running, true, running(PARTS)),
+        // A crash is this one too, with a report or without.
+        (S::Stopped, false, stopped()),
+        (S::Stopped, true, stopped()),
+        (S::Failed, false, failed(Some(12.4))),
+        (S::Failed, true, ended(missing_26)),
+        (S::Complete, true, ended(Completeness::Complete)),
+        (S::Complete, false, ended(Completeness::Complete)),
+    ] {
+        let told = of_server(state, has_report);
+        assert_eq!(Run::from_server(told), run, "{state:?} {has_report}");
+    }
+    let waits = ServerRun {
+        waits_at_limit: true,
+        cost_usd: Some(49.8),
+        ..of_server(S::Running, false)
+    };
+    assert_eq!(Run::from_server(waits), paused());
+    // Only a run that is going can wait.
+    let over = ServerRun {
+        waits_at_limit: true,
+        ..of_server(S::Stopped, false)
+    };
+    assert_eq!(Run::from_server(over), stopped());
+}
+
+/// The list knows less of an inspection than the strip does, and still says the same word.
+#[test]
+fn the_list_and_the_strip_say_the_same_word() {
+    for state in HistoryState::ALL {
+        for can_open in [true, false] {
+            let row = HistoryRow {
+                id: "a".to_string(),
+                started: String::new(),
+                state,
+                repos: Vec::new(),
+                major_problems: None,
+                can_open,
+                why_not_open: None,
+                latest: false,
+                packaged: false,
+            };
+            let in_the_list = Run::from_server(ServerRun::of_row(&row)).word();
+            let run = Run::from_server(of_server(state, can_open));
+            assert_eq!(in_the_list, run.word());
+            let status = strip(&facts(&run)).status.value;
+            assert!(status.starts_with(in_the_list), "{status}: {in_the_list}");
+        }
     }
 }
 
@@ -875,6 +1012,7 @@ fn a_notice_a_person_can_act_on_carries_its_button() {
             "Open latest",
             "Link repo",
             "Retry",
+            "Run what remains",
         ]
     );
 }
@@ -919,7 +1057,7 @@ fn every_text() -> Vec<String> {
     let notices: Vec<Notice> = every_other_notice()
         .into_iter()
         .map(|(n, _)| n)
-        .chain([paused(), failed(None), finished(MISSING_3)].map(|run| of_run(&run)))
+        .chain([paused(), stopped(), failed(None), finished(MISSING_3)].map(|run| of_run(&run)))
         .collect();
     let mut texts: Vec<String> = notices.iter().map(Notice::text).collect();
     let all_holds = [

@@ -5,7 +5,7 @@ use camerata_api_types::features::SWITCHED_OFF_SENTENCE;
 use super::{count, money, Completeness, Run};
 
 /// What the run itself has to say. Only [`in_order`] and [`notice_line`] make one, from the
-/// [`Run`], so a paused, failed or incomplete run never comes without its notice.
+/// [`Run`], so a paused, failed, stopped or incomplete run never comes without its notice.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunNotice(About);
 
@@ -15,9 +15,15 @@ enum About {
     Paused { limit_usd: Option<f64> },
     /// It ended without a result.
     Failed { reason: String },
+    /// It ended before every part ran. What was finished is kept.
+    Stopped { can_resume: bool },
     /// Something of it did not run. 0 when what is missing is not counted in parts.
     Incomplete { missing_parts: usize },
 }
+
+/// Opens Status, where the button that spends money stands with what it costs and what holds it
+/// ([`resume_holds`](super::resume_holds)).
+const RUN_WHAT_REMAINS: &str = "Run what remains";
 
 impl RunNotice {
     fn of(run: &Run) -> Option<Self> {
@@ -28,6 +34,9 @@ impl RunNotice {
             Run::Failed { reason, .. } => About::Failed {
                 reason: reason.clone(),
             },
+            Run::Stopped { can_resume, .. } => About::Stopped {
+                can_resume: *can_resume,
+            },
             Run::Finished {
                 completeness: Completeness::Incomplete { missing_parts, .. },
                 ..
@@ -36,7 +45,6 @@ impl RunNotice {
             },
             Run::NotRun
             | Run::Running { .. }
-            | Run::Stopped { .. }
             | Run::Finished {
                 completeness: Completeness::Complete,
                 ..
@@ -57,6 +65,9 @@ impl RunNotice {
                 money(*usd)
             ),
             About::Failed { reason } => because("The inspection failed", reason),
+            About::Stopped { .. } => {
+                "The inspection stopped before it finished. What was finished is kept.".to_string()
+            }
             About::Incomplete { missing_parts: 0 } => "The inspection is incomplete.".to_string(),
             About::Incomplete { missing_parts } => format!(
                 "The inspection is incomplete: {} did not finish.",
@@ -69,6 +80,7 @@ impl RunNotice {
         match self.0 {
             About::Paused { .. } => Some("Decide"),
             About::Failed { .. } => None,
+            About::Stopped { can_resume } => can_resume.then_some(RUN_WHAT_REMAINS),
             About::Incomplete { .. } => Some("Show what is missing"),
         }
     }
@@ -79,7 +91,7 @@ impl RunNotice {
 /// A `reason` is the text the server or the disk gave. It ends the notice's sentence.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
-    /// The run is paused, failed or incomplete.
+    /// The run is paused, failed, stopped or incomplete.
     OfRun(RunNotice),
     /// The review by AI did not run.
     ReviewDidNotRun { reason: String },
@@ -113,17 +125,22 @@ pub enum Notice {
     RulesContradict { rules: usize },
     /// A message or a compliance warning of the inspection: its own sentence.
     FromInspection { sentence: String },
-    /// A saved inspection of this project never finished.
-    UnfinishedInspection,
+    /// Another saved inspection of this project than the one on screen never finished.
+    UnfinishedInspection {
+        /// Whether this app can go on with it.
+        can_resume: bool,
+    },
     /// The screen asked for belongs to a part that is switched off.
     ScreenSwitchedOff,
 }
 
 impl Notice {
     /// Its place in the order: lower is more serious. First what waits for a person or has no
-    /// result, then work that may be lost, then a run that hangs, then everything else.
+    /// result, then work that may be lost, then a run that hangs, then everything else. A stopped run
+    /// stands behind what has to be put right before the rest of it can run.
     fn rank(&self) -> u8 {
         match self {
+            Self::OfRun(RunNotice(About::Stopped { .. })) => 13,
             Self::OfRun(_) => 0,
             Self::ReviewDidNotRun { .. } => 1,
             Self::SavedReviewUnreadable => 2,
@@ -137,12 +154,12 @@ impl Notice {
             Self::ReadOnly => 10,
             Self::NotLinked { .. } => 11,
             Self::SourceBlocked { .. } => 12,
-            Self::ProposeFailed { .. } => 13,
-            Self::CountsNotCertain { .. } => 14,
-            Self::RulesContradict { .. } => 15,
-            Self::FromInspection { .. } => 16,
-            Self::UnfinishedInspection => 17,
-            Self::ScreenSwitchedOff => 18,
+            Self::ProposeFailed { .. } => 14,
+            Self::CountsNotCertain { .. } => 15,
+            Self::RulesContradict { .. } => 16,
+            Self::FromInspection { .. } => 17,
+            Self::UnfinishedInspection { .. } => 18,
+            Self::ScreenSwitchedOff => 19,
         }
     }
 
@@ -198,7 +215,7 @@ impl Notice {
             Self::ChangeNotSaved { sentence }
             | Self::SourceBlocked { sentence }
             | Self::FromInspection { sentence } => one_line(sentence),
-            Self::UnfinishedInspection => {
+            Self::UnfinishedInspection { .. } => {
                 "An earlier inspection of this project did not finish.".to_string()
             }
             Self::ScreenSwitchedOff => SWITCHED_OFF_SENTENCE.to_string(),
@@ -213,6 +230,7 @@ impl Notice {
             Self::DecisionsNotRead | Self::ProposeFailed { .. } => Some("Retry"),
             Self::ReadOnly => Some("Open latest"),
             Self::NotLinked { .. } => Some("Link repo"),
+            Self::UnfinishedInspection { can_resume } => can_resume.then_some(RUN_WHAT_REMAINS),
             Self::SavedReviewUnreadable
             | Self::DraftNotRead { .. }
             | Self::DecisionsNotSent
@@ -224,7 +242,6 @@ impl Notice {
             | Self::CountsNotCertain { .. }
             | Self::RulesContradict { .. }
             | Self::FromInspection { .. }
-            | Self::UnfinishedInspection
             | Self::ScreenSwitchedOff => None,
         }
     }

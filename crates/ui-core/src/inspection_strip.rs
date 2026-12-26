@@ -12,8 +12,10 @@ use crate::scan::inspection_run::{ChecksToRun, RunFigure, DETERMINISTIC_ONLY_EST
 use crate::source::format_date;
 use crate::tree::thousands;
 
+mod from_server;
 mod notices;
 
+pub use from_server::ServerRun;
 pub use notices::{in_order, notice_line, Notice, NoticeLine, RunNotice};
 
 /// How far a run is.
@@ -61,13 +63,18 @@ pub enum Run {
         spent_usd: f64,
         limit_usd: Option<f64>,
     },
-    /// Ended because the person stopped it. What was finished is kept.
+    /// Ended before every part ran: the person stopped it, its limit or an outage ended it or the
+    /// app went away in the middle. The server cannot always tell these apart, so they are one
+    /// state. What was finished is kept.
     Stopped {
         parts: Parts,
         /// `None` when the run recorded no cost.
         cost_usd: Option<f64>,
+        /// Whether this app can go on with it
+        /// ([`resumable_here`](crate::saved_inspections::SavedInspection::resumable_here)).
+        can_resume: bool,
     },
-    /// Ended without a result, and not because the person stopped it.
+    /// Ended without a result because something in it failed.
     Failed {
         /// The text the server gave.
         reason: String,
@@ -183,6 +190,18 @@ pub fn holds(facts: &StartFacts) -> Vec<Hold> {
     .collect()
 }
 
+/// What holds "Run what remains": the source has to be on this machine. The rules and the excluded
+/// files are the ones the saved run started with, so they hold nothing.
+pub fn resume_holds(facts: &StartFacts) -> Vec<Hold> {
+    holds(facts)
+        .into_iter()
+        .filter(|hold| match hold {
+            Hold::NoRepository | Hold::NotLinked | Hold::SourceDeleted => true,
+            Hold::Exclusions | Hold::NoRules => false,
+        })
+        .collect()
+}
+
 /// What the four slots are worked out from.
 #[derive(Clone, Debug)]
 pub struct StripFacts<'a> {
@@ -261,41 +280,37 @@ pub fn run_chip(run: &Run) -> Option<String> {
 const PAUSED: &str = "Paused at the spend limit";
 
 fn status(run: &Run) -> Slot {
+    let with = |parts: &Parts| {
+        let word = run.word();
+        let value = parts.text().map(|parts| format!("{word}, {parts}"));
+        value.unwrap_or_else(|| word.to_string())
+    };
     match run {
-        Run::NotRun => Slot::new("Not run yet", None),
-        Run::Running { parts, .. } => match parts.text() {
-            Some(parts) => Slot::new(format!("Running, {parts}"), None),
-            None => Slot::new("Starting", None),
-        },
-        Run::Paused { parts, .. } => Slot::new(PAUSED, parts.text()),
-        Run::Stopped { parts, .. } => Slot::new(
-            parts
-                .text()
-                .map_or("Stopped".to_string(), |parts| format!("Stopped, {parts}")),
-            None,
-        ),
-        Run::Failed { .. } => Slot::new("Failed", None),
+        Run::Running { parts, .. } if parts.total == 0 => Slot::new("Starting", None),
+        Run::Running { parts, .. } | Run::Stopped { parts, .. } => Slot::new(with(parts), None),
+        Run::Paused { parts, .. } => Slot::new(run.word(), parts.text()),
+        Run::NotRun | Run::Failed { .. } => Slot::new(run.word(), None),
         Run::Finished {
             at,
             completeness,
             files_not_read,
             ..
-        } => match *completeness {
-            Completeness::Complete => Slot::new("Finished", finished(at, *files_not_read)),
-            Completeness::Incomplete {
-                missing_parts,
-                total_parts,
-            } => Slot::new(
-                "Incomplete",
-                (missing_parts > 0).then(|| {
+        } => {
+            let detail = match *completeness {
+                Completeness::Complete => finished(at, *files_not_read),
+                Completeness::Incomplete {
+                    missing_parts,
+                    total_parts,
+                } => (missing_parts > 0).then(|| {
                     format!(
                         "{} of {} missing",
                         thousands(missing_parts),
                         count(total_parts.max(missing_parts), "part", "parts")
                     )
                 }),
-            ),
-        },
+            };
+            Slot::new(run.word(), detail)
+        }
     }
 }
 

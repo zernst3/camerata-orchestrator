@@ -154,7 +154,9 @@ Routines has no menu entry (#288). A project without a repository shows the entr
 | **Start** | "Inspect" and the "This run" line. "2 holds" when something is missing | "Running" | "Inspect again" |
 | **Export** | "Nothing to export yet" | "After the run" | "Clear" or "11 held" |
 
-A run the person stopped is not a failed one. **Status** says "Stopped, 14 of 40 parts", **Cost** what it cost, **Start** "Inspect again". The run chip goes.
+A run that ended before every part ran is not a failed one: the person stopped it, its limit or an outage ended it or the app went away in the middle. After a restart the server can't tell these apart, so all of them read the same. **Status** says "Stopped, 14 of 40 parts", **Cost** what it cost, **Start** "Inspect again". The run chip goes.
+
+**"Inspect again" starts over. "Run what remains" goes on with what is already paid for.** The notice of a stopped run carries that button. It opens **Status**, where the button that spends money stands with what it should cost. It needs the source on this computer, so a folder that is not linked holds it, with the reason. While that is so, the notice line shows "Link repo" first.
 
 **Status, Cost and Start speak of the run. Export speaks of the results there are:** the latest inspection of the project that saved a report. A second run does not hide them, whether it is going, waits, was stopped or failed. **Export** then says of which inspection they are: "11 held" and under it "From the inspection of 21 Dec 2026". The table shows the same results until the second run has some of its own. "Nothing to export yet" and "After the run" stand there only when no inspection of the project has a report.
 
@@ -555,6 +557,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Depends on:* nothing. *Replaces:* the texts of #1514 and of "What to build" 2 and 3 in #1597.
 - *Decisions 5 and 7:* `a_folder_that_is_not_linked_holds_only_the_start`, `a_finished_run_names_the_files_it_did_not_read`.
 - *After the second look:* Export has a fact of its own (`Results`). *Test:* `a_second_run_never_hides_the_results_there_are`.
+- *After the second look:* `Run::from_server` is the one way from the server's state to the strip, and `Run::word` the one word for it. *Tests:* `every_state_of_the_server_becomes_one_run`, `the_list_and_the_strip_say_the_same_word`, `a_stopped_run_offers_to_run_what_remains`, `what_remains_is_held_only_by_what_it_needs`.
 
 ### Group B: ground work, no visible change
 
@@ -630,6 +633,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Tests:* `every_banner_of_today_has_a_notice`, `the_checkpoint_is_on_screen_without_opening_anything`, `stop_is_one_press_away_during_a_run`, `status_and_cost_open_by_click_and_by_key`. Baselines for running, paused, failed and finished.
 - *Depends on:* A4, B2, D1. *Replaces:* a part of #1597 and the run part of #1519.
 - *Decision 7:* the files not read stand beside the date. *Files:* also `ui-core/src/run_figures.rs`. *Tests:* `the_app_counts_every_reason_the_engine_counts`, `the_strip_and_the_run_figures_name_the_same_number`.
+- *A run that was stopped or cut off:* Status offers "Run what remains" where the app can go on with it (`resumable_here`). It needs the folder: `resume_holds` says what is in the way. An inspection that another build started keeps its sentence of today and "Start again on this build". *Tests:* `after_a_crash_the_strip_says_stopped_and_offers_what_remains`, `what_remains_is_held_until_the_folder_is_linked`.
 
 **D3. The Start slot** · clash: `scan/scan_results.rs`
 - *The owner sees:* one place that says what holds a start, what this run does and what it should cost.
@@ -667,6 +671,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Depends on:* A1, C2, B4, #1599. *Replaces:* #1512.
 - *Decision 6:* an earlier inspection has a kept table of its own. *Test:* `half_a_reason_in_the_latest_is_there_after_an_earlier_one`.
 - *After the second look:* the latest inspection with a report opens as the Inspection itself, never read only. *Test:* `the_latest_with_a_report_can_be_decided_after_a_stopped_run`.
+- *The same word:* the list of inspections takes its word from `Run::from_server(ServerRun::of_row(row)).word()`, its filter too. So an inspection with a failed part reads "Incomplete" in both places. Today the list calls it "Failed". *Test:* `a_row_says_what_the_strip_says_when_it_is_opened`.
 
 **D8. Schedule is a screen of its own** · clash: `scan/onboard.rs`, small
 - *The owner sees:* nothing while the part is off. When it is on: a button in Inspections.
