@@ -90,7 +90,14 @@ fn the_app_can_still_change_and_empty_a_field_that_was_typed_into() {
     // The field was empty in between, so the empty text is one it has shown before.
     type_fast(&stack, FIELD, "ab\u{8}\u{8}What is held?");
     holds(&stack, FIELD, "What is held?");
-    stack.key("Enter");
+    // The key alone, with no new line in the field. The chat prevents the new line, but this build
+    // answers over a socket, too late for the browser: a real press would put it in, and the field
+    // would keep the question with a new line behind it. The real app prevents it in time.
+    stack.js(&format!(
+        "document.querySelector({}).dispatchEvent(new KeyboardEvent('keydown', \
+         {{ key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }}))",
+        js_str(FIELD)
+    ));
     stack.wait_for(
         "the sent question to leave the field",
         &format!("document.querySelector({}).value === ''", js_str(FIELD)),
