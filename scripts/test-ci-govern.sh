@@ -63,12 +63,29 @@ green "the heavy jobs skipped on a push to another branch" "" push refs/heads/fi
 red "a failed rehearsal on a push to feat" "" push refs/heads/feat/audit-report-export $NOHEAVY rehearsal=failure
 red "a failed export-scale on a push to feat" "" push refs/heads/feat/audit-report-export $NOHEAVY export-scale=failure
 
+# --- every blocking job of the full suite is blocking on its own (#1458): a skipped one is red. A list
+# that dropped one job (a `select(. != "...")` with a third name) would let that job be skipped on a green
+# run; the loop is the fixture that catches each such drop. scope and changed-crates may be skipped.
+for j in paths ignores fmt clippy self-measurement build test test-long rehearsal export-scale verify-tests doctests deny clean-container; do
+  red "a full run at the gate with $j skipped" "" push refs/heads/feat/gate-1 scope=skipped changed-crates=skipped "$j=skipped"
+done
+for j in paths ignores fmt clippy self-measurement build test test-long verify-tests doctests deny clean-container; do
+  red "a full run on a push to feat with $j skipped" "" push refs/heads/feat/audit-report-export $NOHEAVY "$j=skipped"
+done
+
 # --- the light set on a cloud branch push (#1047)
 green "a light cloud push" light push refs/heads/claude/x scope=success changed-crates=success $LIGHT
 green "a light cloud/ push" light push refs/heads/cloud/x scope=success changed-crates=success $LIGHT
 red "a light cloud push with a failed changed-crates" light push refs/heads/claude/x scope=success changed-crates=failure $LIGHT
 red "a light cloud push with a skipped changed-crates" light push refs/heads/claude/x scope=success changed-crates=skipped $LIGHT
 red "a light cloud push with a failed clippy" light push refs/heads/claude/x scope=success changed-crates=success $LIGHT clippy=failure
+
+# --- every job of the light list is blocking on its own (#1458): clippy dropped from the list (or any
+# other of the six) would let it be skipped on a green run. A skipped one is red, on a push and a dispatch.
+for j in paths ignores fmt clippy scope changed-crates; do
+  red "a light cloud push with $j skipped" light push refs/heads/claude/x scope=success changed-crates=success $LIGHT "$j=skipped"
+  red "a light agent dispatch with $j skipped" light workflow_dispatch refs/heads/agent/7-1 scope=success changed-crates=success $LIGHT "$j=skipped"
+done
 
 # --- the light set on an agent dispatch (#1448)
 green "a light agent dispatch" light workflow_dispatch refs/heads/agent/7-1 scope=success changed-crates=success $LIGHT
