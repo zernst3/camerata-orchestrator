@@ -11173,8 +11173,10 @@ same rule as finder problem 1.
 - **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
   the same rule group. The Fix is then split into one Fix for each repo (#612, section 6n), each naming
   the other in Same change in by what it fixes, with its code beside it, also when
-  nothing is left to do in the other: the name of its rule group, or the title of the rule when that name
-  says nothing ("All", "No shared cause found") (`vocabulary::name_of_fix`). With several rule groups it is
+  nothing is left to do in the other: the name of its rule group, or the title of a rule when that name
+  says nothing ("All", "No shared cause found") (`vocabulary::name_of_fix`). That rule is the one the row
+  heading the group in that Fix counts under (`rule_fit::grouping_rule_id`), not the drawer of the tree the
+  row is kept in, and a dependency is a "Known vulnerable dependency". With several rule groups it is
   the one with something left to do whose worst problem is the most severe (`xlsx_export/fix_lead.rs`, which
   the screen's `TreeView.fix_names` uses too). Patterns across services has a line for the rule only when it is
   Violated in one repo and Clean in another, so with both repos violating it has none.

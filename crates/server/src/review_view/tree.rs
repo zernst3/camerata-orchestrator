@@ -32,9 +32,9 @@ pub fn severity_rank(severity: &str) -> u8 {
 }
 
 /// The name of each Fix by its node id: that of the rule group it is called by, the one the workbook
-/// takes too ([`crate::xlsx_export::fix_lead`]), or the title of that group's rule when the group's
-/// name says nothing ([`crate::xlsx_export::vocabulary::name_of_fix`]). A Fix none of whose rule
-/// groups is in the tree has none.
+/// takes too ([`crate::xlsx_export::fix_lead`]), or the title of the rule its first row counts under
+/// when the group's name says nothing ([`crate::xlsx_export::vocabulary::name_of_fix`]). A Fix none
+/// of whose rule groups is in the tree has none.
 fn fix_names(
     reviewed: &ReviewedReport,
     tree: &ReviewTree,
@@ -45,8 +45,8 @@ fn fix_names(
     tree.fixes
         .iter()
         .filter_map(|fix| {
-            let group = leads.get(fix.id.as_str())?;
-            let name = name_of_fix(&group.label, &fix_lead::rule_title(group, corpus));
+            let lead = leads.get(fix.id.as_str())?;
+            let name = name_of_fix(&lead.group.label, &lead.rule_title);
             Some((fix.node_id(), name))
         })
         .collect()
