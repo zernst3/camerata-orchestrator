@@ -17,7 +17,6 @@ use std::sync::LazyLock;
 use camerata_api_types::decisions::{Decision, DecisionState};
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{WordToChange, WordToChangeField};
-use camerata_rules::FrameworkRegistry;
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_BUSINESS_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
@@ -30,11 +29,6 @@ use crate::report_export::overlay::{
 };
 use crate::report_export::ReviewedReport;
 use crate::review_tree::NodeLevel;
-
-/// The registry the contract reads. `None` when the compiled-in file does not parse: nothing is
-/// listed then, and the release gate reports that it could not check the package.
-static REGISTRY: LazyLock<Option<FrameworkRegistry>> =
-    LazyLock::new(|| FrameworkRegistry::bundled().ok());
 
 /// What every prompt that writes text for the client says about these words.
 pub(crate) const CLIENT_WORDS_LINE: &str = "Never use the words compliant, compliance, conform, \
