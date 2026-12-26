@@ -144,7 +144,8 @@ const upload = z.object({
 /** The agent adds a lease, an inventory or a statement to a tenancy of their own office. */
 app.post(
   "/tenancies/:tenancyId/documents",
-  { preHandler: [only("agent")], bodyLimit: 10 * 1024 * 1024 },
+  // Before the body is read, so that only an agent can send ten megabytes.
+  { preParsing: [only("agent")], bodyLimit: 10 * 1024 * 1024 },
   async (request, reply) => {
     const { tenancyId, title } = upload.parse({
       ...(request.params as object),

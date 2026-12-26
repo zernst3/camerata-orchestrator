@@ -186,8 +186,8 @@ resource "azurerm_postgresql_flexible_server_active_directory_administrator" "ap
 resource "azurerm_postgresql_flexible_server_firewall_rule" "reports" {
   name             = "reports"
   server_id        = azurerm_postgresql_flexible_server.school.id
-  start_ip_address = "20.13.176.42"
-  end_ip_address   = "20.13.176.42"
+  start_ip_address = "203.0.113.42"
+  end_ip_address   = "203.0.113.42"
 }
 
 output "address" {

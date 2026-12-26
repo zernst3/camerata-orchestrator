@@ -25,7 +25,9 @@ case, and each point below names the default that the case took.
 - The default: the cases stay clear of the overlap. The critical token (`live-system`) is of the live API
   and lasts for twelve hours. The medium one (`rehearsal-system`) is of the staging API, lasts ten
   minutes and is ended by the job.
-- Proposal: "medium for a token of any other system that ends with the run ...".
+- Proposal: "medium for a token that ends with the run, belongs to no production system and opens no
+  private data, in a log that only the team can read". The private data needs a word too, because a
+  staging system can hold a copy of real data. The medium case says that its bookings are invented.
 
 ### `CICD-SECRETS-VIA-SECRETS-STORE-1`: its critical fault belongs to another rule in a full inspection
 
@@ -45,6 +47,15 @@ case, and each point below names the default that the case took.
   the text, only the minimum of medium.
 - The default: one case with the fault whose severity is stated. The other two faults are not proven.
 - Proposal: say how severe a deployment of unmerged code is. Then a pair is possible.
+
+### `CICD-PRIVILEGED-DEPLOY-GATE-1`: a named environment next to a step that deletes data
+
+- The sentences: a named environment, whose reviewers the file can't show, is correct, and the fault is
+  an automatic step that deletes data "with nobody asked".
+- Why: the text doesn't say what a named environment means for a step that deletes production data. Its
+  reviewers may be the people who are asked, and the file doesn't show whether there are any.
+- The default: the production job of the case names no environment, so nobody is asked for certain.
+- Proposal: say whether such a step in a named environment is a fault or "not determined".
 
 ### `CICD-NO-SECRETS-ON-FORK-PR-1`: GitHub's new default for `pull_request_target`
 

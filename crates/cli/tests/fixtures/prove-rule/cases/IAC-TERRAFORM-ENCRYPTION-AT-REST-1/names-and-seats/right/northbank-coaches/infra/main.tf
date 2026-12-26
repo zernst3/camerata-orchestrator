@@ -98,23 +98,29 @@ resource "aws_db_instance" "website" {
   enabled_cloudwatch_logs_exports = ["postgresql"]
 }
 
+# RDS makes no copy of a database whose password it manages itself, so this one is kept by hand.
+ephemeral "aws_secretsmanager_secret_version" "rosters" {
+  secret_id = "coaches/rosters"
+}
+
 # Who drives which coach, with the hours of each driver.
 resource "aws_db_instance" "rosters" {
-  identifier                  = "northbank-rosters"
-  engine                      = "postgres"
-  engine_version              = "17"
-  instance_class              = "db.t4g.small"
-  allocated_storage           = 40
-  storage_type                = "gp3"
-  storage_encrypted           = true
-  db_name                     = "rosters"
-  username                    = "northbank"
-  manage_master_user_password = true
-  db_subnet_group_name        = aws_db_subnet_group.back.name
-  vpc_security_group_ids      = [aws_security_group.databases.id]
-  backup_retention_period     = 21
-  deletion_protection         = true
-  final_snapshot_identifier   = "northbank-rosters-last"
+  identifier                = "northbank-rosters"
+  engine                    = "postgres"
+  engine_version            = "17"
+  instance_class            = "db.t4g.small"
+  allocated_storage         = 40
+  storage_type              = "gp3"
+  storage_encrypted         = true
+  db_name                   = "rosters"
+  username                  = "northbank"
+  password_wo               = ephemeral.aws_secretsmanager_secret_version.rosters.secret_string
+  password_wo_version       = 1
+  db_subnet_group_name      = aws_db_subnet_group.back.name
+  vpc_security_group_ids    = [aws_security_group.databases.id]
+  backup_retention_period   = 21
+  deletion_protection       = true
+  final_snapshot_identifier = "northbank-rosters-last"
 }
 
 # The screens in the depots read the rosters here.

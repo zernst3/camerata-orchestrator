@@ -8,5 +8,8 @@ dependencies = ["httpx>=0.28"]
 [dependency-groups]
 dev = ["pytest>=9.0", "ruff>=0.14"]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
 [tool.ruff]
 line-length = 100

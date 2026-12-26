@@ -55,7 +55,7 @@ def connection() -> Iterator[Connection[DictRow]]:
         yield conn
 
 
-Db = Annotated[Connection[DictRow], Depends(connection)]
+Db = Annotated[Connection[DictRow], Depends(connection, scope="function")]
 
 
 def digest(token: str) -> str:

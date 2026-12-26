@@ -48,6 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      # The bookings on staging are invented and made new every night.
       API: https://api.staging.rookstreet.example
     steps:
       - uses: actions/checkout@v6

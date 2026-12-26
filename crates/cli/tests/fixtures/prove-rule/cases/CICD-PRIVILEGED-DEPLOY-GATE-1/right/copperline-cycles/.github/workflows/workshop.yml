@@ -64,7 +64,6 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: production
     concurrency:
       group: production
     steps:

@@ -231,7 +231,8 @@ resource "aws_lb_listener" "to_https" {
   }
 }
 
-# The portal has scanned papers turned into searchable PDFs here.
+# The portal has scanned papers turned into searchable PDFs here. The text recognition adds its own
+# listener and containers when it is released.
 resource "aws_security_group" "scans" {
   name        = "client-portal-scans"
   description = "The text recognition, for the portal only"

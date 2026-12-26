@@ -132,26 +132,32 @@ resource "aws_vpc_security_group_ingress_rule" "accounts" {
   referenced_security_group_id = data.aws_security_group.office.id
 }
 
+# RDS makes no copy of a database whose password it manages itself, so this one is kept by hand.
+ephemeral "aws_secretsmanager_secret_version" "accounts" {
+  secret_id = "campsites/accounts"
+}
+
 # The bookkeeping package came with MariaDB.
 resource "aws_db_instance" "accounts" {
-  identifier                  = "campsites-accounts"
-  engine                      = "mariadb"
-  engine_version              = "11.8"
-  instance_class              = "db.t4g.medium"
-  allocated_storage           = 100
-  storage_type                = "gp3"
-  db_name                     = "accounts"
-  username                    = "osprey"
-  manage_master_user_password = true
-  db_subnet_group_name        = aws_db_subnet_group.data.name
-  vpc_security_group_ids      = [aws_security_group.accounts.id]
-  multi_az                    = true
-  storage_encrypted           = true
-  kms_key_id                  = aws_kms_key.data.arn
-  backup_retention_period     = 35
-  copy_tags_to_snapshot       = true
-  deletion_protection         = true
-  final_snapshot_identifier   = "campsites-accounts-last"
+  identifier                = "campsites-accounts"
+  engine                    = "mariadb"
+  engine_version            = "11.8"
+  instance_class            = "db.t4g.medium"
+  allocated_storage         = 100
+  storage_type              = "gp3"
+  db_name                   = "accounts"
+  username                  = "osprey"
+  password_wo               = ephemeral.aws_secretsmanager_secret_version.accounts.secret_string
+  password_wo_version       = 1
+  db_subnet_group_name      = aws_db_subnet_group.data.name
+  vpc_security_group_ids    = [aws_security_group.accounts.id]
+  multi_az                  = true
+  storage_encrypted         = true
+  kms_key_id                = aws_kms_key.data.arn
+  backup_retention_period   = 35
+  copy_tags_to_snapshot     = true
+  deletion_protection       = true
+  final_snapshot_identifier = "campsites-accounts-last"
 }
 
 # The long lists for the tax adviser are read from this copy, so the office doesn't wait for them.
