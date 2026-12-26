@@ -61,6 +61,13 @@ fn rename_one_and_add_another(project: &SeededProject) {
     );
 }
 
+/// The flat table with only the rows of the file `name`: it draws the rows on the screen alone.
+fn only_rows_of(stack: &Stack, name: &str) {
+    pick_order(stack, "flat");
+    wait_flat(stack);
+    stack.type_into(".review-search", "", name);
+}
+
 fn at((path, line): (&str, u64)) -> String {
     format!("{path}:{line}")
 }
@@ -87,8 +94,13 @@ fn problem_at(zip: &[u8], place: (&str, u64)) -> std::collections::BTreeMap<Stri
 #[test]
 fn a_severity_its_rule_raises_shows_in_the_table_and_in_the_package() {
     let stack = Stack::open(Seed::Clean.with_rules(html_rule_is_at_least_high));
-    pick_order(&stack, "flat");
-    wait_flat(&stack);
+    only_rows_of(&stack, "profile.js");
+    // Both rows of the file read High in the table, the one rated medium too.
+    stack.wait_for(
+        "the raised row to read High",
+        "T.count('.review-table .site-row') === 2 \
+         && T.all('.review-table .site-row').every(e => e.textContent.includes('High'))",
+    );
     let pane = pane_of(
         &stack,
         &at(RAISED),
@@ -118,8 +130,7 @@ fn a_severity_its_rule_raises_shows_in_the_table_and_in_the_package() {
 #[test]
 fn two_problems_at_one_line_both_stand_and_the_report_says_when_it_was_made() {
     let stack = Stack::open(Seed::Clean.then(rename_one_and_add_another));
-    pick_order(&stack, "flat");
-    wait_flat(&stack);
+    only_rows_of(&stack, "orders/export.rs");
     // The table leads with the one the reviewer renamed.
     pane_of(&stack, &at(TWO), "The first problem, renamed");
 

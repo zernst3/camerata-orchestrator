@@ -1061,6 +1061,7 @@ fn check_conventions(xlsx: &[u8], rows: &[Value]) {
             "patterns_in_use",
             "headline",
             "detail",
+            "decision",
             "sites",
             "also_found_at",
             "rule_id",
@@ -1087,6 +1088,7 @@ fn check_conventions(xlsx: &[u8], rows: &[Value]) {
         c("Rule", |r| text(r, "rule_title")),
         c("More detail", |r| text(r, "detail")),
         c("Also found at", |r| text(r, "also_found_at")),
+        c("Decision so far", |r| text(r, "decision")),
         c("Rule id", |r| text(r, "rule_id")),
     ];
     let refs: Vec<&Value> = rows.iter().collect();
@@ -1120,6 +1122,7 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             "fix_id",
             "reviewer_edited",
             "edit_ids",
+            "disposition_label",
         ],
         // The fix's label and cause, the escalation and the merge pointer are on the Fix plan,
         // How problems were grouped and All source rows sheets; the Dependencies worksheet has no
@@ -1132,6 +1135,8 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             "escalated",
             "merged_into",
             "carried_by",
+            // The same decision as `disposition_label`, for programs.
+            "disposition_kind",
         ],
     );
     let projection: Projection = vec![
@@ -1156,6 +1161,7 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             }
         }),
         c("File", |r| text(r, "path")),
+        c("Decision so far", |r| text(r, "disposition_label")),
         c("Row id", |r| text(r, "site_id")),
         c("Review level", review_level_words),
         c("Fix id", |r| text(r, "fix_id")),

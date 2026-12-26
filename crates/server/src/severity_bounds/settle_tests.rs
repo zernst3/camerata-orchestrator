@@ -135,20 +135,28 @@ fn the_draft_of_the_same_inspection_takes_the_settled_severities_and_another_doe
     assert_eq!(other["audit"]["findings"][0]["severity"], "medium");
 }
 
-/// The bounds that need no rule text hold without the rules too, as the exporters apply them.
+/// A departure is lowered to the usual ceiling, or to the higher one its rule allows, and stays as
+/// it is while the rules are not known.
 #[test]
-fn a_departure_above_its_ceiling_is_lowered_without_any_rules() {
+fn a_departure_is_settled_by_its_own_rules_ceiling_and_never_without_the_rules() {
     let mut f = row("a.rs", "high");
     f.kind = serde_json::from_value(serde_json::json!({
         "kind": "deviation", "deviating_sites": 1, "convention_label": "the usual way"
     }))
     .ok();
     assert!(f.kind.is_some(), "the kind reads");
-    let mut rows = vec![f];
-    assert!(settle_rows(&mut rows, None));
-    assert_eq!(rows[0].severity, "medium");
-    assert_eq!(
-        crate::severity_bounds::bounded_severity(&rows[0], None),
-        "medium"
-    );
+    let settled = |ceiling: Option<&str>| {
+        let mut rule = camerata_rules::bare_rule(&f.rule_id, "test-fixture");
+        rule.deviation_ceiling = ceiling.map(str::to_string);
+        let mut set = camerata_rules::RuleSet::default();
+        set.push(rule);
+        let mut rows = vec![f.clone()];
+        settle_rows(&mut rows, Some(&set));
+        rows.remove(0).severity
+    };
+    assert_eq!(settled(None), "medium");
+    assert_eq!(settled(Some("high")), "high");
+    let mut rows = vec![f.clone()];
+    assert!(!settle_rows(&mut rows, None));
+    assert_eq!(rows, vec![f.clone()]);
 }
