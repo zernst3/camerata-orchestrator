@@ -1226,7 +1226,7 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
 ### 3.25 `security`
 
 - **Type / default.** Boolean, absent -> `false`; anything but `true` or `false` stops the load.
-  139 of 494 rules on 2026-12-23. Write it only when it is true.
+  141 of 500 rules on 2026-12-26. Write it only when it is true.
 - **What it says.** The rule is about security: its fault lets somebody read, change or start what
   they must not.
 - **What the engine does with it.** A finding of a security rule leads when two rules report one
