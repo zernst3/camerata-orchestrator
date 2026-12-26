@@ -411,3 +411,33 @@ fn a_row_carried_by_another_rule_names_no_package() {
     assert!(page.rows[0].carried_by.is_some());
     assert_eq!(page.rows[0].carried_by_package, "");
 }
+
+// ── the older ending ───────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_saved_remark_with_the_older_ending_reads_in_todays_words_everywhere() {
+    let older = "Zero violations were observed this scan.";
+    let remark = Finding {
+        path: "src/app.ts".to_string(),
+        line: 4,
+        rule_id: "ARCH-CURSOR-PAGINATION-1".to_string(),
+        severity: "info".to_string(),
+        snippet: "Cursor pages".to_string(),
+        detail: format!(
+            "The codebase consistently follows \"Cursor pages\" for ARCH-CURSOR-PAGINATION-1. {older}"
+        ),
+        kind: Some(camerata_api_types::audit::FindingKind::ConventionObserved(
+            serde_json::from_value(serde_json::json!({
+                "convention_option_id": "cursor", "convention_label": "Cursor pages"
+            }))
+            .expect("a convention"),
+        )),
+        ..sql_row("src/app.ts", 4)
+    };
+    let sealed = loaded(saved(vec![remark, sql_row("src/a.rs", 10)]));
+    let reviewed = decided(&sealed);
+    let shown = screen_row(&reviewed, "src/app.ts");
+    assert!(!shown.detail.contains("scan"), "{}", shown.detail);
+    assert!(!client_text(&reviewed).contains(older));
+    assert!(!internal_text(&reviewed).contains(older));
+}

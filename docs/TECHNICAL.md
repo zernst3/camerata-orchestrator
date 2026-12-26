@@ -4581,7 +4581,9 @@ the dependency-audit and file-limit lines (`coverage_gaps.rs`), the cover's coun
 names) and the template's fixed text (the dependency card, the dirty-tree note and the "Coverage, not
 reviewed in this inspection" card). Sentences written during the inspection and saved with the run:
 the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
-row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
+row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection."; a
+saved row that still ends "Zero violations were observed this scan." is put in these words, or
+corrected where the convention is not followed everywhere, when the inspection is read)
 and the two runtime feed notes (`runtime_audit.rs`). The Supabase RLS checker's note on a
 platform-managed table (`camerata-checks` `supabase/rls_checker.rs`, "This inspection cannot confirm
 the live RLS state ...") becomes the row's detail word for word, so it says "inspection" too (PR 1123
