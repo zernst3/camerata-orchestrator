@@ -90,7 +90,7 @@ fn two_fixes_share_the_places_that_both_still_have_to_do() {
         let (one, other) = (fix_of(plan, ALL), fix_of(plan, OTHER));
         let said = |fix: &subgroups::FixFacts, of: &subgroups::FixFacts| {
             let line = fix.shares.join("\n");
-            line.strip_suffix(&format!(" with Fix {}", of.id))
+            line.strip_suffix(&format!(" with {} ({})", of.label, of.id))
                 .map_or(line.clone(), str::to_string)
         };
         [said(one, other), said(other, one)]

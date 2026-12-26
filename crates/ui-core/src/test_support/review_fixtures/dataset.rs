@@ -1742,6 +1742,7 @@ fn assemble(
         run_id: RUN_ID.to_string(),
         group_reviewed: p.group_reviewed,
         nodes,
+        fix_names: Default::default(),
     };
 
     // The shell.

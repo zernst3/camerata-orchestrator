@@ -350,6 +350,10 @@ pub struct FindingRow {
     /// package. The hint never changes any other field of the row.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     possible_duplicate_of: Vec<String>,
+    /// The same causes by name with the id beside it, for the workbook's cell. Not in the data
+    /// file, whose field holds the ids alone for a program to match.
+    #[serde(skip)]
+    possible_duplicate_names: Vec<String>,
 }
 
 /// One row of the `Dependencies` sheet — the `DEP_AUDIT_RULE_ID` carve-out, same as the
@@ -612,6 +616,19 @@ fn partition_rows_for(
             report.ledger.duplicate_checks(),
         )
     });
+    let group_labels: std::collections::HashMap<&str, &str> = report
+        .tree
+        .iter()
+        .filter(|_| internal)
+        .flat_map(|t| &t.nodes)
+        .map(|n| (n.id.as_str(), n.label.as_str()))
+        .collect();
+    let row_of: std::collections::HashMap<&str, &crate::onboard::Finding> = report
+        .findings
+        .iter()
+        .filter(|_| internal)
+        .map(|f| (f.site_key.as_str(), f))
+        .collect();
     // The run's rule fits, so a made-up id merged into another row counts under its library
     // rule (#742).
     let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
@@ -933,6 +950,10 @@ fn partition_rows_for(
                 .as_ref()
                 .map(|index| index.fix_ids_of(f))
                 .unwrap_or_default(),
+            possible_duplicate_names: dup_index
+                .as_ref()
+                .map(|index| duplicate_names(index, f, &group_labels, &row_of))
+                .unwrap_or_default(),
         });
     }
 
@@ -1027,6 +1048,26 @@ fn possible_false_positive_counts(rows: &[FindingRow]) -> (usize, usize) {
         .filter(|r| r.is_fp || sheets::row_is_decided(r))
         .count();
     (flagged.len(), decided)
+}
+
+/// The other causes at the place of `f`, each by what it is about with its id beside it, as the
+/// review screen names them. `row_of` finds a row by its site key.
+fn duplicate_names(
+    index: &crate::possible_duplicate::DupIndex,
+    f: &crate::onboard::Finding,
+    group_labels: &std::collections::HashMap<&str, &str>,
+    row_of: &std::collections::HashMap<&str, &crate::onboard::Finding>,
+) -> Vec<String> {
+    index
+        .of(f)
+        .iter()
+        .zip(index.fix_ids_of(f))
+        .map(|(link, id)| {
+            let label = group_labels.get(link.group_id.as_str()).copied();
+            let row = row_of.get(link.key.as_str()).copied();
+            vocabulary::fix_named(&link.title(label, row), &id)
+        })
+        .collect()
 }
 
 /// How many causes (Fixes) have a row hinted as a possible duplicate of another cause, and how many
@@ -3735,7 +3776,9 @@ mod sheets;
 mod subgroups;
 mod tables;
 pub mod vocabulary;
-pub(crate) use subgroups::{effort_majority, no_tree_note, pdf_sections, PdfSections};
+pub(crate) use subgroups::{
+    effort_majority, no_tree_note, own_name as rule_own_name, pdf_sections, PdfSections,
+};
 pub mod tasks;
 pub mod tickets;
 pub mod triage_log;

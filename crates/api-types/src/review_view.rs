@@ -882,6 +882,10 @@ pub struct TreeView {
     pub group_reviewed: bool,
     /// Every level, parents before children.
     pub nodes: Vec<TreeNodeView>,
+    /// What each Fix (`fix:<id>`) is about, in words: the name of its first rule group in the
+    /// tree, the name the inspection data gives it. A screen shows it with the code beside it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fix_names: std::collections::BTreeMap<String, String>,
 }
 
 /// `GET /api/projects/:id/review/sites?node=&cursor=&limit=`: one node's sites, at most

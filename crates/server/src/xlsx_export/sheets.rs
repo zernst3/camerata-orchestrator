@@ -728,7 +728,7 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
             )
             .put(
                 v::POSSIBLE_DUPLICATE_OF,
-                Cell::wrap(v::possible_duplicate_cell(&row.possible_duplicate_of)),
+                Cell::wrap(v::possible_duplicate_cell(&row.possible_duplicate_names)),
             );
         if let Some(triage) = &row.internal_triage {
             for (h, cell) in crate::report_export::row_facts::INTERNAL_TRIAGE_HEADERS
@@ -981,7 +981,7 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
                 distinct(
                     members
                         .iter()
-                        .map(|r| v::possible_duplicate_cell(&r.possible_duplicate_of)),
+                        .map(|r| v::possible_duplicate_cell(&r.possible_duplicate_names)),
                 )
                 .join("; "),
             ),

@@ -321,3 +321,35 @@ fn the_workbooks_say_the_triage_and_the_review_level_in_words() {
     assert!(internal.iter().any(|c| c == "different construct"));
     assert!(client.iter().any(|c| c == "Reviewed in person"));
 }
+
+// ── a Fix by name ──────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_fix_is_named_with_its_code_beside_it() {
+    // Two rules at one place and one more place each: two Fixes that share a place.
+    let sealed = loaded(saved(vec![
+        sql_row("src/shared.rs", 10),
+        layering_row("src/shared.rs", 10),
+        sql_row("src/a.rs", 20),
+        layering_row("src/b.rs", 30),
+    ]));
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let view = tree_of(&reviewed);
+    let tree = sealed.tree.as_ref().expect("a tree");
+    assert_eq!(tree.fixes.len(), 2);
+    let cells = workbook_text(&internal_entries(&reviewed));
+    for fix in &tree.fixes {
+        let name = view.fix_names.get(&fix.node_id()).expect("a name");
+        assert!(!name.is_empty() && !name.contains(&fix.id), "{name}");
+        assert_ne!(name, "No shared cause found", "a name that says nothing");
+        let code_alone = format!("1 place with Fix {}", fix.id);
+        assert!(!cells.iter().any(|c| c.contains(&code_alone)));
+        let with_name = format!("({})", fix.id);
+        assert!(
+            cells
+                .iter()
+                .any(|c| c.starts_with("1 place with ") && c.contains(&with_name)),
+            "{cells:?}"
+        );
+    }
+}

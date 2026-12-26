@@ -271,14 +271,8 @@ impl<'a> ReviewComposer<'a> {
             .node_at
             .get(link.group_id.as_str())
             .zip(self.tree)
-            .map(|(i, tree)| tree.nodes[*i].label.clone())
-            .filter(|l| !l.trim().is_empty() && !link.group_id.ends_with("/0"));
-        label.unwrap_or_else(|| {
-            self.row(&link.key)
-                .map(crate::ai_audit::finding_headline)
-                .filter(|h| !h.trim().is_empty())
-                .unwrap_or_else(|| link.rule_id.clone())
-        })
+            .map(|(i, tree)| tree.nodes[*i].label.as_str());
+        link.title(label, self.row(&link.key))
     }
 
     /// Where the row was: in the run of the decision that waits on it, so that what is said to be new

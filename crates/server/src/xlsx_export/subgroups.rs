@@ -619,7 +619,7 @@ fn subgroup_facts_with(
 /// A rule's own name and whether the corpus knows it. A rule the corpus lacks (a rule the model
 /// invented) is named by its id written as a plain name, never by the title of the rule that
 /// grounds its citation, so a Fix never says it closes a rule it does not.
-fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String, bool) {
+pub(crate) fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String, bool) {
     match corpus.and_then(|c| c.get_by_id(rule_id)) {
         Some(rule) => (rule.title.clone(), true),
         None => (crate::client_text::plain_rule_name(rule_id), false),
@@ -1260,22 +1260,36 @@ pub(crate) fn fix_facts(
         .map(|(id, members)| {
             let node = nodes.get(id.as_str()).copied();
             let rows = rows_of.get(id.as_str()).map_or(&[][..], Vec::as_slice);
-            let mut facts = fold_fix(&id, members, node, rows, multi_repo);
-            // The same change in another repository, each named by its Fix id and repository.
-            facts.siblings = node
-                .map(|n| {
-                    n.siblings
-                        .iter()
-                        .map(|sid| {
-                            let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
-                            vocabulary::same_change_in(sid, repo)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            facts
+            fold_fix(&id, members, node, rows, multi_repo)
         })
         .collect();
+    let named: HashMap<String, String> = all
+        .iter()
+        .map(|g| {
+            (
+                g.id.clone(),
+                vocabulary::fix_named(&vocabulary::name_of_fix(&g.label, &g.rule_title), &g.id),
+            )
+        })
+        .collect();
+    let name_of = |id: &str| {
+        named
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| vocabulary::fix_named("", id))
+    };
+    // The same change in another repository, each named by its repository and what it fixes.
+    for g in &mut all {
+        g.siblings = nodes
+            .get(g.id.as_str())
+            .map_or(&[][..], |n| &n.siblings)
+            .iter()
+            .map(|sid| {
+                let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
+                vocabulary::same_change_in(&name_of(sid), repo)
+            })
+            .collect();
+    }
     // The tree says which Fixes share places. How many is read from their two lists, so a place
     // that is accepted in one of them is none.
     let shares: Vec<Vec<String>> = {
@@ -1285,7 +1299,7 @@ pub(crate) fn fix_facts(
             .collect();
         let shared_with = |g: &FixFacts, other: &str| {
             let n = shared_places(&g.to_do_places, to_do.get(other)?);
-            (n > 0).then(|| vocabulary::shares_places_with(other, n))
+            (n > 0).then(|| vocabulary::shares_places_with(&name_of(other), n))
         };
         all.iter()
             .map(|g| {

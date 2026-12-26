@@ -11165,7 +11165,9 @@ same rule as finder problem 1.
   the place never counts for A or D.
 - **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
   the same rule group. The Fix is then split into one Fix for each repo (#612, section 6n), each naming
-  the other in Same change in. Patterns across services has a line for the rule only when it is
+  the other in Same change in by what it fixes, with its code beside it: the name of its first rule group,
+  or the title of the rule when that name says nothing ("All", "No shared cause found")
+  (`vocabulary::name_of_fix`, which `TreeView.fix_names` uses too). Patterns across services has a line for the rule only when it is
   Violated in one repo and Clean in another, so with both repos violating it has none.
 
 ---
@@ -12191,7 +12193,7 @@ the glossary says which list a column uses.
 | Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
 | Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
 | "src (2)" under Folders in the Fix plan | to do, or found when nothing is to do | of the fix, by folder |
-| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
+| "2 places with <what it fixes> (<code>)" under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
 | Places on How problems were grouped | to do | under the area, rule, rule group or fix |
 
 `RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at

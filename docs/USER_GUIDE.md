@@ -2266,7 +2266,7 @@ Engine Check.
 others as places, and the review shows every place as its own row. The causes are the **Fix**
 entries of the client's Fix plan: one Fix is one cause and one change that clears a whole set of
 problems. A Fix is in one repository: a cause found in several repositories is one Fix for each, and
-each names the others (**Same change in** on the Fix plan and in the tickets; the review screen does not show the link yet). Patterns
+each names the others by what they fix, with the code of the Fix beside it (**Same change in** on the Fix plan and in the tickets; the review screen does not show the link yet). Patterns
 across services still shows the cause across repositories. A decision made on a Fix before it was
 split reads on each of its parts. Rows of the same Fix sit in the same rule group. A row that does not share its group's
 cause is an outlier. Tool rows (a linter's findings) share one cause per tool rule and join the
