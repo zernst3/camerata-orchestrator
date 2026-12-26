@@ -54,3 +54,18 @@ Decisions:
 - **A rule for which the project chose a way** and rules of other kinds behave as before.
 - **For whoever joins `claude/next-rules-engine`:** a rule that is a note only must not keep findings
   through `mark_named_faults`.
+
+## 3. A shortened quote is evidence when its parts are there
+
+The evidence check read three dots inside a line as code, so a correct quote that the finder shortened
+was not found and its finding was held. Such a quote is now found when every part stands in the file
+word for word, in order, in one statement, within 60 lines and close to the cited line.
+
+- **Each part needs 12 characters with 8 letters or digits**, as before for a quote with left-out lines.
+  So `save({ ... })` stays held: its last part stands in every file. Accepting closing brackets as a part
+  would accept more correct quotes, and also proves less. This follows the brief: a very short part
+  stays refused.
+- **A name cut in the middle stays held**, also in front of the dots. It is another name.
+- **Dots right in front of a name are code** (`...args`), and an altered quote with such dots stays held.
+- An existing test expected such quotes to be refused. It now holds quotes with an invented part, and the
+  correct ones moved to the tests of what is found.

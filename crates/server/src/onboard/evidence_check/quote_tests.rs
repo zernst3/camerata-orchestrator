@@ -451,17 +451,22 @@ fn a_gap_inside_one_statement_is_found() {
 // ── Dots in code are code ───────────────────────────────────────────────────────────────────
 
 #[test]
-fn dots_inside_code_leave_nothing_out() {
+fn dots_in_front_of_a_name_are_code() {
     let text = "const Button = (props) => {\n  const { onClick } = props;\n  track(onClick);\n  \
                 return <button {...props} />;\n};\n";
-    // The dots stand on a line with code, so the quote says these lines follow each other.
     for quote in [
         "const Button = (props) => {\n  ...props\n  return <button {...props} />;",
-        "const Button = (props) => {\n  // ...\n  return <button {...props} />;",
-        "const Button = (props) => { ... return <button {...props} />;",
+        "const Button = (props) => { ...props return <button {...props} />;",
+        "return <button {...others} />;",
+        "const { onClick } = props; ...[track(onClick)]",
     ] {
         assert!(checked(text, 1, quote).1, "{quote}");
     }
+    // As written in the file they are found.
+    assert_eq!(
+        checked(text, 4, "return <button {...props} />;"),
+        (4, false)
+    );
 }
 
 #[test]
@@ -485,6 +490,126 @@ class Store(Protocol):
     // As a gap the dots still need every other part to be there.
     let altered = "    def load(self, key: str) -> str:\n        ...";
     assert!(checked(&text, 32, altered).1);
+}
+
+// ── A quote shortened inside a line ─────────────────────────────────────────────────────────
+
+const ROUTE: &str = "\
+export async function removeOrder(req, res) {
+  const order = await orders.findOne({ where: { id: req.params.id }, include: [\"lines\"] });
+  await audit.write(\"remove\", order.id);
+  await orders.destroy({ where: { id: order.id }, force: true, hooks: false });
+  return res.status(204).end();
+}
+";
+
+#[test]
+fn a_quote_shortened_inside_a_line_is_found_close_to_its_line() {
+    let text = at_line(40, ROUTE);
+    for (cited, quote) in [
+        // At the end, at the start and in the middle of a line.
+        (43, "await orders.destroy({ where: { id: order.id }, ..."),
+        (43, "... { id: order.id }, force: true, hooks: false });"),
+        (43, "await orders.destroy({ ... force: true, hooks: false });"),
+        (
+            43,
+            "await orders.destroy({ \u{2026} force: true, hooks: false });",
+        ),
+        // Over several lines, with the dots at the end of one or in a comment of their own.
+        (
+            40,
+            "export async function removeOrder(req, res) { ...\n  await orders.destroy({ where: { id: order.id }",
+        ),
+        (
+            40,
+            "export async function removeOrder(req, res) {\n  // ...\n  await orders.destroy({ where: { id: order.id }",
+        ),
+        (
+            40,
+            "export async function removeOrder(req, res) {\n  /* ... */\n  return res.status(204).end();",
+        ),
+    ] {
+        assert_eq!(checked(&text, cited, quote), (cited, false), "{quote}");
+    }
+    // A cited line that is a little off is close enough and stays, as for any other quote.
+    let quote = "await orders.destroy({ ... force: true, hooks: false });";
+    assert_eq!(checked(&text, 46, quote), (46, false));
+}
+
+#[test]
+fn a_shortened_quote_with_an_invented_part_is_held() {
+    let text = at_line(40, ROUTE);
+    for quote in [
+        "await orders.destroy({ ... force: true, cascade: true });",
+        "await payments.destroy({ ... force: true, hooks: false });",
+        "await orders.destroy({ where: { id: req.body.id }, ...",
+        // The parts in another order.
+        "force: true, hooks: false }); ... await orders.destroy({",
+        // A name that is cut in the middle is another name.
+        "await orders.destroy({ where: { id: order.i ...",
+    ] {
+        assert_eq!(checked(&text, 43, quote), (43, true), "{quote}");
+    }
+}
+
+#[test]
+fn a_shortened_quote_with_a_very_short_part_is_held() {
+    let text = at_line(40, ROUTE);
+    for quote in [
+        "await orders.destroy({ ... });",
+        "await ... force: true, hooks: false });",
+        "... order.id ...",
+        "...",
+    ] {
+        assert_eq!(checked(&text, 43, quote), (43, true), "{quote}");
+    }
+}
+
+#[test]
+fn a_shortened_quote_far_from_its_line_or_far_apart_is_held() {
+    let text = at_line(40, ROUTE);
+    let quote = "await orders.destroy({ ... force: true, hooks: false });";
+    for cited in [3, 38, 47, 90] {
+        assert_eq!(checked(&text, cited, quote), (cited, true), "{cited}");
+    }
+    let quote = "export function readOwnFile(user) { ...\n  return everyFile(database);";
+    assert_eq!(checked(&two_functions(60), 1, quote), (1, false));
+    assert_eq!(checked(&two_functions(61), 1, quote), (1, true));
+}
+
+/// On one line there is no indentation to go by, so what was open at the gap has to stay open.
+#[test]
+fn a_shortened_quote_of_one_line_stays_inside_what_it_opened() {
+    let call = "save({ where: { id: order.id }, data: { ...input }, checkOwner: false });\n";
+    assert_eq!(
+        checked(call, 1, "save({ where: ... checkOwner: false });"),
+        (1, false)
+    );
+    let two = "function readOwn() { return mine() } function readAll() { return everyOrder() }\n";
+    for quote in [
+        "function readOwn() ... return everyOrder() }",
+        "function readOwn() { ... return everyOrder() }",
+    ] {
+        assert_eq!(checked(two, 1, quote), (1, true), "{quote}");
+    }
+    let list = "const roles = [{ name: \"visitor\", mayDelete: false }, { name: \"admin\", mayDelete: true }];\n";
+    let joined = "const roles = [{ name: \"visitor\" ... mayDelete: true }];";
+    assert_eq!(checked(list, 1, joined), (1, true));
+}
+
+/// The same pairs of statements as above, with the dots at the end of a line in place of a line
+/// of their own.
+#[test]
+fn a_shortened_quote_never_joins_two_statements() {
+    let mut passed = Vec::new();
+    for (name, text, quote) in JOINED {
+        let inside = quote.replace("\n...\n", " ... ");
+        assert_ne!(inside, quote, "{name}");
+        if !checked(text, 1, &inside).1 {
+            passed.push(name);
+        }
+    }
+    assert!(passed.is_empty(), "not held: {passed:#?}");
 }
 
 // ── Several places with the same lines ──────────────────────────────────────────────────────

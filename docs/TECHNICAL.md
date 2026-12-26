@@ -7007,8 +7007,13 @@ check of a row and the check of an absorbed site all ask it. It tries, in this o
 2. the whole quote over as many lines as it takes, compared as above: whitespace normalised, against the
    file as it is and as it is redacted;
 3. a quote with parts left out. A line that holds only `...` or `…` stands for code the model skipped.
-   Dots on a line with anything else are code. A file that really has a line of dots, such as the body of
-   a Python stub, is matched by the second form.
+   A file that really has a line of dots, such as the body of a Python stub, is matched by the second
+   form;
+4. a quote shortened inside a line, `save({ ... checkOwner: false })`, or with the dots in a comment of
+   their own, `// ...`. Three dots right in front of a word, a bracket or a quotation mark are code
+   (`...args`), and dots that are in the file are matched by the first two forms. Such a quote has to
+   cover the cited line or start within `EVIDENCE_WINDOW_LINES` of it; it is never looked for in the rest
+   of the file.
 
 | Limit | Value | Why |
 |---|---|---|
@@ -7025,7 +7030,8 @@ line that begins another one; a body in dollar quotes is part of it. Any other s
 the lines indented further than its first line, and over a line at its own indentation that begins with
 a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
 inside another, such as a class and a method, the innermost one that holds the last line before the gap
-counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start with the next
+counts, and an annotation such as `@Public()` belongs only to the line below it. Between two parts on the
+same line nothing may have ended: no semicolon, and no brace that closes what the first part opened. A part may also start with the next
 statement of the same indented block, when it shows that line from its beginning and the two do not
 begin with the same two words. Everything else is held, also where it would be true: a table and a grant
 below it with a gap between, or a function whose body is not indented.
@@ -7040,7 +7046,7 @@ the first line is kept in `finder-start-line`, which `row_range` reads, and the 
 with the line when they do not, so it is never before the line. The named lines do not vouch for a
 quote: they only say where the nearest place is looked for.
 
-A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
+A row moved by the second, third or fourth form keeps the line the model named in `quote-moved-from`, a
 bookkeeping capture that no client file shows. The merges read it: two findings of one function often
 quote all of it, so standing at one line since the move does not make them one finding (section 6l).
 The line is not part of a finding's key (`site_key`), so decisions still find their row.
