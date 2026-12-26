@@ -37,7 +37,7 @@ class ProgressForm {
 export class GuideController {
   constructor(private readonly pool: Pool) {}
 
-  /** The exhibitions of the season, the same for the website and for every visitor. */
+  /** The exhibitions of the season, for the website and the app. */
   @Get("exhibitions")
   @UseInterceptors(CacheInterceptor)
   @CacheTTL(10 * MINUTE)

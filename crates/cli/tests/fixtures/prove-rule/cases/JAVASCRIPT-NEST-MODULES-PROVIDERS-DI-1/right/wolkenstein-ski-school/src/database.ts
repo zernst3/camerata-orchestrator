@@ -1,7 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import pg from "pg";
 
-/** The database of the ski school: one pool of connections, closed when the app stops. */
+/** The database of the ski school. */
 @Injectable()
 export class Database implements OnModuleDestroy {
   private readonly logger = new Logger(Database.name);
