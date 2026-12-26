@@ -1,7 +1,7 @@
 # Review of the rule cases, batch 07
 
 A second reading of the 21 cases on `claude/rule-cases-07` at `d8732c238`, by the brief for second
-readers. 14 cases are right and 7 need a correction. No correction moves a planted fault. File names are
+readers. 12 cases are right and 9 need a correction. No correction moves a planted fault. File names are
 relative to the folder of the case, below `crates/cli/tests/fixtures/prove-rule/cases/`.
 
 What was run: all 12 tests of `prove_rule_cases` with the rules of the batch off the list (passed),
@@ -17,8 +17,6 @@ looked up in the help of Prisma 7.10.1.
 
 - `ARCH-NO-SECRETS-IN-URL-1/kept-for-a-week`: right.
 - `ARCH-NO-SECRETS-IN-URL-1/kept-for-a-decade`: right.
-- `ARCH-NO-STORE-SENSITIVE-RESPONSES-1/copy-in-the-browser`: right.
-- `ARCH-NO-STORE-SENSITIVE-RESPONSES-1/copy-at-the-cdn`: right.
 - `CICD-LEAST-PRIVILEGE-TOKEN-1`: right.
 - `CICD-NO-SECRETS-ON-FORK-PR-1/answers-with-a-comment`: right.
 - `CICD-NO-SECRETS-ON-FORK-PR-1/answers-and-keeps-a-chart`: right.
@@ -31,6 +29,26 @@ looked up in the help of Prisma 7.10.1.
 - `IAC-TERRAFORM-ENCRYPTION-AT-REST-1/names-and-seats`: right.
 
 ## Cases that need a correction
+
+### `ARCH-NO-STORE-SENSITIVE-RESPONSES-1/copy-in-the-browser` and `/copy-at-the-cdn`
+
+- File and line: `{fault,right}/fernhill-physio/portal/main.py:58`.
+- What is wrong: the connection comes from a dependency with `yield`, and the pool commits when that
+  dependency ends, which is after the answer was sent. A sign-in, a changed setting and a cancelled
+  appointment are reported as done before they are saved. This is a second real fault in both twins. The
+  rule of the case is not touched by it.
+- Why: FastAPI's documentation of `Depends`: with the scope "request", the default, the dependency ends
+  "after the response is sent back to the client". Tried with a database that refuses the commit of the new
+  session: the app answers 204 with the session cookie, and no session exists.
+- Correction, in both twins of both cases (the scope exists since FastAPI 0.121, and the case asks for
+  0.135):
+
+  ```python
+  Db = Annotated[Connection[DictRow], Depends(connection, scope="function")]
+  ```
+
+  Tried: the refused commit is answered with 500 and no cookie. Without the refusal the sign-in and `/me`
+  work. mypy and ruff pass.
 
 ### `CICD-PRIVILEGED-DEPLOY-GATE-1`
 
