@@ -1,0 +1,61 @@
+//! What a row says of itself in the detail pane: who found it, once and rightly, the code it is
+//! about, its own problem as its headline and its review flags in words. The inspection
+//! (`tests/fixtures/result-texts`) has a linter's row, a problem nobody settled, saved with the
+//! older headline, and a row with a review flag; a finding typed in by hand is added to it.
+
+use serde_json::json;
+
+use super::review_queue_parity::{pick_order, wait_flat};
+use super::support::{js_str, Seed, SeededProject, Stack};
+
+const SEED: Seed = Seed::variant("base")
+    .with_fixture("result-texts")
+    .then(add_a_finding_by_hand);
+
+fn add_a_finding_by_hand(project: &SeededProject) {
+    project.post(
+        &format!("/api/projects/{}/added-findings", project.project),
+        &json!({
+            "repo": "acme/portal", "path": "src/invoice/pdf.ts", "line": 21,
+            "rule_id": "ARCH-SERVER-AUTHZ-1", "severity": "medium",
+            "snippet": "return invoices.pdf(id);",
+            "headline": "An invoice opens without a check of its owner",
+            "detail": "Anyone with the number of an invoice can open it.",
+            "kind": { "kind": "defect" }, "reason": "seen while reading", "by": "the reviewer"
+        }),
+    );
+}
+
+/// Open the row at `place` and wait until its pane holds `text`; the pane's whole text.
+fn pane_of(stack: &Stack, place: &str, text: &str) -> String {
+    stack.click(".site-row .col-loc", place);
+    let shows = |sel: &str, what: &str| format!("T.has({}, {})", js_str(sel), js_str(what));
+    stack.wait_for(
+        &format!("the pane of {place} to say {text}"),
+        &format!(
+            "{} && {}",
+            shows(".site-detail .site-detail-where", place),
+            shows(".site-detail", text)
+        ),
+    );
+    stack.text(".site-detail")
+}
+
+#[test]
+fn a_row_says_who_found_it_what_is_wrong_and_which_code() {
+    let stack = Stack::open(SEED);
+    pick_order(&stack, "flat");
+    wait_flat(&stack);
+
+    // The linter's row: found by the linter, said once, with the code and no doubt of a model.
+    let linter = pane_of(&stack, "src/cart/total.ts:14", "found by eslint");
+    assert!(!linter.contains("engine verified"), "{linter}");
+    assert!(!linter.contains("Model only"), "{linter}");
+    let code = stack.text(".site-detail .pane-snippet");
+    assert_eq!(code.trim(), "const total: any = load(cart);");
+
+    // The finding typed in by hand is the reviewer's.
+    let by_hand = pane_of(&stack, "src/invoice/pdf.ts:21", "found by the reviewer");
+    assert!(!by_hand.contains("engine verified"), "{by_hand}");
+    stack.assert_no_model_calls();
+}

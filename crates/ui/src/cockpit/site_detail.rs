@@ -170,6 +170,23 @@ pub(crate) fn SiteDetailEmpty() -> Element {
 
 // ── The view ──────────────────────────────────────────────────────────────────────────────
 
+/// Who found the row, once, then how closely a person reviewed it. "Engine verified" is left out:
+/// it means that nobody has reviewed the row yet, and beside a row a linter, the AI reviewer or the
+/// reviewer found it reads as if our own checks had found or proved it.
+fn found_and_reviewed(row: &SiteRow) -> String {
+    use camerata_api_types::review::ENGINE_VERIFIED;
+    let found = (!row.found_by.is_empty()).then(|| format!("found by {}", row.found_by));
+    let level = row
+        .review_level
+        .as_ref()
+        .filter(|l| l.as_wire() != ENGINE_VERIFIED);
+    [found, review_level_text(level)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The focused site, with every line the spec draws and the forms.
 #[component]
 pub(crate) fn SiteDetailView(
@@ -203,7 +220,7 @@ pub(crate) fn SiteDetailView(
     let chips = head_chips(&row);
     let line = decision_line(&row, &ctx);
     let merged_jump = camerata_ui_core::edits::merged_into_jump(&row);
-    let level = review_level_text(row.review_level.as_ref());
+    let found = found_and_reviewed(&row);
     let held = held_line(&row);
     let replaces = camerata_ui_core::edits::replaces::replaces_line(&row);
     let crumb = ctx.crumbs.join(" > ");
@@ -308,8 +325,8 @@ pub(crate) fn SiteDetailView(
             }
             div { class: "site-detail-crumb",
                 span { "{crumb}" }
-                if let Some(level) = level {
-                    span { class: "site-detail-level", "{level}" }
+                if !found.is_empty() {
+                    span { class: "site-detail-level", "{found}" }
                 }
             }
             if let Some(other) = row.compared_with.as_ref() {

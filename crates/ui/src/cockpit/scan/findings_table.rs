@@ -132,7 +132,7 @@ impl DetailPaneRow {
             location: format!("{}:{}", f.path, f.line),
             sites: f.also_locations.iter().map(|s| pane_site(f, s)).collect(),
             site_count: site_count(f),
-            snippet: f.snippet.clone(),
+            snippet: f.code_shown().to_string(),
             standard: directive
                 .map(str::to_string)
                 .filter(|d| !d.trim().is_empty()),

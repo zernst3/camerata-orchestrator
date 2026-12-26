@@ -351,6 +351,18 @@ impl FindingView {
 }
 
 impl FindingView {
+    /// The code this finding shows a reader: never a linter's message
+    /// ([`camerata_api_types::snippet::code_shown`]).
+    pub fn code_shown(&self) -> &str {
+        camerata_api_types::snippet::code_shown(
+            &self.snippet,
+            self.preview_tool.as_deref(),
+            self.captures
+                .get(camerata_api_types::snippet::CODE_LINE_CAPTURE)
+                .map(String::as_str),
+        )
+    }
+
     /// True when this finding is about a leaked credential: the server classed it
     /// `secret-exposure` (the model's rows, and the floor's hardcoded-secret rule), or its rule
     /// id names a secret, a token, a private key or the Supabase service-role key. The rule-id

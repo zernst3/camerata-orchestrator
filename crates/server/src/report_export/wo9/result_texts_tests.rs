@@ -1,0 +1,227 @@
+//! What a person reads about a row, from the saved inspection to the review screen's rows and to
+//! the client and the internal package. Each test follows one text the whole way.
+
+use std::collections::BTreeMap;
+
+use super::support::*;
+use crate::onboard::{Finding, ScanReport, SealedReport};
+use crate::release_gate::{read_zip_entries, release_internal, xlsx_strings};
+use crate::report_export::{apply_overlay, ReportOptions, ReviewedReport};
+use crate::review_view::test_support::{compose, row, Stores};
+use camerata_api_types::review_view::{SiteRow, TreeView};
+
+/// `report` as the review and the export read it from the store.
+fn loaded(mut report: ScanReport) -> SealedReport {
+    crate::conventions::upgrade(&mut report);
+    report.seal()
+}
+
+fn saved(rows: Vec<Finding>) -> ScanReport {
+    let mut report = crate::release_gate::test_scan_report();
+    report.findings = rows;
+    report.normalize_loaded();
+    report
+}
+
+fn tree_of(reviewed: &ReviewedReport) -> TreeView {
+    compose(reviewed, &Stores::default(), |c| c.tree())
+}
+
+/// The review screen's row at `path`.
+fn screen_row(reviewed: &ReviewedReport, path: &str) -> SiteRow {
+    compose(reviewed, &Stores::default(), |c| {
+        c.tree()
+            .nodes
+            .iter()
+            .filter_map(|n| c.sites_page(&n.id, None, 500))
+            .flat_map(|page| page.rows)
+            .find(|r| r.path == path)
+    })
+    .unwrap_or_else(|| panic!("no row at {path}"))
+}
+
+fn internal_options() -> ReportOptions {
+    ReportOptions {
+        internal: true,
+        ..client_options()
+    }
+}
+
+/// Every text of a package but its PDF: the PDF's data, the workbook's strings, the other files.
+fn texts(data: &str, entries: &BTreeMap<String, Vec<u8>>) -> String {
+    let mut text = data.to_string();
+    for (name, bytes) in entries {
+        if name.ends_with(".xlsx") {
+            text.push_str(&xlsx_strings(bytes).expect("strings").join("\n"));
+        } else if !name.ends_with(".pdf") {
+            text.push_str(&String::from_utf8_lossy(bytes));
+        }
+    }
+    text
+}
+
+fn client_text(reviewed: &ReviewedReport) -> String {
+    let data = package_of(reviewed, &client_options()).data_json.clone();
+    texts(&data, &released_entries(reviewed, &client_options()))
+}
+
+fn internal_entries(reviewed: &ReviewedReport) -> BTreeMap<String, Vec<u8>> {
+    let zip = release_internal(package_of(reviewed, &internal_options()))
+        .expect("an internal package clears")
+        .bytes;
+    read_zip_entries(&zip).expect("zip")
+}
+
+fn internal_text(reviewed: &ReviewedReport) -> String {
+    texts("", &internal_entries(reviewed))
+}
+
+fn workbook_text(entries: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let (_, bytes) = entries
+        .iter()
+        .find(|(n, _)| n.ends_with(".xlsx"))
+        .expect("a workbook");
+    xlsx_strings(bytes).expect("strings")
+}
+
+/// The rows with a decision each, so the client package is not held.
+fn decided(sealed: &SealedReport) -> ReviewedReport {
+    let records: Vec<_> = sealed
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            decision(
+                &format!("dec-{i:06}"),
+                &f.site_key,
+                camerata_api_types::decisions::DecisionState::Confirmed,
+                "read in person",
+            )
+        })
+        .collect();
+    apply_overlay(sealed, &records, &[], &[])
+}
+
+// ── a linter's row ─────────────────────────────────────────────────────────────────────────
+
+const MESSAGE: &str = "Unexpected any. Specify a different type";
+const CODE: &str = "const total: any = load(cart);";
+
+/// A linter's row that waits for a reader, from the linter's output through the join.
+fn linter_report() -> ScanReport {
+    let lint = Finding {
+        path: "src/cart.ts".to_string(),
+        line: 2,
+        rule_id: "no-explicit-any".to_string(),
+        severity: "low".to_string(),
+        snippet: MESSAGE.to_string(),
+        detail: format!("{MESSAGE} (found by eslint during this inspection)."),
+        preview: true,
+        preview_tool: Some("eslint".to_string()),
+        needs_review: true,
+        confidence: Some("needs-review".to_string()),
+        kind: Some(camerata_api_types::audit::FindingKind::Defect),
+        ..sql_row("src/cart.ts", 2)
+    };
+    let mut report = saved(vec![sql_row("src/a.rs", 10)]);
+    let files = vec![(
+        "src/cart.ts".to_string(),
+        format!("import {{ load }} from './load';\n{CODE}\n"),
+    )];
+    crate::join_repo_previews(&mut report, vec![lint], None, None, &files, None);
+    report.normalize_loaded();
+    report
+}
+
+#[test]
+fn a_linter_row_shows_its_code_and_who_found_it_on_the_screen_and_in_the_package() {
+    let sealed = loaded(linter_report());
+    let reviewed = decided(&sealed);
+    let shown = screen_row(&reviewed, "src/cart.ts");
+    assert_eq!(shown.snippet, CODE);
+    assert_eq!(shown.found_by, "eslint");
+    assert!(
+        shown.possible_false_positive.is_none(),
+        "no model reported it: {:?}",
+        shown.possible_false_positive
+    );
+    let package = package_of(&reviewed, &client_options());
+    let data = serde_json::to_value(&package.report_json).expect("the PDF data");
+    let snippets = values_of(&data, "snippet");
+    assert!(snippets.iter().any(|s| s == CODE), "{snippets:?}");
+    assert!(!snippets.iter().any(|s| s == MESSAGE), "{snippets:?}");
+    let cells = workbook_text(&released_entries(&reviewed, &client_options()));
+    assert!(cells.iter().any(|c| c == CODE));
+    assert!(!cells.iter().any(|c| c == MESSAGE), "the message as code");
+    let internal = workbook_text(&internal_entries(&apply_overlay(&sealed, &[], &[], &[])));
+    let term = camerata_api_types::review::FpReason::ModelOnly.label();
+    let doubts: Vec<_> = internal
+        .iter()
+        .filter(|c| c.contains(term) && c.as_str() != term)
+        .collect();
+    assert!(doubts.is_empty(), "{doubts:?}");
+}
+
+/// An inspection saved before the line of code was kept has no code to show, and says nothing
+/// where the code would stand. Its key does not change, so its decisions stay.
+#[test]
+fn an_older_linter_row_shows_no_code_and_keeps_its_key() {
+    let mut report = linter_report();
+    let key = |r: &ScanReport| {
+        let f = r.findings.iter().find(|f| f.preview_tool.is_some());
+        f.expect("the linter's row").site_key.clone()
+    };
+    let before = key(&report);
+    for f in &mut report.findings {
+        f.captures
+            .remove(camerata_api_types::snippet::CODE_LINE_CAPTURE);
+    }
+    report.normalize_loaded();
+    assert_eq!(key(&report), before);
+    let reviewed = decided(&loaded(report));
+    assert_eq!(screen_row(&reviewed, "src/cart.ts").snippet, "");
+    let cells = workbook_text(&released_entries(&reviewed, &client_options()));
+    assert!(!cells.iter().any(|c| c == MESSAGE), "the message as code");
+}
+
+/// Every text under the key `name`, at any depth.
+fn values_of(doc: &serde_json::Value, name: &str) -> Vec<String> {
+    match doc {
+        serde_json::Value::Object(map) => map
+            .iter()
+            .flat_map(|(k, v)| match v.as_str() {
+                Some(text) if k == name => vec![text.to_string()],
+                _ => values_of(v, name),
+            })
+            .collect(),
+        serde_json::Value::Array(items) => items.iter().flat_map(|v| values_of(v, name)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Who found a row is said once, for every kind of producer.
+#[test]
+fn the_screen_says_who_found_each_kind_of_row() {
+    let by_hand = |f: &mut Finding| {
+        f.captures.insert(
+            crate::report_export::overlay::PROVENANCE_CAPTURE.to_string(),
+            crate::report_export::overlay::REVIEWER_PROVENANCE.to_string(),
+        );
+    };
+    let mut added = sql_row("src/added.rs", 5);
+    by_hand(&mut added);
+    let own = Finding {
+        preview: true,
+        preview_tool: Some(crate::onboard::ARCH_PREVIEW_TOOL.to_string()),
+        ..layering_row("src/own.rs", 6)
+    };
+    let model = Finding {
+        confidence: Some("high".to_string()),
+        ..layering_row("src/model.rs", 7)
+    };
+    let reviewed = apply_overlay(&loaded(saved(vec![added, own, model])), &[], &[], &[]);
+    let said = |path: &str| screen_row(&reviewed, path).found_by;
+    assert_eq!(said("src/added.rs"), "the reviewer");
+    assert_eq!(said("src/own.rs"), "a fixed check");
+    assert_eq!(said("src/model.rs"), "the AI reviewer");
+}

@@ -852,7 +852,7 @@ fn partition_rows_for(
             .map(|m| m.rule_id)
             .collect(),
             status: f.status.clone(),
-            snippet: cap_snippet_for_workbook(&f.snippet),
+            snippet: cap_snippet_for_workbook(crate::scan_tools::code_line::shown_code(f)),
             detail,
             why_business: f
                 .captures

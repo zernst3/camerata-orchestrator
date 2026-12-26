@@ -484,6 +484,8 @@ pub struct SiteRow {
     pub fix: String,
     /// `Tailored fix` or `Standard fix`.
     pub fix_type: String,
+    /// The code the row is about, as [`crate::snippet::code_shown`] gives it: never a linter's
+    /// message. Empty when no code is known.
     pub snippet: String,
     /// `[category node id, rule node id, sub-group node id]`.
     pub group_path: Vec<String>,
@@ -546,6 +548,11 @@ pub struct SiteRow {
     pub decided_alone: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
+    /// Who found the row, as a person reads it after "found by": `a fixed check`, `eslint`,
+    /// `the AI reviewer` or `the reviewer`. From the same producer as the workbook's Source column.
+    /// The review level says only how closely a person read the row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub found_by: String,
     /// The reviewer added this finding.
     pub added_by_reviewer: bool,
     /// Why the engine threw the row out, when it is a thrown-out row.

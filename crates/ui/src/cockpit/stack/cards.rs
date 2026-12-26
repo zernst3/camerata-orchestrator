@@ -152,7 +152,7 @@ pub(in crate::cockpit) fn card_views(
                     .unwrap_or_default(),
                 checked: state.is_checked(f, dispositions),
                 focused: i == state.cursor(),
-                snippet: f.snippet.clone(),
+                snippet: f.code_shown().to_string(),
                 window: windows.get(&key).cloned(),
                 ask: crate::cockpit::ask::AskTarget::of_finding(f),
             }

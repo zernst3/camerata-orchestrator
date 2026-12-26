@@ -42,6 +42,33 @@ fn replaced_view(d: &Decision) -> ReplacedDecisionView {
     }
 }
 
+/// Who found a row, as a person reads it after "found by", from its `provenance`.
+fn found_by(provenance: &str) -> String {
+    use crate::report_export::how_checked as h;
+    match provenance.strip_prefix(h::TOOL_PREFIX) {
+        // Our own code's rows for a person to judge carry its name; it is no outside tool.
+        Some(crate::onboard::ARCH_PREVIEW_TOOL) => "a fixed check",
+        Some(tool) => tool,
+        None if provenance == h::DETERMINISTIC => "a fixed check",
+        None if provenance == h::REVIEWER => "the reviewer",
+        None => "the AI reviewer",
+    }
+    .to_string()
+}
+
+/// The package of a dependency row with its version, as a person says it (`lodash 4.17.20`). The
+/// row's snippet is the coordinate `name@version`; a scoped name (`@acme/ui`) keeps its own `@`.
+fn package_named(f: &Finding) -> Option<String> {
+    if f.rule_id != crate::dep_audit::DEP_AUDIT_RULE_ID {
+        return None;
+    }
+    let coordinate = f.snippet.trim();
+    Some(match coordinate.rsplit_once('@') {
+        Some((name, version)) if !name.is_empty() => format!("{name} {version}"),
+        _ => coordinate.to_string(),
+    })
+}
+
 impl<'a> ReviewComposer<'a> {
     /// The view of a live decision record, by id.
     pub(super) fn decision_by_id(&self, id: &str) -> Option<DecisionView> {
@@ -380,7 +407,7 @@ impl<'a> ReviewComposer<'a> {
             why_business: current_value(f, EditField::Business),
             fix: current_value(f, EditField::Fix),
             fix_type: current_value(f, EditField::FixType),
-            snippet: f.snippet.clone(),
+            snippet: crate::scan_tools::code_line::shown_code(f).to_string(),
             group_path: f.group_path.clone(),
             group_primary: f.group_role.is_primary(),
             fix_id: fix.map(|x| x.id.clone()).unwrap_or_default(),
@@ -447,6 +474,7 @@ impl<'a> ReviewComposer<'a> {
                 self.inputs.reviewed,
             ),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
+            found_by: found_by(&self.index.ways_checked.provenance(f)),
             added_by_reviewer: f
                 .captures
                 .get(PROVENANCE_CAPTURE)

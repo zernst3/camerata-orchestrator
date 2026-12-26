@@ -53,7 +53,7 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
             csv_field(&f.also_matches.join(" ")),
             csv_field(&f.path),
             f.line,
-            csv_field(&f.snippet),
+            csv_field(f.code_shown()),
             csv_field(&f.detail),
             f.preview,
             csv_field(f.preview_tool.as_deref().unwrap_or("")),

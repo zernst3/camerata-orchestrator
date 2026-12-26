@@ -3845,7 +3845,11 @@ findings (`parse_sarif`, `parse_eslint_json`, `parse_ruff_json`, `parse_clippy_j
 a tool's path through their real paths when the plain prefix does not match, since on macOS a
 tool reports `/private/var/...` for a root given as `/var/...`); and `scan_tools/invoke.rs` runs the
 tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-tooling notes and
-`DISABLE_SEMGREP_ENV_VAR`). Every item is re-exported from `scan_tools`, so a
+`DISABLE_SEMGREP_ENV_VAR`). A tool's row has the tool's message as its snippet, which is part of its
+key; `scan_tools/code_line.rs` keeps the line of code it names beside it (the `code_line` capture,
+masked), and `camerata_api_types::snippet::code_shown` decides what the screens and the package show as
+code: never the message. `SiteRow.found_by` says who found a row, from the producer the workbook's
+Source column reads. Every item is re-exported from `scan_tools`, so a
 `scan_tools::<item>` path names it wherever it lives.
 
 Mechanical rules reach the AI review too, and Camerata also gives the
@@ -9037,12 +9041,12 @@ it has one.
 | Reason (label) | It fires when |
 |---|---|
 | `group_reviewer_doubt` ("Group reviewer doubts it") | the group reviewer marked the row an outlier for being a different object or a pattern that could be intentional, or disagreed downward (a lower severity, "not real" or "unclear" against stage 1's "yes") |
-| `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). |
+| `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). Never for an outside tool's row: calibration never rates one, and its `needs-review` only says that its rule's text leaves the place open. |
 | `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
 | `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
 | `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: the unauthenticated access floor (R-8) lifted it. A raise to its rule's own minimum is no doubt. Never when the reviewer set the severity. |
-| `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row. |
+| `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row or an outside tool's row. |
 | `finder_unsure` ("Finder unsure") | an agent finder row the model marked `unsure`. The model's own `unsure_why` sentence follows the reason. |
 
 The flag also carries the row's own sentence for two reasons: the finder's `unsure_why` for

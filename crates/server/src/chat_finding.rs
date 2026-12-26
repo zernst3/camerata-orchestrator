@@ -216,7 +216,7 @@ pub(crate) fn focused_context(
     out.push_str(&crate::chat_review_context::row_block(f, &holds, None));
     out.push_str(&format!(
         "\nEvidence (the code the finding cites): {}\nExplanation: {}\n",
-        f.snippet.trim(),
+        crate::scan_tools::code_line::shown_code(f).trim(),
         f.detail.trim()
     ));
     match f

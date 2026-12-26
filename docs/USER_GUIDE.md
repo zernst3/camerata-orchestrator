@@ -2074,10 +2074,11 @@ server refuses a blank reason either way.
 
 1. **Head.** The rule id, the kind chip, the marker chips and a position ("3 of 40"), then the **Code**
    button (opens the code viewer, key **O**) and the **Stack** button (the stacked group view, key **B**).
-2. **Crumb and review level.** `review level: personally reviewed` (a person decided or edited this
-   place, or it is an escalated place that was decided), `reviewed with others like it` (the place
-   inherited a group decision) or `engine verified` (nobody has decided it and the engine's evidence check
-   passed).
+2. **Crumb, who found it and review level.** `found by eslint` (or another tool), `found by a fixed
+   check`, `found by the AI reviewer` or `found by the reviewer` (you added it by hand). Once a person
+   has reviewed the place, the review level follows: `review level: personally reviewed` (a person
+   decided or edited this place, or it is an escalated place that was decided) or `reviewed with
+   others like it` (the place inherited a group decision). A place nobody has reviewed yet shows no level.
 3. **A red held line**: "Held from export: <why>. Decide it to release."
 4. **Fields**, each with a pencil **edit** button: **Headline**, **Detail**, **Fix**, **Fix type**
    (Tailored fix or Standard fix), **Severity**, **Rule**, **Kind**, **Category**, **Rule group** and
@@ -2115,7 +2116,9 @@ server refuses a blank reason either way.
    apply to a row the agent finder reported: it is never below its rule's minimum, except in a test file,
    where it stays at low unless it is about a secret. Unauthenticated access is at least High there, and Critical when the wording
    shows sensitive data, a write or a full compromise.
-6. **Where** (repo, file and line) and the stored code snippet.
+6. **Where** (repo, file and line) and the stored code snippet. A linter's row shows the line of code
+   the linter named; its message is in **Detail**. A row of an inspection saved before that line was
+   kept shows no snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
    reach, rank 12 · why "..." · outlier: different object "..."`) lines.
 8. **Also flagged by**, **Possible duplicate of** (see below), **Also matches at this place**
@@ -2283,7 +2286,7 @@ doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a
 flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
 from a convention the codebase follows, and rated it medium or higher; a row from a deterministic
 check is never flagged for this, even where it counts toward the departures); **Evidence not found**; **Severity from the rule minimum**; **Model only**
-(only the model reported it, no deterministic check found the same place and its confidence is low);
+(only the model reported it, no deterministic check found the same place and its confidence is low; never on a linter's row);
 **Finder unsure** (the agent finder marked it unsure; the model's own sentence follows). Some reasons
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
 rules it out. How often a flagged row turns out to be a real problem is not shown as a rate on the
