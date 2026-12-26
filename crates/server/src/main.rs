@@ -2,7 +2,8 @@
 //!
 //! Run it with:
 //!     cargo run -p camerata-server
-//! Override the bind address with CAMERATA_SERVER_ADDR (default 127.0.0.1:8787).
+//! Override the bind address with CAMERATA_SERVER_ADDR (default 127.0.0.1:8787). It takes no
+//! arguments: everything is set through the environment.
 
 use tracing_subscriber::EnvFilter;
 
@@ -28,6 +29,15 @@ fn init_tracing() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Before anything is read or locked: who asks for something else, such as a test program's
+    // `--list`, did not mean to start a server on the data folder of this machine.
+    if let Some(argument) = std::env::args_os().nth(1) {
+        eprintln!(
+            "camerata-server: unknown argument {argument:?}. It takes none and was not started. Set \
+             CAMERATA_SERVER_ADDR and CAMERATA_DATA_DIR in the environment instead."
+        );
+        std::process::exit(2);
+    }
     camerata_server::crash_text::keep_off_the_console();
     init_tracing();
     // Auto-load the gitignored .env (standalone-server path), the documented names only.

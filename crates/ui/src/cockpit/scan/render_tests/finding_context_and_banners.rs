@@ -146,7 +146,7 @@ fn rescan_sticky_bar_is_disabled_with_the_reason_when_a_source_is_deleted() {
 fn onboard_view_renders_findings_with_deleted_source_and_disabled_rescan_controls() {
     fn harness() -> Element {
         use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
-        use_context_provider(|| Signal::new(None::<String>));
+        use_context_provider(AuditJobs::default);
         use_context_provider(crate::loading::LoadingCount::default);
         use_context_provider(|| Signal::new(CockpitView::Onboard));
         // The cockpit's shared "which sources were deleted" memo.
@@ -825,7 +825,7 @@ fn refused_resume_harness() -> Element {
         let refused: Result<(), String> = run_what_remains(
             count,
             || async { Err("the repo moved on".to_string()) },
-            |_jid| async {},
+            |_job: AuditJob| async {},
         )
         .await;
         assert!(refused.is_err());

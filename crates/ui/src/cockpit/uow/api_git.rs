@@ -35,24 +35,27 @@ pub(in crate::cockpit) async fn fetch_uow_branches(story_id: &str) -> MergeSourc
 /// `source` = "local"/"origin") INTO the UoW's branch. Returns the run id to poll, or
 /// a `Blocked` reason (server 4xx, e.g. no branch yet) surfaced as a toast.
 pub(in crate::cockpit) async fn start_update_branch_run(
+    folder: &AppFolder,
     story_id: &str,
     source_branch: &str,
     source: &str,
     model: &str,
 ) -> StartRunOutcome {
-    let resp = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/update-branch",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({
-            "source_branch": source_branch,
-            "source": source,
-            "model": model,
-        }))
-        .send()
-        .await
+    let resp = match crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/update-branch",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({
+                "source_branch": source_branch,
+                "source": source,
+                "model": model,
+            })),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return StartRunOutcome::Failed,
@@ -62,7 +65,10 @@ pub(in crate::cockpit) async fn start_update_branch_run(
         let body = resp.json::<serde_json::Value>().await.unwrap_or_default();
         return match crate::run_hold_notice::refusal_notice(&body) {
             Some(notice) => StartRunOutcome::Refused(notice),
-            None => StartRunOutcome::Failed,
+            None => match crate::server_line::refusal(&body) {
+                Some(why) => StartRunOutcome::Blocked(why.to_string()),
+                None => StartRunOutcome::Failed,
+            },
         };
     }
     if resp.status().as_u16() == 400 {
@@ -170,16 +176,22 @@ pub(in crate::cockpit) enum OpenPrOutcome {
 }
 
 /// Push the UoW branch + open a PR into `base_branch` (empty → server default branch).
-pub(in crate::cockpit) async fn open_uow_pr(story_id: &str, base_branch: &str) -> OpenPrOutcome {
-    let resp = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/pr/open",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "base_branch": base_branch }))
-        .send()
-        .await
+pub(in crate::cockpit) async fn open_uow_pr(
+    folder: &AppFolder,
+    story_id: &str,
+    base_branch: &str,
+) -> OpenPrOutcome {
+    let resp = match sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/pr/open",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "base_branch": base_branch })),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return OpenPrOutcome::Failed,

@@ -27,7 +27,7 @@ fn results() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(scan_with(&serde_json::json!([])))
         .expect("the scan the draft belongs to");
@@ -290,12 +290,13 @@ async fn queued_saves_reach_the_server_in_order_and_the_newest_wins() {
         OnboardingDraft,
     >::default()));
     let p1 = async || "p1".to_string();
-    let first = save_onboarding_draft_ordered(&queue, p1, draft("first"), |_| {});
+    let folder = AppFolder::default();
+    let first = save_onboarding_draft_ordered(&queue, &folder, p1, draft("first"), |_| {});
     let later = async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         // Both arrive while the first is still in flight; the second is superseded.
-        save_onboarding_draft_ordered(&queue, p1, draft("second"), |_| {}).await;
-        save_onboarding_draft_ordered(&queue, p1, draft("third"), |_| {}).await;
+        save_onboarding_draft_ordered(&queue, &folder, p1, draft("second"), |_| {}).await;
+        save_onboarding_draft_ordered(&queue, &folder, p1, draft("third"), |_| {}).await;
     };
     tokio::join!(first, later);
 

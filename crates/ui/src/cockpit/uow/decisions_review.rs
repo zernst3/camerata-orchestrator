@@ -38,6 +38,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
     models: Option<AuditModelsResp>,
     invest_model: Signal<String>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // Local refresh tick so an approve/reject/add re-reads without bouncing the whole UoW.
@@ -136,7 +137,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                     let toasts = toasts;
                                     busy.set(true);
                                     spawn(async move {
-                                        if mark_investigation_reviewed(&sid).await {
+                                        if mark_investigation_reviewed(&app_folder(), &sid).await {
                                             local_refresh += 1;
                                         } else {
                                             crate::toast::push_toast(
@@ -183,7 +184,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                 let toasts = toasts;
                                 spawn(async move {
                                     let _guard = crate::loading::LoadingGuard::new();
-                                    match rerun_investigation_run(&sid, &md).await {
+                                    match rerun_investigation_run(&app_folder(), &sid, &md).await {
                                         crate::cockpit::BeginInvestigationOutcome::Started(rid) => {
                                             // `poll_run_to_done` bumps `uow_refresh` itself once the
                                             // run reaches a terminal state, which re-triggers this
@@ -307,7 +308,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                                 let toasts = toasts;
                                                 busy.set(true);
                                                 spawn(async move {
-                                                    if post_decisions(&sid, &updated).await {
+                                                    if post_decisions(&app_folder(), &sid, &updated).await {
                                                         local_refresh += 1;
                                                     } else {
                                                         crate::toast::push_toast(
@@ -336,7 +337,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                                 let toasts = toasts;
                                                 busy.set(true);
                                                 spawn(async move {
-                                                    if post_decisions(&sid, &updated).await {
+                                                    if post_decisions(&app_folder(), &sid, &updated).await {
                                                         local_refresh += 1;
                                                     } else {
                                                         crate::toast::push_toast(
@@ -420,7 +421,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                 let toasts = toasts;
                                 busy.set(true);
                                 spawn(async move {
-                                    if post_decisions(&sid, &updated).await {
+                                    if post_decisions(&app_folder(), &sid, &updated).await {
                                         new_label.set(String::new());
                                         new_question.set(String::new());
                                         new_rationale.set(String::new());
@@ -477,7 +478,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                             let mut uows_refresh = uows_refresh;
                                             let toasts = toasts;
                                             spawn(async move {
-                                                match post_uow_transition(&sid, "approve-decisions").await {
+                                                match post_uow_transition(&app_folder(), &sid, "approve-decisions").await {
                                                     TransitionOutcome::Ok => {
                                                         // Bump BOTH ticks: the detail view
                                                         // re-fetches the UoW (stage flips to

@@ -6,7 +6,7 @@
 //! What Start would send is read from the request for the pre-flight, what Add rules would write
 //! from its overwrite check.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -330,6 +330,49 @@ async fn the_ticks_on_screen_are_sent(held: &'static str, reply: ResponseTemplat
     assert_eq!(press(button, &mut screen, &server).await, ["R-2"], "ended");
 }
 
+/// The read of the draft is slow and then fails. Nothing is saved or started until a read has worked,
+/// and it is read again by itself. The ticks made before that are still on screen and sent then.
+async fn the_ticks_stay_when_the_draft_read_fails(button: Button) {
+    let server = server(no_draft(), no_decisions()).await;
+    let fails = Arc::new(AtomicBool::new(true));
+    let failing = fails.clone();
+    Mock::given(method("GET"))
+        .and(path(DRAFT))
+        .respond_with(
+            move |_: &wiremock::Request| match failing.load(Ordering::SeqCst) {
+                true => ResponseTemplate::new(500),
+                false => no_draft(),
+            },
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let gated = Gated::new(&server, DRAFT).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &gated.base);
+    let mut screen = opened(one_repo, &gated).await;
+    swap_r_1_for_r_2(&mut screen).await;
+    assert_eq!(press(button, &mut screen, &server).await, ["R-2"], "held");
+
+    gated.assert_held();
+    gated.open();
+    until(&mut screen, "what it waits for", |s| {
+        s.html().contains("Nothing is saved until it is read")
+    })
+    .await;
+    screen.pump(500).await;
+    assert!(!screen.html().contains("Expand all groups"));
+    assert!(requests_to(&server, DRAFT).await.is_empty());
+
+    fails.store(false, Ordering::SeqCst);
+    until(&mut screen, "the rules again", |s| {
+        s.html().contains("Expand all groups")
+    })
+    .await;
+    list_the_rules(&mut screen).await;
+    assert_eq!(ticked(&screen), ["R-2"]);
+    assert_eq!(press(button, &mut screen, &server).await, ["R-2"], "read");
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn start_sends_the_ticks_on_screen_while_the_draft_read_is_slow() {
@@ -357,13 +400,13 @@ async fn add_rules_sends_the_ticks_on_screen_while_the_decisions_read_is_slow() 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn start_sends_the_ticks_on_screen_before_and_after_the_draft_read_fails() {
-    the_ticks_on_screen_are_sent(DRAFT, ResponseTemplate::new(500), Button::Start).await;
+    the_ticks_stay_when_the_draft_read_fails(Button::Start).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn add_rules_sends_the_ticks_on_screen_before_and_after_the_draft_read_fails() {
-    the_ticks_on_screen_are_sent(DRAFT, ResponseTemplate::new(500), Button::AddRules).await;
+    the_ticks_stay_when_the_draft_read_fails(Button::AddRules).await;
 }
 
 #[tokio::test(flavor = "current_thread")]

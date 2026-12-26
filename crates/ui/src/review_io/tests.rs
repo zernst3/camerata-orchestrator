@@ -994,3 +994,30 @@ async fn the_latest_sends_no_inspection_id() {
         .await;
     assert!(http(&server).for_inspection(None).tree().await.is_ok());
 }
+
+/// Every write of the review names the data folder of the window, whoever answers now.
+#[tokio::test]
+async fn a_review_write_names_the_folder_the_window_was_opened_on() {
+    let header = camerata_api_types::DATA_FOLDER_HEADER;
+    let own = MockServer::start().await;
+    Mock::given(path("/api/health"))
+        .respond_with(ResponseTemplate::new(200).insert_header(header, "ours"))
+        .mount(&own)
+        .await;
+    let folder = AppFolder::default();
+    folder.learn(&own.uri()).await.unwrap();
+    let other = MockServer::start().await;
+    let refusal = serde_json::json!({
+        "ok": false, "code": "other_data_folder", "message": "Another data folder.",
+    });
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p1/decisions/d1/revoke"))
+        .and(wiremock::matchers::header(header, "ours"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(refusal))
+        .expect(1)
+        .mount(&other)
+        .await;
+    let api = ReviewApi::http_for(&other.uri(), "p1".to_string(), None, folder);
+    let refused = api.writes.revoke_decision("d1").await.unwrap_err();
+    assert_eq!(refused.message, "Another data folder.");
+}

@@ -91,18 +91,23 @@ pub(in crate::cockpit) async fn fetch_rule_drift(project_id: &str) -> Option<Vec
 
 /// Apply a corpus-updated directive to a project rule (calls the update endpoint).
 /// The server re-emits the governance files for the affected repos.
-pub(in crate::cockpit) async fn apply_rule_drift_update(project_id: &str, rule_id: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!(
+pub(in crate::cockpit) async fn apply_rule_drift_update(
+    folder: &AppFolder,
+    project_id: &str,
+    rule_id: &str,
+) -> bool {
+    sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/projects/{}/rule-drift/{}/accept",
             crate::bff_base(),
             project_id,
             rule_id
-        ))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+        )),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// The drift-notice panel: shown in the Rules view whenever the active project has
@@ -110,6 +115,7 @@ pub(in crate::cockpit) async fn apply_rule_drift_update(project_id: &str, rule_i
 /// "Update this rule" action.
 #[component]
 pub(in crate::cockpit) fn RuleDriftNotice(project_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let refresh = use_signal(|| 0u32);
     let pid = project_id.clone();
@@ -180,7 +186,7 @@ pub(in crate::cockpit) fn RuleDriftNotice(project_id: String) -> Element {
                                         let rid = rule_id_update.clone();
                                         let mut refresh = refresh;
                                         spawn(async move {
-                                            if apply_rule_drift_update(&pid, &rid).await {
+                                            if apply_rule_drift_update(&app_folder(), &pid, &rid).await {
                                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("{rid}: updated to current corpus version."));
                                                 refresh += 1;
                                             } else {
@@ -263,6 +269,7 @@ pub(in crate::cockpit) async fn fetch_single_rule(
 // dead_code: see `RuleEditScope` (its only caller, `SingleRuleEditor`, is unmounted).
 #[allow(dead_code)]
 pub(in crate::cockpit) async fn save_single_rule_edit(
+    folder: &AppFolder,
     project_id: &str,
     rule_id: &str,
     chosen_option: &str,
@@ -289,10 +296,7 @@ pub(in crate::cockpit) async fn save_single_rule_edit(
             rule_id
         ),
     };
-    reqwest::Client::new()
-        .post(url)
-        .json(&body)
-        .send()
+    sent(folder, reqwest::Client::new().post(url).json(&body))
         .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)
@@ -313,6 +317,7 @@ pub(in crate::cockpit) fn SingleRuleEditor(
     on_close: EventHandler<()>,
     on_saved: EventHandler<()>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut scope = use_signal(|| RuleEditScope::Project);
     let mut repo_target = use_signal(String::new);
@@ -442,7 +447,7 @@ pub(in crate::cockpit) fn SingleRuleEditor(
                             let repo = if sc == RuleEditScope::Repo { Some(repo_target()) } else { None };
                             saving.set(true);
                             spawn(async move {
-                                if save_single_rule_edit(
+                                if save_single_rule_edit(&app_folder(),
                                     &pid, &rid, &opt, sc,
                                     repo.as_deref()
                                 ).await {

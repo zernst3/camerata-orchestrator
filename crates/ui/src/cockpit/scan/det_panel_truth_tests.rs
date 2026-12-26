@@ -38,7 +38,7 @@ impl Respond for MovingJob {
         let done = if poll == 0 { 1 } else { 2 };
         ResponseTemplate::new(200).set_body_json(json!({
             "job": {
-                "status": "running", "done": 0, "total": 1, "findings": [],
+                "project_id": "p-1", "status": "running", "done": 0, "total": 1, "findings": [],
                 "report": null, "message": null,
                 "deterministic": {
                     "tools": [

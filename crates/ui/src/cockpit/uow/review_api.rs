@@ -127,33 +127,40 @@ pub(in crate::cockpit) async fn fetch_investigation_review(
 /// server stores them as the source of truth the development gate reads. Returns `true`
 /// on a 2xx.
 pub(in crate::cockpit) async fn post_decisions(
+    folder: &AppFolder,
     story_id: &str,
     decisions: &[DecisionRecordView],
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/decisions",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(decisions)
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/decisions",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(decisions),
+    )
+    .await
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// Mark the story's investigation note reviewed (`POST /api/uow/:id/investigation/review`).
 /// Returns `true` when the server reports `ok` (a new reviewed revision was written).
-pub(in crate::cockpit) async fn mark_investigation_reviewed(story_id: &str) -> bool {
-    let v: serde_json::Value = match reqwest::Client::new()
-        .post(format!(
+pub(in crate::cockpit) async fn mark_investigation_reviewed(
+    folder: &AppFolder,
+    story_id: &str,
+) -> bool {
+    let v: serde_json::Value = match sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/uow/{}/investigation/review",
             crate::bff_base(),
             enc_seg(story_id)
-        ))
-        .send()
-        .await
+        )),
+    )
+    .await
     {
         Ok(r) => r.json().await.unwrap_or(serde_json::json!({})),
         Err(_) => return false,

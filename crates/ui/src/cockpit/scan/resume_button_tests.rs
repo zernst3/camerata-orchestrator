@@ -25,7 +25,7 @@ fn results() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(serde_json::json!({
         "repos": ["me/api"], "files_scanned": 1, "findings": [],
@@ -302,7 +302,7 @@ fn results_with_a_selected_rule() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let report: ScanReportView = serde_json::from_value(serde_json::json!({
         "repos": ["me/api"], "files_scanned": 1, "findings": [], "gated": false,
@@ -386,13 +386,15 @@ async fn the_audit_button_in_default_mode_starts_a_saved_job_and_run_what_remain
         .mount(&server)
         .await;
     stub_for_a_scan_run(&server).await;
+    let mut answer = job_poll(
+        "done",
+        &incomplete_scan(Some("20261118T101500Z-ab12cd")),
+        None,
+    );
+    answer["job"]["project_id"] = serde_json::json!("p-1");
     Mock::given(method("GET"))
         .and(path("/api/onboard/audit/job/job-9"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
-            "done",
-            &incomplete_scan(Some("20261118T101500Z-ab12cd")),
-            None,
-        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -569,7 +571,7 @@ thread_local! {
 
 #[derive(Clone, Copy)]
 struct PollSignals {
-    active: Signal<Option<String>>,
+    active: AuditJobs,
     failed: Signal<Option<String>>,
     auditing: Signal<bool>,
 }
@@ -582,7 +584,9 @@ fn poll_harness() -> Element {
     let job_progress = use_signal(|| Option::<(usize, usize, usize, usize)>::None);
     let det = use_signal(|| Option::<DetProgressView>::None);
     let cp = use_signal(|| None);
-    let active = use_signal(|| Some("job-9".to_string()));
+    let active = use_hook(AuditJobs::default);
+    let job = use_hook(|| AuditJob::new(&AppFolder::default(), "", "job-9"));
+    use_hook(|| active.keep(job.clone()));
     let idle = use_signal(|| Option::<u128>::None);
     let provider_wait = use_signal(|| Option::<ProviderWaitView>::None);
     let failed = use_signal(|| Option::<String>::None);
@@ -596,13 +600,13 @@ fn poll_harness() -> Element {
     });
     spawn(async move {
         poll_job(
-            "job-9".to_string(),
+            job,
+            active,
             audit,
             auditing,
             job_progress,
             det,
             cp,
-            active,
             idle,
             provider_wait,
             failed,
@@ -644,7 +648,7 @@ async fn three_failed_polls_keep_the_job_and_never_invite_a_second_paid_run() {
         "no invitation to run again: {message}"
     );
     assert_eq!(
-        sig.active.peek().clone().as_deref(),
+        sig.active.of(None).map(|job| job.id).as_deref(),
         Some("job-9"),
         "the job id is kept so the scan can be picked up again"
     );
@@ -675,11 +679,14 @@ async fn three_failed_polls_keep_the_job_and_never_invite_a_second_paid_run() {
         *sig.auditing.peek(),
         "a second run still cannot be started while this one goes on"
     );
-    assert_eq!(sig.active.peek().clone().as_deref(), Some("job-9"));
+    assert_eq!(
+        sig.active.of(None).map(|job| job.id).as_deref(),
+        Some("job-9")
+    );
     server.reset().await;
     answers("done").mount(&server).await;
     pump_until(&mut vdom, "it ended", || !*sig.auditing.peek()).await;
-    assert_eq!(sig.active.peek().clone(), None);
+    assert!(sig.active.all().is_empty());
 }
 
 #[test]
@@ -738,7 +745,7 @@ async fn a_definite_job_unknown_answer_says_the_scan_is_gone_and_clears_the_job(
     assert!(message.contains("no longer running"), "{message}");
     assert!(message.contains("Run what remains"), "{message}");
     assert!(!message.contains("may still be running"), "{message}");
-    assert_eq!(sig.active.peek().clone(), None, "a dead job is not kept");
+    assert!(sig.active.all().is_empty(), "a dead job is not kept");
     assert!(!*sig.auditing.peek());
     assert_eq!(job_failure_kind(&message), JobFailureKind::Gone);
 }

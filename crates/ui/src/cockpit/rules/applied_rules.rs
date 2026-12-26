@@ -302,6 +302,7 @@ pub(in crate::cockpit) fn ProjectRulesTable(
     #[props(default)]
     repo_filter: Signal<String>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut detail_rule = use_context::<Signal<Option<ProposedRuleView>>>();
     let mut chosen_ctx = use_context::<Signal<std::collections::HashMap<String, String>>>();
@@ -447,7 +448,7 @@ pub(in crate::cockpit) fn ProjectRulesTable(
             let body = build_ruleset_json(&p);
             let pid = pid_opt.clone();
             spawn(async move {
-                if save_ruleset(&pid, body).await {
+                if save_ruleset(&app_folder(), &pid, body).await {
                     crate::toast::push_toast(
                         toasts_opt,
                         crate::toast::ToastKind::Info,
@@ -602,7 +603,7 @@ pub(in crate::cockpit) fn ProjectRulesTable(
                         let body = build_ruleset_json(&p);
                         let mut refresh = refresh;
                         spawn(async move {
-                            if save_ruleset(&pid, body).await {
+                            if save_ruleset(&app_folder(), &pid, body).await {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Removed rule(s) from {repo_to_remove}."));
                                 refresh += 1;
                             } else {
@@ -631,6 +632,7 @@ pub(in crate::cockpit) fn AllRulesTable(
     /// Signal Table 1 to switch its repo filter to this repo.
     goto_repo: Signal<Option<String>>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut detail_rule = use_context::<Signal<Option<ProposedRuleView>>>();
 
@@ -760,7 +762,7 @@ pub(in crate::cockpit) fn AllRulesTable(
             }
             let body = build_ruleset_json(&p);
             spawn(async move {
-                if save_ruleset(&pid, body).await {
+                if save_ruleset(&app_folder(), &pid, body).await {
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Info,

@@ -308,6 +308,7 @@ pub fn check_sha(sha: Option<&str>) -> Result<(), Refusal> {
             code: "invalid_sha",
             message: "sha must be a full 40-character commit id.".to_string(),
             rule_file: None,
+            running_job: None,
         }),
         _ => Ok(()),
     }

@@ -48,13 +48,35 @@ pub(crate) async fn onboard_audit_job(
     }
 }
 
-/// `POST /api/onboard/audit/job/:id/cancel` — cancel an in-flight audit job.
+/// The query of a stop.
+#[derive(serde::Deserialize)]
+pub(crate) struct StopOf {
+    /// The project whose inspection is stopped, blank for none.
+    project_id: Option<String>,
+}
+
+/// `POST /api/onboard/audit/job/:id/cancel?project_id=` — cancel an in-flight audit job. Ids count
+/// from `job-1` on every start of the server, so the app also names the project: after a restart
+/// the id may be the inspection of another one, which is left alone.
 pub(crate) async fn cancel_audit_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> impl IntoResponse {
+    axum::extract::Query(StopOf { project_id }): axum::extract::Query<StopOf>,
+) -> Response {
+    let is_of = |project: &str| {
+        let job = state.jobs.get(&id);
+        job.is_some_and(|job| job.project_id.as_deref().unwrap_or("") == project)
+    };
+    if project_id.is_some_and(|project| !is_of(&project)) {
+        let why = "This inspection is not running any more: the app's server was started again.";
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "message": why })),
+        )
+            .into_response();
+    }
     state.jobs.cancel(&id);
-    StatusCode::NO_CONTENT
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `GET /api/onboard/finding-context` — the enclosing-code-block lookup for the scan-review
@@ -1004,16 +1026,10 @@ pub(crate) async fn onboard_draft_save(
 ) -> axum::response::Response {
     let pid = active_project_id(&state);
     if project_id != pid {
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({
-                "ok": false,
-                "code": camerata_api_types::DRAFT_OF_ANOTHER_PROJECT,
-                "message": "the server does not have the project of this draft open. The draft \
-                            stays on this screen and is sent again.",
-            })),
-        )
-            .into_response();
+        return draft_of_another_project(
+            "the server does not have the project of this draft open. The draft stays on this \
+             screen and is sent again.",
+        );
     }
     // A draft that did not reach the disk is gone once the app closes, so it is never answered as
     // saved: the screen shows the reason in place of "Auto-saved at".
@@ -1034,11 +1050,32 @@ pub(crate) async fn onboard_draft_save(
     }
 }
 
+fn draft_of_another_project(message: &str) -> axum::response::Response {
+    let code = camerata_api_types::DRAFT_OF_ANOTHER_PROJECT;
+    let refusal = serde_json::json!({ "ok": false, "code": code, "message": message });
+    (StatusCode::CONFLICT, Json(refusal)).into_response()
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ClearOf {
+    /// The project whose draft goes. The app always names it; a request without it means the open
+    /// one.
+    project_id: Option<String>,
+}
+
 /// Drop the active project's onboarding draft (completed, or starting fresh).
-pub(crate) async fn onboard_draft_clear(State(state): State<AppState>) -> Json<serde_json::Value> {
+pub(crate) async fn onboard_draft_clear(
+    State(state): State<AppState>,
+    axum::extract::Query(ClearOf { project_id }): axum::extract::Query<ClearOf>,
+) -> axum::response::Response {
     let pid = active_project_id(&state);
+    if project_id.is_some_and(|named| named != pid) {
+        return draft_of_another_project(
+            "the server does not have the project of this screen open.",
+        );
+    }
     state.draft.clear(&pid);
-    Json(serde_json::json!({ "ok": true }))
+    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 #[derive(serde::Deserialize)]

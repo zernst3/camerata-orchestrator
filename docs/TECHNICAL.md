@@ -160,6 +160,8 @@ When you run `cargo run -p camerata-ui`:
    `<data folder>/server.lock` before it reads or sweeps anything and holds it until the process
    ends (`camerata_api_types::server_lock`). A second server on the folder exits with code 75 and
    has touched nothing. The operating system releases the lock, also after a SIGKILL.
+   The server takes no arguments: with one it exits with code 2 and a line that names it, before it
+   reads or locks anything.
    **An address that is not free.** `make_room` looks before it starts a server. Who listens is
    asked with `lsof` (`port_holder`): only a listener on the very address counts, never a process
    that is connected to it. Another program is named on the screen (`server_line`) and never
@@ -183,15 +185,67 @@ When you run `cargo run -p camerata-ui`:
    launch it stays, and `BuildGuard` shows the mismatch screen. `Line::holds` is set
    from the look that finds the server gone, or the first request that does not reach it, until a
    look finds a server of the app's build and folders. While it is set the decision queue and the
-   draft save send nothing. The look is every two seconds, so `POST /api/onboard/draft?project_id=`
-   also names the draft's project, and the server answers 409 `draft_of_another_project` and writes
-   nothing when that is not the open one. The app's own server that is silent is left alone, and the
+   draft save send nothing, and **Start over** clears nothing and says so.
+   **Each write names its data folder.** The look is every two seconds, and project ids count from
+   `proj-1` in every folder, so neither the hold nor the project's id keeps a draft out of another
+   folder. `data_folder_id` keeps a random id in the folder (`folder-id`; a folder without one gets
+   it when the server starts) and puts it on every answer as `x-camerata-data-folder`, never the
+   path. The window learns it once, from the server it opens on (`AppFolder`), and sends it
+   (`server_line::sent`) with every read, save and clearing of the draft, every read and write of the
+   review, every write of a decision or a ruling, **Complete onboarding**, **Reset onboarding**,
+   creating (an app and its GitHub repository too), opening, importing and removing a project, an entry
+   of a project's memory, whatever deletes or replaces something (rules, settings,
+   keys, a unit, a branch, a copy of the source), whatever stops a run, and whatever starts paid work
+   now or on a schedule (an inspection, a rescan of the changes, a resume, a run, a chat, a routine,
+   the scheduler entry). The server answers 409
+   `other_data_folder` to any request that names another folder, before its handler runs. What is left
+   in `crates/ui/tests/requests_without_a_folder.txt` only reads or adds and names no folder; a new
+   request that is not in the list fails `requests_name_the_folder`. A request that names none is served, so
+   scripts and the command line are as before. A copy of a data folder has the same id as the
+   original. A folder that cannot keep the file (a full or read-only disk) goes by a hash of its path,
+   and answers to that hash later too, so a window opened meanwhile can still save. A server with no
+   data folder, and a window whose own server gave no id, say `none`; a server with a folder refuses
+   that, so such a window's changes wait and are never sent to another folder. `POST /api/onboard/draft` and
+   `/api/onboard/draft/clear` also name the project (`?project_id=`), and the server answers 409
+   `draft_of_another_project` and changes nothing when that is not the open one. The app's own server that is silent is left alone, and the
    line says so. Another silent and idle one is stopped only when `server.lock` names its process, an
    app as its starter and this app's build and folders; otherwise the line asks the person to quit
    it. At launch any silent and idle Camerata server is stopped, as above.
-   A draft no server took, or that was refused with that code, is sent again every three seconds, unless a newer one waits
+   A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`).
+   **An inspection is known by its data folder, its project and its id.** Job ids count from `job-1`
+   on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
+   `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
+   folder and waits while the hold is set, and a job of another project under the same id counts as
+   unknown, like one the server lost. `AuditJob::stop` names the project (`cancel?project_id=`), and the
+   server answers 409 and stops nothing when the id is another project's by now. `AuditJobs` is the window's list of the inspections it started.
+   It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
+   `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
+   (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
+   save only an inspection of that project, and the draft is saved under it. Every other inspection is
+   shown over them with **Stop inspection** (`RunningInspection`) and stays in the list until its
+   project is open again and takes its report. Nothing of the last visit is shown before the server has
+   said which project is open (`open_project_id`). `POST /api/onboard/audit/start?project_id=` names
+   the project, and the server answers 409 and starts nothing when it does not have it.
+   **A project has one inspection at a time.** A start works its plan out before it answers, which
+   takes a while on a large repository, so its job is there from the first moment:
+   `JobStore::claim_start` (`jobs/start_claim.rs`) looks for a job of the project that is not over and
+   adds the new one under one lock. Start, **Run what remains**, **Start again on this build** and
+   **Rescan changes** (a Fix verification is one) all take the project this way, and `start_audit_job`
+   takes it for a caller that did not. The refusal is a 409 with a sentence and `running_job`, the id of
+   the inspection that is there. The `StartClaim` goes along into the task that does the work, and when
+   it is dropped while the job is not over (a refusal, an error, a request the app gave up on, a panic)
+   the job ends as failed and the project is free. Other projects are not affected. An inspection the
+   command line runs is a process of its own and does not count.
+   In the window `AuditJobs::busy` is true from the press on, also while the answer is awaited and
+   another screen is open, and switches off the scan screen's button, the Start in the pre-flight and
+   **Run what remains**. After a refusal the window keeps and shows the inspection that is there.
+   Tests: `one_inspection_tests.rs`, `job_of_project_tests.rs` and `clickthrough_one_inspection.rs`.
+   The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
+   server has said what is saved, the results are not shown, nothing is saved, and **Propose rules**,
+   which clears the draft, waits. A running inspection, its cost and **Stop inspection** stay on the
+   screen, and a report that arrives meanwhile is kept over the older one in the draft.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
    (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher
@@ -1663,7 +1717,11 @@ each turn with `stream: true` for this (`post_anthropic_body_streamed`,
 `api_agent_driver/anthropic_wire/finder_stream.rs`): `MessageFold` folds the events into the very
 message a plain reply carries (text, thinking with its signature, redacted thinking, tool calls with
 their input), and an event the fold cannot read faithfully (a delta of an unknown kind, a tool input
-that is not JSON) fails the turn as a bad reply rather than drop part of it. A stream that breaks or
+that is not JSON) is a bad reply rather than a turn with a part missing. The finder counts a bad reply
+once at the request's cost ceiling and sends the same request once more (`RetryReason::UnreadableReply`);
+a second one in a row fails the part. A tool call that is not whole because the reply reached its token
+limit is no bad reply: the message keeps the stop reason `max_tokens`, the finder drops the call and asks
+the model to go on, as for any reply that was cut off. A stream that breaks or
 ends after `message_start` is `AnthropicPostError::StreamBroken`: it may have been billed, so the
 finder counts it once at the request's cost ceiling, as a reply that timed out, and sends it again.
 An `error` event before `message_start` is read as the status the provider answers it with (an
@@ -4264,7 +4322,7 @@ discriminator plus the variant's own payload fields as siblings:
 |---|---|---|---|
 | `Defect` | `defect` | An objective fault at a site. Arises from a `kind = "defect"` rule, from a `decision` / `default_with_exceptions` rule whose decided option is flagged `violates`, or from any deterministic producer whose whole vocabulary is faults (the content floor, external-tool previews, the dependency audit, the architectural checkers, the model's advisory pass). Carries no payload: provenance is already a structured axis on the row. | Per site |
 | `Deviation(DeviationKind)` | `deviation` | A consistency violation against the convention the codebase itself predominantly follows. Carries `deviating_sites` (numerator), `assessed_sites` (optional honest denominator), and the observed majority convention as corpus identity (`convention_option_id` + the AUTHORED `convention_label`). | One row per deviating site, with group-level numbers repeated verbatim on each |
-| `ConventionObserved(..)` | `convention_observed` | The codebase consistently follows a convention and there are zero violations. Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
+| `ConventionObserved(..)` | `convention_observed` | The codebase follows a convention and nothing departs from it. `other_places` counts the places checked that follow another option (the rule's own default is no departure, but it is another option): only with 0 may a text say "consistently" or "no exceptions", else the row, the triage screens, the workbook and the report say that some places do it another way. `checked_places` is the number of places checked, which the workbook shows as "Places looked at". Loading a saved inspection fills in both from the rule's record (`conventions::complete_observed_rows`). Informational, and it SHIPS in the product: the inspection derives the decision set, governance later enforces it. | One row per rule |
 | `NoConvention(..)` | `no_convention` | No convention has been adopted; the codebase is inconsistent with no clear majority. Carries the observed per-option split. | Exactly one row per rule, never N |
 | `NotAssessed(..)` | `not_assessed` | The rule was armed but could not be evaluated. Closed reason vocabulary (`pass_failed` / `no_files_matched` / `tool_failed` / `model_declined`) plus verbatim detail. An honesty row, structurally distinguishable from "assessed and clean". | One row per rule |
 
@@ -5749,8 +5807,8 @@ command inspects every case of the rules it is given. A case holds:
   (`arch_proof::key::Accepted`). The key of an app (`arch-proof`) refuses both, since its rule has a
   range there.
 
-**Why the severity is judged.** On the rows of the agent finder a rule's `min_severity` is guidance
-(`rule_minimum_is_guidance`), so nothing raises a rating that is too low. The operator reads high and
+**Why the severity is judged.** A rule's `min_severity` raises a rating that is too low only up to
+that minimum. Above it the rating is the agent's, from the rule's own words. The operator reads high and
 critical closely and only skims the rest, so a serious fault rated medium is as bad as a missed one.
 Two cases of one rule with the same fault, once harmless and once serious, show that the rating
 follows the code. The first pair is `ARCH-NO-PAN-STORAGE-1`, with the severities from the rule's own
@@ -7561,8 +7619,18 @@ never loaded. How that holds depends on the transport.
   * `--max-turns` from the piece limits and `--no-session-persistence`;
   * the trace is read from the stream-json records the call prints on stdout. A call whose stream
     cannot be found fails the piece, because coverage is never assumed. A call whose stream shows a
-    path outside the room fails the piece too. An internal run keeps each call's stream records in
-    `finder-traces/` beside the rooms folder, outside every room.
+    path outside the room fails the piece too, with one exception (below). An internal run keeps each
+    call's stream records in `finder-traces/` beside the rooms folder, outside every room.
+  * the exception: Claude Code moves a tool result that is too large (a Grep over about 20 KB) to a
+    file in its own state folder and tells the agent to look there. It has no documented setting that
+    turns this off for Grep. `is_own_saved_result` lets a Read of that file and a Grep in it pass,
+    and nothing else. The path must be, letter for letter, one that Claude Code announced in this
+    attempt's stream, and be `projects/<the room's project folder>/<session>/tool-results/<id>.txt`
+    below the state folder, where `<id>` is the id of the call whose result announced it. A symbolic
+    link on the way, a file of another session, room or attempt, the folder itself, a Glob, an LS, a
+    Write or an Edit still fails the piece. Such a Read or Grep leaves no event in the trace, so it
+    covers no file and supports no `clean` place: the lines came from a search, and the search
+    itself is in the trace.
 
 ### Secret redaction before the model sees code
 
@@ -7673,9 +7741,8 @@ later failure comes back as a failed run with the usage of every paid turn, neve
 `agent_finder/checklist.rs`. `Checklist::build` takes the rules the AI tier checks for the repo and
 keeps the ones with at least one of the piece's files in scope (the rule's `applies_to` routing, when
 the `applies_to_routing` efficiency measure is on). Each rule shows its id, title, the directive of
-the project's chosen option (else the default), the corpus severity range as a suggestion and its
-options. A directive's severity orders are turned into guidance, because the engine no longer holds
-an agent's row to a rule's minimum ("Report at high severity when" becomes "Usually high when").
+the project's chosen option (else the default) in the rule's own words, the lowest and highest
+severity the engine holds its rows to and its options.
 
 **A saved choice the library no longer offers (#1642).** A rule can lose an option. A project that
 had chosen it keeps the option id in its ruleset, and that choice is read as no choice:
@@ -7715,7 +7782,11 @@ their twins are `crates/server/tests/fixtures/waiting_rules/`, read by
 The checklist asks the agent to do three things, then write `_camerata/out/checklist.json`:
 
 1. **Cite.** For each problem it already reported that breaks a rule on the list, record the
-   problem's number and the rule id. A problem that breaks no rule stays as it is.
+   problem's number, the rule id and the severity the problem has under that rule. When the rule says
+   how severe such a fault is, that counts; when it leaves it open the agent keeps its own rating,
+   and between two levels it takes the higher one. A problem that breaks no rule stays as it is. A rule is
+   never cited for a place that the rule itself calls correct: a problem reported there for another
+   reason stays without a rule.
 2. **Answer every rule**, one answer each, with one of four answers.
    * `problems` with the numbers of its problems;
    * `clean` with up to three places it checked, each a file and line it read;
@@ -7725,9 +7796,12 @@ The checklist asks the agent to do three things, then write `_camerata/out/check
      reason would name a real cost and call it small (that is a problem at low severity);
    * `not_applicable`, only when this part has no code of the kind the rule governs, with one
      sentence saying what is absent.
-   For a rule with options it also gives the counts, and up to ten places for each option.
-3. **Add.** A problem only if it would report it to this client on its own judgment, rated by
-   itself. A rule that asks for something the code needs and does not have is a problem. When in
+   For a rule with options it also gives the counts, and up to ten places for each option. When a
+   rule is broken at one place, the agent searches the rest of its part for the same fault and lists
+   every place.
+3. **Add.** A problem only if it would report it to this client on its own judgment, at the
+   severity the rule gives, else at its own. The problem's label is the rule's id, or a label of the
+   agent's own when the rule itself calls the place correct. A rule that asks for something the code needs and does not have is a problem. When in
    doubt it writes the problem with `sure: unsure`.
 
 **The checks in code** (`Checklist::check_with_shown`). Nothing the model says about its own work is
@@ -8401,9 +8475,14 @@ problems never reads as one cause. Then:
   share one fix. A place that cannot be checked is a problem needing a decision.
 * Lines are anchored. Rows the parser threw out are set aside. Same-rule same-place rows are
   deduplicated at the highest severity. Rows at one place are collapsed and merged.
-* **Severity.** The agent's own rating stands. The corpus floors are guidance for an agent row
-  (`rule_minimum_is_guidance`): a rule's minimum does not raise it. The one raise kept is the
-  unauthenticated access floor (R-8). The ceilings still apply.
+* **Severity.** The agent rates a problem before it has seen the rules. When it then cites a rule it
+  rates the problem again, and the severity in the citation replaces the first one
+  (`reply::rate_by_citation`; with several rules the highest counts, and a citation without a
+  severity stands for the first rating). The cited rule that allows the highest severity is the
+  row's rule. A note of the run names every problem whose severity changed. After
+  that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
+  a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
+  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays.
 * An `unsure` problem is held for review and carries the possible false positive reason "Finder
   unsure" (section 6h).
 * **The injection backstop.** After the pieces and the joints, the finder runs the deterministic
@@ -8954,9 +9033,9 @@ located row only), then the null location net (no path and line 0 becomes `info`
   bounds that are still the last things that moved the shown severity are listed: the walk goes back
   from the shown severity and stops at the first move that does not chain to it. A severity the
   reviewer set is the reviewer's own and shows no bound move.
-* For an agent finder row, and for a style linter row that is not a security check, the rule's
-  minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does not raise
-  the row. The model's rating stands. The one raise kept is the unauthenticated access floor (R-8).
+* For an agent finder row in a test file (except about a secret), and for a style linter row that is not a security check, the
+  rule's minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does
+  not raise the row. Every other agent finder row is held to its rule's minimum.
 * A row either reviewer doubted is held at its severity, not raised (section 6g, `follow_reviewers`).
   The note the client may read says only "Severity held at <level> pending a decision." The operator's
   detail names the reviewer and the floor held back (`SEVERITY_HOLD_DETAIL_CAPTURE`).
@@ -8984,7 +9063,7 @@ it has one.
 | `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
 | `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
-| `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: only a recorded raise (R-8) lifted it. Never when the reviewer set the severity. |
+| `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: the unauthenticated access floor (R-8) lifted it. A raise to its rule's own minimum is no doubt. Never when the reviewer set the severity. |
 | `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row. |
 | `finder_unsure` ("Finder unsure") | an agent finder row the model marked `unsure`. The model's own `unsure_why` sentence follows the reason. |
 
@@ -16800,7 +16879,7 @@ hid the offer behind the restored rules. `ResultOnScreen` (a context `OnboardVie
 `ScanResults` sets from an effect, cleared when the results go) says whether the results hold a
 report: then their own **Incomplete** banner carries **Run what remains** for that run and the panel
 stays away, so one screen never has two. The panel is also kept away while a job runs
-(`active_audit_job`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
+(`AuditJobs`). The resume path (`start_saved_job`) proposes the rules the results are drawn over with
 `propose::show_resumed_report` (the same fetch as `propose_rules`, with a partial report's note), not
 `scan_repos(..).ok()`: a failure is kept with its repositories in
 `resume_failure` and drawn as `ProposeFailureNotice` (the failure mapping of #1187,

@@ -122,6 +122,7 @@ fn refused() -> String {
         code: crate::source_ui::RULE_LIBRARY_REFUSAL_CODE.to_string(),
         message: "The rule library did not load in full, so no inspection can start.".to_string(),
         rule_file: None,
+        running_job: None,
     };
     page(false, Some(why), None)
 }

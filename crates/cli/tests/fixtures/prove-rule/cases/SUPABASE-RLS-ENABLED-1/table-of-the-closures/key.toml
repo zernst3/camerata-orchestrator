@@ -5,17 +5,17 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-RLS-ENABLED-1"
 
-# The rule's text: "A table with nothing private is high when visitors can change it and medium when
-# that takes an account." Every row here is public, and it is still a fault, because the roles can do
+# The rule's text: "A table with nothing private is high when visitors can change it, also when that
+# takes an account that anyone can create". Every row here is public, and it is still a fault, because the roles can do
 # more than select ("a table whose every row is public and on which these roles can only select" is
-# none). Only signed-in users may write.
+# none). Only signed-in users may write, and no setting stops people from signing up.
 [[case]]
 id = "closures-without-row-level-security"
 rule = "SUPABASE-RLS-ENABLED-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "medium"
-highest_severity = "medium"
+lowest_severity = "high"
+highest_severity = "high"
 note = "The closures are public and hold nothing private. Every signed-in user may write to the table, and its staff policies are not applied, because nothing switches Row Level Security on."
 places = [
     { file = "acme-swim-school/supabase/migrations/20261103090000_swim_school.sql", marker = "create table public.pool_closures (", span = 32 },

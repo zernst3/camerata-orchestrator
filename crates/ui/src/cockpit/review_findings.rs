@@ -49,20 +49,23 @@ pub(super) fn blocking_count(findings: &[RecordedReviewFindingView]) -> usize {
 /// `Err(message)` carries the server's reason (blank reason, finding already settled) or a
 /// could-not-reach text.
 pub(super) async fn accept_review_finding(
+    folder: &AppFolder,
     story_id: &str,
     index: usize,
     reason: &str,
 ) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/review-findings/{index}/accept",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "reason": reason }))
-        .send()
-        .await
-        .map_err(|_| "Could not reach the server to accept the finding.".to_string())?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/review-findings/{index}/accept",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "reason": reason })),
+    )
+    .await
+    .map_err(|_| "Could not reach the server to accept the finding.".to_string())?;
     if resp.status().is_success() {
         Ok(())
     } else {
@@ -78,6 +81,7 @@ pub(super) fn ReviewFindingsSection(
     findings: Vec<RecordedReviewFindingView>,
     mut uow_refresh: Signal<u32>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // The row being accepted (its index) and the reason typed so far.
     let mut accepting = use_signal(|| None::<usize>);
@@ -144,7 +148,7 @@ pub(super) fn ReviewFindingsSection(
                                                         let (story_id, why) = (story_id.clone(), reason());
                                                         busy.set(true);
                                                         spawn(async move {
-                                                            match accept_review_finding(&story_id, index, &why).await {
+                                                            match accept_review_finding(&app_folder(), &story_id, index, &why).await {
                                                                 Ok(()) => {
                                                                     crate::toast::push_toast(
                                                                         toasts,
@@ -285,9 +289,11 @@ mod tests {
             .mount(&server)
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        assert!(accept_review_finding("acme/api#7", 2, "tracked elsewhere")
-            .await
-            .is_ok());
+        assert!(
+            accept_review_finding(&AppFolder::default(), "acme/api#7", 2, "tracked elsewhere")
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -305,7 +311,9 @@ mod tests {
             .mount(&server)
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let err = accept_review_finding("S-1", 0, "x").await.unwrap_err();
+        let err = accept_review_finding(&AppFolder::default(), "S-1", 0, "x")
+            .await
+            .unwrap_err();
         assert_eq!(err, "That reviewer finding is already fixed or accepted.");
     }
 }

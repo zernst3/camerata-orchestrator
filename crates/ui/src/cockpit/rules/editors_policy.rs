@@ -13,6 +13,7 @@ use super::*;
 /// `POST /api/projects/:id/l3-review`. Uses the existing toast feedback pattern.
 #[component]
 pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
     // Load the available Anthropic model options (same source as tier-map / step-model editors).
@@ -194,7 +195,7 @@ pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
                     };
                     saving.set(true);
                     spawn(async move {
-                        if set_project_l3_review(&pid, &config).await {
+                        if set_project_l3_review(&app_folder(), &pid, &config).await {
                             let msg = if en {
                                 if mo.is_empty() {
                                     "L3 review enabled (using Balanced tier model)."
@@ -259,6 +260,7 @@ pub(in crate::cockpit) fn ClientEngagementEditor(
     #[props(default)]
     disabled: bool,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
     let mut engagement = use_signal(|| project.client_engagement);
@@ -272,7 +274,9 @@ pub(in crate::cockpit) fn ClientEngagementEditor(
         saving.set(true);
         let pid = pid.clone();
         spawn(async move {
-            match set_project_client_engagement(&pid, next_engagement, next_opt_in).await {
+            match set_project_client_engagement(&app_folder(), &pid, next_engagement, next_opt_in)
+                .await
+            {
                 Some((confirmed_engagement, confirmed_opt_in)) => {
                     engagement.set(confirmed_engagement);
                     opt_in.set(confirmed_opt_in);
@@ -350,6 +354,7 @@ pub(in crate::cockpit) fn BackendEditor(
     #[props(default)]
     disabled: bool,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let pid = project.id.clone();
     let mut backend = use_signal(|| project.backend);
@@ -383,7 +388,7 @@ pub(in crate::cockpit) fn BackendEditor(
                     let pid = pid.clone();
                     saving.set(true);
                     spawn(async move {
-                        match set_project_backend(&pid, candidate).await {
+                        match set_project_backend(&app_folder(), &pid, candidate).await {
                             Some(confirmed) => {
                                 backend.set(confirmed);
                                 if let Some(on_changed) = on_changed {

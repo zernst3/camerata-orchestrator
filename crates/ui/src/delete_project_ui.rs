@@ -6,6 +6,8 @@
 //! - `POST /api/projects/:id/delete-all-preview`
 //! - `POST /api/projects/:id/delete-all`  body `{ confirm }`  (the typed project name)
 
+use crate::server_line::sent;
+use camerata_ui::app_folder::{use_app_folder, AppFolder};
 use camerata_ui_core::source::confirm_enabled;
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -67,12 +69,14 @@ fn refusal_of(body: &serde_json::Value, fallback: &str) -> String {
 }
 
 /// Run the checks and get the plan, removing nothing. `Err` carries the server's sentence.
-pub async fn preview_delete_all(project_id: &str) -> Result<DeleteAllPlan, String> {
-    let resp = reqwest::Client::new()
-        .post(project_url(project_id, "delete-all-preview"))
-        .send()
+pub async fn preview_delete_all(
+    folder: &AppFolder,
+    project_id: &str,
+) -> Result<DeleteAllPlan, String> {
+    let request = reqwest::Client::new().post(project_url(project_id, "delete-all-preview"));
+    let resp = sent(folder, request)
         .await
-        .map_err(|_| "Could not reach the Camerata server.".to_string())?;
+        .map_err(|why| format!("The deletion could not be planned: {why}"))?;
     let body: serde_json::Value = resp
         .json()
         .await
@@ -88,13 +92,17 @@ pub async fn preview_delete_all(project_id: &str) -> Result<DeleteAllPlan, Strin
 
 /// Delete the project and all its data. `confirm` is the typed name; the server compares it
 /// itself, so the button gate is a convenience and never the guard.
-pub async fn delete_all(project_id: &str, confirm: &str) -> Result<DeleteAllDone, String> {
-    let resp = reqwest::Client::new()
+pub async fn delete_all(
+    folder: &AppFolder,
+    project_id: &str,
+    confirm: &str,
+) -> Result<DeleteAllDone, String> {
+    let request = reqwest::Client::new()
         .post(project_url(project_id, "delete-all"))
-        .json(&serde_json::json!({ "confirm": confirm }))
-        .send()
+        .json(&serde_json::json!({ "confirm": confirm }));
+    let resp = sent(folder, request)
         .await
-        .map_err(|_| "Could not reach the Camerata server.".to_string())?;
+        .map_err(|why| format!("No answer to the deletion: {why}"))?;
     let body: serde_json::Value = resp
         .json()
         .await
@@ -257,6 +265,7 @@ pub fn ProjectDangerZone(
     on_changed: EventHandler<()>,
 ) -> Element {
     let dp_open = "dp-open";
+    let folder = use_app_folder();
     let mut open = use_signal(|| false);
     let mut plan = use_signal(|| Option::<DeleteAllPlan>::None);
     let mut typed = use_signal(String::new);
@@ -265,16 +274,16 @@ pub fn ProjectDangerZone(
     let mut result = use_signal(|| Option::<DeleteAllDone>::None);
 
     let start = {
-        let pid = project_id.clone();
+        let (folder, pid) = (folder.clone(), project_id.clone());
         move |_| {
-            let pid = pid.clone();
+            let (folder, pid) = (folder.clone(), pid.clone());
             plan.set(None);
             typed.set(String::new());
             refusal.set(None);
             result.set(None);
             open.set(true);
             spawn(async move {
-                match preview_delete_all(&pid).await {
+                match preview_delete_all(&folder, &pid).await {
                     Ok(p) => plan.set(Some(p)),
                     Err(m) => refusal.set(Some(m)),
                 }
@@ -288,11 +297,11 @@ pub fn ProjectDangerZone(
             if !confirm_enabled(&typed(), &name, false, false) {
                 return;
             }
-            let (pid, text) = (pid.clone(), typed());
+            let (folder, pid, text) = (folder.clone(), pid.clone(), typed());
             busy.set(true);
             refusal.set(None);
             spawn(async move {
-                match delete_all(&pid, &text).await {
+                match delete_all(&folder, &pid, &text).await {
                     Ok(done) => result.set(Some(done)),
                     Err(m) => refusal.set(Some(m)),
                 }
@@ -753,7 +762,9 @@ mod tests {
             .mount(&server)
             .await;
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let err = preview_delete_all("p1").await.expect_err("refused");
+        let err = preview_delete_all(&AppFolder::default(), "p1")
+            .await
+            .expect_err("refused");
         assert!(err.contains("A scan is running"), "{err}");
     }
 

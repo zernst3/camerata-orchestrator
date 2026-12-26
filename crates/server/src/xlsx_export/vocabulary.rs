@@ -1465,7 +1465,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(10, "Looked at and found not to be a problem. The reason is written down."),
     e(
         "Convention",
-        "A habit your code already follows consistently.",
+        "A habit your code already follows, everywhere or in most places.",
         "Your conventions; Departures",
     ),
     e(

@@ -13,7 +13,10 @@
 //!   operator's **Change for all** re-sends it with `confirm: true` (#788).
 //! - Clone reuses the EXISTING `POST /api/projects/:id/checkout` (see `workspace::clone_project`).
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 use crate::cockpit::scan::repo_picker::{PathNotice, PathNoticeView};
 
@@ -126,21 +129,29 @@ pub enum LinkOutcome {
 /// folder another project uses comes back as [`LinkOutcome::Confirm`]; `confirm` is the
 /// operator's **Change for all**. A transport failure collapses to a generic rejection so the
 /// caller never silently swallows it.
-pub async fn link_repo(project_id: &str, repo: &str, path: &str, confirm: bool) -> LinkOutcome {
+pub async fn link_repo(
+    folder: &AppFolder,
+    project_id: &str,
+    repo: &str,
+    path: &str,
+    confirm: bool,
+) -> LinkOutcome {
     let mut body = serde_json::json!({ "path": path });
     if confirm {
         body["confirm"] = serde_json::json!(true);
     }
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/repos/{}/link",
-            crate::bff_base(),
-            project_id,
-            enc_repo(repo),
-        ))
-        .json(&body)
-        .send()
-        .await;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/repos/{}/link",
+                crate::bff_base(),
+                project_id,
+                enc_repo(repo),
+            ))
+            .json(&body),
+    )
+    .await;
     let Ok(resp) = resp else {
         return LinkOutcome::Rejected("network error contacting the server".to_string());
     };
@@ -199,6 +210,7 @@ struct LinkState {
 /// show what came of it: a link re-fetches readiness, a refusal shows inline, a change to a folder
 /// other projects use waits for the confirm. Nothing is recorded on a refusal or a confirm.
 async fn link_folder(
+    folder: AppFolder,
     target: LinkTarget,
     confirm: bool,
     state: LinkState,
@@ -212,7 +224,14 @@ async fn link_folder(
     busy_repo.set(Some(target.repo.clone()));
     link_error.set(None);
     pending.set(None);
-    let outcome = link_repo(&target.project, &target.repo, &target.folder, confirm).await;
+    let outcome = link_repo(
+        &folder,
+        &target.project,
+        &target.repo,
+        &target.folder,
+        confirm,
+    )
+    .await;
     busy_repo.set(None);
     match outcome {
         // Success: re-fetch readiness + close (parent decides).
@@ -261,6 +280,7 @@ pub fn ResolveModal(
     on_resolved: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let unresolved = readiness.unresolved();
     // Early-return when there are no unresolved repos (project is Ready). This can happen when
     // `on_resolved` triggers a readiness re-fetch and the last repo just resolved, but
@@ -346,7 +366,7 @@ pub fn ResolveModal(
                                                 // the picked path to the legacy endpoint; the picker keeps
                                                 // the UX consistent with the Workspace clone and confirms
                                                 // intent. On completion, re-fetch readiness.
-                                                let _ = crate::workspace::clone_project_public(&pid).await;
+                                                let _ = crate::workspace::clone_project_public(&app_folder(), &pid).await;
                                                 busy_repo.set(None);
                                                 on_resolved.call(());
                                             });
@@ -374,6 +394,7 @@ pub fn ResolveModal(
                                                 };
                                                 let path = folder.to_string_lossy().to_string();
                                                 link_folder(
+                                                    app_folder(),
                                                     LinkTarget { project: pid, repo: rp, folder: path },
                                                     false,
                                                     LinkState { busy_repo, link_error, pending },
@@ -414,6 +435,7 @@ pub fn ResolveModal(
                                                     }
                                                     busy_repo.set(Some(link.repo.clone()));
                                                     spawn(link_folder(
+                                                        app_folder(),
                                                         link.clone(),
                                                         true,
                                                         LinkState { busy_repo, link_error, pending },
@@ -563,7 +585,14 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::link_repo("proj-7", "acme/beta", "/local/acme/beta", false).await;
+        let out = super::link_repo(
+            &AppFolder::default(),
+            "proj-7",
+            "acme/beta",
+            "/local/acme/beta",
+            false,
+        )
+        .await;
 
         match out {
             LinkOutcome::Linked(r) => assert_eq!(r.state, ProjectReadiness::Ready),
@@ -592,7 +621,14 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::link_repo("proj-7", "acme/beta", "/wrong/folder", false).await;
+        let out = super::link_repo(
+            &AppFolder::default(),
+            "proj-7",
+            "acme/beta",
+            "/wrong/folder",
+            false,
+        )
+        .await;
 
         match out {
             LinkOutcome::Rejected(msg) => {

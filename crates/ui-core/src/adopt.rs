@@ -69,7 +69,7 @@ pub fn adoption_key(repo: &str, rule_id: &str) -> String {
 /// ONE CONVENTION THE CURATOR MAY ADOPT into a client repository.
 ///
 /// Flattened from the scan's own rows. Two kinds produce one: a `ConventionObserved` row (the
-/// codebase follows it with zero violations) and the convention BEHIND a rule's `Deviation`
+/// codebase follows it with no departure) and the convention BEHIND a rule's `Deviation`
 /// rows (the codebase mostly follows it). Both are conventions the audit derived; the second
 /// one merely also has outstanding work attached, which is a different owner's problem.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -91,6 +91,9 @@ pub struct AdoptableConvention {
     /// How many sites deviate from this convention right now. **Context, never a gate.**
     /// Zero for a `ConventionObserved` row.
     pub deviating_sites: usize,
+    /// How many places checked follow another accepted option. No exceptions, but the panel may
+    /// not say "no exceptions" beside them without naming them.
+    pub other_places: usize,
     /// Where the standard came from (`None` reads as observed). A convention the reviewer set is
     /// pre-selected for adoption.
     pub standard_source: Option<camerata_api_types::audit::StandardSource>,
@@ -136,6 +139,9 @@ impl AdoptableConvention {
     /// convention, not as an objection to adopting it.
     pub fn status_line(&self) -> String {
         match self.deviating_sites {
+            0 if self.other_places > 0 => {
+                format!("observed, {}", done_another_way(self.other_places))
+            }
             0 => "observed, no exceptions".to_string(),
             1 => "observed with 1 exception".to_string(),
             n => format!("observed with {n} exceptions"),
@@ -153,6 +159,14 @@ impl AdoptableConvention {
                  instead, which the audit never observed.",
             )
         }
+    }
+}
+
+/// How every screen counts the places of a convention that follow another option.
+pub fn done_another_way(places: usize) -> String {
+    match places {
+        1 => "1 place does it another way".to_string(),
+        n => format!("{n} places do it another way"),
     }
 }
 
@@ -179,6 +193,7 @@ pub fn adoptable_conventions(findings: &[FindingView]) -> Vec<AdoptableConventio
                 option_id: d.convention_option_id.clone(),
                 label: d.convention_label.clone(),
                 deviating_sites: d.deviating_sites,
+                other_places: 0,
                 standard_source: d.standard_source,
                 differs_from_default: d.differs_from_default.clone(),
             });
@@ -198,11 +213,13 @@ pub fn adoptable_conventions(findings: &[FindingView]) -> Vec<AdoptableConventio
                     option_id: Some(c.convention_option_id.clone()),
                     label: c.convention_label.clone(),
                     deviating_sites: 0,
+                    other_places: 0,
                     standard_source: c.standard_source,
                     differs_from_default: c.differs_from_default.clone(),
                 });
             e.option_id = Some(c.convention_option_id.clone());
             e.label.clone_from(&c.convention_label);
+            e.other_places = c.other_places;
             e.standard_source = c.standard_source;
             e.differs_from_default.clone_from(&c.differs_from_default);
         }
@@ -1752,6 +1769,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(merge_adoptions(&current, "me/api", &[]), current);
+    }
+
+    #[test]
+    fn a_convention_with_places_done_another_way_never_says_no_exceptions() {
+        let row = kinded(
+            "me/api",
+            "RULE-A-1",
+            &serde_json::json!({
+                "kind": "convention_observed", "convention_option_id": "seq",
+                "convention_label": "Sequential", "other_places": 2, "checked_places": 6
+            }),
+        );
+        let all = adoptable_conventions(std::slice::from_ref(&row));
+        assert_eq!(all[0].status_line(), "observed, 2 places do it another way");
+        let hub = crate::triage::rule_hub(&[row], "me/api", "RULE-A-1").unwrap();
+        assert_eq!(
+            hub.outcome,
+            "Convention observed, 2 places do it another way: \"Sequential\""
+        );
     }
 
     /// Convention model design section 8 and test 27: an observed convention that differs from the

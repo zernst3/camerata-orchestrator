@@ -23,8 +23,14 @@ pub(in crate::cockpit) const DECISIONS_RETRY_CONTROL: &str = "decisions-retry";
 /// Renders one brownfield scan's results: the audit summary, the findings table,
 /// and the proposed-rules table. Keyed by the parent so a new scan remounts the
 /// chorale tables with fresh rows.
+///
+/// `project` is the project the scan is of, blank when none is open. Everything these results start,
+/// show and save is that project's, whichever one the server has open later. The server is asked
+/// when it is not given.
 #[component]
-pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
+pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<String>) -> Element {
+    let app_folder = use_app_folder_copy();
+    let project_here = use_signal(|| project);
     // What is saved is the report as it came; `report` is what this version shows of it.
     let scan = report;
     let report = scan.clone().without_switched_off_proposals();
@@ -140,9 +146,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
     // The Rules screen's band for the same file: a later start clears it too.
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
-    // The in-flight async job id (app-scope, survives navigation). RESUME: if a job was
+    // The jobs of the window (they survive navigation). RESUME: if a job of this project was
     // already running when this view (re)mounted, re-attach the poll instead of losing it.
-    let mut active_audit_job = use_context::<Signal<Option<String>>>();
+    let jobs = use_context::<AuditJobs>();
+    // The job this screen follows, for its **Stop inspection**.
+    let mut following = use_signal(|| Option::<AuditJob>::None);
     // The audited repos whose source was deleted from this machine: audit, apply and open-PR
     // all need the source on disk, so they switch off and say why.
     let scan_blocked = crate::source_ui::use_scan_block()
@@ -173,6 +181,45 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // approving a pause. The run resumes only from the confirming click (`resume_on_approval`).
     let mut cost_checkpoint = use_signal(|| Option::<CostCheckpoint>::None);
     let mut approve_step = use_signal(ApproveStep::default);
+    // Whether an inspection of this project runs, here or as far as the window knows, or waits for
+    // the answer to its start.
+    let is_running = move || auditing() || jobs.busy(project_here.read().as_deref());
+    let is_starting = move || !auditing() && jobs.is_starting(project_here.read().as_deref());
+    // Follow a job of this project to its end and take its report.
+    let follow = move |job: AuditJob| async move {
+        // Why another one was not started stays only for as long as this one is there.
+        let mut said = job_failed_message;
+        let before = said.peek().clone();
+        following.set(Some(job.clone()));
+        poll_job(
+            job,
+            jobs,
+            audit,
+            auditing,
+            job_progress,
+            det_progress,
+            cost_checkpoint,
+            scan_idle_ms,
+            scan_provider_wait,
+            job_failed_message,
+            job_failed_rule_file,
+            loading_count,
+        )
+        .await;
+        following.set(None);
+        if before.is_some() && *said.peek() == before {
+            said.set(None);
+        }
+    };
+    let resume = move |run_id: String, limit: Option<f64>| async move {
+        let project = project_of(project_here, &app_folder())
+            .await
+            .unwrap_or_default();
+        jobs.begin(app_folder(), project, move |folder, _| async move {
+            resume_start_at(&folder, &run_id, limit).await
+        })
+        .await
+    };
     let on_approve_confirm = EventHandler::new(move |()| {
         let (Some(cp), Some(run_id)) = (
             cost_checkpoint.peek().clone(),
@@ -190,33 +237,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             let result = run_what_remains(
                 loading_count,
                 || async move {
-                    match resume_on_approval(step, &cp, &run_id, |id, usd| async move {
-                        resume_start_at(&id, Some(usd)).await
-                    })
-                    .await
+                    match resume_on_approval(step, &cp, &run_id, |id, usd| resume(id, Some(usd)))
+                        .await
                     {
                         Some(started) => started,
                         None => Err("the approval was not confirmed".to_string()),
                     }
                 },
-                |jid| async move {
-                    active_audit_job.set(Some(jid.clone()));
-                    poll_job(
-                        jid,
-                        audit,
-                        auditing,
-                        job_progress,
-                        det_progress,
-                        cost_checkpoint,
-                        active_audit_job,
-                        scan_idle_ms,
-                        scan_provider_wait,
-                        job_failed_message,
-                        job_failed_rule_file,
-                        loading_count,
-                    )
-                    .await;
-                },
+                follow,
             )
             .await;
             if let Err(why) = result {
@@ -234,58 +262,27 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         approve_step.set(ApproveStep::default());
         auditing.set(true);
         spawn(async move {
-            let result = run_what_remains(
-                loading_count,
-                || async move { resume_start_at(&run_id, limit).await },
-                |jid| async move {
-                    active_audit_job.set(Some(jid.clone()));
-                    poll_job(
-                        jid,
-                        audit,
-                        auditing,
-                        job_progress,
-                        det_progress,
-                        cost_checkpoint,
-                        active_audit_job,
-                        scan_idle_ms,
-                        scan_provider_wait,
-                        job_failed_message,
-                        job_failed_rule_file,
-                        loading_count,
-                    )
-                    .await;
-                },
-            )
-            .await;
+            let result = run_what_remains(loading_count, || resume(run_id, limit), follow).await;
             if let Err(why) = result {
                 auditing.set(false);
                 job_failed_message.set(Some(why));
             }
         });
     });
-    use_future(move || async move {
-        // Copied out first: a borrow of the signal held across the poll would make the poll's own
-        // `active_audit_job.set(None)` at the end of the job panic (#1188: a job picked up when the
-        // results mount is the way a resumed inspection reaches them).
-        let pending_job = active_audit_job.peek().clone();
-        if let Some(jid) = pending_job {
-            auditing.set(true);
-            poll_job(
-                jid,
-                audit,
-                auditing,
-                job_progress,
-                det_progress,
-                cost_checkpoint,
-                active_audit_job,
-                scan_idle_ms,
-                scan_provider_wait,
-                job_failed_message,
-                job_failed_rule_file,
-                loading_count,
-            )
-            .await;
+    // Also a job whose start was answered only now, after the results that asked for it were left,
+    // and the one because of which a start from here was refused.
+    use_effect(move || {
+        if jobs.all().is_empty() || auditing() {
+            return;
         }
+        spawn(async move {
+            let project = project_of(project_here, &app_folder()).await;
+            let job = jobs.of(project.as_deref()).filter(|_| !*auditing.peek());
+            if let Some(job) = job {
+                auditing.set(true);
+                follow(job).await;
+            }
+        });
     });
     // Selected-rule count, set by ProposedRulesTable and read here for the cost estimate
     // (the estimate also depends on the model + mode pickers, which live in this component).
@@ -597,9 +594,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut ticks_changed = use_signal(|| 0u32);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
     let mut draft_unreadable = use_signal(|| false);
+    // Why no server has said yet what is saved. The results are not shown until one has: what is
+    // done on them would be saved over the draft, or lost when the draft comes in over it.
+    let draft_waits = use_signal(|| Option::<String>::None);
     // The project's queue of decisions on their way to the store ([`DecisionDesk`]). It outlives
     // this screen. The draft carries only what the store does not hold yet.
     let desk = use_signal(|| Option::<DecisionDesk>::None);
+    let folder = use_app_folder();
+    let folder_complete = folder.clone();
     use_context_provider(|| DeskOnScreen(desk));
     // `None` while the store is still being read: the Queue waits for it.
     let decision_availability =
@@ -646,14 +648,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         let (scan, shown) = (scan.clone(), report.clone());
         let review_restore = review.clone();
         let desks = try_use_context::<DecisionDesks>();
+        let folder = folder.clone();
         let mut desk = desk;
         use_future(move || {
+            let folder = folder.clone();
             let report_repos = report_repos.clone();
             let (scan, shown) = (scan.clone(), shown.clone());
             let review_restore = review_restore.clone();
             let desks = desks.clone();
             async move {
-                let draft = match load_onboarding_draft().await {
+                let draft = match read_onboarding_draft(&folder, draft_waits).await {
                     Ok(draft) => draft,
                     Err(message) => {
                         // Said out loud, and the saved draft is left exactly as it is: this
@@ -665,10 +669,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             message.message,
                         );
                         // Only a draft that exists and cannot be read is protected from
-                        // being written over; a read the server refused (told once) is not.
-                        if message.unparseable_draft {
-                            draft_unreadable.set(true);
-                        }
+                        // being written over; a file the server put aside is safe already.
+                        draft_unreadable.set(message.kind == DraftLoadKind::Unparseable);
                         None
                     }
                 };
@@ -697,7 +699,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             );
                         }
                         review_restore.restore(d.review_log.clone());
-                        if d.audit.is_some() {
+                        // A run may have ended while the draft waited: its result is the newer one.
+                        if d.audit.is_some() && audit_w.peek().is_none() {
                             audit_w.set(d.audit);
                         }
                         if !d.repo_selection.is_empty() {
@@ -724,7 +727,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // The decisions live on the server. Read them (migrating an old draft's once),
                 // show them with the draft's not-yet-stored changes over them, and set the
                 // banner if the store cannot be read.
-                let opened = DecisionDesk::open(desks, desk_screen).await;
+                let opened = {
+                    let project = project_of(project_here, &app_folder())
+                        .await
+                        .unwrap_or_default();
+                    DecisionDesk::open(desks, &folder, &project, desk_screen).await
+                };
                 desk.set(Some(opened.clone()));
                 opened.read(&draft_queue).await;
                 draft_loaded.set(true);
@@ -835,6 +843,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     let project_id = async || desk.project_id().await;
                     save_onboarding_draft_ordered(
                         &queue,
+                        &desk.folder,
                         project_id,
                         draft,
                         |outcome| match outcome {
@@ -940,6 +949,117 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             ))
         });
 
+    // The run this screen follows: its progress, Stop, a wait, its cost and why it failed. It costs
+    // money whatever else is on the screen, so it is drawn while the saved draft waits too.
+    let running = rsx! {
+        // Live progress for an async job: a determinate bar (it grows as repos are
+        // discovered) + a findings-so-far count, so a walk-away scan shows life.
+        if let Some((done, total, nf, not_run)) = job_progress() {
+            {
+                let not_run_cause = if cost_checkpoint().is_some_and(|c| c.stopped) {
+                    NotRunCause::Checkpoint
+                } else {
+                    NotRunCause::Unknown
+                };
+                let pct = (done * 100).checked_div(total).unwrap_or(0).min(100);
+                let n_repos = report.repos.len();
+                rsx! {
+                    div { class: "job-progress",
+                        div { class: "job-progress-track",
+                            div { class: "job-progress-fill", style: "width: {pct}%" }
+                        }
+                        span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause)}" }
+                        // Multi-repo scans run ONE repo at a time, and the pass
+                        // denominator grows as each repo is reached — so the agent
+                        // activity below shows only the repo currently running, not all
+                        // of them. Make the full scope explicit so it doesn't look like
+                        // only one repo is being scanned.
+                        if n_repos > 1 {
+                            div { class: "job-progress-scope",
+                                span { class: "job-progress-scope-h", "{n_repos} repos in scope, scanned one at a time:" }
+                                for repo in report.repos.iter() {
+                                    span { key: "{repo}", class: "job-progress-repo", "{repo}" }
+                                }
+                                span { class: "job-progress-scope-note", "The pass count climbs as each repo is reached; agent activity shows the repo running now." }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // While the audit runs the background Bombe machine activates via
+        // the global loading guard — just show the text label inline.
+        if auditing() {
+            div { class: "audit-thinking",
+                span { class: "audit-thinking-label", "Camerata is inspecting your code\u{2026}" }
+                if let Some(job) = following() {
+                    StopInspection { job }
+                }
+            }
+        }
+        if is_starting() {
+            StartingInspection {}
+        }
+        // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
+        // overload, which is not a stall; say so and when it retries, in place of the
+        // stall warning. Otherwise the stall warning: shown when the job has been idle
+        // above the threshold. The server sends idle_ms; we show a warning if it's over 2
+        // minutes (120s).
+        if auditing() {
+            if let Some(wait) = scan_provider_wait() {
+                div { class: "scan-provider-wait",
+                    span { class: "scan-provider-wait-icon", "\u{23f3}" }
+                    span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
+                }
+            } else if let Some(idle) = scan_idle_ms() {
+                if idle > 120_000 {
+                    div { class: "run-stall-warning scan-stall-warning",
+                        div { class: "run-stall-warning-head",
+                            span { class: "run-stall-icon", "\u{26a0}" }
+                            span { class: "run-stall-title", "No progress for {format_idle(idle)}: the inspection may be stalled" }
+                            if let Some(job) = following() {
+                                StopInspection { job, stalled: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Deterministic-scan PROGRESS — rendered ABOVE the AI agent-activity drawer.
+        // Shows the deterministic pass's per-tool start/run/done + findings count and
+        // an overall done/total. It's the PRIMARY progress view in deterministic-only
+        // mode (where the AI drawer below is empty).
+        if let Some(dp) = det_progress() {
+            DeterministicProgress { progress: dp }
+        }
+        // Background-job FAILURE banner (silent-death fix): rendered UNCONDITIONALLY,
+        // not gated on `audited.is_some()` below — a failed or vanished job never
+        // produces a report, so this is the only place a failure would ever surface.
+        // The run's cost against the amount approved, live and after it ends; a pause
+        // before going over offers the one-click approval. Nothing without a spend limit.
+        CostCheckpointPanel {
+            checkpoint: cost_checkpoint(),
+            run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
+            step: approve_step(),
+            busy: is_running(),
+            on_ask: Some(EventHandler::new(move |()| { let next = approve_step.peek().ask(); approve_step.set(next); })),
+            on_back: Some(EventHandler::new(move |()| { let next = approve_step.peek().back(); approve_step.set(next); })),
+            on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
+            on_confirm: Some(on_approve_confirm),
+        }
+        ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
+    };
+    if let Some(why) = draft_waits() {
+        return rsx! {
+            DraftWaits { why }
+            {running}
+            if !auditing() && audited.is_some() {
+                p { class: "scan-section-sub",
+                    "The inspection has ended. Its result shows as soon as the saved draft is read."
+                }
+            }
+        };
+    }
     rsx! {
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
         // toast, because it stays true for as long as the screen is open.
@@ -1059,14 +1179,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // The reviewer's ruling on the standard: accept an option, leave it to the
                 // client or withdraw. Saved on the server; the review is read again after.
                 on_ruling: {
-                    let project_id = project_id.clone();
+                    let (folder, project_id) = (folder.clone(), project_id.clone());
                     Some(Callback::new(move |action: super::queue_table::RulingAction| {
                         let Some(req) = hub_open.peek().clone() else {
                             return;
                         };
-                        let project_id = project_id.clone();
+                        let (folder, project_id) = (folder.clone(), project_id.clone());
                         spawn(async move {
-                            match rule_on(&project_id, &req.repo, &req.rule_id, &action, review_refresh).await {
+                            match rule_on(&folder, &project_id, &req.repo, &req.rule_id, &action, review_refresh).await {
                                 Ok(()) => {
                                     hub_open.set(None);
                                 }
@@ -1185,6 +1305,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             committing.set(true);
                             spawn(async move {
                                 let done = commit_adoptions(
+                                    &app_folder(),
                                     &project_id,
                                     &destination,
                                     &adopted,
@@ -1470,12 +1591,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 div { class: "onboard-actionbar-spacer" }
                 button {
                     class: "btn-secondary danger",
+                    "data-control": CTRL_START_OVER,
                     onclick: move |_| {
                         if restart_arm() {
+                            let folder = folder.clone();
+                            let desk = desk.peek().clone();
                             spawn(async move {
-                                clear_onboarding_draft().await;
+                                let project = match desk {
+                                    Some(desk) => desk.project_id().await,
+                                    None => project_of(project_here, &app_folder()).await.unwrap_or_default(),
+                                };
                                 restart_arm.set(false);
-                                onboard_scan.set(None);
+                                match clear_onboarding_draft(&folder, &project).await {
+                                    Ok(()) => onboard_scan.set(None),
+                                    Err(why) => crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Error,
+                                        why,
+                                    ),
+                                }
                             });
                         } else {
                             restart_arm.set(true);
@@ -1488,12 +1622,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     "data-control": CTRL_COMPLETE,
                     disabled: finishing(),
                     onclick: move |_| {
-                        let saves = saves_complete.clone();
+                        let (saves, folder) = (saves_complete.clone(), folder_complete.clone());
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
                             draft_is_saved(&saves, finish_waits).await;
-                            match complete_onboarding().await {
+                            match complete_onboarding(&folder).await {
                                 Ok(()) => {
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
                                     onboard_scan.set(None);
@@ -1609,7 +1743,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
-                        auditing: auditing(),
+                        auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
                         floor_on: checks().flags().1,
@@ -1618,7 +1752,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             EventHandler::new(move |(repo, path): (String, String)| {
                                 let pid = exclude_pid.clone();
                                 spawn(async move {
-                                    match exclude_file_by_agreement(&pid, &repo, &path).await {
+                                    match exclude_file_by_agreement(&app_folder(), &pid, &repo, &path).await {
                                         Ok(list) => {
                                             crate::cockpit::scan_exclusions::publish_exclusions(&pid, list);
                                             repo_sizes.restart();
@@ -1637,7 +1771,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             EventHandler::new(move |pattern: String| {
                                 let pid = remove_pid.clone();
                                 spawn(async move {
-                                    match remove_exclusion_pattern(&pid, &pattern).await {
+                                    match remove_exclusion_pattern(&app_folder(), &pid, &pattern).await {
                                         Ok(list) => {
                                             crate::cockpit::scan_exclusions::publish_exclusions(&pid, list);
                                             repo_sizes.restart();
@@ -1751,16 +1885,20 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    busy: auditing(),
+                    busy: is_running(),
                 }
                 if let Some(state) = preflight() {
                     PreflightPanel {
                         state,
+                        busy: is_running(),
                         on_back: move |()| {
                             preflight.set(None);
                             pending_start.set(None);
                         },
                         on_start: move |()| {
+                            if is_running() {
+                                return;
+                            }
                             let Some(p) = pending_start.take() else {
                                 return;
                             };
@@ -1783,45 +1921,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
                             auditing.set(true);
                             {
-                                // Async job: submit, record the id (app-scope, so a later
-                                // mount can resume), then poll. The server runs it decoupled
-                                // from any single request.
-                                let mut active_audit_job = active_audit_job;
-                                // `loading_count` was captured in the component's render body
-                                // (see its `use_context` above) — NOT resolved from context in
-                                // here, since this closure body runs inside a detached `spawn`
-                                // where that resolution is unreliable (BOMBE-SILENT-MISS note on
-                                // `poll_job`). `LoadingCount` is `Copy`, so capturing it in this
-                                // `move` closure and again in the inner `spawn` below is just two
-                                // cheap copies of the same signal, same as `job_progress` etc.
-                                let loading_count = loading_count;
+                                // Async job: submit, keep the job (a later mount resumes it),
+                                // then poll. The server runs it decoupled from any single
+                                // request. `loading_count` was captured in the component's render
+                                // body (BOMBE-SILENT-MISS note on `poll_job`).
                                 spawn(async move {
                                     let _guard = crate::loading::LoadingGuard::from_count(loading_count);
-                                    let Some(jid) = audit_job_start(&p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await else {
-                                        auditing.set(false);
-                                        job_failed_message.set(Some(
-                                            "Could not start the background scan (the request \
-                                             to submit it failed). Please retry."
-                                                .to_string(),
-                                        ));
-                                        return;
-                                    };
-                                    active_audit_job.set(Some(jid.clone()));
-                                    poll_job(
-                                        jid,
-                                        audit,
-                                        auditing,
-                                        job_progress,
-                                        det_progress,
-                                        cost_checkpoint,
-                                        active_audit_job,
-                                        scan_idle_ms,
-                                        scan_provider_wait,
-                                        job_failed_message,
-                                        job_failed_rule_file,
-                                        loading_count,
-                                    )
-                                    .await;
+                                    let project = project_of(project_here, &app_folder()).await.unwrap_or_default();
+                                    let started = jobs.begin(app_folder(), project, move |folder, project| async move {
+                                        audit_job_start(&folder, &project, &p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await
+                                    }).await;
+                                    match started {
+                                        Ok(job) => follow(job).await,
+                                        Err(why) => {
+                                            auditing.set(false);
+                                            job_failed_message.set(Some(format!(
+                                                "The inspection was not started: {why}"
+                                            )));
+                                        }
+                                    }
                                 });
                             }
                         },
@@ -1923,109 +2041,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         }
                     }
                 }
-                // Live progress for an async job: a determinate bar (it grows as repos are
-                // discovered) + a findings-so-far count, so a walk-away scan shows life.
-                if let Some((done, total, nf, not_run)) = job_progress() {
-                    {
-                        let not_run_cause = if cost_checkpoint().is_some_and(|c| c.stopped) {
-                            NotRunCause::Checkpoint
-                        } else {
-                            NotRunCause::Unknown
-                        };
-                        let pct = (done * 100).checked_div(total).unwrap_or(0).min(100);
-                        let n_repos = report.repos.len();
-                        rsx! {
-                            div { class: "job-progress",
-                                div { class: "job-progress-track",
-                                    div { class: "job-progress-fill", style: "width: {pct}%" }
-                                }
-                                span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause)}" }
-                                // Multi-repo scans run ONE repo at a time, and the pass
-                                // denominator grows as each repo is reached — so the agent
-                                // activity below shows only the repo currently running, not all
-                                // of them. Make the full scope explicit so it doesn't look like
-                                // only one repo is being scanned.
-                                if n_repos > 1 {
-                                    div { class: "job-progress-scope",
-                                        span { class: "job-progress-scope-h", "{n_repos} repos in scope, scanned one at a time:" }
-                                        for repo in report.repos.iter() {
-                                            span { key: "{repo}", class: "job-progress-repo", "{repo}" }
-                                        }
-                                        span { class: "job-progress-scope-note", "The pass count climbs as each repo is reached; agent activity shows the repo running now." }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // While the audit runs the background Bombe machine activates via
-                // the global loading guard — just show the text label inline.
-                if auditing() {
-                    div { class: "audit-thinking",
-                        span { class: "audit-thinking-label", "Camerata is inspecting your code\u{2026}" }
-                        button {
-                            class: "btn-stop",
-                            onclick: move |_| {
-                                let jid = active_audit_job().unwrap_or_default();
-                                spawn(async move { cancel_audit_job(&jid).await; });
-                            },
-                            "\u{25a0} Stop inspection"
-                        }
-                    }
-                }
-                // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
-                // overload, which is not a stall; say so and when it retries, in place of the
-                // stall warning. Otherwise the stall warning: shown when the job has been idle
-                // above the threshold. The server sends idle_ms; we show a warning if it's over 2
-                // minutes (120s).
-                if auditing() {
-                    if let Some(wait) = scan_provider_wait() {
-                        div { class: "scan-provider-wait",
-                            span { class: "scan-provider-wait-icon", "\u{23f3}" }
-                            span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
-                        }
-                    } else if let Some(idle) = scan_idle_ms() {
-                        if idle > 120_000 {
-                            div { class: "run-stall-warning scan-stall-warning",
-                                div { class: "run-stall-warning-head",
-                                    span { class: "run-stall-icon", "\u{26a0}" }
-                                    span { class: "run-stall-title", "No progress for {format_idle(idle)}: the inspection may be stalled" }
-                                    button {
-                                        class: "btn-stop btn-stop-stall",
-                                        onclick: move |_| {
-                                            let jid = active_audit_job().unwrap_or_default();
-                                            spawn(async move { cancel_audit_job(&jid).await; });
-                                        },
-                                        "\u{25a0} Stop inspection"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Deterministic-scan PROGRESS — rendered ABOVE the AI agent-activity drawer.
-                // Shows the deterministic pass's per-tool start/run/done + findings count and
-                // an overall done/total. It's the PRIMARY progress view in deterministic-only
-                // mode (where the AI drawer below is empty).
-                if let Some(dp) = det_progress() {
-                    DeterministicProgress { progress: dp }
-                }
-                // Background-job FAILURE banner (silent-death fix): rendered UNCONDITIONALLY,
-                // not gated on `audited.is_some()` below — a failed or vanished job never
-                // produces a report, so this is the only place a failure would ever surface.
-                // The run's cost against the amount approved, live and after it ends; a pause
-                // before going over offers the one-click approval. Nothing without a spend limit.
-                CostCheckpointPanel {
-                    checkpoint: cost_checkpoint(),
-                    run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
-                    step: approve_step(),
-                    busy: auditing(),
-                    on_ask: Some(EventHandler::new(move |()| { let next = approve_step.peek().ask(); approve_step.set(next); })),
-                    on_back: Some(EventHandler::new(move |()| { let next = approve_step.peek().back(); approve_step.set(next); })),
-                    on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
-                    on_confirm: Some(on_approve_confirm),
-                }
-                ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
+                {running}
                 // Live feedback: open this to watch the AI's actual prompt + output for
                 // the audit (so you can trust it's really working, not hung). Shown ONLY for
                 // a current-session audit (running or done THIS mount). The transcript lives
@@ -2084,7 +2100,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     compact: false,
                     run_id: audited.as_ref().and_then(|a| a.run_id.clone()),
                     plan: resume_plan_shown(),
-                    busy: auditing(),
+                    busy: is_running(),
                     on_plan: Some(on_plan),
                     on_resume: Some(on_resume),
                 }
@@ -2339,11 +2355,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         conventions: convention_records.clone(),
                         rulings_unread,
                         on_ruling: {
-                            let project_id = project_id.clone();
+                            let (folder, project_id) = (folder.clone(), project_id.clone());
                             Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
-                                let project_id = project_id.clone();
+                                let (folder, project_id) = (folder.clone(), project_id.clone());
                                 spawn(async move {
-                                    if let Err(msg) = rule_on(&project_id, &repo, &rule, &action, review_refresh).await {
+                                    if let Err(msg) = rule_on(&folder, &project_id, &repo, &rule, &action, review_refresh).await {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
                                     }
                                 });
@@ -2444,14 +2460,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     let mut refused: Option<String> = None;
                                     for ((repo, reason), group) in &ignore_groups {
                                         let r = if reason.trim().is_empty() { "Accepted during onboarding triage".to_string() } else { reason.clone() };
-                                        match ignore_findings(repo, group, &r, None).await {
+                                        match ignore_findings(&app_folder(), repo, group, &r, None).await {
                                             Delivery::Done(_) => ok += group.len(),
                                             Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     for (repo, group) in &debt_later {
-                                        match create_ticket(repo, group, None).await {
+                                        match create_ticket(&app_folder(), repo, group, None).await {
                                             Delivery::Done(_) => ok += group.len(),
                                             Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
@@ -2461,7 +2477,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     // it up for ingest. For Pillar 1 the win is: the story lands in GitHub.
                                     for (repo, group) in &debt_now {
                                         let title = format!("Tech debt (resolve now): {} finding(s) for the dev engine", group.len());
-                                        match create_ticket(repo, group, Some(&title)).await {
+                                        match create_ticket(&app_folder(), repo, group, Some(&title)).await {
                                             Delivery::Done(_) => ok += group.len(),
                                             Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
@@ -2698,15 +2714,26 @@ pub(super) fn QueueIntro() -> Element {
 /// rulings again (the Queue, the tree, the export line and the controls follow it). `Err` is the
 /// server's reason, for a toast.
 async fn rule_on(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     rule_id: &str,
     action: &super::queue_table::RulingAction,
     mut refresh: Signal<u32>,
 ) -> Result<(), String> {
-    super::wire::post_ruling(project_id, repo, rule_id, action).await?;
+    super::wire::post_ruling(folder, project_id, repo, rule_id, action).await?;
     refresh += 1;
     Ok(())
+}
+
+/// The project of the results: the one they were given, else the one the server has open. `None` when
+/// the server does not say.
+async fn project_of(here: Signal<Option<String>>, folder: &AppFolder) -> Option<String> {
+    let given = here.peek().clone();
+    match given {
+        Some(project) => Some(project),
+        None => open_project_id(folder).await,
+    }
 }
 
 /// The screen's inspection signal, shared as context.

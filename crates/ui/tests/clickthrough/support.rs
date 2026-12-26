@@ -1031,8 +1031,9 @@ fn pump_requests(
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
-    // A request whose body is still going by: kept apart until its first bytes are in.
-    let mut partial: Option<(Req, usize)> = None;
+    // A request whose body is still going by, with what is kept of it: as bytes until all of it is
+    // in, since a read can end in the middle of a letter.
+    let mut partial: Option<(Req, Vec<u8>, usize)> = None;
     let mut chunk = [0u8; 16 * 1024];
     loop {
         let n = match client.read(&mut chunk) {
@@ -1048,9 +1049,9 @@ fn pump_requests(
         loop {
             if body_left > 0 {
                 let take = body_left.min(buf.len());
-                if let Some((req, need)) = partial.as_mut() {
-                    let want = need.saturating_sub(req.body.len()).min(take);
-                    req.body.push_str(&String::from_utf8_lossy(&buf[..want]));
+                if let Some((_, body, need)) = partial.as_mut() {
+                    let want = need.saturating_sub(body.len()).min(take);
+                    body.extend_from_slice(&buf[..want]);
                 }
                 buf.drain(..take);
                 body_left -= take;
@@ -1058,7 +1059,8 @@ fn pump_requests(
                     break;
                 }
                 // The whole body went by: the head is logged with what was kept of it.
-                if let Some((req, _)) = partial.take() {
+                if let Some((mut req, body, _)) = partial.take() {
+                    req.body = String::from_utf8_lossy(&body).into_owned();
                     heads.push(req);
                 }
             }
@@ -1085,7 +1087,7 @@ fn pump_requests(
                 body: String::new(),
             };
             if body_left > 0 {
-                partial = Some((req, body_left.min(2 * 1024 * 1024)));
+                partial = Some((req, Vec::new(), body_left.min(2 * 1024 * 1024)));
             } else {
                 heads.push(req);
             }
@@ -1387,7 +1389,7 @@ impl InspectionPlace {
 /// The Schedule health view's first row.
 const SCHEDULE_SHOWS: &str = "[data-control='scheduler-entry-sentence']";
 const SCHEDULE_TOGGLE: &str = "[data-control='inspection-view-schedule-health']";
-const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
+pub const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
 
 /// The **Propose rules** button.
 const PROPOSE_RULES: &str = ".onboard-cta";
@@ -2014,6 +2016,18 @@ impl Stack {
         );
         self.wait_for_screen(screen);
         self.settle(before, screen.boot_reads);
+    }
+
+    /// [`Self::open_screen`] while an answer is held back ([`Self::answer_late`]): the screen shows,
+    /// and nothing waits for the page to go quiet, which it does only once that answer is there.
+    #[allow(dead_code)]
+    pub fn open_screen_meanwhile(&self, screen: &Screen) {
+        self.click_marked(
+            &format!("the {:?} tab", screen.tab),
+            &format!("T.markExact('.cockpit-nav-tab', {})", js_str(screen.tab)),
+            |_| {},
+        );
+        self.wait_for_screen(screen);
     }
 
     /// Open the review shell on the inspection that has just finished (the **Review** button of
@@ -3399,4 +3413,32 @@ fn a_seed_cannot_save_an_anthropic_key_on_the_review_mount() {
         "/api/credentials/anthropic_api_key",
         &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
     );
+}
+
+/// The requests a test reads are the ones the app sent, wherever the network cuts them: a letter of
+/// several bytes can come in two reads.
+#[test]
+fn the_proxy_logs_a_body_as_it_was_sent_also_when_a_letter_is_cut_in_two() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let log = Log::default();
+    let proxy = Proxy::start(server.local_addr().unwrap().port(), log.clone(), None);
+    let mut app = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+    let (mut arrived, _) = server.accept().unwrap();
+
+    let body = json!({ "system": "one \u{2014} two", "model": "the last field" }).to_string();
+    let head = format!(
+        "POST /api/chat HTTP/1.1\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    );
+    let request = [head.as_bytes(), body.as_bytes()].concat();
+    let cut = head.len() + body.find('\u{2014}').unwrap() + 1;
+    // The second part goes once the first is through, so the proxy reads them apart.
+    for part in [&request[..cut], &request[cut..]] {
+        app.write_all(part).unwrap();
+        arrived.read_exact(&mut vec![0; part.len()]).unwrap();
+    }
+
+    let logged = log.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].body, body);
 }

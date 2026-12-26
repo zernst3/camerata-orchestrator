@@ -143,6 +143,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     conventions: Vec<camerata_api_types::audit::RuleConvention>,
     children: Element,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let shell_refresh = try_use_context::<crate::cockpit::tree::ShellRefresh>();
     // The architect's per-repo alternative choices (ScanResults provides this via context),
@@ -197,6 +198,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     });
 
     let pid_for_pick = project_id.clone();
+    let folder = use_app_folder();
     let on_pick = use_callback(move |(rule_id, picked): (String, String)| {
         let Some(entry) = entries
             .peek()
@@ -207,10 +209,10 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             return;
         };
         if let Some(c) = entry.record {
-            let pid = pid_for_pick.clone();
+            let (folder, pid) = (folder.clone(), pid_for_pick.clone());
             spawn(async move {
                 let action = super::queue_table::RulingAction::Accept(picked);
-                match super::wire::post_ruling(&pid, &c.repo, &c.rule_id, &action).await {
+                match super::wire::post_ruling(&folder, &pid, &c.repo, &c.rule_id, &action).await {
                     Ok(_) => {
                         if let Some(mut r) = shell_refresh {
                             r.0 += 1;
@@ -249,7 +251,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             if let Some(saves) = saves {
                 draft_is_saved(&saves, accept_waits).await;
             }
-            match accept_alternatives(&pid, None, &choices).await {
+            match accept_alternatives(&app_folder(), &pid, None, &choices).await {
                 Some(resp) if resp.ok => {
                     answers.write().clear();
                     // The option the server accepted for each rule on this screen.
@@ -353,7 +355,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             overrides.iter().map(|o| o.rule_id.clone()).collect();
         rescanning.set(true);
         spawn(async move {
-            match rescan_alternatives(&pid, &overrides).await {
+            match rescan_alternatives(&app_folder(), &pid, &overrides).await {
                 Some(resp) if resp.ok => {
                     let current_report = audit.peek().clone();
                     if let Some(current) = current_report {

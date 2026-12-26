@@ -27,6 +27,7 @@ pub(crate) use chorale_core::{
 };
 pub(crate) use chorale_dioxus::{use_table, RowCellRenderer, RowCellRenderers, RowClass, Table};
 
+use crate::server_line::sent;
 /// The canonical wire shapes for the project's L3-review / per-step-model / stall-threshold
 /// config, straight from the shared `camerata-api-types` leaf (Phase G cleanup — these were
 /// hand-maintained UI mirrors before; the api-types versions are the very structs the server
@@ -37,6 +38,8 @@ use camerata_api_types::project::ProjectBackend;
 use camerata_api_types::project::StallThresholds as StallThresholdsView;
 use camerata_api_types::project::StepModels as StepModelsView;
 use camerata_api_types::project::{ReviewOnError, ReviewTier, MAX_L3_FIX_ROUNDS};
+use camerata_api_types::OTHER_DATA_FOLDER;
+use camerata_ui::app_folder::{use_app_folder, use_app_folder_copy, AppFolder};
 use camerata_ui_core::backend::ProjectBackendExt;
 
 // Run/event display helpers now live in the framework-agnostic core (RUST-HEADLESS-CORE-1);
@@ -145,3 +148,6 @@ mod import_toast_tests;
 
 #[cfg(test)]
 mod continue_restore_tests;
+
+#[cfg(test)]
+mod window_folder_tests;

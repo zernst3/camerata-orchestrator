@@ -245,17 +245,23 @@ pub(in crate::cockpit) fn run_branch_from_scope(
 /// `POST /api/uow/:story_id/branch` body `{ branch }`: record the unit's branch. `Err(message)`
 /// when the server refuses (400 invalid branch name, 409 unit outside the active project: the
 /// message is the server's reason) or cannot be reached.
-pub(in crate::cockpit) async fn set_uow_branch(story_id: &str, branch: &str) -> Result<(), String> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/branch",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "branch": branch }))
-        .send()
-        .await
-        .map_err(|_| "Could not reach the server to record the branch.".to_string())?;
+pub(in crate::cockpit) async fn set_uow_branch(
+    folder: &AppFolder,
+    story_id: &str,
+    branch: &str,
+) -> Result<(), String> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/branch",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "branch": branch })),
+    )
+    .await
+    .map_err(|_| "Could not reach the server to record the branch.".to_string())?;
     if resp.status().is_success() {
         Ok(())
     } else {
@@ -271,7 +277,10 @@ pub(in crate::cockpit) async fn set_uow_branch(story_id: &str, branch: &str) -> 
 /// start goes ahead (the server refuses it with the reason). When the server REFUSES the
 /// branch, `Err(message)` carries its reason so the console shows it instead of starting a run
 /// that cannot work.
-pub(in crate::cockpit) async fn ensure_run_branch(story_id: &str) -> Result<(), String> {
+pub(in crate::cockpit) async fn ensure_run_branch(
+    folder: &AppFolder,
+    story_id: &str,
+) -> Result<(), String> {
     let Some(uow) = fetch_uow(story_id).await else {
         return Ok(());
     };
@@ -279,7 +288,7 @@ pub(in crate::cockpit) async fn ensure_run_branch(story_id: &str) -> Result<(), 
         return Ok(());
     }
     match run_branch_from_scope(story_id, uow.repo.as_deref(), &uow.intake.repos) {
-        Some(branch) => set_uow_branch(story_id, &branch).await,
+        Some(branch) => set_uow_branch(folder, story_id, &branch).await,
         None => Ok(()),
     }
 }
@@ -289,17 +298,23 @@ pub(in crate::cockpit) async fn ensure_run_branch(story_id: &str) -> Result<(), 
 /// deserialize the body — the caller just bumps the refresh tick and re-fetches the UoW.
 /// (Deserializing into `UowView` here was the bug behind a false "Could not update dev
 /// status" toast even when the server succeeded.)
-pub(in crate::cockpit) async fn post_uow_status(story_id: &str, status: DevStatus) -> Option<()> {
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/status",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "status": status.wire_str() }))
-        .send()
-        .await
-        .ok()?;
+pub(in crate::cockpit) async fn post_uow_status(
+    folder: &AppFolder,
+    story_id: &str,
+    status: DevStatus,
+) -> Option<()> {
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/status",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "status": status.wire_str() })),
+    )
+    .await
+    .ok()?;
     resp.status().is_success().then_some(())
 }
 
@@ -316,6 +331,7 @@ pub(in crate::cockpit) enum TransitionOutcome {
 /// POST a lifecycle transition (`begin-investigation` / `approve-decisions`) and map the
 /// response: 2xx → the updated UoW, 409 → the block reason, anything else → Failed.
 pub(in crate::cockpit) async fn post_uow_transition(
+    folder: &AppFolder,
     story_id: &str,
     action: &str,
 ) -> TransitionOutcome {
@@ -325,7 +341,7 @@ pub(in crate::cockpit) async fn post_uow_transition(
         enc_seg(story_id),
         action
     );
-    let resp = match reqwest::Client::new().post(url).send().await {
+    let resp = match sent(folder, reqwest::Client::new().post(url)).await {
         Ok(r) => r,
         Err(_) => return TransitionOutcome::Failed,
     };

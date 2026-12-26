@@ -6,7 +6,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::click_harness::{pick_next, Mounted};
+use crate::click_harness::{no_draft_saved, pick_next, Mounted};
 
 /// `id` is the project the server has open.
 async fn open_project(server: &MockServer, id: &str) -> wiremock::MockGuard {
@@ -57,7 +57,7 @@ fn project() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Onboard));
-    use_context_provider(|| Signal::new(None::<String>));
+    use_context_provider(AuditJobs::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     let picked = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked));
@@ -116,6 +116,7 @@ async fn the_picked_repositories_are_kept_when_the_open_project_cannot_be_read()
     let server = MockServer::start().await;
     let first = open_project(&server, "p1").await;
     a_folder_can_be_picked(&server).await;
+    no_draft_saved(&server).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = screen_with_a_picked_repository().await;
 
@@ -137,4 +138,45 @@ async fn the_picked_repositories_are_kept_when_the_open_project_cannot_be_read()
     screen
         .until("the repository still picked", |html| html.contains(CHIP))
         .await;
+}
+
+/// The server cannot say what is saved. **Propose rules** clears the saved draft, so it waits, and
+/// gives way to the draft once that is read.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_proposal_does_not_clear_a_draft_that_was_not_read() {
+    let server = MockServer::start().await;
+    let _first = open_project(&server, "p1").await;
+    a_folder_can_be_picked(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let away = Mock::given(method("GET"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount_as_scoped(&server)
+        .await;
+    let mut screen = screen_with_a_picked_repository().await;
+    let says = "The saved onboarding draft could not be loaded";
+    screen.until("the reason", |html| html.contains(says)).await;
+    screen.click(CTRL_PROPOSE);
+    screen.pump(300).await;
+
+    drop(away);
+    let scan = serde_json::json!({
+        "repos": ["acme/stored"], "files_scanned": 1, "findings": [], "proposed_rules": [],
+        "gated": false,
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "scan": scan })))
+        .mount(&server)
+        .await;
+    let html = screen
+        .until("the saved draft", |html| html.contains("Start over"))
+        .await;
+    assert!(!html.contains(says), "{html}");
+    screen.pump(300).await;
+    let asked = server.received_requests().await.unwrap();
+    let asked: Vec<_> = asked.iter().map(|r| r.url.path()).collect();
+    assert!(!asked.contains(&"/api/onboard/draft/clear"), "{asked:?}");
+    assert!(!asked.contains(&"/api/onboard/scan"), "{asked:?}");
 }

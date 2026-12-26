@@ -18,7 +18,10 @@
 //! module can affect it — it only reads/writes the policy the enforcement layer already
 //! reads independently.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
+
+use crate::server_line::sent;
 
 use camerata_ui_core::models::ModelsResp;
 use camerata_ui_core::provider_safety::{
@@ -109,19 +112,22 @@ async fn fetch_provider_policy() -> Option<ProviderPolicyView> {
 /// Returns the server-echoed value on success (the new source of truth to write back into
 /// the shared signal), `None` on any transport/parse error or non-2xx.
 async fn set_provider_policy(
+    folder: &AppFolder,
     safe_mode: bool,
     pinned_provider: Option<String>,
 ) -> Option<ProviderPolicyView> {
     let body = serde_json::json!({ "safe_mode": safe_mode, "pinned_provider": pinned_provider });
-    let resp = reqwest::Client::new()
-        .post(format!(
-            "{}/api/settings/provider-policy",
-            crate::bff_base()
-        ))
-        .json(&body)
-        .send()
-        .await
-        .ok()?;
+    let resp = sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/settings/provider-policy",
+                crate::bff_base()
+            ))
+            .json(&body),
+    )
+    .await
+    .ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -169,6 +175,7 @@ pub fn TestingModeBanner() -> Element {
 /// transition. Mounted in `credentials::CredentialsSettings`.
 #[component]
 pub fn DataSafetySettings() -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut policy = use_context::<ProviderPolicySignal>().0;
     let mut saving = use_signal(|| false);
@@ -181,7 +188,7 @@ pub fn DataSafetySettings() -> Element {
             let pin = pin.clone();
             saving.set(true);
             spawn(async move {
-                match set_provider_policy(true, pin).await {
+                match set_provider_policy(&app_folder(), true, pin).await {
                     Some(updated) => policy.set(updated),
                     None => push_toast(
                         toasts,
@@ -201,7 +208,7 @@ pub fn DataSafetySettings() -> Element {
             show_confirm.set(false);
             saving.set(true);
             spawn(async move {
-                match set_provider_policy(false, pin).await {
+                match set_provider_policy(&app_folder(), false, pin).await {
                     Some(updated) => policy.set(updated),
                     None => push_toast(
                         toasts,
@@ -291,6 +298,7 @@ fn is_openrouter_model(models: &Option<ModelsResp>, id: &str) -> bool {
 /// `docs/design/2026-07-28_openrouter-provider-safety.md`'s "Pass 2 landed" section).
 #[component]
 pub fn ProviderPicker(model: Signal<String>, models: Option<ModelsResp>) -> Element {
+    let app_folder = use_app_folder_copy();
     let policy_signal = use_context::<ProviderPolicySignal>().0;
 
     // Only an OpenRouter model has providers to list: any other pick (a Claude model, or the chat
@@ -349,7 +357,7 @@ pub fn ProviderPicker(model: Signal<String>, models: Option<ModelsResp>) -> Elem
                                 let v = e.value();
                                 let pin = if v.is_empty() { None } else { Some(v) };
                                 spawn(async move {
-                                    if let Some(updated) = set_provider_policy(safe_mode_now, pin).await {
+                                    if let Some(updated) = set_provider_policy(&app_folder(), safe_mode_now, pin).await {
                                         policy_signal.clone().set(updated);
                                     }
                                 });
@@ -446,7 +454,9 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let result = super::set_provider_policy(false, Some("novita".to_string())).await;
+        let result =
+            super::set_provider_policy(&AppFolder::default(), false, Some("novita".to_string()))
+                .await;
 
         let policy = result.expect("parses");
         assert!(!policy.safe_mode);
@@ -467,7 +477,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let result = super::set_provider_policy(true, None).await;
+        let result = super::set_provider_policy(&AppFolder::default(), true, None).await;
 
         assert!(result.is_none());
     }
