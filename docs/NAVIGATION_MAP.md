@@ -35,7 +35,7 @@ With the default settings the project menu is: Projects (back), Inspection, Rule
 5. **Jump anywhere:** the command palette (Cmd+K) works from every screen and can open any screen on this map.
 6. **Animations:** every screen and overlay animates in and out, and reduced motion turns the animation off.
 7. **Exit and reopen:** Exit on the menu closes the app, and the next launch starts on Projects. After a crash, the app reopens where you were.
-8. **A paused project** (a repo is not linked on this computer) keeps everything open that can be read without the folder: Rules, Governed Development, Design Canvas and an Inspection with results or a run. Only what needs the folder is held, with the reason: a new inspection, a governed run and writing to the repo. Without any inspection the Inspection entry is disabled, with the reason. A project without a repo shows all four as disabled.
+8. **A paused project** (a repo is not linked on this computer) keeps everything open that can be read without the folder: Rules, Governed Development, Design Canvas and an Inspection with results or a run. Only what needs the folder is held, with the reason: a new inspection, a governed run and writing to the repo. Without any inspection the Inspection entry is disabled, with the reason. A project without a repo shows Rules, Governed Development and Design Canvas as disabled, and the Inspection too unless it has results or a run.
 
 ## The map
 

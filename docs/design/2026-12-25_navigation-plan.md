@@ -185,8 +185,8 @@ One row of buttons. A press swaps the rows, the filters and the details. It neve
 - **Mouse:** press a button. **Keyboard:** `1` to `9` and `0` in the order of the row, or Left and Right on the row.
 - **Too many for the width:** the last buttons move into "More", counts included. "More" lists only views, never actions.
 - **Before a run** the views that need one say "Nothing yet. Run an inspection to fill this view." and their count is 0.
-- **Esc** in a view: a reason prompt first, then the details pane gives the keyboard back to the table, then the console rule of 2.1.
-- **A switch is refused** while a reason prompt has text: "Finish or cancel the reason first." (#1624)
+- **Esc** in a view follows 2.1: a reason prompt that is on the screen first, then up. The details are no layer of their own, so Tab and Shift+Tab lead from them back to the table.
+- **A press on another button** hides an open reason prompt and keeps its text (decision 6).
 
 ### 2.5 Overlays
 
@@ -516,11 +516,11 @@ From the independent review of group A, which tried the navigation together with
 | The sixth button is "Patterns across services", not "Patterns". Views have slugs of their own | The map and part 2.4. `inspection_views.rs` stays the only list of views | D6 |
 | Held is a filter of its own, not a status. New: "Below the line", severity, kind and the order "Critical first". There is no filter "Thrown out" | Parts 2.4, 3.6 and 3.7 | D6 |
 | Review settings open in a panel above the table (gear or `S`) that takes Esc itself | `cockpit/review_shell.rs`, as the overlay `inspection-settings` | D1 |
-| New window for words that sound like a certificate. The Rule Hub, Review time and the help windows had no name in the Esc ladder either | Each of them reports itself as `Layer::Window` in `console_nav/esc.rs`, or Esc leaves the page under it | C3 |
+| New window for words that sound like a certificate. The Rule Hub, Review time, the help windows and the code viewer's box for a symbol had no name in the Esc ladder either | Each of them reports itself as `Layer::Window` in `console_nav/esc.rs`, or Esc leaves the page under it | C3 |
 | The page owns the writes (`cockpit/tree/writes.rs`). A decision on its way survives Esc. The Undo bar, the open prompt, the filters and the scroll (`KeptTable` in `cockpit/one_table.rs`) do not | Lift `KeptTable` above the page **before** C3 turns on Esc to the menu | B4, before C3 |
 | The export gate also holds split rules and group decisions with missing records (`ExportGateView`). An export also waits for writes on their way (`WritesOut` in `cockpit/tree/writes.rs`) | `held` in `inspection_strip.rs`: work it out from `ExportGateView` in one function, or "Clear" can show while the export is refused | D4 |
 
-When the two branches meet there are two conflicts. In `ui-core/src/lib.rs` keep both new lines. In the Inspection table of `docs/NAVIGATION_MAP.md` keep the rows of the navigation and drop "Review findings" and "Project quick settings".
+When the branches meet there are conflicts in two files. The second look tried it with `feat/one-singular-table` at `3d66c2bf9`, which contains `feat/audit-report-export`. In `ui-core/src/lib.rs` there are two places now: keep both lines at each (`project_menu` and `project_inspection` at one of them). In the Inspection table of `docs/NAVIGATION_MAP.md` keep the rows of the navigation and drop "Review findings" and "Project quick settings".
 
 ### Group A: pure logic, no screen touched
 
@@ -583,11 +583,14 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 
 **B4. The table keeps its place** · clash: `tree/review_table.rs`, `tree.rs`
 - *The owner sees:* after a trip to the menu the same rows, filters, scroll and selected row.
-- *Files:* `tree/review_table.rs`, `tree.rs`, `cockpit/one_table.rs`, the view host of #1624.
+- *Files:* `tree/review_table.rs`, `tree.rs`, `cockpit/one_table.rs`, `cockpit/viewer/host.rs`, `cockpit/stack/host.rs`, the view host of #1624.
 - *Tests:* as in #1516, once per view, with 30,000 rows for Queue. New click-through `review_state_kept.rs`.
 - *Depends on:* B3 and #1624. *Replaces:* #1516.
 - *From the one table:* `KeptTable` goes above the page, with the Undo bar, the open prompt, the filters and the scroll.
-- *Decision 6:* one kept table with its prompt for each project and inspection, above the page. Esc in a prompt keeps its text. *Tests:* `half_a_reason_is_there_after_the_page_was_left`, `another_inspection_or_project_does_not_replace_half_a_reason`, `a_prompt_closed_by_esc_opens_again_with_its_text`, `cancel_or_a_stored_decision_ends_the_text`.
+- *Decision 6:* one kept table for each project and inspection, above the page. Esc in a prompt keeps its text. *Tests:* `half_a_reason_is_there_after_the_page_was_left`, `another_inspection_or_project_does_not_replace_half_a_reason`, `a_prompt_closed_by_esc_opens_again_with_its_text`, `cancel_or_a_stored_decision_ends_the_text`.
+- *Three prompts, one place for the text.* A reason is typed in the table (`TreePrompt` in `tree.rs`), in the code viewer (`prompt_reason` in `viewer/host.rs`) and in the stacked view (`reason` in `stack/host.rs`). The last two live in their window today, and Cancel and Esc empty them alike. All three keep their text above the page, by project, place and kind of decision. *Tests:* `esc_in_the_code_viewers_prompt_keeps_its_text`, `esc_in_the_stacked_views_prompt_keeps_its_text`.
+- *Kept text goes before a filled-in reason.* The viewer and the stacked view open their field with the reason a finding already has. Half a reason typed since then wins. *Test:* `kept_text_wins_over_the_reason_filled_in`.
+- *A new inspection:* the text follows its place, as decisions do. It is there when the same place is opened in the new inspection. If the place is gone, the old inspection shows the text to copy, because it is read only by then. *Tests:* `half_a_reason_follows_its_place_into_a_new_inspection`, `a_reason_whose_place_is_gone_can_be_copied_from_the_old_inspection`.
 
 ### Group C: the outer levels
 
@@ -597,11 +600,12 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 
 **C2. The project menu and the top bar** · clash: `app.rs`
 - *The owner sees:* Open leads to a menu. Every console has the breadcrumb, Back and the usage meter on top.
-- *Files:* `app.rs`, a new `project_menu.rs` and `top_bar.rs` in `cockpit/`, `style.rs`, `clickthrough/support.rs`.
+- *Files:* `app.rs`, `readiness_gate.rs`, `scan/onboard.rs`, `rules/rules_view.rs`, `uow/governed_page.rs`, `design.rs`, a new `project_menu.rs` and `top_bar.rs` in `cockpit/`, `style.rs`, `clickthrough/support.rs`.
 - *Tests:* the eight of #1253. C2's test reads the list of A3, so its name becomes `the_menu_lists_the_consoles_that_are_on_and_back_in_order`. Plus `a_running_inspection_goes_on_in_the_menu`, `results_open_from_the_menu_although_a_folder_is_not_linked`, `without_the_folder_each_console_holds_only_what_needs_it`.
 - *Depends on:* A2, A3, B1, B2, B4, C1. *Replaces:* #1253.
 - *With it lands* #1180, per its note of 2026-12-22: "It lands together with the new navigation (#1252, #1253) and before the Inspection page loses its rule step." If #1180 is late, C2 can go first. The views Repos and Rules then keep today's two steps.
-- *Decision 5:* the menu asks whether the project has an inspection or a run (`has_inspection`). Rules, Governed Development and Design Canvas open without the folder, so each holds its own actions that need it, with the reason and the way to Repository Workspace.
+- *The gate of today goes.* `app.rs` draws `gated_notice` in place of the whole Inspection, Rules, Design Canvas and Governed Development while a folder is not linked, and the window to link one opens by itself. Behind an open menu entry that would be all there is to see. So the notice in place of the page goes, the window opens only by "Link repo", and the four consoles hold their own actions. *Test:* `no_console_is_replaced_by_the_paused_notice`.
+- *Decision 5:* the menu asks whether the project has an inspection or a run. `has_inspection` comes from `ProjectInspections` (`GET /api/projects/inspections`, on the two branches above): true when any of its four counts is there, not known until it has answered. There is no second count. Rules, Governed Development and Design Canvas open without the folder, so each holds its own actions that need it, with the reason and the way to Repository Workspace.
 - *Decision 6:* Back and the breadcrumb leave without asking. *Test:* `back_and_the_breadcrumb_keep_half_a_reason`.
 
 **C3. Esc and Back go up** · clash: `app.rs`
@@ -609,7 +613,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Files:* `app.rs`, `top_bar.rs`, `project_menu.rs`.
 - *Tests:* `esc_with_a_reason_open_only_closes_the_reason`, `esc_on_the_table_opens_the_menu_and_enter_returns_to_the_row`, `esc_while_typing_stays`, `esc_with_a_hidden_prompt_goes_up_and_the_reason_is_there_again`, `esc_over_a_hidden_prompt_closes_only_the_overlay`, `every_window_closes_before_the_page_is_left`. Click-through by keyboard only.
 - *Depends on:* A2, B4, C2, decision 4. *Replaces:* the part #1253 left out ("Esc going up a level").
-- *From the one table:* every window reports itself as an open layer, in the order it was opened. The window for words that sound like a certificate, the Rule Hub, Review time and the help windows are `Layer::Window`.
+- *From the one table:* every window reports itself as an open layer, in the order it was opened. The window for words that sound like a certificate, the Rule Hub, Review time, the help windows and the code viewer's box for a symbol are `Layer::Window`.
 - *Decision 6:* the page hands in the prompt with `Layer::prompt(on_screen)`, true only while the table that holds it is drawn. An overlay over the table does not hide it.
 
 **C4. The run chip in the top bar** · clash: `app.rs`
@@ -743,6 +747,7 @@ That is 24 stories, C1 among them, which is #1252 as written. If the pure halves
 - Four made-up projects, one for each state: results, a run that is going, rules proposed and no repository yet.
 - Everything in part 2 except what is switched off by default (Schedule, CI rules, Remediation plan, Architecture) and the inside of the other consoles.
 - Mouse and keyboard as in part 2. The run counts by itself, pauses once at the spend limit and ends with results.
+- Two things came after it: it still refuses to leave a half-typed reason (decision 6 keeps the text), and it calls a stopped run "Incomplete".
 - It is a drawing, not a design of the look. Colours, type and buttons are copied from the app of today.
 
 ---
@@ -789,7 +794,8 @@ There is no "ask first" step. Esc, Back and the breadcrumb leave the page, and t
 
 What the screens have to do for it is in the stories B4, C2, C3, D6 and D7:
 
-- The prompt and the kept table live above the page, one for each project and inspection. Today a second inspection takes the place of the first, and its prompt is gone.
+- The kept table lives above the page, one for each project and inspection. Today a second inspection takes the place of the first, and its prompt is gone.
+- The text belongs to its place in the code, not to the inspection. That holds for the prompts of the table, the code viewer and the stacked view. A new inspection finds it at the same place. If the place is gone, the old inspection shows it to copy.
 - The page asks `Layer::prompt` with whether the prompt is drawn at that moment.
 - Esc in a prompt closes it and decides nothing, as today. Its text is kept as well, or the first press of "Esc until you leave the page" would lose it. The same prompt on the same rows opens with it again. Only a stored decision or **Cancel** ends the text.
 - It is kept while the app is open. After Exit or a crash it is gone, as today.
