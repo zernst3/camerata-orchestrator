@@ -1,4 +1,4 @@
-//! One correct and one faulty piece of code for each of the 51 rules added in December 2026: the 13
+//! One correct and one faulty piece of code for each of the 53 rules added in December 2026: the 15
 //! rules for AI features (#1768), the 15 rules on how an app behaves (#1767) and the 23 general
 //! rules (#1791). The correct piece
 //! looks like the faulty one on purpose. No model runs here: this test holds that the rule names the
@@ -26,6 +26,15 @@ struct Case {
 }
 
 const AI_APP: &[Case] = &[
+    Case {
+        rule: "AI-APP-ANSWER-FITS-APP-DATA-1",
+        name: "answer_fits",
+        ext: "ts",
+        allowed: "order.totalCents !== bill.totalCents",
+        fault: "bill.certainty < 0.9",
+        named: "the amount of a bill that is never held against its order",
+        accepted: "values that don't fit and go to a person while the others go on",
+    },
     Case {
         rule: "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
         name: "deleted_content",
@@ -79,6 +88,15 @@ const AI_APP: &[Case] = &[
         fault: "--dangerously-skip-permissions",
         named: "`--dangerously-skip-permissions` in a script",
         accepted: "allow rules for named commands",
+    },
+    Case {
+        rule: "AI-APP-ONE-EMBEDDING-MODEL-1",
+        name: "embedding_model",
+        ext: "ts",
+        allowed: "create({ ...embedding, input: question })",
+        fault: "model: \"text-embedding-3-small\"",
+        named: "an index that code fills with one model and searches with another",
+        accepted: "one constant, setting or function that both sides use",
     },
     Case {
         rule: "AI-APP-OUTSIDE-TEXT-IS-DATA-1",

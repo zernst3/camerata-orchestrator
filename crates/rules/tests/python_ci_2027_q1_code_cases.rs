@@ -173,7 +173,7 @@ const SILENT: &[Silent] = &[
         allowed: "tests/test_orders.py\ntests/test_prices.py",
         other: "src/shop/test_orders.py",
         accepted: "test files next to the code they test or in the root of a small project",
-        still_a_fault: "At most a remark is due when a project documents one place for its tests and new files don't follow it",
+        still_a_fault: "A finding at low severity is due when the project's own documents name one place for its unit tests and some of them stand elsewhere with no exception named there",
     },
     // The view does the work, and the app has no function for it.
     Silent {

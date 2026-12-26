@@ -112,7 +112,9 @@ fn library_ai_rules_on_security_count_as_security() {
         assert!(rule_id_is_security(id), "{id}");
     }
     for id in [
+        "AI-APP-ANSWER-FITS-APP-DATA-1",
         "AI-APP-FAILURE-HANDLED-1",
+        "AI-APP-ONE-EMBEDDING-MODEL-1",
         "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
     ] {
         assert!(!rule_id_is_security(id), "{id}");

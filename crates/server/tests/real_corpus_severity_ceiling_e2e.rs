@@ -257,22 +257,22 @@ async fn req_e2_a_rule_that_authored_no_ceiling_still_exports_critical() {
     assert_eq!(criticals, 1, "and it must still count as a critical");
 }
 
-/// req_e2: the owner-directive `low` cap, from the real corpus. Three observability rules
+/// req_e2: the owner-directive `low` cap, from the real corpus. Two observability rules
 /// state in their own prose that the pipeline "force[s] this rule's findings to severity Low
-/// ... regardless of the model's proposed severity", and
-/// `ARCH-OBSERVABILITY-SILENT-FAILURE-1` adds "deliberately CAPPED LOW (owner directive)".
+/// ... regardless of the model's proposed severity". The third,
+/// `ARCH-OBSERVABILITY-SILENT-FAILURE-1`, is limited to medium since the owner's decision of
+/// December 2026 and isn't listed here.
 /// That cap previously existed ONLY as a hard-coded rule-id class inside `ai_audit`/
 /// `report_export`; E2 is the structured declaration of the same intent, and this proves the
 /// declared form holds at the export boundary for a critical proposal.
 ///
-/// FAILS BEFORE THE FIX: all three TOMLs carried no `max_severity` at `2799284`.
+/// FAILS BEFORE THE FIX: the TOMLs carried no `max_severity` at `2799284`.
 #[tokio::test]
 async fn req_e2_the_owner_directive_low_cap_holds_for_every_observability_rule() {
     let Some(corpus) = real_corpus().await else {
         return;
     };
     for rule in [
-        "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
         "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1",
         "ARCH-OBSERVABILITY-CORRELATION-ID-1",
     ] {

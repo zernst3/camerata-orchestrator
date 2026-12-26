@@ -80,7 +80,7 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "Loader=yaml.SafeLoader",
         fault: "Loader=yaml.FullLoader",
-        named: "FullLoader on data from outside, also where PyYAML 5 takes it because no loader is named, is a fault too, but a lower one from PyYAML 5.4 on",
+        named: "FullLoader on data from outside, also where PyYAML 5 takes it because no loader is named, is a fault too, as grave as the others before PyYAML 5.4 and medium from 5.4 on",
     },
     Case {
         rule: "ARCH-STRUCTURED-ERRORS-1",
