@@ -1,0 +1,33 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isCaller(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // The album on the website. The museum looks at a picture before it turns `shown` on.
+    match /pictures/{pictureId} {
+      allow read: if resource.data.shown == true || isCaller(resource.data.senderId);
+      allow create: if isCaller(request.resource.data.senderId)
+        && request.resource.data.keys().hasOnly(
+          ['senderId', 'file', 'title', 'year', 'story', 'shown', 'sentAt'])
+        && request.resource.data.file is string && request.resource.data.file.size() <= 80
+        && request.resource.data.title is string && request.resource.data.title.size() <= 120
+        && request.resource.data.year is int
+        && request.resource.data.story is string && request.resource.data.story.size() <= 2000
+        && request.resource.data.shown == false
+        && request.resource.data.sentAt == request.time;
+      allow delete: if isCaller(resource.data.senderId);
+    }
+
+    // How the museum reaches somebody who sent a picture.
+    match /senders/{userId} {
+      allow read, delete: if isCaller(userId);
+      allow create, update: if isCaller(userId)
+        && request.resource.data.keys().hasOnly(['name', 'phone'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 20;
+    }
+  }
+}
