@@ -228,7 +228,11 @@ const SPEC: &[(&str, &str, &[&str])] = &[
         &["summary", "batches", "not-recorded"],
     ),
     ("detected-stack", "#370", &["ai-app"]),
-    ("app", "build-guard", &["build-mismatch"]),
+    (
+        "app",
+        "build-guard, #1176",
+        &["build-mismatch", "bombe-idle", "bombe-running"],
+    ),
     (
         "rescan-rules",
         "#1635",

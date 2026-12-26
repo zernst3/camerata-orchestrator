@@ -201,7 +201,7 @@ impl Effect for Composite<'_> {
 }
 
 /// Linear fog to a flat colour, applied to the opaque scene before the beam is added,
-/// so the additive beam stays unfogged like the reference (its shader has no fog).
+/// so the additive beam stays unfogged.
 pub struct FogPass<'a> {
     pub scene: &'a Texture2D,
     pub depth: &'a DepthTexture2D,

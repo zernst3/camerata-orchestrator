@@ -4,7 +4,7 @@
 
 use three_d::*;
 
-/// The surface response used by the reference page (three.js 0.147 with its non-physical
+/// The surface response used by the accepted reference (three.js 0.147 with its non-physical
 /// light units): Lambert diffuse plus GGX specular with a Smith-correlated visibility term
 /// and a Schlick fresnel that reaches full strength at grazing angles. three-d's own
 /// response damps that fresnel for rough surfaces, which makes the rim light too weak on
@@ -47,12 +47,13 @@ pub struct KeyLight {
     pub color: Vec3,
     pub cutoff: f32,
     pub penumbra: f32,
-    /// constant, linear, quadratic
-    /// Cut-off distance and decay exponent, three.js style: pow(saturate(1 - d / distance), decay).
+    /// Cut-off distance and decay exponent: pow(saturate(1 - d / distance), decay).
     pub distance: f32,
     pub decay: f32,
     /// Shadow filter radius in shadow-map texels.
     pub shadow_radius_texels: f32,
+    /// 0 for no shadow, 1 for a full one.
+    pub shadow_strength: f32,
     shadow_size: u32,
     shadow_texture: Option<DepthTexture2D>,
     shadow_matrix: Mat4,
@@ -70,6 +71,7 @@ impl KeyLight {
         distance: f32,
         decay: f32,
         shadow_radius_texels: f32,
+        shadow_strength: f32,
     ) -> Self {
         Self {
             context: context.clone(),
@@ -81,6 +83,7 @@ impl KeyLight {
             distance,
             decay,
             shadow_radius_texels,
+            shadow_strength,
             shadow_size: 2048,
             shadow_texture: None,
             shadow_matrix: Mat4::identity(),
@@ -88,10 +91,7 @@ impl KeyLight {
     }
 
     /// Renders the casters into a 2048 depth map. The scene is static, so this runs once.
-    pub fn generate_shadow_map(
-        &mut self,
-        casters: &[&dyn Geometry],
-    ) -> Result<(), RendererError> {
+    pub fn generate_shadow_map(&mut self, casters: &[&dyn Geometry]) -> Result<(), RendererError> {
         let up = if self.direction.x.abs() > 0.9 {
             vec3(0.0, 1.0, 0.0).cross(self.direction).normalize()
         } else {
@@ -141,10 +141,10 @@ impl KeyLight {
 impl Light for KeyLight {
     fn shader_source(&self, i: u32) -> String {
         let shadow_decl = format!(
-            "uniform sampler2D shadowMap{i}; uniform mat4 shadowMVP{i}; uniform float shadowRadius{i};"
+            "uniform sampler2D shadowMap{i}; uniform mat4 shadowMVP{i}; uniform float shadowRadius{i}; uniform float shadowStrength{i};"
         );
         let shadow_call = format!(
-            "result *= soft_shadow{i}(light_direction, normal, shadowMap{i}, shadowMVP{i}, position, shadowRadius{i});"
+            "result *= mix(1.0, soft_shadow{i}(light_direction, normal, shadowMap{i}, shadowMVP{i}, position, shadowRadius{i}), shadowStrength{i});"
         );
         let brdf = brdf_source(i);
         format!(
@@ -214,6 +214,7 @@ impl Light for KeyLight {
                 &format!("shadowRadius{i}"),
                 self.shadow_radius_texels / self.shadow_size as f32,
             );
+            program.use_uniform(&format!("shadowStrength{i}"), self.shadow_strength);
         }
         program.use_uniform(&format!("color{i}"), self.color);
         program.use_uniform(&format!("distanceCut{i}"), self.distance);

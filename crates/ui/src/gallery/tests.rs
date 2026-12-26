@@ -105,6 +105,8 @@ const SPEC_STATES: &[&str] = &[
     "run-figures/not-recorded",
     "detected-stack/ai-app",
     "app/build-mismatch",
+    "app/bombe-idle",
+    "app/bombe-running",
     "rescan-rules/no-answer",
     "rescan-rules/named",
     "rescan-rules/many",

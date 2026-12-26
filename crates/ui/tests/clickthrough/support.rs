@@ -29,8 +29,8 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use headless_chrome::browser::tab::ModifierKey;
-use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Target::CreateTarget;
+use headless_chrome::protocol::cdp::{Emulation, Page};
 use headless_chrome::{Browser, LaunchOptionsBuilder, Tab};
 use serde_json::{json, Value};
 
@@ -667,7 +667,15 @@ const QUIET_CHROME: &[&str] = &[
     "--disable-component-update",
     "--disable-sync",
     "--no-default-browser-check",
+    // The Bombe's own test draws 3D; without a graphics chip Chrome does that in software only
+    // when it is told to.
+    "--enable-unsafe-swiftshader",
 ];
+
+/// Every test runs with the Bombe background off (#1176, ruling 8): it would only cost time. Its
+/// own test (`bombe.rs`) switches it on as a person does, and that choice is kept.
+const BOMBE_OFF: &str = "try { if (localStorage.getItem('camerata.bombe.enabled') === null) \
+     localStorage.setItem('camerata.bombe.enabled', 'false'); } catch (e) {}";
 
 /// The window Chrome starts with.
 const WINDOW: (u32, u32) = (1440, 1000);
@@ -1900,6 +1908,7 @@ impl Stack {
             _work: work,
             _serial: serial,
         };
+        stack.before_every_page(BOMBE_OFF);
         stack.load_page();
         match &stack._server {
             Server::InProcess(server) => server.opened(),
@@ -2178,6 +2187,24 @@ impl Stack {
                 panic!("only a stack opened with Stack::open_app_process has one")
             }
         }
+    }
+
+    /// Run `script` in every page this tab loads from now on, before any script of the page's own.
+    pub fn before_every_page(&self, script: &str) {
+        self.tab
+            .call_method(Page::AddScriptToEvaluateOnNewDocument {
+                source: script.to_string(),
+                world_name: None,
+                include_command_line_api: None,
+                run_immediately: None,
+            })
+            .expect("Chrome takes the script");
+    }
+
+    /// What the app wrote to its own error output, its log.
+    #[allow(dead_code)]
+    pub fn app_log(&self) -> String {
+        read_log(self._logs.path(), "liveview.err")
     }
 
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is

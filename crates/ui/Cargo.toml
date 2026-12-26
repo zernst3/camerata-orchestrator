@@ -184,6 +184,8 @@ rfd = "0.15"
 # Auto-load a gitignored .env at the repo root so secrets (the GitHub token) don't
 # have to be exported into the shell before launching.
 dotenvy = "0.15"
+# The Bombe background hands its built 3D scene (assets/bombe/scene.wasm) to the web view as text.
+base64 = "0.22"
 # Render the assistant's markdown replies (tables, lists, bold, code) instead of showing raw
 # markdown source in the chat bubble.
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
@@ -240,6 +242,8 @@ zip ={ version = "9", default-features = false, features = ["deflate"] }
 # The ledger block (the escalation sentence) is printed in the export's PDF only; the same extractor
 # the server's own export tests use reads it back.
 pdf-extract = "0.12"
+# The Bombe's checked-in 3D scene is compared with the digest of its source.
+sha2 = { workspace = true }
 # Pixel-diff visual regression over the review gallery (tests/visual.rs): decodes the headless
 # Chrome PNGs and the approved baselines to compare them. PNG only, no other codec.
 image = { version = "0.25", default-features = false, features = ["png"] }

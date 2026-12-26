@@ -9,9 +9,11 @@
 //! Two additional signals live alongside the count:
 //!
 //! - `BombeEnabled` — persisted ON/OFF toggle (localStorage key
-//!   `camerata.bombe.enabled`).  When OFF, the bombe never animates.
+//!   `camerata.bombe.enabled`).  When OFF, the bombe is not drawn at all.
 //! - `BombePreview` — transient Play/Pause flag that lets Settings trigger
 //!   the animation without touching real loading state.
+//! - `BombeDrift` and `BombeBudget` — how the running bombe is drawn (persisted; see
+//!   `crate::bombe_bg`).
 //!
 //! The bombe's effective running state is:
 //!   `running = enabled && (count > 0 || preview)`
@@ -38,11 +40,14 @@
 
 use dioxus::prelude::*;
 
+use crate::bombe_bg::FrameBudget;
+
 /// The shared loading count type alias.
 pub type LoadingCount = Signal<usize>;
 
 /// Global animation enabled/disabled toggle.  Persisted to localStorage
-/// under key `camerata.bombe.enabled` by the Settings panel.
+/// under key `camerata.bombe.enabled` by the Settings panel and read back
+/// when the app starts (`crate::bombe_bg`).
 /// Default: `true` (animations on).
 ///
 /// Newtype (not a type alias) so Dioxus context can distinguish it from
@@ -60,6 +65,30 @@ pub struct BombeEnabled(pub Signal<bool>);
 /// same type and collide in the context map.
 #[derive(Clone, Copy)]
 pub struct BombePreview(pub Signal<bool>);
+
+/// Whether the camera drifts slowly while the bombe runs.  Default: `false`.
+#[derive(Clone, Copy)]
+pub struct BombeDrift(pub Signal<bool>);
+
+impl BombeDrift {
+    /// The app's signal, or one of its own where a component is mounted alone. Call it once, in a
+    /// `use_hook`.
+    pub(crate) fn here() -> Signal<bool> {
+        try_consume_context::<Self>().map_or_else(|| Signal::new(false), |c| c.0)
+    }
+}
+
+/// What a running bombe may cost.  Default: 30 frames per second at most, and no light effects
+/// once a frame takes more than 40 ms.
+#[derive(Clone, Copy)]
+pub(crate) struct BombeBudget(pub Signal<FrameBudget>);
+
+impl BombeBudget {
+    /// As [`BombeDrift::here`].
+    pub(crate) fn here() -> Signal<FrameBudget> {
+        try_consume_context::<Self>().map_or_else(|| Signal::new(FrameBudget::DEFAULT), |c| c.0)
+    }
+}
 
 thread_local! {
     // The app's loading count, remembered when it is provided. A guard built with
@@ -82,6 +111,8 @@ pub fn provide_loading_context() {
     });
     use_context_provider(|| BombeEnabled(Signal::new(true))); // on by default
     use_context_provider(|| BombePreview(Signal::new(false))); // no preview
+    use_context_provider(|| BombeDrift(Signal::new(false))); // the camera stands still
+    use_context_provider(|| BombeBudget(Signal::new(FrameBudget::DEFAULT)));
 }
 
 /// RAII guard that increments the loading count on creation and decrements

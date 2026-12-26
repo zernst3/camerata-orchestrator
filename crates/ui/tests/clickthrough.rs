@@ -62,6 +62,10 @@ mod rehearsal;
 #[path = "clickthrough/full_app.rs"]
 mod full_app;
 
+/// #1176: the Bombe behind the app, in 3D: idle, running, off, and where 3D cannot be drawn.
+#[path = "clickthrough/bombe.rs"]
+mod bombe;
+
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 

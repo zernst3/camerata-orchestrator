@@ -7,7 +7,8 @@
 //! no file and says why only on its own error output, which the test threw away. On a loaded Mac
 //! that failed twice (2026-11-27 and 2026-11-28, a different state each time) with nothing to say
 //! why. The gallery pages themselves hold nothing to wait for: no script (only the `-show-next`
-//! copy carries one, which runs while the page parses), no image, no lazy content, no web font
+//! copy carries one, which runs while the page parses, and the Bombe's pages, which say when their
+//! picture is drawn), no image, no lazy content, no web font
 //! that can load (every hostname is unresolvable, see visual.rs) and no animation (`FREEZE_STYLE`).
 //! What they do have is tiles: a tile of a long page drawn before the page took its final shape
 //! can keep stale pixels, so each page is hidden from its first paint and revealed once ready (#1145).
@@ -51,6 +52,8 @@ const READY_STEP: Duration = Duration::from_secs(2);
 ///  - the tab shows the page asked for (a `file:` address ending in its file name `name`), so the
 ///    gate can never photograph `about:blank` or another page;
 ///  - the page has loaded (`document.readyState` is `complete`);
+///  - a picture the page draws itself (the Bombe, #1176) is there: its script says so in
+///    `window.camerataPicture`, and says why when it could not be drawn;
 ///  - every font the page uses has loaded (`document.fonts.ready`);
 ///  - the viewport is the size asked for (the resize has been laid out);
 ///  - nothing moves: every animation and transition in `document.getAnimations()` that is still
@@ -89,6 +92,10 @@ const READY_JS: &str = r#"(async (w, h, step, name, hideId) => {
   if (document.readyState !== 'complete') {
     const loaded = new Promise((done) => addEventListener('load', () => done('loaded'), { once: true }));
     if (await Promise.race([loaded, late]) === 'late') return say('the page has not finished loading');
+  }
+  if (window.camerataPicture !== undefined && window.camerataPicture !== 'drawn') {
+    await Promise.race([frame(), late]);
+    return say('the picture the page draws itself: ' + window.camerataPicture);
   }
   if (await Promise.race([document.fonts.ready.then(() => 'fonts'), late]) === 'late') {
     return say('a font is still loading');

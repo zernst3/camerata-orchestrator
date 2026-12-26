@@ -18,9 +18,6 @@ use camerata_ui_core::backend::{show_api_key_warning, ProjectBackendExt};
 use crate::loading::{BombeEnabled, BombePreview};
 use crate::toast::{push_toast, ToastKind};
 
-// ── localStorage key for the bombe animation toggle ──────────────────────────
-const BOMBE_ENABLED_KEY: &str = "camerata.bombe.enabled";
-
 // ── Known credential names (mirrors crate::credentials consts) ───────────────
 
 const OPENROUTER_API_KEY: &str = "openrouter_api_key";
@@ -796,14 +793,16 @@ fn ChatBackendSettings(revision: Signal<u32>) -> Element {
 /// Settings section for the Bombe background animation.
 ///
 /// Provides two controls:
-/// 1. **Animate ON/OFF** — a persisted toggle.  When OFF the bombe never
-///    animates even during loading (stays static-dark).  Persisted to
-///    `localStorage["camerata.bombe.enabled"]` so the choice survives
-///    relaunches.
+/// 1. **Animate ON/OFF** — a persisted toggle.  When OFF the bombe is not
+///    drawn, even during loading.  Persisted to
+///    `localStorage["camerata.bombe.enabled"]`, which `BombeBg` reads when the
+///    app starts, so the choice survives relaunches.
 /// 2. **Play/Pause preview** — a transient button that toggles the animation
 ///    purely for visual preview, without touching the loading count or the
 ///    ON/OFF setting.  Useful to see the bombe in action before committing
 ///    to a setting.
+///
+/// The camera drift and the frame budget are `BombeSceneSettings`'.
 ///
 /// Both controls read/write the `BombeEnabled` and `BombePreview` signals in
 /// the Dioxus context (provided by `loading::provide_loading_context`).
@@ -814,35 +813,7 @@ fn BombeSettings() -> Element {
     let mut enabled = use_context::<BombeEnabled>().0;
     let mut preview = use_context::<BombePreview>().0;
 
-    // On mount: read the persisted enabled value from localStorage and
-    // initialise the signal.  Runs once (empty deps).
-    use_effect(move || {
-        spawn(async move {
-            // Evaluate JS in the wry webview to read localStorage.
-            // Returns "false" if the key is explicitly set to false, else "true".
-            let mut ev = document::eval(
-                r#"
-                var v = localStorage.getItem('camerata.bombe.enabled');
-                dioxus.send(v === null ? 'true' : v);
-                "#,
-            );
-            if let Ok(val) = ev.recv::<String>().await {
-                enabled.set(val.trim() != "false");
-            }
-        });
-    });
-
-    // Persist enabled to localStorage whenever it changes.
     let enabled_val = enabled();
-    use_effect(move || {
-        let js = format!(
-            "localStorage.setItem('{}', '{}');",
-            BOMBE_ENABLED_KEY,
-            if enabled_val { "true" } else { "false" }
-        );
-        let _ = document::eval(&js);
-    });
-
     let preview_val = preview();
     let preview_label = if preview_val {
         "Pause Preview"
@@ -871,6 +842,7 @@ fn BombeSettings() -> Element {
                         },
                         onclick: move |_| {
                             enabled.set(!enabled_val);
+                            crate::bombe_bg::save_setting(crate::bombe_bg::ENABLED_KEY, !enabled_val);
                             // When turning off, also stop any active preview.
                             if enabled_val {
                                 preview.set(false);
@@ -903,6 +875,7 @@ fn BombeSettings() -> Element {
                     }
                 }
             }
+            crate::bombe_bg::BombeSceneSettings {}
         }
     }
 }

@@ -1,0 +1,46 @@
+# The Bombe background's 3D scene (#1176), compiled to WebAssembly for the app's web view.
+#
+# NOT part of the app's workspace, on purpose: the app embeds the built files in
+# `crates/ui/assets/bombe/`, so building the app needs no WebAssembly tool and none of the
+# crates below. After a change here run `scripts/build-bombe-scene.sh`; the test
+# `bombe_bg::scene_file::tests::the_built_scene_matches_its_source` fails until that is done.
+[package]
+name = "camerata-bombe-scene"
+version = "0.0.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+three-d = { version = "=0.19.0", default-features = false }
+wasm-bindgen = "=0.2.122"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "MediaQueryList",
+    "Performance",
+    "WebGl2RenderingContext",
+    "WebglLoseContext",
+    "Window",
+] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
