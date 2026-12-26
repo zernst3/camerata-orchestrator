@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::judge::{fit_invented_rules_in_scan, is_failed_pass, FitSummary};
+use super::judge::{fit_invented_rules, fit_invented_rules_in_scan, is_failed_pass, FitSummary};
 use super::tests::{report_of, row, standard_library};
 use super::*;
 use crate::ai_audit::{BatchApi, BatchSeam, FailureClass};

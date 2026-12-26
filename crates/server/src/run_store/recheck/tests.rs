@@ -4265,7 +4265,8 @@ async fn the_dry_run_prints_the_expected_judge_calls_and_makes_none() {
         assert!(
             plan.contains(&format!(
                 "rule fit: 1 finder-named id(s) already decided (1 fitted, 0 with no fit); 1 to \
-                 ask the judge about, 1 call(s) at 10 ids a call {tail}"
+                 ask the judge about, 1 call(s) at 10 ids a call, and at most as many again to \
+                 check the rules it names against their full text {tail}"
             )),
             "{plan}"
         );
@@ -4558,8 +4559,11 @@ async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
     let done = recheck_fit(&saved, &library, true, &llm)
         .await
         .expect("the recheck passes");
-    assert_eq!(llm.calls(), 1);
-    assert_eq!(llm.models.lock().unwrap().as_slice(), ["claude-opus-5-5"]);
+    assert_eq!(llm.calls(), 2);
+    assert_eq!(
+        llm.models.lock().unwrap().as_slice(),
+        ["claude-opus-5-5", "claude-opus-5-5"]
+    );
     assert_eq!(done.report.ledger.rule_fit().model, "claude-opus-5-5");
 }
 
