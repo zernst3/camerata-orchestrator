@@ -16,12 +16,13 @@ one (parts 1 to 3).
 **Why:** the library knows two severities and the text doesn't say what makes a finding high. Each run
 may choose another one.
 
-**Proposal:** "It is high when an ordinary request of customers opens a connection each time or when
+**Proposal:** "It is high when an ordinary request opens a connection each time or when
 serverless functions connect with no pooler and no limit, and medium when only a rare route or a job
 does."
 
 **In the case:** one case, no pair, no severity in the key. Every scan of a ticket at a gate opens a
-connection, so I would expect high after that sentence.
+connection, so I would expect high after that sentence. (The second reader pointed out that the scanner
+belongs to the crew, so the sentence no longer speaks of customers.)
 
 ### 2. ARCH-HOT-READ-CACHE-1: the only sentence on severity is damaged and covers the mildest form
 
@@ -105,6 +106,19 @@ its errors".
 **In the cases:** the place spans `src/index.ts`. The correct look-alike therefore stands in another file, a
 script that a person runs by hand and whose errors that person sees.
 
+### 8. ARCH-GRACEFUL-SHUTDOWN-1: what "kept only in memory" belongs to
+
+- "medium when the code shows that a cut would hurt a customer: a payment, an order or a job that is kept only
+  in memory and is running at that moment"
+
+**Why:** "that is kept only in memory" can belong to the job alone or to the payment and the order as well.
+Found by the second reader.
+
+**Proposal:** "a payment or an order that is running at that moment, or a job that is kept only in memory".
+
+**In the cases:** the order is written to the database at the end of its request and is only in memory until
+then. So medium is right in both readings.
+
 ## The test tool
 
 1. **The list of giveaway words holds "race".** So no case can use `Promise.race`, which is ordinary code
@@ -121,6 +135,11 @@ script that a person runs by hand and whose errors that person sees.
 
 ## Defaults I chose
 
+- Apps carry no sign of a deployment unless the case is about one. Else ARCH-ERROR-REPORTING-1 would rightly find
+  a second fault in an app with no error service. The bakery is started by commands in its `package.json`,
+  which is enough for ARCH-GRACEFUL-SHUTDOWN-1.
+- The guest of the campsite asks for the mail with a button of its own. A mail that goes out while the booking is
+  saved would be a fault of ARCH-SLOW-WORK-OUT-OF-REQUEST-1.
 - The most serious case of ARCH-FAILED-CALL-HANDLED-1 and of ARCH-FILTER-IN-DATABASE-1 is high and the mildest
   is low. The text also names medium between them, and no case has it.
 - Where the serious half is high, the key gives only `lowest_severity`. In the other pairs both cases name one
