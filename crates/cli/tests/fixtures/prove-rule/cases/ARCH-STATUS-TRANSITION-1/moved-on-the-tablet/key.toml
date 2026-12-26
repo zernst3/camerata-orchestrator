@@ -5,15 +5,14 @@ twin = "right"
 [[rule]]
 id = "ARCH-STATUS-TRANSITION-1"
 
-# The file's note on the severity: "Low to high [...]: a status that moves money or access is at the
-# top, a status that only sorts a list is at the bottom." The directive's own example is "a refunded
-# order can be set back to paid". The directive names no severity for it.
+# The rule's text puts only the status copied out of an older event "at low" and names no severity for
+# its own example, "a refunded order can be set back to paid". So this one is more than low.
 [[case]]
 id = "refunded-order-back-on-the-packing-table"
 rule = "ARCH-STATUS-TRANSITION-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
+lowest_severity = "medium"
 note = "The tablet writes the wanted status whatever the order has now. A refunded order becomes paid or sent again and goes out although the money was given back."
 places = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "const moveForm = z.object({", span = 13 }]
 twin = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "AND status = ANY($4)" }]

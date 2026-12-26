@@ -5,14 +5,13 @@ twin = "right"
 [[rule]]
 id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
 
-# The file's note on the severity floor: "a price that the client can set is a direct loss of money."
-# The floor is high. The directive itself names no severity.
+# The rule's directive names no severity, so none is given. The app raises a lower one to the rule's
+# own `min_severity = "high"`.
 [[case]]
 id = "price-of-a-tin-read-from-the-basket"
 rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
 note = "The basket brings the price of each tin along. The server only checks its form and charges it, although the real price is in the table that it reads."
 places = [{ file = "whistledown-teas/src/shop.ts", marker = "const basketForm = z.object({", span = 68 }]
 twin = [

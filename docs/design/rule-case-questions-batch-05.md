@@ -16,11 +16,11 @@ end. All twelve rules have a case, and an inspection selects each of them by its
 a refunded order set back to paid.
 
 **Proposal:** put the sentence into the directive: "It is high when the status moves money, goods or
-access, and low when it only sorts a list."
+access, and medium otherwise. Only the status copied out of an older event is low."
 
-**In the cases:** `moved-on-the-tablet` expects at least high, from the comment. If a run says medium,
-look at this question before the case or the model gets the blame. `membership-from-stripe` is low, from
-the directive.
+**In the cases:** `membership-from-stripe` is low, from the directive. `moved-on-the-tablet` is at least
+medium: the directive puts only the copied status "at low", so its main example is more than that. Set
+it to high once the directive says so.
 
 ### 2. ARCH-JOB-SAFE-RERUN-1: from medium to high, and no word on which is which
 
@@ -47,13 +47,13 @@ otherwise."
 
 - `min_severity = "high"` in both files. Neither directive names a severity.
 
-**Why:** the app raises a lower answer to the floor. "At least high" in the key therefore says little
-about what the AI itself understood.
+**Why:** the app raises a lower answer to the floor. "At least high" in a key would check the floor and
+not what the AI understood.
 
-**Proposal:** nothing has to change in the rules. Read the severity of these two cases as a check of
-the floor and not of the text.
+**Proposal:** nothing has to change in the rules.
 
-**In the cases:** one case each, at least high.
+**In the cases:** one case each, with no severity in the key. A key only asks for what the directive
+says.
 
 ### 5. SEC-CSRF-SERVER-RENDERED-FORMS-1: only the weak forms have a severity
 
@@ -117,6 +117,36 @@ handler of the webhook, the function that stores the state or the check that tru
 - **More than one code file** where the answer has to follow from the code: models and migration for the
   refund, the tables for the status, the hourly job for the look-alike of the payment state.
 - **Versions** of the libraries are the current ones of their registries on 2026-12-26.
+
+## After the review
+
+The review (`rule-case-review-batch-05.md` on `claude/rule-cases-04`) found two cases to correct and made
+four remarks. I checked each one, and all six were right. The two corrections, the two remarks on the
+storage job and the one on question 1 are done as proposed. Two things differ from the review:
+
+- **SEC-NO-DISABLED-TLS-1, version of Node:** the review proposes `>=24.21`. That also allows 26.0.0, whose
+  `onServerSocketSecure` still lacks the check for a missing certificate. 24.24.0 corrects
+  `socket.authorized` once more, after a renegotiation (CVE-2026-143942). So both cases say `^24.24.0`.
+- **ARCH-REFUND-AUTHORIZATION-1 and ARCH-SERVER-COMPUTED-AMOUNT-1:** the review calls both keys right. Their
+  "at least high" had the same weakness as `moved-on-the-tablet`, because the directive doesn't say it.
+  It is gone, see question 4.
+
+My own second reading found four more places that were wrong on both sides. They are corrected on both:
+
+- **ARCH-WEBHOOK-EVENT-DEDUP-1,** both cases: the JSON API answered 401, 404, 405, 413 and 500 with Flask's
+  HTML pages, a fault by PYTHON-FLASK-ERROR-HANDLERS-1. It has a handler for them now.
+- **ARCH-JOB-SAFE-RERUN-1:** a reminder that the mail service refused for a wrong or blocked key (401, 403)
+  stayed marked as sent, for every customer, and the job ended well. Now only a mail that is itself
+  refused (400, 422) stays marked. All others are tried again.
+- **SEC-CSRF-SERVER-RENDERED-FORMS-1 and ARCH-SERVER-COMPUTED-AMOUNT-1:** a body that is too large got a 500
+  in place of its 413. In the first one a malformed address did too, in place of a 400.
+- **The same two:** the default import of `express-rate-limit` is deprecated in the version they name. They
+  use the named one.
+
+Seen by running them: the site's forms in Chromium with the old and the new line, from its own page and
+from another site, the storage job three times in a row with a wrong key first, the pottery's webhook
+twice with the same event, and the error answers of the three web apps. The change of the Node version
+was checked in Node's changelog and source, not by running it.
 
 ## The tool
 

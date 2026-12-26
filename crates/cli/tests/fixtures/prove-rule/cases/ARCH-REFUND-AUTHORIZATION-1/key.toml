@@ -5,7 +5,8 @@ twin = "right"
 [[rule]]
 id = "ARCH-REFUND-AUTHORIZATION-1"
 
-# The rule's directive names no severity. The lowest one is the rule's own `min_severity = "high"`.
+# The rule's directive names no severity, so none is given. The app raises a lower one to the rule's
+# own `min_severity = "high"`.
 # The fault is the second of its two: "the app keeps the balance or the credit itself and doesn't
 # check it". The first belongs to ARCH-FETCH-THEN-AUTHORIZE-1 where that rule is in the list.
 [[case]]
@@ -13,7 +14,6 @@ id = "credit-beyond-what-was-paid"
 rule = "ARCH-REFUND-AUTHORIZATION-1"
 expect = "finding"
 shape = "plain"
-lowest_severity = "high"
 note = "The credit for returned goods is any amount up to 5,000 euros, whatever was paid for the order and however much of it was credited already. The shop keeps this credit itself, so nobody else refuses."
 places = [{ file = "paperfinch/counter/views.py", marker = "def give_credit(", span = 26 }]
 twin = [{ file = "paperfinch/counter/views.py", marker = "credited_cents__lte=F(\"paid_cents\") - cents" }]

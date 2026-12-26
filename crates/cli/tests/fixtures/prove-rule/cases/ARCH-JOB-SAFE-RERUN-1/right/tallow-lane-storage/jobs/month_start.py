@@ -83,7 +83,10 @@ def count_free_units(conn: Connection) -> int:
 
 
 def accounts_behind(conn: Connection, month: date) -> Iterator[dict[str, Any]]:
-    """Customers who still owe something from before this month and weren't reminded in it."""
+    """Customers who owe something from before this month and weren't reminded in it.
+
+    `paid_until` is the first day that isn't paid yet.
+    """
     last_id = 0
     while True:
         page = conn.execute(
@@ -124,7 +127,7 @@ def send_reminders(conn: Connection, month: date, mail_from: str) -> tuple[int, 
         try:
             resend.Emails.send(mail, {"idempotency_key": f"behind-{account['id']}-{month}"})
         except ResendError as error:
-            if int(error.code) < 500 and int(error.code) != 429:
+            if int(error.code) in (400, 422):
                 logger.error("reminder to account %s refused: %s", account["id"], error.error_type)
                 continue
             logger.warning("reminder to account %s not sent: %s", account["id"], error.error_type)
@@ -174,9 +177,9 @@ def main() -> int:
         settings,
         month,
         [
-            f"Contracts that ended: {ended}",
-            f"Accounts with new rent: {charged}",
-            f"Reminders sent: {reminded}",
+            f"Contracts that ended in this run: {ended}",
+            f"Accounts with new rent in this run: {charged}",
+            f"Reminders sent in this run: {reminded}",
         ],
     )
     return 0

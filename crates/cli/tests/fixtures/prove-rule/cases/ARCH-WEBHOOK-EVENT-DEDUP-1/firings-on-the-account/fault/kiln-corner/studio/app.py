@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 from resend.exceptions import ResendError
+from werkzeug.exceptions import HTTPException, InternalServerError
 
 logger = logging.getLogger("studio")
 
@@ -185,6 +186,12 @@ def stripe_events():
         if checkout.payment_status == "paid":
             add_firings(checkout)
     return jsonify(received=True)
+
+
+@app.errorhandler(HTTPException)
+@app.errorhandler(InternalServerError)
+def refused(error: HTTPException):
+    return jsonify(problem=error.name.lower().replace(" ", "-")), error.code or 500
 
 
 @app.errorhandler(ValidationError)

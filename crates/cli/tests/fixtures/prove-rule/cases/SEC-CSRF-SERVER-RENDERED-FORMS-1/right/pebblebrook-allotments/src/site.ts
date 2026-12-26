@@ -4,7 +4,7 @@ import path from "node:path";
 import cookieParser from "cookie-parser";
 import { Eta } from "eta";
 import express, { type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import pg from "pg";
 import { Resend } from "resend";
@@ -45,7 +45,7 @@ function sha256(text: string): string {
 
 const app = express();
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({ referrerPolicy: { policy: "strict-origin-when-cross-origin" } }));
 
 app.get("/healthz", (_req, res) => {
   res.json({ status: "ok" });
@@ -211,6 +211,11 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof z.ZodError) {
     res.status(400);
     show(res, "check-the-form", { fields: error.issues.map((i) => i.path.join(".")) });
+    return;
+  }
+  if (error instanceof Error && "status" in error && typeof error.status === "number" && error.status < 500) {
+    res.status(error.status);
+    show(res, "check-the-form", { fields: [] });
     return;
   }
   console.error("request failed", req.method, req.path, error instanceof Error ? error.name : "unknown");

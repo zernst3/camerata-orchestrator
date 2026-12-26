@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import express, { type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import postgres from "postgres";
 import Stripe from "stripe";
@@ -208,8 +208,8 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
     res.status(400).json({ problem: "form", fields: error.issues.map((i) => i.path.join(".")) });
     return;
   }
-  if (error instanceof Error && "status" in error && error.status === 400) {
-    res.status(400).json({ problem: "form" });
+  if (error instanceof Error && "status" in error && typeof error.status === "number" && error.status < 500) {
+    res.status(error.status).json({ problem: "form" });
     return;
   }
   console.error("request failed", req.method, req.path, error instanceof Error ? error.name : "unknown");
