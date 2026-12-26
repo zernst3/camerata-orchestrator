@@ -98,3 +98,48 @@ fn the_rules_screen_says_why_it_is_empty_and_blames_no_filter() {
     );
     stack.assert_no_model_calls();
 }
+
+#[test]
+fn the_cross_that_closes_a_rules_details_stays_in_sight() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.propose_rules();
+    stack.wait_for("a group of at least two rules", MARK_GROUP);
+    stack.click("[data-test='group-name']", "");
+    stack.wait_for(
+        "a rule to open",
+        "(() => { const head = document.querySelector(\"[data-test='group-head']\"); \
+         const cells = head.nextElementSibling.querySelectorAll('td'); \
+         if (cells.length < 3) return false; \
+         cells[2].setAttribute('data-test', 'rule-cell'); return true; })()",
+    );
+    stack.click("[data-test='rule-cell']", "");
+    stack.wait_for(
+        "the rule's details",
+        "!!document.querySelector('.rule-modal .rule-modal-close')",
+    );
+    // A window too short for the text, scrolled to its end.
+    stack.set_window(1000, 420);
+    assert!(
+        stack.js_bool(
+            "(() => { const m = document.querySelector('.rule-modal'); \
+             m.scrollTop = m.scrollHeight; return m.scrollTop > 60; })()"
+        ),
+        "the details are longer than the window"
+    );
+    stack.wait_frames(3);
+    assert!(
+        stack.js_bool(
+            "(() => { const b = document.querySelector('.rule-modal-close'); \
+             const r = b.getBoundingClientRect(); \
+             return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; \
+             })()"
+        ),
+        "the cross is in sight at the end of the text"
+    );
+    stack.click(".rule-modal-close", "");
+    stack.wait_for(
+        "the details to close",
+        "!document.querySelector('.rule-modal')",
+    );
+}

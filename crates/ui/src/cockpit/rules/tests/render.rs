@@ -1079,3 +1079,18 @@ fn a_saved_rule_of_a_language_that_is_off_stays_on_the_projects_list() {
         "{on}"
     );
 }
+
+/// The head of a rule's details holds the cross that closes them: it stays at the top while the
+/// text under it scrolls, over the same background.
+#[test]
+fn the_head_of_a_rules_details_stays_in_sight() {
+    let css = crate::style::GLOBAL_CSS;
+    let head = css
+        .split_once(".rule-modal > .rule-modal-head {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(rule, _)| rule)
+        .expect("the head has its own rule");
+    for part in ["position: sticky", "top: 0", "background: inherit"] {
+        assert!(head.contains(part), "{part:?} is not in {head}");
+    }
+}
