@@ -163,6 +163,9 @@ screen and the server's own files say. A request-logging proxy sits between the 
 the server, so a test can assert the requests a click sent. A missing Chrome fails the test; it
 never skips. A test that could reach a model ends with `assert_no_model_calls`.
 
+Every test runs with the **Bombe background off** (#1176): the harness saves that choice before the
+page's first script (`BOMBE_OFF` in `support.rs`). Only `clickthrough/bombe.rs` switches it on.
+
 Each test binary run starts **one Chrome** (#1105): the first test that needs it launches it and it
 serves the whole run, and each test opens a **browser context of its own** in it
 (`Target.createBrowserContext`, over the second DevTools connection in

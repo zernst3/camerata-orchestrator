@@ -5729,9 +5729,19 @@ scopes.
   "Chat input limit set to N tokens per question.", "Could not update the chat input limit.", and for
   anything but a whole number above 0, "Type a whole number of tokens above 0, or leave it blank for
   the default."
-- **Bombe animation**: a global ON/OFF toggle and a Play/Pause preview control. ON by default;
-  turning it off stops the background animation entirely. The preview lets the operator watch the Bombe in motion
-  (and pause it) without waiting for a real run to start.
+- **Background Animation**: the Bombe, the codebreaking machine behind the app. It stands still, and
+  runs only while Camerata does real work.
+  - **Animate**: **ON** (the default) or **OFF**. OFF shows no machine at all, only the plain
+    background. The choice is kept when the app is closed.
+  - **Preview**: **Play Preview** runs the machine without waiting for real work; **Pause Preview**
+    stops it.
+  - **Camera drift**: **OFF** (the default) or **ON**. ON lets the camera move slowly around the
+    running machine. It stays still while the system's "Reduce motion" is on.
+  - **Frames per second, at most**: 15, 24, 30 (the default) or 60. Fewer cost less power.
+  - **Light effects off above**: 25, 40 (the default), 60 or 100 ms per frame. When this computer
+    needs longer than that for a frame, the machine is drawn without its soft light effects.
+
+  On a computer that cannot draw it, the app shows the plain background; nothing else changes.
 
 #### The credential rows and the other cross-project controls (in screen order)
 

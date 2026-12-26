@@ -16080,11 +16080,10 @@ near-black ground with warm amber accents:
 The chorale table CSS variables are mapped onto the Bletchley amber scheme so the audit findings
 table, proposed-rules table, and the work-item table share the same warm palette.
 
-### `BombeBg` — background Bombe machine animation
+### The Bombe background (`BombeBg`)
 
-`crates/ui/src/bombe_bg.rs` contains the `BombeBg` component — a full-viewport CSS-animated
-homage to the Bletchley Park Bombe codebreaking machine. It renders as a fixed-position
-background layer (`pointer-events: none`) so it never interferes with interactions.
+`crates/ui/src/bombe_bg.rs` puts the Bletchley Park Bombe, a codebreaking machine, behind the app: a
+3D scene on a WebGL 2 canvas in a fixed layer that takes no pointer events (#1176).
 
 **The Bombe is an AI-activity indicator.** It is RESERVED for genuine AI / heavy work: it is the
 visual "the machine is doing real thinking" signal, and its gravitas only holds if it is not spent
@@ -16099,22 +16098,23 @@ never around a quick list fetch. The guard call sites are the only things that a
 Trivial fetches (project lists, settings, corpus) deliberately do NOT hold a guard, so the Bombe
 stays still during everyday navigation.
 
-**Appearance:**
-- **Idle (powered down):** dim and desaturated. The machine carries a `filter: brightness(0.72)
-  saturate(0.5)` and lower opacity, and the rotors are paused. Text is always readable.
-- **Run active (powered up):** the `.bombe-running` state brightens and re-saturates the machine
-  (`filter: brightness(1.06) saturate(1.1)`) and raises its opacity. `opacity` + `filter`
-  transitions make it LIGHT UP and GO DIM smoothly (it powers on and fades off instead of
-  snapping in with the spin).
-- **Knob persistence:** the rotor spin animation is ALWAYS applied but PAUSED when idle via
-  `animation-play-state: paused` (running flips it to `running`). CSS preserves an animation's
-  progress across pause/resume, so each rotor FREEZES at its current angle when work stops and
-  RESUMES from exactly there next time, rather than snapping back to its start angle.
+**What it shows:**
+
+- **Idle:** one still picture, dimmed, its lamps dark. No frame is asked for, so it costs nothing.
+- **Running:** the layer has the class `bombe-running` and lights up over 0.8 seconds, two of the three
+  lamps burn and the drums step from letter to letter. When the work ends the drums stay where they are
+  and go on from there next time.
+- **Off:** no canvas. The scene is not even sent to the web view.
+- **No 3D drawing** (no WebGL 2, no half-float drawing, a first picture that fails, a breakdown later
+  on): the canvas goes, the app keeps its plain background and one line in the log says why
+  (`[camerata-ui] no 3D drawing for the Bombe, ...`). The canvas is visible only once a whole picture is
+  on it. When the graphics chip takes the canvas away for a while it is hidden, and shown again once
+  the scene has been rebuilt.
 
 The animation is driven by a **global ref-counted loading state** (`crates/ui/src/loading.rs`):
 
 - `provide_loading_context()`: call once at the root to install the `Signal<usize>` (plus the
-  `BombeEnabled` / `BombePreview` control signals) into the Dioxus context. Called in `App` before
+  `BombeEnabled`, `BombePreview`, `BombeDrift` and `BombeBudget` signals) into the Dioxus context. Called in `App` before
   `BombeBg` mounts.
 - `LoadingGuard::new()`: a RAII guard that increments the count on creation and decrements on
   drop. Created only around AI / heavy work (the call sites above).
@@ -16122,15 +16122,95 @@ The animation is driven by a **global ref-counted loading state** (`crates/ui/sr
   by the guard model and `BombeBg`, namely `enabled && (count > 0 || preview)`.
 
 `BombeBg` computes `bombe_running(...)` and toggles the `.bombe-running` CSS class on the machine
-element. The net effect: the background powers up only while real AI / heavy work is in flight.
+element and tells the scene. The net effect: the background powers up only while real AI / heavy work
+is in flight.
 
 **Settings controls (in Settings → Cross-project):**
 
-- **Global ON/OFF**: `BombeEnabled`, persisted to `localStorage` under `camerata.bombe.enabled`
-  (default `true`). When off, the Bombe never animates regardless of work or preview.
-- **Play/Pause preview**: `BombePreview`, a transient in-memory flag (does not persist) that lets
-  Settings fire the animation without touching real loading state, so the user can preview the
-  Bombe in motion without waiting for a real run.
+- **Animate ON/OFF**: `BombeEnabled`, kept in `localStorage` under `camerata.bombe.enabled` (default
+  on). `BombeBg` reads it before it draws anything, and the button writes it.
+- **Play/Pause preview**: `BombePreview`, not kept: it runs the machine without touching the real
+  loading state.
+- **Camera drift**: `BombeDrift`, `camerata.bombe.drift`, off by default. While the system asks for
+  reduced motion the camera stands still whatever this says. The drums never turn smoothly: they step
+  whole letters.
+- **Frame budget**: `BombeBudget`, `camerata.bombe.max_fps` (15, 24, 30 or 60; default 30) and
+  `camerata.bombe.effects_off_above_ms` (25, 40, 60 or 100; default 40). When the mean time between 30
+  frames is above the second number, the shadow filter, the glow and the depth of field go off until
+  the budget is changed or the app starts again (`bombe-scene/src/budget.rs`). A gap of a second or
+  more, such as a hidden window, does not count.
+
+**The scene** is `crates/ui/bombe-scene`, Rust on the `three-d` crate, compiled to WebAssembly. It is
+not in the app's workspace: the app embeds the built files, `crates/ui/assets/bombe/scene.wasm` and
+`scene.js` (404 KiB together), and gives them to the web view the first time the Bombe is on. So
+building the app needs no further tool and no network. After a change in `bombe-scene` run
+
+```bash
+scripts/build-bombe-scene.sh
+```
+
+which needs the network the first time, for its tools. The test
+`the_built_scene_matches_its_source` fails when it was forgotten or when a built file was edited by
+hand; `scripts/build-bombe-scene.sh --check` rebuilds and compares every byte. The machine's four
+colour values (cabinet, drum face, light, shadow strength) are `SceneColors` in
+`bombe_bg/scene_file.rs`; every shade in the scene follows from them.
+
+| File | What it holds |
+|---|---|
+| `crates/ui/src/bombe_bg.rs` | the component: when it runs, what stays on screen, the log line |
+| `crates/ui/src/bombe_bg/saved.rs`, `settings.rs` | the saved settings and their rows in Settings |
+| `crates/ui/src/bombe_bg/scene_file.rs` | the built files, the four colours, the scripts for the web view |
+| `crates/ui/assets/bombe/host.js` | the page's side, written by hand: loads the scene once and passes the settings on |
+| `crates/ui/bombe-scene/src/stage.rs` | the loop, and everything that ends it |
+| `crates/ui/bombe-scene/src/budget.rs`, `motion.rs`, `colors.rs` | plain arithmetic, tested with the app |
+
+**Pictures** (`app/bombe-idle` and `app/bombe-running` in the gallery) show one fixed frame:
+`picture_script` holds the scene at second 12 without drift.
+
+**Measuring it on a Mac.** None of this can be measured on a machine without a graphics chip.
+
+Frame time, idle cost and the time to the first picture, in Chrome (`"hardware": true` must be in the
+answer):
+
+```bash
+cargo run -p camerata-ui -- gallery target/gallery
+```
+
+```bash
+node scripts/measure-bombe.mjs target/gallery/app/bombe-idle.html
+```
+
+The app itself draws in WebKit. Start it with `cargo run -p camerata-ui`, press **Play Preview** in
+Settings, right-click the page, choose **Inspect Element** and run this in the console. It lists the
+milliseconds between frames over ten seconds; `effects` in the second line says whether the budget
+held:
+
+```js
+s = await camerataBombe.scene(); s.take_frame_log(); await new Promise((r) => setTimeout(r, 10000)); [...s.take_frame_log()].filter((_, i) => i % 2 === 0)
+JSON.parse(s.probe())
+```
+
+The graphics chip's use, thirty seconds each with the Bombe off, idle and in preview, nothing else on
+screen moving:
+
+```bash
+sudo powermetrics --samplers gpu_power -i 1000 -n 30 | grep -E "GPU (HW active|idle) residency|GPU Power"
+```
+
+The start time, before (`git worktree add ../camerata-before ab166bff0`) and after, five starts each.
+Build first, then start the app with the time of the start in front:
+
+```bash
+cargo build -p camerata-ui && python3 -c 'import time; print("started", round(time.time() * 1000))' && cargo run -p camerata-ui
+```
+
+In the console of the app's inspector, the first line less the time printed is the start time. The
+second line, after the change only, is how long the first picture of the Bombe took:
+
+```js
+Math.round(performance.timeOrigin + performance.getEntriesByName('first-contentful-paint')[0].startTime)
+performance.getEntriesByName('bombe-first-picture')[0]
+```
 
 **Letting the Bombe show through.** The chat panel and the in-app terminal are slightly translucent
 (frosted): each uses an `rgba` background plus a `backdrop-filter: blur(...)` so the machine glows

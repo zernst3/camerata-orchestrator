@@ -19,6 +19,7 @@ window.camerataBombe = window.camerataBombe || (() => {
   return {
     // `base64` is scene.wasm; `glue` returns the functions of scene.js.
     load(base64, glue) {
+      if (!loaded) performance.mark('bombe-load');
       loaded = loaded || (async () => {
         const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
         const scene = glue();
@@ -37,6 +38,10 @@ window.camerataBombe = window.camerataBombe || (() => {
       run = mine;
       const tell = (what, why) => {
         if (run !== mine) return;
+        // How long the first picture took, for docs/TECHNICAL.md's measurements.
+        if (what === 'drawn' && !performance.getEntriesByName('bombe-first-picture').length) {
+          performance.measure('bombe-first-picture', 'bombe-load');
+        }
         report(what, why);
         if (what === 'plain') {
           run = null;

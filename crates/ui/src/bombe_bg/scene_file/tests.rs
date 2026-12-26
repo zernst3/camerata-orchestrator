@@ -96,6 +96,56 @@ fn the_built_scene_stays_small() {
     assert!(kib <= 512, "{kib} KiB");
 }
 
+/// The crates compiled into the scene are the lock file's, and the notices name them as they are.
+#[test]
+fn the_notices_name_the_crates_of_the_scene_at_their_locked_versions() {
+    let read = |path: &str| std::fs::read_to_string(root().join(path)).expect(path);
+    let lock = read("crates/ui/bombe-scene/Cargo.lock");
+    let notices = read("docs/THIRD_PARTY_NOTICES.md");
+    let section = notices
+        .split("## The Bombe background")
+        .nth(1)
+        .expect("the notices' section on the scene");
+    // Used while compiling only, or not on this target: nothing of them is in the file.
+    let not_in_the_file = lock_only(section, &lock);
+    assert_eq!(
+        not_in_the_file,
+        [
+            "autocfg",
+            "bumpalo",
+            "crunchy",
+            "open-enum-derive",
+            "proc-macro2",
+            "quote",
+            "rustversion",
+            "syn",
+            "thiserror-impl",
+            "version_check",
+            "wasm-bindgen-macro",
+            "wasm-bindgen-macro-support",
+            "zerocopy-derive",
+        ],
+        "name the new crates in docs/THIRD_PARTY_NOTICES.md"
+    );
+}
+
+/// The packages of `lock` that `section` does not name at the locked version.
+fn lock_only(section: &str, lock: &str) -> Vec<String> {
+    lock.split("[[package]]")
+        .skip(1)
+        .filter_map(|package| {
+            let field = |name: &str| {
+                package
+                    .lines()
+                    .find_map(|l| l.strip_prefix(&format!("{name} = \""))?.strip_suffix('"'))
+            };
+            let (name, version) = (field("name")?, field("version")?);
+            let named = section.contains(&format!("`{name}` {version}"));
+            (!named && name != "camerata-bombe-scene").then(|| name.to_string())
+        })
+        .collect()
+}
+
 #[test]
 fn the_app_and_the_scene_agree_on_the_defaults() {
     let (app, scene) = (SceneColors::TODAY, colors::Colors::default());

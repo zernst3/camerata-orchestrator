@@ -1,6 +1,6 @@
 # Third-party notices
 
-Camerata does not ship the programs and packages below. It downloads each one on first use, from the source named in its row, into its own tooling folder (see `docs/USER_GUIDE.md`, "Camerata installs every scan tool itself"), and runs it there as a separate program. Each download keeps the license files its release carries. `lzma-rs` and the gitoxide crates in the last section are the exception: they are Rust libraries compiled into Camerata.
+Camerata does not ship the programs and packages below. It downloads each one on first use, from the source named in its row, into its own tooling folder (see `docs/USER_GUIDE.md`, "Camerata installs every scan tool itself"), and runs it there as a separate program. Each download keeps the license files its release carries. `lzma-rs`, the gitoxide crates and the crates of the Bombe background in the last two sections are the exception: they are Rust libraries compiled into Camerata.
 
 The license of each package is the one its own release metadata declares (`package-lock.json` for npm packages; the package index's metadata for Python packages, as written there, or the project's LICENSE file where the metadata names none). The table is checked against the pins, the lockfile and the requirements by `crates/server/src/pinned_tools/notices_tests.rs`, so a version bump that forgets this file fails the build.
 
@@ -272,3 +272,21 @@ Every crate gitoxide added to `Cargo.lock`, by license. Each one passes the lice
 
 Two crates already in the lock moved up to the minimum gitoxide requires: `libc` 0.2.186 to
 0.2.191 and `memmap2` 0.9.10 to 0.9.11.
+
+## The Bombe background: three-d and the crates it needs
+
+The 3D scene behind the app (`crates/ui/bombe-scene`) is drawn by **three-d**
+(<https://github.com/asny/three-d>), copyright Asger Nyman Christiansen and its contributors. The
+crates below are compiled into `crates/ui/assets/bombe/scene.wasm`; their versions are those of
+`crates/ui/bombe-scene/Cargo.lock`, which is separate from the app's own.
+
+| License | Crates |
+|---|---|
+| MIT | `three-d` 0.19.0, `three-d-asset` 0.10.0, `libm` 0.2.16, `slab` 0.4.12 |
+| MIT OR Apache-2.0 | `cfg-if` 1.0.5, `futures-core` 0.3.34, `futures-task` 0.3.34, `futures-util` 0.3.34, `half` 2.7.1, `js-sys` 0.3.99, `num-traits` 0.2.19, `once_cell` 1.21.4, `pin-project-lite` 0.2.19, `thiserror` 2.0.21, `wasm-bindgen` 0.2.122, `wasm-bindgen-shared` 0.2.122, `web-sys` 0.3.99 |
+| Apache-2.0 | `approx` 0.4.0, `cgmath` 0.18.0, `open-enum` 0.5.3 |
+| MIT OR Apache-2.0 OR Zlib | `glow` 0.17.0 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | `zerocopy` 0.8.66 |
+| BSD-3-Clause | `instant` 0.1.13 |
+| Zlib | `slotmap` 1.1.1 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | `unicode-ident` 1.0.27 |

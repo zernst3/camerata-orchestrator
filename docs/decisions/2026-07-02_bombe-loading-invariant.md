@@ -78,6 +78,12 @@ dimension guards it at review time for cross-cutting stories; mechanical enforce
 (grep for `spawn` or known AI client calls without an adjacent `LoadingGuard`) can be
 added to CI if the pattern recurs.
 
+## Since then
+
+2026-12-26 (#1176): the machine is drawn in 3D (`docs/TECHNICAL.md`, "The Bombe background"). This rule
+is unchanged: the same guard and the same count decide when it runs, and `.bombe-running` still says
+so.
+
 ## Files touched
 
 - `crates/ui/src/loading.rs` — `LoadingGuard` RAII definition (pre-existing)
