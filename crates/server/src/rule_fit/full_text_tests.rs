@@ -410,7 +410,11 @@ async fn the_spend_limit_and_stop_hold_before_the_check() {
             let judge = Arc::new(proposing());
             let (report, _) = run.attempt(&judge).await;
             assert!(judge.asked().is_empty(), "{way:?} {stop}");
-            assert_eq!(judge.checked(), [run.names.clone()], "{way:?} {stop}");
+            assert_eq!(
+                judge.checked(),
+                std::slice::from_ref(&run.names),
+                "{way:?} {stop}"
+            );
             assert_eq!(report.ledger.rule_fit().tally(), (3, 0, 0));
         }
     }
@@ -583,7 +587,7 @@ async fn a_check_that_answers_nothing_files_nothing() {
         let judge = Arc::new(proposing().checking(|_, items| every(items, "covered")));
         let (report, _) = run.attempt(&judge).await;
         assert!(judge.asked().is_empty(), "{way:?}");
-        assert_eq!(judge.checked(), [run.names.clone()], "{way:?}");
+        assert_eq!(judge.checked(), std::slice::from_ref(&run.names), "{way:?}");
         assert_eq!(report.ledger.rule_fit().tally(), (2, 0, 0), "{way:?}");
     }
 }

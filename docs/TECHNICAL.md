@@ -11701,7 +11701,7 @@ a bad list is not a fit, and that `null` is always safe.
   (466 inspectable rules). The texts of all eight listed rules in the first call would add about
   45,000 input tokens for ten ids; the check adds at most about 14,000 input and 1,400 output tokens
   for ten ids, and nothing for an id with no proposal. At the default model's list price that is at
-  most about $0.06 for ten ids.
+  most about $0.04 for ten ids.
 * **An id left between the two calls** (the spend limit, Stop, an outage) is not judged; its decision
   keeps the named rule (`RuleFitDecision::proposed`), and a resume or a recheck goes straight to the
   check. Neither the proposal nor a check that was answered is paid for twice.
