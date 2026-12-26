@@ -86,6 +86,11 @@ mod limits_settings;
 #[path = "clickthrough/dependency_upgrade.rs"]
 mod dependency_upgrade;
 
+/// A project with an inspection says so on its card, with its number of repositories.
+#[path = "clickthrough/project_card.rs"]
+mod project_card;
+
+
 /// #487: the app names the deep tier "Deep security review", as the client package does.
 #[path = "clickthrough/deep_tier_label.rs"]
 mod deep_tier_label;

@@ -17222,6 +17222,11 @@ release (the cockpit itself now calls the new ones). The scan screen offers the 
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
 
+**What a project's card says.** The Projects home reads the same list for every project at once
+(`projects_home.rs` `read_inspections`). `ui_core::project_inspection::InspectionStand` turns it into
+the card's words and its number of repositories when the project has inspections and nothing
+onboarded yet; a list that could not be read says so and never reads as "not yet onboarded".
+
 **Every inspection of a project, opened again (#1189).** `GET /api/projects/:id/inspection-history`
 (`inspection_history.rs`) answers one page of the project's inspections, newest first: the rows of the
 inspection store (one per run; a resumed run records its report again and the newest record is the

@@ -450,9 +450,14 @@ machine. Each repo a project references must resolve to a local git checkout (se
 
 A **project** holds its repos, ruleset and onboarded state. From the **Projects** home the operator can:
 - **Create** a project (just a name to start).
+  Each card says where the project stands and how many repositories it has. A project with an
+  inspection says so even before its onboarding is completed ("inspected", "inspected in part",
+  "inspection running" or "inspection not finished"), with the number of repositories inspected.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
-  that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
-  you left off** or **Start over** (start over throws away the unfinished draft only).
+  that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
+  Start over throws away the unfinished draft only, stands apart from the other buttons and asks once
+  more (**Confirm: clear and start over**). The dialog is called **This project has an inspection**
+  when there is one, and **Onboarding in progress** otherwise.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
   Run limits that travel (§17, Limits). It does **not** include local paths, the operator's
@@ -6547,7 +6552,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Projects home | **Create & open**, project name field | 1 |
 | Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
-| Projects home | "Onboarding in progress": **Continue where you left off**, **Start over** | 3 |
+| Projects home | "Onboarding in progress" or "This project has an inspection": **Continue where you left off**, **Start over** (**Confirm: clear and start over**) | 1, 3 |
 | Projects home | "Want a guided first inspection?" **Guide me**, **No thanks** | 2a |
 | Nav | **← Projects**, Inspection, Governed Development, Rules, Routines, Repository Workspace, Design Canvas, Docs, Settings | 2 |
 | Nav row | Usage meter (click to expand), rate-limit badge | 16 |

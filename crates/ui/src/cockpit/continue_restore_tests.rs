@@ -270,6 +270,8 @@ async fn start_over_stays_on_the_prompt_until_the_draft_is_cleared() {
     open_the_project(&mut vdom, &mut w).await;
 
     w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 100).await;
+    w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 600).await;
     assert_eq!(
         toast_messages(),
@@ -283,8 +285,81 @@ async fn start_over_stays_on_the_prompt_until_the_draft_is_cleared() {
         .mount(&server)
         .await;
     w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 100).await;
+    w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 600).await;
     assert!(!dioxus_ssr::render(&vdom).contains("Onboarding in progress"));
+}
+
+/// The answer of a project's inspections route: one complete inspection over two repositories.
+fn one_inspection() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "project_id": "p-2", "total": 1, "matching": 1, "page": 1, "per_page": 20, "pages": 1,
+        "counts": { "complete": 1, "stopped": 0, "failed": 0, "running": 0 },
+        "repos": ["acme/api", "acme/web"],
+        "rows": [{ "id": "insp-1", "started": "2026-12-02T10:05:00Z", "state": "complete",
+            "repos": ["acme/api", "acme/web"], "major_problems": 1, "can_open": true,
+            "latest": true, "packaged": false }]
+    }))
+}
+
+/// A project holds no repository and nothing onboarded until its onboarding is completed. Its
+/// card still says that it was inspected, with the number of repositories inspected, and the way
+/// that throws the draft away asks once more before it does.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_project_with_an_inspection_says_so_and_start_over_asks_once_more() {
+    let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])),
+    })))
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "id": "p-1", "name": "Inspected" }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p-1/inspection-history"))
+        .respond_with(one_inspection())
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+
+    let text = visible_text(&dioxus_ssr::render(&vdom));
+    assert!(
+        text.contains("2 repo(s)"),
+        "the inspected repositories count: {text}"
+    );
+    assert!(text.contains("inspected"), "{text}");
+    assert!(!text.contains("not yet onboarded"), "{text}");
+
+    w.click(&vdom, "open-project");
+    pump(&mut vdom, &mut w, 600).await;
+    let text = visible_text(&dioxus_ssr::render(&vdom));
+    assert!(text.contains("This project has an inspection"), "{text}");
+
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 300).await;
+    let cleared = async || {
+        let asked = server.received_requests().await.unwrap();
+        asked
+            .iter()
+            .any(|r| r.url.path() == "/api/onboard/draft/clear")
+    };
+    assert!(!cleared().await, "one press clears nothing");
+    let text = visible_text(&dioxus_ssr::render(&vdom));
+    assert!(text.contains("Confirm: clear and start over"), "{text}");
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 300).await;
+    assert!(cleared().await, "the second press does");
 }
 
 fn window() -> Element {
@@ -319,6 +394,8 @@ async fn the_window_keeps_the_data_folder_it_opened_on() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", theirs.uri());
     w.click(&vdom, "open-project");
     pump(&mut vdom, &mut w, 600).await;
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 100).await;
     w.click(&vdom, "start-over");
     pump(&mut vdom, &mut w, 600).await;
     let asked = theirs.received_requests().await.unwrap();

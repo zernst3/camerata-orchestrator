@@ -2047,6 +2047,8 @@ html, body {
 .onboard-leave-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 /* Drop btn-run's standalone bottom margin so the primary lines up with the secondary. */
 .onboard-leave-actions .btn-run { margin-bottom: 0; }
+/* The button that throws work away stands at the other end of the row. */
+.onboard-leave-actions .onboard-leave-apart { margin-right: auto; }
 /* Pre-audit cost estimate card: the price of the configured scan, before running it. */
 .audit-cost { margin: 12px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .audit-cost-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
