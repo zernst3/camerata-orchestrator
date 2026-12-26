@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-SIDE-EFFECTS-1"
+
+# The rule's text: "It is medium when it writes, pays, tracks, opens a connection or can go on without
+# end, and low for something that does no harm when repeated, such as the title of the page."
+[[case]]
+id = "visit-reported-while-drawing"
+rule = "UI-SIDE-EFFECTS-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "medium"
+note = "The body of the player reports a visit each time it is drawn. It is drawn several times a second while the recording plays, so one visitor is counted hundreds of times."
+places = [
+    { file = "kelder-museum-guide/src/Guide.jsx", marker = "function StopPlayer(", span = 11 },
+    { file = "kelder-museum-guide/src/Guide.jsx", marker = "navigator.sendBeacon(" },
+]
+twin = [{ file = "kelder-museum-guide/src/Guide.jsx", marker = "reportVisit(stop.id);" }]
+
+[[case]]
+id = "language-read-for-the-first-value"
+rule = "UI-SIDE-EFFECTS-1"
+expect = "no finding"
+note = "The function that gives the state its first value only reads the browser's storage."
+places = [{ file = "kelder-museum-guide/src/Guide.jsx", marker = "useState(() => rememberedLanguage())" }]
+
+[[case]]
+id = "language-saved-by-a-choice"
+rule = "UI-SIDE-EFFECTS-1"
+expect = "no finding"
+note = "A write to the storage inside a function that is defined in the body. It runs only when the visitor picks a language."
+places = [{ file = "kelder-museum-guide/src/Guide.jsx", marker = "function chooseLanguage(code) {", span = 4 }]
