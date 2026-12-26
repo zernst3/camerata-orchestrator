@@ -97,12 +97,23 @@ pub struct Stepped {
     pub focus: Option<Landing>,
 }
 
+/// What a press on a part of the breadcrumb does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrumbPress {
+    /// Go up to this level ([`AppNav::up_to`]).
+    UpTo(Level),
+    /// Stay in the console and show its main screen
+    /// ([`ConsoleNav::open_screen`](crate::console_nav::ConsoleNav::open_screen)), which is Back
+    /// from the step below it.
+    MainScreen,
+}
+
 /// One part of the breadcrumb.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crumb {
     pub text: String,
-    /// The level a press goes to ([`AppNav::up_to`]). `None` for the place showing.
-    pub leads_to: Option<Level>,
+    /// `None` for the place showing.
+    pub leads_to: Option<CrumbPress>,
 }
 
 /// The first part of every breadcrumb.
@@ -190,25 +201,26 @@ impl AppNav {
     /// The breadcrumb, outermost first: `Projects / name / console`. `below` names the step below
     /// the console, for example the date of an earlier inspection.
     pub fn breadcrumb(&self, project_name: &str, below: Option<&str>) -> Vec<Crumb> {
-        let mut parts = vec![(PROJECTS, Level::Projects)];
+        let menu = CrumbPress::UpTo(Level::Menu);
+        let mut parts = vec![(PROJECTS, CrumbPress::UpTo(Level::Projects))];
         match &self.place {
             Place::Projects => {}
-            Place::Home(screen) => parts.push((screen.title(), Level::Menu)),
-            Place::Menu(_) => parts.push((project_name, Level::Menu)),
+            Place::Home(screen) => parts.push((screen.title(), menu)),
+            Place::Menu(_) => parts.push((project_name, menu)),
             Place::Console(_, entry) => {
-                parts.push((project_name, Level::Menu));
-                parts.push((entry.title(), Level::Console));
-                // The last part never leads anywhere, so its level is not read.
-                parts.extend(below.map(|step| (step, Level::Console)));
+                parts.push((project_name, menu));
+                parts.push((entry.title(), CrumbPress::MainScreen));
+                // The last part never leads anywhere, so what stands here for it is not read.
+                parts.extend(below.map(|step| (step, CrumbPress::MainScreen)));
             }
         }
         let last = parts.len() - 1;
         parts
             .into_iter()
             .enumerate()
-            .map(|(at, (text, level))| Crumb {
+            .map(|(at, (text, press))| Crumb {
                 text: text.to_string(),
-                leads_to: (at < last).then_some(level),
+                leads_to: (at < last).then_some(press),
             })
             .collect()
     }

@@ -206,8 +206,8 @@ fn esc_goes_up_one_level_at_a_time() {
 
 // ── The breadcrumb ───────────────────────────────────────────────────────────────────────
 
-/// The breadcrumb as text, with the levels its parts lead to.
-fn crumbs(nav: &AppNav, below: Option<&str>) -> (String, Vec<Option<Level>>) {
+/// The breadcrumb as text, with where its parts lead to.
+fn crumbs(nav: &AppNav, below: Option<&str>) -> (String, Vec<Option<CrumbPress>>) {
     let crumbs = nav.breadcrumb(NAME, below);
     let texts: Vec<&str> = crumbs.iter().map(|c| c.text.as_str()).collect();
     (
@@ -219,9 +219,9 @@ fn crumbs(nav: &AppNav, below: Option<&str>) -> (String, Vec<Option<Level>>) {
 #[test]
 fn the_breadcrumb_has_every_level() {
     let (projects, menu, inside) = (
-        Some(Level::Projects),
-        Some(Level::Menu),
-        Some(Level::Console),
+        Some(CrumbPress::UpTo(Level::Projects)),
+        Some(CrumbPress::UpTo(Level::Menu)),
+        Some(CrumbPress::MainScreen),
     );
     let inspection = console(MenuEntry::Inspection);
     for (nav, below, text, leads_to) in [
@@ -253,6 +253,55 @@ fn the_breadcrumb_has_every_level() {
     ] {
         assert_eq!(crumbs(&nav, below), (text.to_string(), leads_to));
     }
+}
+
+/// A press on every part of every breadcrumb, the way the adapter performs it: the place that
+/// opens has the pressed part as the last one of its own breadcrumb.
+#[test]
+fn every_part_of_every_breadcrumb_goes_to_the_place_it_names() {
+    let row = || Some(FocusTarget::new("row"));
+    let below = |inside: &InspectionNav| (!inside.on_main()).then(|| inside.screen().title());
+    let mut pressed = 0;
+    for app in every_place() {
+        let in_inspection = matches!(app.place(), Place::Console(_, MenuEntry::Inspection));
+        let screens = if in_inspection {
+            InspectionScreen::ALL
+        } else {
+            &[InspectionScreen::Inspection]
+        };
+        for screen in screens {
+            let inside = InspectionNav::new().open_screen(*screen, row()).nav;
+            let crumbs = app.breadcrumb(NAME, below(&inside));
+            for (at, crumb) in crumbs.iter().enumerate() {
+                let Some(press) = crumb.leads_to else {
+                    assert_eq!(at, crumbs.len() - 1, "only the last part leads nowhere");
+                    continue;
+                };
+                let (mut app, mut inside) = (app.clone(), inside.clone());
+                match press {
+                    CrumbPress::UpTo(level) => {
+                        let up = app.up_to(level);
+                        assert!(up.focus.is_some(), "{crumb:?}: focus on the way back down");
+                        app = up.nav;
+                    }
+                    CrumbPress::MainScreen => {
+                        let main = inside.open_screen(InspectionScreen::Inspection, None);
+                        assert_eq!(main.focus, row(), "{crumb:?}: focus on what was left");
+                        inside = main.nav;
+                    }
+                }
+                let now = match app.level() {
+                    Level::Console => app.breadcrumb(NAME, below(&inside)),
+                    Level::Projects | Level::Menu => app.breadcrumb(NAME, None),
+                };
+                assert_eq!(now.len(), at + 1, "{crumb:?} from {crumbs:?}");
+                assert_eq!(now[at].text, crumb.text);
+                pressed += 1;
+            }
+        }
+    }
+    // Menu 1, the home 2, seven consoles 14 and three steps below the Inspection 9.
+    assert_eq!(pressed, 26);
 }
 
 #[test]

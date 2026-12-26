@@ -16201,7 +16201,8 @@ page under it: every new window has to be a `Layer`.
 is: Projects, a screen of the home, a project's menu or one of its consoles. `up()` goes one level
 up, `up_to(level)` follows the breadcrumb, and both answer what gets the focus there (`Landing`: the
 project's card or the menu entry that was left). `breadcrumb(name, below)` gives
-`Projects / name / console` and the step below it. `saved()` is written down at every move and
+`Projects / name / console` and the step below it, each part with what a press does (`CrumbPress`):
+up to a level, or to the console's main screen, which is `ConsoleNav::open_screen`. `saved()` is written down at every move and
 `reopen()` opens it after a crash; Exit writes `SavedPlace::after_exit()`, so the next start is on
 Projects. A project that is gone opens Projects and a console that is off or closed opens the menu.
 `project_menu` gives the entries of the menu and why one is closed, and `inspection_strip` the words
