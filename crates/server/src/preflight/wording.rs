@@ -1876,26 +1876,25 @@ mod tests {
             / 1_000_000.0
     }
 
+    /// Each judge call, the check of the rules it names, and five more of each in a hundred for
+    /// the second calls about items a reply left open.
+    fn rule_fit_cost(calls: usize, model: &str) -> f64 {
+        1.05 * (stage_cost(calls, 11_000.0, 1_000.0, model)
+            + stage_cost(calls, 14_000.0, 1_400.0, model))
+    }
+
     /// The pre-flight estimate prices the rule fit judge from the assumed problems, at the model
     /// the stage calls and the tokens its calls use, and names its share in the text.
     #[test]
     fn the_estimate_prices_the_rule_fit_judge_from_assumed_problems() {
-        use camerata_ui_core::scan::{
-            DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-        };
+        use camerata_ui_core::scan::{DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL};
         let repos = [repo(26_544, 20)];
         let pf_inputs = agent_inputs(&repos, None);
         let p = build_agent_finder(&pf_inputs, None, FINDER);
         let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
         assert!(problems > 0, "the assumed problems: {problems}");
         let calls = problems.div_ceil(RULE_FIT_IDS_PER_CALL);
-        let want = stage_cost(
-            calls,
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-            &pf_inputs.rule_fit_model,
-        );
+        let want = rule_fit_cost(calls, &pf_inputs.rule_fit_model);
         let dup = stage_cost(
             DUPLICATE_CHECK_FIT.calls(problems),
             DUPLICATE_CHECK_FIT.input_tokens_per_call,
@@ -1921,12 +1920,7 @@ mod tests {
         let mut dear = agent_inputs(&repos, None);
         dear.rule_fit_model = "claude-opus-5-5".into();
         let dear_p = build_agent_finder(&dear, None, FINDER);
-        let dear_want = stage_cost(
-            calls,
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-            "claude-opus-5-5",
-        );
+        let dear_want = rule_fit_cost(calls, "claude-opus-5-5");
         assert!(dear_want > want);
         assert!(
             dear_p
@@ -1942,12 +1936,7 @@ mod tests {
         let (_, _, more_problems) = later_of(&bigger_inputs, &bigger[0]);
         assert!(more_problems > problems);
         let more_calls = more_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
-        let more_want = stage_cost(
-            more_calls,
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-            &bigger_inputs.rule_fit_model,
-        );
+        let more_want = rule_fit_cost(more_calls, &bigger_inputs.rule_fit_model);
         assert!(more_want > want);
         let bigger_p = build_agent_finder(&bigger_inputs, None, FINDER);
         assert!(
@@ -1969,10 +1958,7 @@ mod tests {
     /// the stage calls and the tokens its calls use, and names its share in the text.
     #[test]
     fn the_estimate_prices_the_duplicate_check_from_assumed_problems() {
-        use camerata_ui_core::scan::{
-            DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
-        };
+        use camerata_ui_core::scan::{DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL};
         let repos = [repo(26_544, 20)];
         let pf_inputs = agent_inputs(&repos, None);
         let p = build_agent_finder(&pf_inputs, None, FINDER);
@@ -1984,10 +1970,8 @@ mod tests {
             DUPLICATE_CHECK_FIT.output_tokens_per_call,
             &pf_inputs.duplicate_check_model,
         );
-        let rule_fit = stage_cost(
+        let rule_fit = rule_fit_cost(
             problems.div_ceil(RULE_FIT_IDS_PER_CALL),
-            RULE_FIT_INPUT_TOKENS_PER_CALL,
-            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
             &pf_inputs.rule_fit_model,
         );
         let finder =

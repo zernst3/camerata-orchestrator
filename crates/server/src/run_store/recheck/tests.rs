@@ -3915,6 +3915,9 @@ async fn recheck_fit(
 /// other request.
 fn fit_judge() -> Counting {
     Counting::with(|req| {
+        if crate::rule_fit::judge::is_check_request(req) {
+            return crate::rule_fit::judge::every_check(&req.prompt, "covered");
+        }
         if !crate::rule_fit::judge::is_judge_request(req) {
             return "I cannot give verdicts for these.".to_string();
         }
@@ -4003,7 +4006,7 @@ async fn a_saved_run_rechecks_with_the_engines_rule_fit_and_zero_calls() {
     assert!(
         done.lines.iter().any(|l| l.contains(
             "1 finder-named id(s) have no decision; `--judge-rule-fits` asks the judge about \
-             them in 1 call(s)"
+             them in 1 call(s), and at most as many again"
         )),
         "{:?}",
         done.lines
@@ -4022,7 +4025,11 @@ async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_
     let done = recheck_fit(&saved, &library, true, &llm)
         .await
         .expect("the recheck passes");
-    assert_eq!(llm.calls(), 1, "one call for the one undecided id");
+    assert_eq!(
+        llm.calls(),
+        2,
+        "one call for the one undecided id, and the check"
+    );
     let Rechecked {
         report,
         store,
@@ -4039,7 +4046,7 @@ async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_
     assert_eq!(d.outcome, crate::rule_fit::FitOutcome::Fit);
     assert_eq!(d.rule_id, "ARCH-UNBOUNDED-QUERY-1");
     assert_eq!(d.model, "claude-sonnet-5-5");
-    assert_eq!(report.ledger.rule_fit().calls, 1);
+    assert_eq!(report.ledger.rule_fit().calls, 2);
     assert_eq!(
         row_of(&report, "AI-PAGINATION-ABSENT").group_path[1],
         "rule:ARCH-UNBOUNDED-QUERY-1"
@@ -4047,7 +4054,7 @@ async fn the_judges_decisions_are_recorded_on_the_run_and_the_next_recheck_asks_
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("1 judge call(s) on claude-sonnet-5-5")),
+            .any(|l| l.contains("2 judge call(s) on claude-sonnet-5-5")),
         "{lines:?}"
     );
     assert!(report.ledger.fix_merge().unwrap().is_integral());
@@ -4158,6 +4165,9 @@ async fn a_failed_judge_call_leaves_the_run_incomplete_and_the_next_recheck_retr
     let seen = asked.clone();
     let llm = Counting::with(move |req| {
         seen.lock().unwrap().push_str(&req.prompt);
+        if crate::rule_fit::judge::is_check_request(req) {
+            return crate::rule_fit::judge::every_check(&req.prompt, "covered");
+        }
         serde_json::json!({"items": [{
             "n": 1,
             "rule": "ARCH-UNBOUNDED-QUERY-1",
@@ -4168,7 +4178,7 @@ async fn a_failed_judge_call_leaves_the_run_incomplete_and_the_next_recheck_retr
     let done = recheck_fit(&saved, &library, true, &llm)
         .await
         .expect("the recheck passes");
-    assert_eq!(llm.calls(), 1, "only the id left not judged is asked about");
+    assert_eq!(llm.calls(), 2, "only the id left not judged is asked about");
     let asked = asked.lock().unwrap();
     assert!(asked.contains("AI-PAGINATION-ABSENT"));
     assert!(
@@ -4206,10 +4216,10 @@ async fn a_recheck_asks_the_judge_on_the_model_the_run_pinned() {
     let done = recheck_fit(&saved, &library, true, &llm)
         .await
         .expect("the recheck passes");
-    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.calls(), 2);
     assert_eq!(
         llm.models.lock().unwrap().as_slice(),
-        ["claude-opus-5-5"],
+        ["claude-opus-5-5", "claude-opus-5-5"],
         "the pinned model was asked"
     );
     let d = done
@@ -4331,7 +4341,7 @@ async fn a_client_recheck_without_the_judge_is_refused_while_ids_are_not_judged(
     let done = recheck_saved_run(&with_flag, Some(&llm), &mut |_| {})
         .await
         .expect("the client recheck with the flag goes ahead");
-    assert_eq!(llm.calls(), 1);
+    assert_eq!(llm.calls(), 2);
     assert!(
         done.report.incomplete_reasons().is_empty(),
         "{:?}",

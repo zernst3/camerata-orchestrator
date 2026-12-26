@@ -1353,6 +1353,8 @@ pub fn candidates_of_saved_run(run_id: &str) -> Result<RuleCandidateList, String
 }
 
 #[cfg(test)]
+mod full_text_tests;
+#[cfg(test)]
 mod item_by_item_tests;
 #[cfg(test)]
 mod tests;

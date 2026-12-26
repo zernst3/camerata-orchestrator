@@ -746,7 +746,13 @@ pub(crate) async fn run_judge(
         };
         let why = format!("the rule fit judge did not run: {why}");
         return JudgeRun {
-            decisions: items.iter().map(|i| not_judged(&i.id.id, &why)).collect(),
+            decisions: items
+                .iter()
+                .map(|i| RuleFitDecision {
+                    proposed: i.proposed.clone().unwrap_or_default(),
+                    ..not_judged(&i.id.id, &why)
+                })
+                .collect(),
             notes: vec![why.clone()],
             replayed: 0,
             failure: Some(JudgeFailure {
@@ -965,6 +971,21 @@ pub fn stand_in_response(req: &LlmRequest) -> Option<LlmResponse> {
         or_cache_discount: None,
         truncated: false,
     })
+}
+
+/// The reply that gives every check of `prompt` one verdict (tests only).
+#[cfg(test)]
+pub(crate) fn every_check(prompt: &str, verdict: &str) -> String {
+    let items: Vec<serde_json::Value> = prompt
+        .lines()
+        .filter_map(|l| l.strip_prefix("Item ")?.parse::<usize>().ok())
+        .map(|n| {
+            serde_json::json!({
+                "n": n, "verdict": verdict, "words": "", "reason": "the text says so"
+            })
+        })
+        .collect();
+    serde_json::json!({ "items": items }).to_string()
 }
 
 /// The block's record of an older run's ids, for the dry run: how many ids the judge would be
