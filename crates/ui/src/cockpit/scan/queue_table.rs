@@ -238,7 +238,7 @@ pub(in crate::cockpit) fn finding_columns(
         .sortable()
         .initial_width(80.0),
         ColumnDef::new(ColumnId("snippet"), "Snippet", |f: &FindingView| {
-            CellValue::Text(f.snippet.clone())
+            CellValue::Text(f.code_shown().to_string())
         })
         .initial_width(380.0),
         // #454: ask the chat about this row. The button is the row renderer's (`FindingsTable`).

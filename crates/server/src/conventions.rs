@@ -896,6 +896,11 @@ fn has_departing_finder_row(c: &RuleConvention, rows: &[Finding]) -> bool {
     })
 }
 
+/// The end of the sentence about a convention every place follows.
+const ZERO_VIOLATIONS: &str = "Zero violations were observed in this inspection.";
+/// The same end as an inspection saved before that wording wrote it.
+const ZERO_VIOLATIONS_BEFORE: &str = "Zero violations were observed this scan.";
+
 /// What an inspection says about a convention that has no departure. `others` places follow another
 /// option, so only with none of them is the convention followed "consistently".
 pub(crate) fn followed_sentence(
@@ -905,9 +910,7 @@ pub(crate) fn followed_sentence(
     others: usize,
 ) -> String {
     if others == 0 {
-        format!(
-            "The codebase consistently follows \"{label}\" for {rule_id}. Zero violations were observed in this inspection."
-        )
+        format!("The codebase consistently follows \"{label}\" for {rule_id}. {ZERO_VIOLATIONS}")
     } else if followed > others {
         format!("The codebase mostly follows \"{label}\" for {rule_id}.")
     } else {
@@ -969,13 +972,18 @@ impl OtherPlaces {
 
 /// Fill in what a convention's row leaves out and its rule's record knows: how many places were
 /// checked, how many do it another way, and whether the convention differs from the rule's
-/// default. A row that called such a convention consistent gets the true sentence. The scan ends
-/// here, and so does the loading of a saved inspection. A second pass changes nothing.
+/// default. A row that called such a convention consistent gets the true sentence, whichever of
+/// the two endings it was saved with ([`ZERO_VIOLATIONS_BEFORE`] is put in today's words first).
+/// The scan ends here, and so does the loading of a saved inspection. A second pass changes
+/// nothing.
 pub(crate) fn complete_observed_rows(rows: &mut [Finding], conventions: &[RuleConvention]) {
     for f in rows.iter_mut() {
         let Some(FindingKind::ConventionObserved(kind)) = &mut f.kind else {
             continue;
         };
+        if f.detail.contains(ZERO_VIOLATIONS_BEFORE) {
+            f.detail = f.detail.replace(ZERO_VIOLATIONS_BEFORE, ZERO_VIOLATIONS);
+        }
         let Some(c) = conventions
             .iter()
             .find(|c| c.repo == f.repo && same_rule(&c.rule_id, &f.rule_id))
@@ -1115,7 +1123,13 @@ pub fn split_rules_without_choice(conventions: &[RuleConvention]) -> Vec<&RuleCo
 /// Build the records of a report saved before the convention model from what it has (section 9),
 /// then tag its rows. With records already, only the rows of followed conventions are completed
 /// ([`complete_observed_rows`]); a report with no rule that has options is left alone. The rows keep their rule id, site key and any decision; only their kind can change.
+///
+/// A row that said only that nobody settled it gets its problem as its headline here too, so the
+/// review shows it as the package does ([`crate::ai_audit::agent_finder::unsettled`]).
 pub fn upgrade(report: &mut crate::onboard::ScanReport) {
+    for f in &mut report.findings {
+        crate::ai_audit::agent_finder::unsettled::in_todays_words(f);
+    }
     if !report.conventions.is_empty() {
         complete_observed_rows(&mut report.findings, &report.conventions);
         return;
@@ -1129,6 +1143,8 @@ pub fn upgrade(report: &mut crate::onboard::ScanReport) {
             report.recommendations_by_repo.clone()
         };
     if recs.is_empty() {
+        // No convention was counted, but a row can still hold the older ending.
+        complete_observed_rows(&mut report.findings, &[]);
         return;
     }
     let mut out: Vec<RuleConvention> = Vec::new();
@@ -1900,6 +1916,60 @@ mod tests {
         );
         upgrade(&mut report);
         assert_eq!(report.findings[0], row, "a second load changes nothing");
+    }
+
+    /// The sentence word for word as an older inspection saved it.
+    fn saved_before(label: &str) -> String {
+        format!(
+            "The codebase consistently follows \"{label}\" for {RULE}. Zero violations were \
+             observed this scan. Reported so the convention can be adopted as an explicit decision \
+             and enforced going forward."
+        )
+    }
+
+    /// The older ending is corrected like today's: a place that does it another way means the
+    /// convention is not followed consistently.
+    #[test]
+    fn a_saved_row_with_the_older_ending_is_corrected_too() {
+        let c = hearth(true);
+        let mut row = observed_row(&c, &c.options[1].clone());
+        row.detail = saved_before(&c.options[1].label);
+        let mut report = old_report();
+        report.findings = vec![row];
+        report.conventions = vec![c.clone()];
+        upgrade(&mut report);
+        let detail = report.findings[0].detail.clone();
+        assert!(
+            !detail.contains("consistently") && !detail.contains("Zero violations"),
+            "{detail}"
+        );
+        assert!(
+            detail.starts_with(&followed_sentence(&c.options[1].label, RULE, 4, 1)),
+            "{detail}"
+        );
+        assert!(!detail.contains("scan"), "{detail}");
+        upgrade(&mut report);
+        assert_eq!(
+            report.findings[0].detail, detail,
+            "a second load changes nothing"
+        );
+    }
+
+    /// With every place following it, the sentence stands and only its ending is put in today's
+    /// words; the same for a row whose rule has no record.
+    #[test]
+    fn the_older_ending_reads_in_todays_words_when_the_sentence_is_true() {
+        let mut c = hearth(true);
+        c.options[0].count = Some(0);
+        let mut row = observed_row(&c, &c.options[1].clone());
+        row.detail = saved_before(&c.options[1].label);
+        let today = followed_sentence(&c.options[1].label, RULE, 4, 0);
+        for records in [vec![c], Vec::new()] {
+            let mut rows = vec![row.clone()];
+            complete_observed_rows(&mut rows, &records);
+            assert!(rows[0].detail.starts_with(&today), "{}", rows[0].detail);
+            assert!(!rows[0].detail.contains("scan"), "{}", rows[0].detail);
+        }
     }
 
     #[test]

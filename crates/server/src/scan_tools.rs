@@ -47,6 +47,7 @@ use crate::onboard::{CoverageNote, Finding, SelectedRule};
 use crate::tool_provisioning;
 use camerata_rules::Rule;
 
+pub(crate) mod code_line;
 mod eslint;
 mod invoke;
 mod languages;

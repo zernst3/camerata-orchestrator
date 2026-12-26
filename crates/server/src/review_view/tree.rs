@@ -16,7 +16,8 @@ use camerata_api_types::review_view::{
 use super::ReviewComposer;
 use crate::onboard::Finding;
 use crate::report_export::tree_view::prose_flags_of;
-use crate::review_tree::{is_thrown_out_id, NodeKind, NodeLevel, TextSource, TreeNode};
+use crate::report_export::ReviewedReport;
+use crate::review_tree::{is_thrown_out_id, NodeKind, NodeLevel, ReviewTree, TextSource, TreeNode};
 
 /// The rank of a severity for ordering: critical first. An unknown severity sorts last.
 pub fn severity_rank(severity: &str) -> u8 {
@@ -28,6 +29,27 @@ pub fn severity_rank(severity: &str) -> u8 {
         "info" => 4,
         _ => 5,
     }
+}
+
+/// The name of each Fix by its node id: that of the rule group it is called by, the one the workbook
+/// takes too ([`crate::xlsx_export::fix_lead`]), or the title of that group's rule when the group's
+/// name says nothing ([`crate::xlsx_export::vocabulary::name_of_fix`]). A Fix none of whose rule
+/// groups is in the tree has none.
+fn fix_names(
+    reviewed: &ReviewedReport,
+    tree: &ReviewTree,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> std::collections::BTreeMap<String, String> {
+    use crate::xlsx_export::{fix_lead, vocabulary::name_of_fix};
+    let leads = fix_lead::leading_groups(reviewed, &tree.fixes, corpus);
+    tree.fixes
+        .iter()
+        .filter_map(|fix| {
+            let group = leads.get(fix.id.as_str())?;
+            let name = name_of_fix(&group.label, &fix_lead::rule_title(group, corpus));
+            Some((fix.node_id(), name))
+        })
+        .collect()
 }
 
 /// The unit separator, between the parts of a cursor.
@@ -189,6 +211,7 @@ impl<'a> ReviewComposer<'a> {
         let Some(tree) = self.tree else {
             return TreeView {
                 run_id: self.inputs.run_id.to_string(),
+                fix_names: Default::default(),
                 group_reviewed: false,
                 nodes: Vec::new(),
             };
@@ -218,7 +241,9 @@ impl<'a> ReviewComposer<'a> {
                 },
                 why_business: n.why_business.clone(),
                 why_technical: n.why_technical.clone(),
-                flags: n.flags.iter().cloned().chain(prose_flags_of(n)).collect(),
+                flags: camerata_api_types::flag_words::flags_in_words(
+                    n.flags.iter().cloned().chain(prose_flags_of(n)),
+                ),
                 thrown_out: is_thrown_out_id(&n.id),
                 counts: counts
                     .get(n.id.as_str())
@@ -233,6 +258,7 @@ impl<'a> ReviewComposer<'a> {
             run_id: self.inputs.run_id.to_string(),
             group_reviewed: tree.group_reviewed,
             nodes,
+            fix_names: fix_names(self.inputs.reviewed, tree, self.inputs.corpus),
         }
     }
 

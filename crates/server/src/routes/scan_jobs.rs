@@ -1098,6 +1098,7 @@ pub(crate) fn join_repo_previews(
         files,
         root,
     );
+    crate::scan_tools::code_line::record_code_lines(&mut deduped, files, root);
     report.findings.extend(deduped);
 }
 

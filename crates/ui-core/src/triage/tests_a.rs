@@ -1133,3 +1133,26 @@ fn req_pass2_2_informational_rows_cannot_block_the_process_gate() {
         "a scan whose only rows are informational is fully triaged on arrival"
     );
 }
+
+/// A linter's row holds the linter's message where other rows hold code: a screen shows the line
+/// of code, or nothing for an inspection saved before that line was kept.
+#[test]
+fn a_linters_row_shows_its_line_of_code_and_never_the_message() {
+    let row = |tool: serde_json::Value, captures: serde_json::Value| {
+        finding(serde_json::json!({
+            "repo": "acme/web", "path": "src/cart.ts", "line": 2, "rule_id": "no-explicit-any",
+            "severity": "low", "snippet": "Unexpected any.", "detail": "",
+            "preview": true, "preview_tool": tool, "captures": captures,
+        }))
+    };
+    let code = serde_json::json!({ "code_line": "const total: any = load(cart);" });
+    let none = serde_json::json!({});
+    let linter = row("eslint".into(), code.clone());
+    assert_eq!(linter.code_shown(), "const total: any = load(cart);");
+    assert_eq!(row("eslint".into(), none.clone()).code_shown(), "");
+    // Every other row shows its own snippet.
+    assert_eq!(
+        row(serde_json::Value::Null, none).code_shown(),
+        "Unexpected any."
+    );
+}

@@ -914,6 +914,8 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::report_export::DETAIL_SOURCE_CAPTURE,
     crate::report_export::DETAIL_REJECTION_CAPTURE,
     crate::ALSO_SEEN_BY_CAPTURE,
+    // The line of code a linter named: beside the message its row is keyed by.
+    crate::scan_tools::code_line::CODE_LINE_CAPTURE,
     // M5: the sentence that says a row's quoted snippet was not found near its line.
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE,
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_SITES_CAPTURE,

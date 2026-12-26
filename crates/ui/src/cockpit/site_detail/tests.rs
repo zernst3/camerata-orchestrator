@@ -368,6 +368,28 @@ fn a_merged_row_reads_merged_into_its_target_and_is_still_there() {
     assert!(html.contains(&row.headline.replace('\'', "&#39;")) || html.contains(&row.headline));
 }
 
+/// A row says who found it once. "Engine verified" stands on no row: a linter's row and a row the
+/// reviewer added carry that level too, and the engine found neither.
+#[test]
+fn a_row_says_once_and_rightly_who_found_it() {
+    use camerata_api_types::review::{ReviewLevel, ENGINE_VERIFIED, PERSONALLY_REVIEWED};
+    let mut row = find(|r| r.review_level.is_some());
+    for who in ["eslint", "the reviewer", "the AI reviewer", "a fixed check"] {
+        row.found_by = who.to_string();
+        row.review_level = ReviewLevel::parse(ENGINE_VERIFIED);
+        assert_eq!(found_and_reviewed(&row), format!("found by {who}"));
+    }
+    row.review_level = ReviewLevel::parse(PERSONALLY_REVIEWED);
+    assert_eq!(
+        found_and_reviewed(&row),
+        "found by a fixed check, review level: personally reviewed"
+    );
+    // An older server names nobody: nothing is guessed.
+    row.found_by.clear();
+    row.review_level = ReviewLevel::parse(ENGINE_VERIFIED);
+    assert_eq!(found_and_reviewed(&row), "");
+}
+
 #[test]
 fn an_added_row_carries_the_edit_mark() {
     let row = find(|r| r.added_by_reviewer);

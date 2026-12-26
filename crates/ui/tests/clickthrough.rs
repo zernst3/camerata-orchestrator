@@ -176,6 +176,10 @@ mod task_headline;
 #[path = "clickthrough/nine_areas.rs"]
 mod nine_areas;
 
+/// What a row says of itself: who found it, its code, its headline and its review flags.
+#[path = "clickthrough/result_texts.rs"]
+mod result_texts;
+
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]
 mod coverage_note_repos;

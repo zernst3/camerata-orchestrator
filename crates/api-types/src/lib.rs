@@ -104,6 +104,7 @@ pub mod failed_part;
 pub mod features;
 pub mod feedback;
 pub mod fingerprint;
+pub mod flag_words;
 pub mod governance;
 /// #1124: how sure a saved inspection's remaining-cost figure is (known, at least, not known).
 pub mod inspection_estimate;

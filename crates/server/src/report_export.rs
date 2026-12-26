@@ -258,6 +258,13 @@ pub(crate) fn strip_zero_width(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The reason the reviewer typed for a ruling, as a client file prints it
+/// ([`crate::client_text::plain`]). The record in the store keeps what was typed.
+pub(crate) fn client_reason(wire: Option<&DispositionWire>) -> String {
+    wire.map(|d| crate::client_text::plain(&d.reason).into_owned())
+        .unwrap_or_default()
+}
+
 /// Model-written (or reviewer-written) prose as a client reads it: no em dash, no en dash, no
 /// multiplication sign ([`crate::client_text::plain`]) and no "line 0" for a problem in a whole
 /// file ([`crate::client_text::whole_file_places`]).
@@ -370,7 +377,7 @@ pub(crate) fn advisory_decision(
     let label = row_disposition_label(
         f,
         disposition,
-        wire.map_or("", |d| d.reason.as_str()),
+        &client_reason(wire),
         bucket,
         wire.is_some_and(|d| d.confirmed_by_client),
     );
@@ -923,7 +930,7 @@ pub fn build_report_json_with_counts(
             continue;
         }
         let disposition = classify(f, wire);
-        let reason = wire.map(|d| d.reason.clone()).unwrap_or_default();
+        let reason = client_reason(wire);
         // Every severity bound, in one shared definition: normalize, the rule's `min_severity`
         // FLOOR (W8), the C4-R1 null-location safety net, then the `max_severity` and deviation
         // ceilings (E2, A5.2), which get the last word. The live scan and the workbook / CSV /
@@ -1257,7 +1264,7 @@ pub fn build_report_json_with_counts(
                     repo: f.repo.clone(),
                     path: f.path.clone(),
                     line: f.line,
-                    snippet: cap_snippet(&f.snippet),
+                    snippet: cap_snippet(crate::scan_tools::code_line::shown_code(f)),
                     detail,
                     severity: severity.clone(),
                     // C4-P3: calibration's own effort, else the rule's authored effort band —
@@ -3057,6 +3064,7 @@ mod wo9 {
     mod possible_dup_tests;
     mod possible_fp_tests;
     mod readme_tests;
+    mod result_texts_tests;
     mod review_level_tests;
     mod row_set_tests;
     mod signature_tests;

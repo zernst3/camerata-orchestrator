@@ -321,7 +321,7 @@ fn subgroup_facts_with(
                 .copied()
                 .filter(|d| fix_repo.as_ref().is_none_or(|x| d.repo == *x))
                 .collect();
-            let label = client_text("label", &node.label);
+            let label = super::fix_lead::client_label(node);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
             let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
             let why_business = client_text(
@@ -332,11 +332,6 @@ fn subgroup_facts_with(
                 "why_technical",
                 node.why_technical.as_deref().unwrap_or_default(),
             );
-            let label = if label.flags.is_empty() {
-                label.text
-            } else {
-                vocabulary::H_FIX.to_string()
-            };
             if !dep_in_group.is_empty() {
                 // An advisory the reviewer, the baseline or a waiver accepted is shown in the Fix (it is
                 // still a row of the group) and is never a change to make: it drives no severity, no
@@ -619,7 +614,7 @@ fn subgroup_facts_with(
 /// A rule's own name and whether the corpus knows it. A rule the corpus lacks (a rule the model
 /// invented) is named by its id written as a plain name, never by the title of the rule that
 /// grounds its citation, so a Fix never says it closes a rule it does not.
-fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String, bool) {
+pub(crate) fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String, bool) {
     match corpus.and_then(|c| c.get_by_id(rule_id)) {
         Some(rule) => (rule.title.clone(), true),
         None => (crate::client_text::plain_rule_name(rule_id), false),
@@ -869,6 +864,7 @@ pub(crate) fn fix_severity_rank<'a>(
 fn fold_fix(
     id: &str,
     mut members: Vec<SubgroupFacts>,
+    lead: Option<&str>,
     node: Option<&crate::review_tree::FixNode>,
     rows: &[&RowPlaces],
     multi_repo: bool,
@@ -880,9 +876,11 @@ fn fold_fix(
         places
     };
     let (found_places, to_do_places) = (list(Listed::Found), list(Listed::ToDo));
-    // The primary: the worst severity, then the earliest fix order, then the id.
+    // The primary: the group the Fix is called by (`fix_lead`), then the worst severity, then the
+    // earliest fix order, then the id.
     members.sort_by_key(|m| {
         (
+            lead != Some(m.id.as_str()),
             severity_rank(&m.severity.to_ascii_lowercase()),
             m.class,
             m.id.clone(),
@@ -1255,27 +1253,47 @@ pub(crate) fn fix_facts(
         };
         rows_of.entry(id).or_default().push(places);
     }
+    let leads = super::fix_lead::leading_groups(reviewed, fixes.fixes(), corpus);
     let mut all: Vec<FixFacts> = by_fix
         .into_iter()
         .map(|(id, members)| {
             let node = nodes.get(id.as_str()).copied();
             let rows = rows_of.get(id.as_str()).map_or(&[][..], Vec::as_slice);
-            let mut facts = fold_fix(&id, members, node, rows, multi_repo);
-            // The same change in another repository, each named by its Fix id and repository.
-            facts.siblings = node
-                .map(|n| {
-                    n.siblings
-                        .iter()
-                        .map(|sid| {
-                            let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
-                            vocabulary::same_change_in(sid, repo)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            facts
+            let lead = leads.get(id.as_str()).map(|n| n.id.as_str());
+            fold_fix(&id, members, lead, node, rows, multi_repo)
         })
         .collect();
+    let named: HashMap<String, String> = all
+        .iter()
+        .map(|g| {
+            (
+                g.id.clone(),
+                vocabulary::fix_named(&vocabulary::name_of_fix(&g.label, &g.rule_title), &g.id),
+            )
+        })
+        .collect();
+    let name_of = |id: &str| {
+        named.get(id).cloned().unwrap_or_else(|| {
+            // A Fix the list leaves out, for nothing is left to do there, has its name too.
+            let name = leads.get(id).map(|group| {
+                let title = super::fix_lead::rule_title(group, corpus);
+                vocabulary::name_of_fix(&super::fix_lead::client_label(group), &title)
+            });
+            vocabulary::fix_named(&name.unwrap_or_default(), id)
+        })
+    };
+    // The same change in another repository, each named by its repository and what it fixes.
+    for g in &mut all {
+        g.siblings = nodes
+            .get(g.id.as_str())
+            .map_or(&[][..], |n| &n.siblings)
+            .iter()
+            .map(|sid| {
+                let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
+                vocabulary::same_change_in(&name_of(sid), repo)
+            })
+            .collect();
+    }
     // The tree says which Fixes share places. How many of its own a Fix shares is read from their
     // two lists, so a place that is accepted in one of them is none.
     let shares: Vec<Vec<String>> = {
@@ -1285,7 +1303,7 @@ pub(crate) fn fix_facts(
             .collect();
         let shared_with = |g: &FixFacts, other: &str| {
             let n = shared_places(&g.to_do_places, to_do.get(other)?);
-            (n > 0).then(|| vocabulary::shares_places_with(other, n))
+            (n > 0).then(|| vocabulary::shares_places_with(&name_of(other), n))
         };
         all.iter()
             .map(|g| {

@@ -562,6 +562,27 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             }
         }
         assert_eq!(reworded, 1, "{name}: the reworded Glossary row");
+        // The Review level cells and their Glossary line say in words what they printed as the
+        // engine's own names.
+        let level_words = "How closely the problem was reviewed. The data files name the same \
+                           levels for programs.";
+        for sheet in after["workbook"].as_array_mut().expect("sheets") {
+            // Only the cells of the rows: Engine verified is a term and a column's header too.
+            let of_rows = ["All problems", "All source rows"]
+                .contains(&sheet["name"].as_str().unwrap_or_default());
+            let rows = sheet["rows"].as_array_mut().into_iter().flatten();
+            for cell in rows.filter_map(Value::as_array_mut).flatten() {
+                match cell[1].as_str() {
+                    Some("Engine verified") if of_rows => cell[1] = "engine_verified".into(),
+                    Some(text) if text == level_words => {
+                        cell[1] =
+                            "How closely the problem was reviewed, in the engine's own words."
+                                .into();
+                    }
+                    _ => {}
+                }
+            }
+        }
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

@@ -133,6 +133,15 @@ pub struct SiteSpec {
     pub duplicate_of: Option<DuplicateSpec>,
     #[serde(default)]
     pub flagged_by: Vec<FlaggedSpec>,
+    /// The outside tool that reported the row; its `snippet` is then the tool's message, as the
+    /// scan stores it, and `code` the line of code the tool named.
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The review flags on the row's wording, by their internal names.
+    #[serde(default)]
+    pub review_flags: Vec<String>,
     /// The row exports as merged into this site, whatever the decisions say.
     #[serde(default)]
     pub merged_into: Option<String>,
@@ -1447,13 +1456,27 @@ fn finding_of(repos: &[String], site: &SiteSpec) -> Finding {
             json!({ "real": s1.real, "reason": s1.reason }).to_string(),
         );
     }
+    if let Some(tool) = &site.tool {
+        f.preview = true;
+        f.preview_tool = Some(tool.clone());
+    }
+    if let Some(code) = &site.code {
+        let key = camerata_api_types::snippet::CODE_LINE_CAPTURE.to_string();
+        f.captures.insert(key, code.clone());
+    }
+    if !site.review_flags.is_empty() {
+        f.captures.insert(
+            crate::review_flags::REVIEW_FLAGS_CAPTURE.to_string(),
+            json!(site.review_flags).to_string(),
+        );
+    }
     if let Some(note) = &site.evidence_unverified {
         f.captures.insert(
             crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
             note.clone(),
         );
     }
-    if !fixture_is_deterministic(&site.rule_id) {
+    if site.tool.is_none() && !fixture_is_deterministic(&site.rule_id) {
         // The birth mark the model-row parser writes (#546): the export evidence re-check
         // leaves a marked row to the scan's own check when the report holds no finder coverage.
         f.captures.insert(
