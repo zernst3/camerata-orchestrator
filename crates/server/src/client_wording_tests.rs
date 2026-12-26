@@ -438,7 +438,11 @@ fn one_text_written_in_place_of_two_is_accepted_and_changed_in_both_places() {
     choose(texts[0], Some("It conforms \u{2014} as agreed."));
     let reviewed = choose(texts[1], Some("It conforms \u{2014} as agreed."));
     let waiting = words_to_change(&reviewed);
-    assert_eq!((waiting.len(), waiting[0].more_places), (1, 1), "{waiting:?}");
+    assert_eq!(
+        (waiting.len(), waiting[0].more_places),
+        (1, 1),
+        "{waiting:?}"
+    );
     let shown = waiting[0].text.clone();
     assert!(!shown.contains('\u{2014}'), "{shown}");
 

@@ -71,7 +71,10 @@ impl ClientTexts {
         let mut written: HashMap<String, Vec<String>> = HashMap::new();
         for r in by_shown.values() {
             if let Some(new) = &r.new {
-                written.entry(new.clone()).or_default().push(r.shown.clone());
+                written
+                    .entry(new.clone())
+                    .or_default()
+                    .push(r.shown.clone());
             }
         }
         written.values_mut().for_each(|shown| shown.sort());
