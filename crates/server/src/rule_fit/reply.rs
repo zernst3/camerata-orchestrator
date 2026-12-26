@@ -38,12 +38,20 @@ pub(crate) struct ReadReply {
 }
 
 impl ReadReply {
-    /// How many items have a usable answer.
-    pub(crate) fn judged(&self) -> usize {
-        self.answers
-            .iter()
-            .filter(|a| matches!(a, ItemAnswer::Judged { .. }))
-            .count()
+    /// Why nothing at all is settled: every item is open, or every item has two answers. `None`
+    /// when the reply sorts its items, so that what it leaves is a shorter list than it was asked.
+    pub(crate) fn settles_nothing(&self) -> Option<String> {
+        if self.answers.iter().all(|a| *a == ItemAnswer::Twice) {
+            return Some("every item has two answers".to_string());
+        }
+        let mut first = None;
+        for answer in &self.answers {
+            let ItemAnswer::Open(why) = answer else {
+                return None;
+            };
+            first.get_or_insert(why);
+        }
+        first.cloned()
     }
 }
 
@@ -143,6 +151,12 @@ fn pieces(text: &str) -> Option<(Vec<Piece>, bool)> {
 
 fn number_of(item: &str) -> Option<u64> {
     ITEM_NUMBER.captures(item)?[1].parse().ok()
+}
+
+/// Whether `text` holds at least one sound item, for whoever stores a reply without knowing what
+/// was asked.
+pub(crate) fn holds_an_answer(text: &str) -> bool {
+    pieces(text).is_some_and(|(pieces, _)| pieces.iter().any(|p| matches!(p, Piece::Item(_))))
 }
 
 /// Read `text` as the answer to `asked`.

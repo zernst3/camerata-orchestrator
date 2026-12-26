@@ -3310,7 +3310,8 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
             f.files.clone()
         },
         scope_note: f.scope_note,
-        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME,
+        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME
+            || crate::rule_fit::judge::is_failed_pass(f),
     }
 }
 

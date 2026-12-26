@@ -39,6 +39,14 @@ fn no_fit() -> ItemAnswer {
     }
 }
 
+/// How many items have a usable answer.
+fn judged(read: &ReadReply) -> usize {
+    read.answers
+        .iter()
+        .filter(|a| matches!(a, ItemAnswer::Judged { .. }))
+        .count()
+}
+
 /// The numbers (from 1) of the items left with no usable answer.
 fn open(read: &ReadReply) -> Vec<usize> {
     read.answers
@@ -71,7 +79,7 @@ fn a_whole_reply_answers_every_item() {
             "{text}"
         );
         assert!(read.unasked.is_empty());
-        assert_eq!(read.judged(), 3);
+        assert_eq!(judged(&read), 3);
     }
 }
 
@@ -119,7 +127,7 @@ fn a_reply_cut_off_at_the_end_keeps_the_items_that_closed() {
     }
     // Only the end of the list is lost: every item closed.
     let read = read_reply(&whole[..third_ends], &asked(3));
-    assert_eq!(read.judged(), 3);
+    assert_eq!(judged(&read), 3);
 }
 
 /// A reply cut off inside a number says nothing about the item whose number it starts with.
@@ -128,7 +136,7 @@ fn a_number_cut_off_is_no_answer_for_another_item() {
     let text = format!("{{\"items\": [{ONE}, {TWO}, {{\"n\": 1");
     let read = read_reply(&text, &asked(12));
     assert_eq!(read.answers[..2], [fit("ACME-ONE-1"), no_fit()]);
-    assert_eq!(read.judged(), 2);
+    assert_eq!(judged(&read), 2);
 }
 
 /// Text quoted inside a damaged item is never read as an answer, whatever it looks like: the
@@ -153,7 +161,7 @@ fn a_rule_that_was_not_listed_costs_only_its_item() {
         panic!("{read:?}");
     };
     assert!(why.contains("not one of the rules listed"), "{why}");
-    assert_eq!(read.judged(), 2);
+    assert_eq!(judged(&read), 2);
 }
 
 /// An item with a number nobody asked about is left out and named; it never reaches an item that
@@ -208,9 +216,28 @@ fn an_empty_reply_or_one_that_is_not_json_answers_nothing() {
     ] {
         let read = read_reply(text, &asked(2));
         assert_eq!(open(&read), [1, 2], "{text:?}");
-        assert_eq!(read.judged(), 0);
+        assert_eq!(judged(&read), 0);
+        assert!(!holds_an_answer(text), "{text:?}");
+        assert!(read.settles_nothing().is_some_and(|why| !why.is_empty()));
         for a in &read.answers {
             assert!(matches!(a, ItemAnswer::Open(why) if !why.is_empty()));
         }
     }
+}
+
+/// A reply settles nothing when it leaves the very list it was asked about: all open or all
+/// answered twice. Anything else leaves a shorter list, and is kept.
+#[test]
+fn a_reply_settles_nothing_only_when_it_leaves_the_whole_list() {
+    let settles = |items: &[&str], n: usize| {
+        read_reply(&reply(items), &asked(n))
+            .settles_nothing()
+            .is_none()
+    };
+    assert!(settles(&[ONE, TWO], 2));
+    assert!(settles(&[ONE], 2));
+    assert!(settles(&[ONE, ONE], 2), "one twice, one open");
+    assert!(!settles(&[ONE, ONE], 1));
+    assert!(!settles(&[ONE, TWO, ONE, TWO], 2));
+    assert!(!settles(&[THREE], 2));
 }
