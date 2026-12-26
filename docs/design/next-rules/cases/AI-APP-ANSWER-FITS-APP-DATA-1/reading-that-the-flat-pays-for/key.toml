@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-ANSWER-FITS-APP-DATA-1"
+
+# The rule's text: "Severity is high when the value moves money, gives access, decides who gets a
+# message or replaces something that a person entered, and medium otherwise."
+[[case]]
+id = "photo-reading-becomes-a-charge"
+rule = "AI-APP-ANSWER-FITS-APP-DATA-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The model reads the number on the meter, and code saves it and charges the flat for the difference to the last reading. A lower number than last month or one that is ten times too high goes through."
+places = [{ file = "brookhouse-members/brookhouse/main.py", marker = "used = seen.cubic_metres - flat[\"last_reading\"]", span = 14 }]
+twin = [
+    { file = "brookhouse-members/brookhouse/main.py", marker = "if not 0 <= used <= flat[\"people\"] * MOST_A_PERSON:" },
+]
+
+[[case]]
+id = "subject-of-a-message-from-a-fixed-list"
+rule = "AI-APP-ANSWER-FITS-APP-DATA-1"
+expect = "no finding"
+note = "The model picks the subject of a message and code saves it at once. The app holds nothing that could show a wrong subject, and an unknown word can't get through."
+places = [{ file = "brookhouse-members/brookhouse/main.py", marker = "subject = answer.output_parsed.subject", span = 6 }]

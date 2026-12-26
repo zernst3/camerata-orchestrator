@@ -1,0 +1,69 @@
+id = "AI-APP-ONE-EMBEDDING-MODEL-1"
+version = 1
+title = "Content and questions of an AI search are turned into numbers by the same model"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# High when an AI answer or a decision is built from the hits, medium when people only see a list.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to a search by meaning, which compares stored passages with a question as rows of numbers (embeddings). The problem is one index that is filled with one model and searched with another. The search then still returns hits, only the wrong ones. Whether stored rows are older than the last change of the model can't be seen in the code. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-26.
+[[sources]]
+url = "https://supabase.com/docs/guides/ai/semantic-search"
+title = "Supabase: Semantic search: use the same model for all embedding comparisons, because comparing embeddings of different models gives meaningless results"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/ai/vector-columns"
+title = "Supabase: Vector columns: embeddings that are compared have to come from the same embedding model"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/embeddings"
+title = "OpenAI: Vector embeddings: the length of the numbers can be shortened, so the output of two models can have the same length"
+
+[[sources]]
+url = "https://platform.claude.com/docs/en/build-with-claude/embeddings"
+title = "Claude: Embeddings: one model for documents and questions, with an input type for each"
+
+[decision]
+question = "Are the stored content and the question measured with the same ruler?"
+default = "both-sides-use-the-same-model"
+why = "A search by meaning turns each text into a row of numbers and looks for rows that are close to each other. Each model has its own numbers. Rows of two models can have the same length, so nothing fails, but how close they are says nothing."
+
+[[option]]
+id = "both-sides-use-the-same-model"
+label = "Each AI search in the codebase uses the same embedding model for its stored content and for its questions"
+directive = "The stored passages and the questions of an AI search are turned into numbers (embeddings) by the same model. The fault is an index that code fills with one model and searches with another, such as `text-embedding-3-large` with `dimensions: 1536` where the passages are stored and `text-embedding-3-small` where the question is embedded. Both give 1536 numbers, so no error appears and the hits say nothing. It is the same fault when one index holds passages of two models and the search doesn't keep them apart: a second model that steps in when the first one fails, an import or a job with a model name of its own, a column with the name of the model that the search never filters by. One index is one problem. Severity is high when an AI answer or a decision is built from the hits, and medium when people only see them as a list. These are correct and not a fault: one constant, setting or function that both sides use, or the same name written twice; another input type, task type or prefix for passages than for questions with the same model, such as `input_type` with `document` and `query`; two models whose provider documents that their embeddings may be compared with each other; different models for separate indexes that are never searched together; a search that filters by the model stored with each passage; a job that fills a second index or column with a new model while the search still uses the old one. When the names come from settings whose values the code doesn't show, or for the question whether old passages were embedded again after a change of the model, the answer is \"not determined\" and no fault is asserted. A model name that the provider moves to other models belongs to AI-APP-FAILURE-HANDLED-1."
+remediation = """
+At `<path>`, bring both sides of the search to one model without a gap in the search.
+1. Choose the model for the content and the questions. Write its name and its number of dimensions in one place that both sides read.
+2. Find out which model made the stored rows. If code of both models has written to the index, treat all rows as unknown.
+3. If the stored rows are all from the chosen model, only change the side that embeds the question.
+4. Otherwise add a second column or index and store the name of the model with each passage. Fill it in small batches from the original texts, new content included. Count until no passage is missing. Embedding everything again costs money, so work out the amount before.
+5. Switch the search to the new column, check it as below and only then remove the old one.
+Verify: choose ten questions whose right passage you know. Each of them stands among the first hits. Do this again whenever the model changes.
+"""
+effort = "medium"
+why = "The hits are close to the question in meaning, and an answer that is built from them has the right passages."
+
+[[option]]
+id = "content-and-questions-use-different-models"
+violates = true
+label = "An AI search compares stored content and questions that were turned into numbers by different models"
+directive = "One index is filled with one embedding model and searched with another, or holds rows of two models that the search doesn't keep apart."
+why = "The search still returns hits, but they have little to do with the question. No error appears anywhere, so people and the AI work with passages that don't fit."
+remediation = """
+At `<path>`, bring both sides of the search to one model without a gap in the search.
+1. Choose the model for the content and the questions. Write its name and its number of dimensions in one place that both sides read.
+2. Find out which model made the stored rows. If code of both models has written to the index, treat all rows as unknown.
+3. If the stored rows are all from the chosen model, only change the side that embeds the question.
+4. Otherwise add a second column or index and store the name of the model with each passage. Fill it in small batches from the original texts, new content included. Count until no passage is missing. Embedding everything again costs money, so work out the amount before.
+5. Switch the search to the new column, check it as below and only then remove the old one.
+Verify: choose ten questions whose right passage you know. Each of them stands among the first hits. Do this again whenever the model changes.
+"""
+effort = "medium"
