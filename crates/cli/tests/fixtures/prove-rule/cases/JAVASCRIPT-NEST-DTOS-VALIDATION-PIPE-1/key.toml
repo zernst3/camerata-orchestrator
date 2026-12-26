@@ -35,5 +35,5 @@ places = [{ file = "morgenrot-wholesale/src/orders.service.ts", marker = "this.o
 id = "page-number-from-the-query"
 rule = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
 expect = "no finding"
-note = "The page is no class with decorators, but ParseIntPipe turns it into a number and refuses anything else."
+note = "The page is no class with decorators, but the pipes make a whole number of it: a text becomes 0, the default, and a fraction is refused."
 places = [{ file = "morgenrot-wholesale/src/orders.controller.ts", marker = "@Query(\"page\", new DefaultValuePipe(0), ParseIntPipe) page: number," }]

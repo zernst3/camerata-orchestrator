@@ -32,7 +32,6 @@ const storage = new S3Client({});
 
 const app = express();
 app.disable("x-powered-by");
-app.set("trust proxy", 1);
 
 app.use((_req, res, next) => {
   res.set({
