@@ -579,7 +579,7 @@ pub(crate) fn classify(finding: &Finding, wire: Option<&DispositionWire>) -> Dis
         }
         // W28 — an UNRECOGNISED state falls back to the status, not to `Unresolved`.
         //
-        // This arm used to return `Unresolved`, which renders "Open (recommended: …)". That
+        // This arm used to return `Unresolved`, which renders "Reported by the inspection, not individually reviewed (recommended: …)". That
         // asserted a human judgment nobody made: an unrecognised state is a parse miss or a
         // producer from a different version, never a decision to leave the row open. On a
         // row whose own `status` reads `suppressed-baseline` it also made the export
@@ -1239,7 +1239,7 @@ pub fn build_report_json_with_counts(
                     crate::run_options::of(&opts.chosen_options, &f.repo, &rule_id);
                 // Bug 4 / C3-6: keep the curated-site LABEL in lockstep with the matrix cell
                 // this finding actually lands in — an informational row reads "Convention to
-                // consider", never "Open (recommended: Later)". `effective_bucket` is the SAME
+                // consider", never "Reported by the inspection, not individually reviewed (recommended: Later)". `effective_bucket` is the SAME
                 // call the matrix-building pass above makes for this finding, so the two can
                 // never compute a different answer for the same row.
                 let bucket = effective_bucket_with(

@@ -468,3 +468,7 @@ fn at_row(f: &Finding) -> WordToChange {
 #[cfg(test)]
 #[path = "client_wording_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "client_wording_files_tests.rs"]
+mod files_tests;

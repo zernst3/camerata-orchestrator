@@ -443,9 +443,7 @@ pub fn re_mark_line(
     sealed.overlaid(|report| {
         let code_lines = report.code_lines;
         let test_file_count = report.test_file_count;
-        let settled = rules.is_some_and(|rules| {
-            crate::severity_bounds::settle::settle_rows(&mut report.findings, rules)
-        });
+        let settled = crate::severity_bounds::settle::settle_rows(&mut report.findings, rules);
         if settled && report.tree.is_some() {
             report.attach_tree();
         }
@@ -593,9 +591,7 @@ pub fn apply_overlay_under_rules(
         applied = outcome.applied;
         stale = outcome.stale;
         // After the edits, so a severity the reviewer set is known as theirs.
-        let settled = rules.is_some_and(|rules| {
-            crate::severity_bounds::settle::settle_rows(&mut r.findings, rules)
-        });
+        let settled = crate::severity_bounds::settle::settle_rows(&mut r.findings, rules);
         let multi_repo = r.repos.len() > 1;
         merges = mark_merges(&mut r.findings, &records, multi_repo);
 

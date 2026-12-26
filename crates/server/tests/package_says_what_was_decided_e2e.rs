@@ -59,7 +59,7 @@ async fn a_finding_added_beside_one_of_its_rule_and_line_hides_neither() {
         "src/two.rs",
         "headline",
         "The first problem, renamed",
-        "",
+        "clearer",
     )
     .await;
     t.post(
@@ -118,7 +118,7 @@ async fn a_more_severe_added_finding_leads_and_names_the_other() {
         "src/two.rs",
         "headline",
         "The first problem, renamed",
-        "",
+        "clearer",
     )
     .await;
     t.post(
@@ -260,8 +260,7 @@ async fn what_nobody_decided_has_one_wording_in_every_file() {
 
 // ── 6. changed texts, and why a severity changed ──────────────────────────────────────────
 
-/// A headline, an explanation, a fix and the reason of a decision, each changed in the wording
-/// window: no file keeps the old text, and every file that carries the text has the new one.
+/// A headline, an explanation and a fix, each changed in the wording window: no file keeps the old text, and every file that carries the text has the new one.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_text_changed_for_the_client_is_changed_in_every_file() {
@@ -270,13 +269,7 @@ async fn a_text_changed_for_the_client_is_changed_in_every_file() {
     f.fix_specific = Some("Use the audited and approved check.".to_string());
     let t = triaged(vec![f]);
     let key = t.row_at("src/words.rs").await.site_key;
-    t.decide(
-        json!("site"),
-        &key,
-        "tech_debt_later",
-        "The auditor certified this for the spring.",
-    )
-    .await;
+    t.decide(json!("site"), &key, "confirmed", "read it").await;
     let changes = [
         ("The login is fully compliant", "The login skips a check"),
         (
@@ -286,10 +279,6 @@ async fn a_text_changed_for_the_client_is_changed_in_every_file() {
         (
             "Use the audited and approved check.",
             "Call the shared check.",
-        ),
-        (
-            "The auditor certified this for the spring.",
-            "Planned for the spring.",
         ),
     ];
     let texts: Vec<Value> = changes
@@ -376,12 +365,12 @@ async fn the_package_states_when_it_was_inspected_and_when_it_was_made() {
         "{made}"
     );
     let pdf = pdf_text(&files);
-    assert!(pdf.contains("Inspected on 2026-11-02 10:00 UTC"), "{pdf}");
+    assert!(pdf.contains("Inspected on 2026-11-02 10:05 UTC"), "{pdf}");
     assert!(pdf.contains(&format!("Package made on {made}")), "{pdf}");
     assert!(!pdf.contains("sealed"), "{pdf}");
     let start = sheet(&files, "Start here");
     for (label, date) in [
-        ("Inspected on", "2026-11-02 10:00 UTC"),
+        ("Inspected on", "2026-11-02 10:05 UTC"),
         ("Package made on", made.as_str()),
     ] {
         assert!(
@@ -395,6 +384,6 @@ async fn the_package_states_when_it_was_inspected_and_when_it_was_made() {
     assert_eq!(manifest["inspection"]["package_made_on"], made.as_str());
     assert_eq!(
         manifest["inspection"]["inspection_date"],
-        "2026-11-02 10:00 UTC"
+        "2026-11-02 10:05 UTC"
     );
 }

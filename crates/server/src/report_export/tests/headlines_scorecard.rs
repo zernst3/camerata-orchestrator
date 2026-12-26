@@ -652,7 +652,7 @@ fn req_det_scan_instant_prefers_finished_then_started_then_none() {
 ///
 /// `classify` consults `finding.status` only in its `None`-wire arms. When a wire entry
 /// EXISTS but carries a state this function does not recognise, the `_` arm returns
-/// `Unresolved` — which renders as "Open (recommended: …)" — without ever looking at the
+/// `Unresolved` — which renders as "Reported by the inspection, not individually reviewed (recommended: …)" — without ever looking at the
 /// status that says the row is baseline-suppressed.
 ///
 /// An unrecognised state is not a triage decision; it is a parse miss or a producer from

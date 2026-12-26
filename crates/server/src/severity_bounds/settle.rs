@@ -25,8 +25,14 @@ fn is_major(severity: &str) -> bool {
 }
 
 /// Apply the bounds to every row, and say whether any row changed. A severity the reviewer set
-/// is left alone.
-pub(crate) fn settle_rows(findings: &mut [Finding], rules: &camerata_rules::RuleSet) -> bool {
+/// is left alone. With no rules the bounds that need none still apply (a departure's ceiling), as
+/// they do in the exporters.
+pub(crate) fn settle_rows(
+    findings: &mut [Finding],
+    rules: Option<&camerata_rules::RuleSet>,
+) -> bool {
+    let none = camerata_rules::RuleSet::default();
+    let rules = rules.unwrap_or(&none);
     let mut changed = false;
     for f in findings {
         let before = f.clone();

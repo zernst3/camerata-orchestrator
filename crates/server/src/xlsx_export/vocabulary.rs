@@ -2374,7 +2374,8 @@ pub const CONCEPTS: &[Concept] = &[
     k(
         "anything nobody decided",
         NOT_INDIVIDUALLY_REVIEWED,
-        &["open", "unresolved"],
+        // "Open" was the word too, but it is also an ordinary one ("other rules stay open").
+        &["unresolved"],
     ),
     k("a fix whose rules were decided differently", "Mixed", &[]),
     k(

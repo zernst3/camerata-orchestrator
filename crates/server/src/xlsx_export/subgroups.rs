@@ -374,9 +374,10 @@ fn subgroup_facts_with(
                     review_level: d.facts.review_level.clone(),
                     escalated: d.facts.escalated,
                     // Empty while nobody decided it, as on any other site.
-                    decided: match d.disposition_kind {
-                        Some(Disposition::Unresolved) => String::new(),
-                        _ => d.disposition_label.clone(),
+                    decided: if super::sheets::dependency_is_decided(d) {
+                        d.disposition_label.clone()
+                    } else {
+                        String::new()
                     },
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),

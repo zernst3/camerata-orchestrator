@@ -81,7 +81,7 @@ fn a_severity_the_reviewer_chose_is_never_moved() {
         REVIEWER_PROVENANCE.to_string(),
     );
     let mut rows = vec![edited, added];
-    assert!(!settle_rows(&mut rows, &rules("high")));
+    assert!(!settle_rows(&mut rows, Some(&rules("high"))));
     assert_eq!(rows[0].severity, "low");
     assert_eq!(rows[1].severity, "medium");
     let set = rules("high");
@@ -133,4 +133,22 @@ fn the_draft_of_the_same_inspection_takes_the_settled_severities_and_another_doe
     other["audit"]["provenance"]["finished_at"] = T2.into();
     refresh_draft(&mut other, &report);
     assert_eq!(other["audit"]["findings"][0]["severity"], "medium");
+}
+
+/// The bounds that need no rule text hold without the rules too, as the exporters apply them.
+#[test]
+fn a_departure_above_its_ceiling_is_lowered_without_any_rules() {
+    let mut f = row("a.rs", "high");
+    f.kind = serde_json::from_value(serde_json::json!({
+        "kind": "deviation", "deviating_sites": 1, "convention_label": "the usual way"
+    }))
+    .ok();
+    assert!(f.kind.is_some(), "the kind reads");
+    let mut rows = vec![f];
+    assert!(settle_rows(&mut rows, None));
+    assert_eq!(rows[0].severity, "medium");
+    assert_eq!(
+        crate::severity_bounds::bounded_severity(&rows[0], None),
+        "medium"
+    );
 }

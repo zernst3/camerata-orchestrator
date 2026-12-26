@@ -127,9 +127,12 @@ async fn an_inspection_from_before_the_areas_opens_with_every_finding_and_every_
     let (was, is) = (rows(&before), rows(&now));
     assert!(was.len() > 100, "{}", was.len());
     assert_eq!(was.len(), is.len(), "no finding is lost and none is new");
-    for (key, row) in &was {
-        assert_eq!(Some(row), is.get(key), "{key:?}");
-    }
+    let moved: Vec<String> = was
+        .iter()
+        .filter(|(key, row)| Some(*row) != is.get(*key))
+        .map(|(key, row)| format!("{row}\n  now {}", is[key]))
+        .collect();
+    assert!(moved.is_empty(), "MOVED {}", moved.join("\n"));
     let decided = was.values().filter(|r| !r["decision"].is_null()).count();
     assert!(
         decided > 20,

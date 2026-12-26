@@ -255,17 +255,16 @@ impl Triaged {
     /// Every row the review table shows, read page by page from the rule nodes.
     pub async fn table(&self) -> Vec<SiteRow> {
         let report = self.get("/reviewed-report").await;
-        let mut rules: Vec<String> = report["findings"]
+        let nodes: Vec<String> = report["tree"]["nodes"]
             .as_array()
-            .unwrap()
+            .expect("the report's tree")
             .iter()
-            .map(|f| f["rule_id"].as_str().unwrap().to_string())
+            .map(|n| n["id"].as_str().unwrap().to_string())
+            .filter(|id| id.starts_with("rule:"))
             .collect();
-        rules.sort();
-        rules.dedup();
         let mut rows = Vec::new();
-        for rule in rules {
-            let node = format!("rule:{rule}").replace(':', "%3A");
+        for node in nodes {
+            let node = node.replace(':', "%3A").replace('/', "%2F");
             let page: SitesPage = serde_json::from_value(
                 self.get(&format!("/review/sites?node={node}&limit=500"))
                     .await,

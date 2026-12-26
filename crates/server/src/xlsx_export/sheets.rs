@@ -459,15 +459,25 @@ pub(super) fn row_is_decided(row: &FindingRow) -> bool {
         || reviewers_own(row).is_some()
 }
 
+/// [`row_is_decided`] for a dependency row.
+pub(super) fn dependency_is_decided(row: &DepRow) -> bool {
+    row.disposition_kind != Some(Disposition::Unresolved)
+        || reviewers_own_words(&row.disposition_label).is_some()
+}
+
 /// The words of a row with no decision record that the reviewer settled all the same: they set its
 /// severity, or they wrote it. The label is [`crate::report_export::row_disposition_label`]'s.
 fn reviewers_own(row: &FindingRow) -> Option<&'static str> {
     if row.disposition_kind != Some(Disposition::Unresolved) {
         return None;
     }
+    reviewers_own_words(&row.disposition_label)
+}
+
+fn reviewers_own_words(label: &str) -> Option<&'static str> {
     [v::SEVERITY_SET_BY_REVIEWER, v::ADDED_BY_REVIEWER]
         .into_iter()
-        .find(|words| row.disposition_label.starts_with(words))
+        .find(|words| label.starts_with(words))
 }
 
 /// The Decision so far cell of a row: what was decided, or that nobody decided it on its own. A

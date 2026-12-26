@@ -1793,7 +1793,7 @@ pub(crate) fn counting_view(
         dependency_rows: dep_rows.len(),
         dependencies_undecided: dep_rows
             .iter()
-            .filter(|d| d.disposition_kind == Some(Disposition::Unresolved))
+            .filter(|d| !sheets::dependency_is_decided(d))
             .count(),
         fix_ids_to_do,
         fix_severities_to_do,
