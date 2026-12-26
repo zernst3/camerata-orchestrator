@@ -335,7 +335,7 @@ fn a_secret_in_the_models_quote_is_redacted_by_the_parser() {
         .contains(secret));
 }
 
-const ALL_FINDER_KEYS: [&str; 11] = [
+const ALL_FINDER_KEYS: [&str; 12] = [
     FINDER_UNSURE_WHY_CAPTURE,
     FINDER_BUSINESS_CAPTURE,
     FINDER_WHY_CAPTURE,
