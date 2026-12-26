@@ -11,19 +11,22 @@
 //!
 //! - a row whose quote is not in the file where the row stands is joined to nothing: the evidence
 //!   check holds it for a person, and folded into a check's row its words and its severity would
-//!   pass unseen ([`crate::onboard::evidence_check::quotes_are_found`]);
+//!   pass unseen ([`crate::onboard::evidence_check::quoted_lines`]);
 //! - a row that was moved to where its quote starts goes by the lines the reviewer named
 //!   ([`lines_covered`]): the line it stands on now is not one the reviewer named;
 //! - a row that covers several places the check reports is joined to none of them, unless it stands
 //!   on the line of one;
+//! - a row whose quote starts below the first line the reviewer named, without the check's line in
+//!   it, is about something else inside these lines ([`Quote::allows`]);
 //! - a check's row takes in one row of the reviewer here, never a second one;
-//! - two secrets off the same line are one only when both quotes show the same credential, and two
-//!   quotes that show different ones are not joined here on the same line either;
+//! - two secrets off the same line are one only when both quotes show the same credential, or when
+//!   the reviewer's quote holds the check's line and no other place of the check; two quotes that
+//!   show different ones are not joined here on the same line either;
 //! - rows whose detectors named different objects stay apart off the same line;
 //! - a row held for review is never joined to an asserted one
 //!   ([`crate::ai_audit::kinds_merge_compatible`]).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::collapse::UnionFind;
 use super::mapping::is_external_tool_row;
@@ -32,13 +35,13 @@ use crate::ai_audit::agent_finder::reply::{
     FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
 };
 use crate::ai_audit::{
-    credential_fingerprints, finding_origin, is_secret_rule, kind_actionability_rank,
-    kinds_merge_compatible, normalized_capture_values, same_credential, shared_captured_object,
-    title_and_explanation, told_line, Origin, HEADLINE_SEP,
+    credential_fingerprints, dedup_snippet_key, finding_origin, is_secret_rule,
+    kind_actionability_rank, kinds_merge_compatible, normalized_capture_values, same_credential,
+    shared_captured_object, title_and_explanation, told_line, Origin, HEADLINE_SEP,
 };
 use crate::conventions::row_range;
 use crate::onboard::evidence_check::{
-    is_marked_model_written, quotes_are_found, EVIDENCE_WINDOW_LINES,
+    is_marked_model_written, quoted_lines, EVIDENCE_WINDOW_LINES,
 };
 use crate::onboard::Finding;
 
@@ -82,14 +85,42 @@ fn lines_covered(reviewers: &Finding) -> Option<(usize, usize)> {
         .then(|| (told.min(reviewers.line), told_end.max(reviewers.line)))
 }
 
+/// The first and the last line a reviewer's quote covers in its file.
+#[derive(Clone, Copy)]
+struct Quote {
+    from: usize,
+    to: usize,
+}
+
+impl Quote {
+    /// Whether the quote shows the check's line. A line that the reviewer left out with dots
+    /// stands between the quoted ones and is not shown, unless the check's own quote is there.
+    fn shows(self, check: &Finding, reviewers: &Finding) -> bool {
+        let is_gap = |line: &str| matches!(line.trim(), "..." | "\u{2026}");
+        let code = dedup_snippet_key(&check.snippet);
+        (self.from..=self.to).contains(&check.line)
+            && (!reviewers.snippet.lines().any(is_gap)
+                || (!code.is_empty() && dedup_snippet_key(&reviewers.snippet).contains(&code)))
+    }
+
+    /// Whether the quote leaves it open that the row is about the check's line: it shows the line,
+    /// or it is the head of the lines the reviewer named, which start at `named`.
+    fn allows(self, check: &Finding, reviewers: &Finding, named: usize) -> bool {
+        self.from <= named || self.shows(check, reviewers)
+    }
+}
+
 /// Whether the row of a check and a row of the reviewer that covers its line are one problem.
-fn is_one_problem(check: &Finding, reviewers: &Finding) -> bool {
+/// `shown_alone` says that the reviewer's quote shows the check's line and no other place of the
+/// check. For two secrets that proves the credential, also when no part of its value is shown.
+fn is_one_problem(check: &Finding, reviewers: &Finding, shown_alone: bool) -> bool {
     if !kinds_merge_compatible(check, reviewers) {
         return false;
     }
     let on_its_line = check.line == reviewers.line && is_on_its_line(reviewers);
     if is_secret_rule(&check.rule_id) {
-        return same_credential(check, reviewers) && !shows_another_credential(check, reviewers);
+        return (shown_alone || same_credential(check, reviewers))
+            && !shows_another_credential(check, reviewers);
     }
     on_its_line
         || normalized_capture_values(check).is_empty()
@@ -129,14 +160,27 @@ pub(super) fn join_checks_and_reviewers(
     }
     buckets.retain(|_, rows| !rows.checks.is_empty() && !rows.reviewers.is_empty());
     let asked: Vec<usize> = buckets.values().flat_map(|r| r.reviewers.clone()).collect();
-    let quoted: HashSet<usize> = match files {
+    let quotes: HashMap<usize, Quote> = match files {
         Some(files) => {
             let rows: Vec<&Finding> = asked.iter().map(|&i| &findings[i]).collect();
-            let found = quotes_are_found(&rows, files);
-            let found = asked.iter().zip(found).filter(|(_, found)| *found);
-            found.map(|(&i, _)| i).collect()
+            let found = asked.iter().zip(quoted_lines(&rows, files));
+            found
+                .filter_map(|(&i, lines)| lines.map(|(from, to)| (i, Quote { from, to })))
+                .collect()
         }
-        None => asked.into_iter().filter(|&i| findings[i].located).collect(),
+        // Where the quote ends is not known here.
+        None => asked
+            .into_iter()
+            .filter(|&i| findings[i].located)
+            .map(|i| {
+                let line = findings[i].line;
+                let quote = Quote {
+                    from: line,
+                    to: line,
+                };
+                (i, quote)
+            })
+            .collect(),
     };
     for Rows {
         mut checks,
@@ -158,9 +202,12 @@ pub(super) fn join_checks_and_reviewers(
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::CollapseFollower);
             let root = uf.find(r);
-            if with_check.contains(&root) || !quoted.contains(&r) {
+            if with_check.contains(&root) {
                 continue;
             }
+            let Some(quote) = quotes.get(&r) else {
+                continue;
+            };
             let Some((from, to)) = lines_covered(&findings[r]) else {
                 continue;
             };
@@ -173,9 +220,13 @@ pub(super) fn join_checks_and_reviewers(
                 _ if on_a_line(r) => &checks[before(own)..up_to(own)],
                 _ => &[],
             };
-            let about = candidates.iter().copied().find(|&check| {
-                !with_reviewer.contains(&uf.find(check))
-                    && is_one_problem(&findings[check], &findings[r])
+            let quoted_checks = before(quote.to + 1).saturating_sub(before(quote.from));
+            let about = candidates.iter().copied().find(|&i| {
+                let (check, reviewers) = (&findings[i], &findings[r]);
+                let shown_alone = quoted_checks == 1 && quote.shows(check, reviewers);
+                !with_reviewer.contains(&uf.find(i))
+                    && quote.allows(check, reviewers, from)
+                    && is_one_problem(check, reviewers, shown_alone)
             });
             if let Some(check) = about {
                 uf.union(check, r);

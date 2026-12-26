@@ -2132,7 +2132,8 @@ server refuses a blank reason either way.
    for every merged rule.
    When a check and the reviewer report the same rule at the same place, or the check found it once
    inside the lines the reviewer names, they are one row: the check's line, the higher severity and
-   the reviewer's explanation behind the rule's own text. A reviewer's row whose quote is not in the
+   the reviewer's explanation behind the rule's own text. When the reviewer quotes other code further
+   down in these lines, they stay two rows. A reviewer's row whose quote is not in the
    file stays a row of its own and is held for you.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
    for instance).

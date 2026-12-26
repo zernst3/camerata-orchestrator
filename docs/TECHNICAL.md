@@ -411,15 +411,19 @@ out only when all of this holds:
   domain (`apiHost`, `authDomain`), or an address, a path, a region, a model and the like with no risky part
   such as `pass`, `auth`, `cred`, `crypt` or `hook` anywhere in it. Any other name keeps the row, also one
   nobody knows (`refresh`, `dbpass`, `sendgrid`, `clientId`).
+- The text does not look like a key itself (`looks_like_a_key`): a run of 16 or more letters and digits with
+  digits between the letters, a shorter one that mixes upper and lower case too, or a UUID. Under a host's
+  name a real host name is allowed to look random (`server`, `host`).
 - Every credential name the match read has a value that ended before the text and holds no secret of its own.
   In a programming language or Terraform (known by the file's extension) that is a variable, an environment
-  lookup or a count. In every other file, in a comment, in a text of several lines inside code (a template
-  literal, a heredoc) and where the path is unknown, a bare word is the value itself, so only an empty value,
-  `null` or a placeholder such as `${API_KEY}` counts.
+  lookup or a count. A quoted name in capitals is a lookup only as the one argument of it (`env('API_KEY')`);
+  a second argument is a default and an item of a list a value. A number is a count only under a name that
+  says so (`max_tokens`, `keyLength`). In every other file, in a comment, in a text of several lines inside
+  code (a template literal, a heredoc) and where the path is unknown, a bare word is the value itself, so only
+  an empty value, `null` or a placeholder such as `${API_KEY}` or `$API_KEY` counts.
 
 A fallback, an argument, a type between name and value, code inside a string, a short text as the
-credential's own value, a bare `key` and a line that can't be read this way all keep their row. The look of
-the text is never asked.
+credential's own value, a bare `key` and a line that can't be read this way all keep their row.
 
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
 `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`,
@@ -10837,13 +10841,18 @@ such a row is not `located`. Its quote is looked up first, as the evidence check
 quote is not in the file at its place stays a row of its own, so the evidence check holds it. The two
 become one when the check's line is the reviewer's own line, or the only place of that check inside the
 lines the reviewer named (`finder-start-line` and `finder-end-line`, which stay on the row through the step
-that holds bookkeeping aside). A row that was moved to where its quote starts has no line of its own here:
-it is joined only to the one place of the check among the lines it named, together with the first line of its
-quote when that is at most `EVIDENCE_WINDOW_LINES` lines away. A row whose quote stands further off, outside
-the lines it named, is joined to nothing by this step. Condition 4 holds here too. Two secrets off the
-same line need the same credential, and two quotes that show different credentials are not joined by this
-step on the same line either. Off the same line, rows whose detectors named different objects stay apart. A
-check's row takes in one reviewer's row this way, so two statements of the reviewer stay two. Lines that are
+that holds bookkeeping aside). They stay two when the quote starts below the first of these lines and does
+not show the check's line: then the reviewer means another fault of the same rule. A row that was moved to
+where its quote starts has no line of its own here: it is joined only to the one place of the check among
+the lines it named, together with the first line of its quote when that is at most `EVIDENCE_WINDOW_LINES`
+lines away. A row whose quote stands further off, outside the lines it named, is joined to nothing by this
+step.
+
+Condition 4 holds here too. Two secrets off the same line need the same credential. A reviewer's quote that
+shows the check's line, and no other place of the check, proves it, also for a password that shows no part
+of its value. Two quotes that show different credentials are not joined by this step on the same line
+either. Off the same line, rows whose detectors named different objects stay apart. A check's row takes in
+one reviewer's row this way, so two statements of the reviewer stay two. Lines that are
 only near each other, and not covered, are not enough.
 
 Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most

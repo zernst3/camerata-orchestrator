@@ -293,15 +293,33 @@ fn a_moved_row_is_not_joined_to_the_check_on_the_first_line_of_its_quote() {
 
 #[test]
 fn a_moved_row_is_joined_by_the_lines_it_named() {
-    // The quote starts far down inside the named lines; the check is above it, or on it.
-    assert_eq!(rows_left(&[8], (5, 18), 11), 1);
+    // The quote starts far down inside the named lines and shows the check's line.
     assert_eq!(rows_left(&[11], (5, 18), 11), 1);
-    // The quote starts just below or above the named line.
-    assert_eq!(rows_left(&[14], (14, 14), 16), 1);
+    assert_eq!(rows_left(&[12], (5, 18), 11), 1);
+    // The quote starts just above the named line.
     assert_eq!(rows_left(&[14], (14, 16), 11), 1);
     // With a check on the named line and one on the quote, either may be meant.
     assert_eq!(rows_left(&[14, 16], (14, 14), 16), 3);
     assert_eq!(rows_left(&[5, 11], (5, 18), 11), 3);
+}
+
+/// Two faults of one rule in one function: the check found the one, the reviewer quotes the other.
+#[test]
+fn a_quote_inside_the_named_lines_that_does_not_show_the_check_is_another_problem() {
+    for quoted in [&line_text(12), &two_lines(12)] {
+        let reviewers = vec![reviewer(SQL, 10, 16, quoted)];
+        let out = collapsed_after_the_move(&file(), vec![check(SQL, 14)], reviewers);
+        assert_eq!(out.rows.len(), 2, "{quoted}");
+    }
+    assert_eq!(rows_left(&[8], (5, 18), 11), 2);
+    assert_eq!(rows_left(&[14], (14, 14), 16), 2);
+    // The head of the function says nothing against it.
+    assert_eq!(rows_left(&[14], (10, 16), 10), 1);
+    // A line left out with dots is not shown.
+    let gap = format!("{}\n...\n    {}", line_text(12), line_text(15));
+    let reviewers = vec![reviewer(SQL, 10, 16, &gap)];
+    let out = collapsed_after_the_move(&file(), vec![check(SQL, 14)], reviewers);
+    assert_eq!(out.rows.len(), 2);
 }
 
 /// Another object is another problem, also on the line a moved row now stands on.
@@ -320,34 +338,52 @@ fn a_moved_row_about_another_object_stays_apart() {
 #[test]
 fn the_joined_row_covers_all_the_lines_a_moved_row_named_and_was_not_moved_itself() {
     let reviewers = vec![reviewer(SQL, 5, 18, &two_lines(11))];
-    let rows = collapsed_after_the_move(&file(), vec![check(SQL, 8)], reviewers).rows;
-    assert_eq!((rows.len(), rows[0].line), (1, 8));
+    let rows = collapsed_after_the_move(&file(), vec![check(SQL, 12)], reviewers).rows;
+    assert_eq!((rows.len(), rows[0].line), (1, 12));
     assert_eq!(row_range(&rows[0]), (5, 18));
-    assert_eq!(told_line(&rows[0]), 8);
+    assert_eq!(told_line(&rows[0]), 12);
     assert!(!rows[0].captures.contains_key(QUOTE_MOVED_FROM_CAPTURE));
     assert_eq!(rows[0].flagged_by[0].line, 11);
 }
 
-/// Where a moved row stands says nothing about which secret it is about.
+/// A password leaves no part of itself in a row, so nothing in two rows shows that they are about
+/// one. A quote that shows the check's line, and no other place of the check, does.
 #[test]
-fn a_moved_row_about_a_secret_goes_by_the_value_it_shows() {
-    // A password leaves no part of itself, so nothing shows that two of them are one.
-    let password = "const mailPassword = \"\u{2026} (14 chars)\";";
-    for (code, left) in [(ONE_KEY, 1), (password, 2)] {
-        let text: String = (1..=20)
-            .map(|n| match n {
-                14 => format!("    {code}\n"),
-                _ => format!("    {}\n", line_text(n)),
-            })
-            .collect();
-        let files = [(PATH.to_string(), text)];
-        let mut on_line = check(SECRETS, 14);
-        on_line.snippet = code.to_string();
-        let quote = format!("{code}\n{}", line_text(15));
-        let reviewers = vec![reviewer(SECRETS, 5, 18, &quote)];
-        let out = collapsed_after_the_move(&files, vec![on_line], reviewers);
-        assert_eq!(out.rows.len(), left, "{code}");
+fn a_quote_that_shows_the_checks_line_is_about_its_credential() {
+    let password = |name: &str| format!("const {name}Password = \"\u{2026} (14 chars)\";");
+    let codes = [ONE_KEY.to_string(), password("mail"), password("report")];
+    // The three stand on the lines 14, 15 and 17.
+    let text: String = (1..=20)
+        .map(|n| match n {
+            14 => format!("    {}\n", codes[0]),
+            15 => format!("    {}\n", codes[1]),
+            17 => format!("    {}\n", codes[2]),
+            _ => format!("    {}\n", line_text(n)),
+        })
+        .collect();
+    let files = [(PATH.to_string(), text)];
+    let line = |n: usize| files[0].1.lines().nth(n - 1).unwrap().trim().to_string();
+    let left =
+        |checks: &[usize], named: (usize, usize), quoted: std::ops::RangeInclusive<usize>| {
+            let on = |&n: &usize| {
+                let mut f = check(SECRETS, n);
+                f.snippet = line(n);
+                f
+            };
+            let quote: Vec<String> = quoted.map(line).collect();
+            let reviewers = vec![reviewer(SECRETS, named.0, named.1, &quote.join("\n"))];
+            collapsed_after_the_move(&files, checks.iter().map(on).collect(), reviewers)
+                .rows
+                .len()
+        };
+    for quoted in [15..=16, 13..=15] {
+        assert_eq!(left(&[15], (5, 18), quoted.clone()), 1, "{quoted:?}");
+        assert_eq!(left(&[15], (15, 16), quoted.clone()), 1, "{quoted:?}");
     }
+    // The quote shows two places of the check, or not the line of this one.
+    assert_eq!(left(&[15, 17], (5, 18), 15..=17), 3);
+    assert_eq!(left(&[15], (5, 18), 5..=6), 2);
+    assert_eq!(left(&[15], (5, 18), 17..=18), 2);
 }
 
 /// Two rows of one title, named at two lines, whose quotes start at one line.
