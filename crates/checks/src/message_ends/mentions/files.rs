@@ -1,0 +1,92 @@
+//! Files that aren't read: what in them runs, and what only tells about it.
+
+use super::{Kind, Other};
+
+/// A file that isn't read, without the parts of it that are.
+pub(in crate::message_ends) fn of_file<'t>(
+    repo: &'t str,
+    path: &'t str,
+    text: &'t str,
+    read: Vec<(usize, usize)>,
+) -> Vec<Other<'t>> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let is_prose = [".md", ".txt", ".rst", ".adoc"]
+        .iter()
+        .any(|end| path.ends_with(end))
+        || !name.contains('.') && name.to_uppercase().starts_with("CHANGE");
+    let other = |line: u32, text: &'t str, read: Vec<(usize, usize)>| Other {
+        kind: if is_prose { Kind::Prose } else { Kind::File },
+        repo,
+        path,
+        line,
+        text,
+        read,
+    };
+    if name == "package.json" {
+        let scripts = scripts(text).into_iter();
+        return scripts
+            .map(|(at, s)| other(line_at(text, at), s, Vec::new()))
+            .collect();
+    }
+    vec![other(1, text, read)]
+}
+
+fn line_at(text: &str, at: usize) -> u32 {
+    let before = text.get(..at).unwrap_or_default();
+    u32::try_from(before.matches('\n').count() + 1).unwrap_or(u32::MAX)
+}
+
+/// The commands under `scripts` in a `package.json`, with their places. Everything else in it
+/// describes the package: a queue may well be named like the project.
+fn scripts(text: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let (mut depth, mut at, mut is_scripts) = (0_usize, 0, false);
+    while let Some(next) = text[at..].find(['{', '}', '[', ']', '"']).map(|n| at + n) {
+        at = next + 1;
+        match text.as_bytes()[next] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {
+                let mut is_escaped = false;
+                let end = text[at..].find(|c: char| {
+                    let is_end = c == '"' && !is_escaped;
+                    is_escaped = c == '\\' && !is_escaped;
+                    is_end
+                });
+                let end = end.map_or(text.len(), |end| at + end);
+                let (start, value) = (at, &text[at..end]);
+                at = (end + 1).min(text.len());
+                let is_key = text[at..].trim_start().starts_with(':');
+                if is_key && depth == 1 {
+                    is_scripts = value == "scripts";
+                } else if !is_key && depth == 2 && is_scripts {
+                    found.push((start, value));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether the place stands in a comment that begins on its line or before it. Only the signs
+/// that begin a whole line count, so that no code is taken for a comment.
+pub(super) fn is_in_comment(text: &str, at: usize) -> bool {
+    let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let line = text[start..].trim_start();
+    if ["# ", "//", "-- "]
+        .iter()
+        .any(|sign| line.starts_with(sign))
+    {
+        return true;
+    }
+    [("/*", "*/", "*"), ("<!--", "-->", "")]
+        .iter()
+        .any(|(open, close, each)| {
+            let is_marked = line.starts_with(open) || (!each.is_empty() && line.starts_with(each));
+            let is_open = || {
+                let last = text[..at].rfind(open);
+                last.is_some_and(|last| !text[last..at].contains(close))
+            };
+            is_marked && is_open() && text[at..].contains(close)
+        })
+}

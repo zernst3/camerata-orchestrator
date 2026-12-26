@@ -1,0 +1,33 @@
+Apps that show what the breaks without a failing test change. All made up.
+
+=== GOOD P3 the queue of a processor is registered nowhere
+--- src/p.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("mail")
+export class P extends WorkerHost { async process(job) { if (job.name === "booked") return send(job.data); } }
+=== GOOD P5 another server has the same name inside a function
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+async def a():
+    await sio.emit("hi", 1)
+def b(sio):
+    sio.emit("other", 1)
+b(make_mailer())
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("hi", a);
+=== GOOD P6 a queue of a service is used from outside
+--- src/m.ts
+import { BullModule } from "@nestjs/bullmq";
+export const imports = [BullModule.registerQueue({ name: "mail" })];
+--- src/s.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class S { constructor(@InjectQueue("mail") readonly mail) {} a() { return this.mail.add("one", {}); } }
+--- src/t.ts
+export class T { constructor(private readonly s) {} b(x) { return this.s.mail.add(x.kind, {}); } }
+--- src/p.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("mail")
+export class P extends WorkerHost { async process(job) { if (job.name === "one") return one(); if (job.name === "two") return two(); } }

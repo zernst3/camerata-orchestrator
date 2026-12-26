@@ -77,6 +77,11 @@ pub mod client_server;
 /// alone, and the comparison of the two. See `docs/design/2026-12-23_compare-app-and-database.md`.
 pub mod app_database;
 
+/// Messages that are sent (queues, events, web sockets, live channels) against the code that
+/// receives them, and the other way round (#1808). Nothing calls it yet. Design:
+/// `docs/design/2026-12-23_compare-messages.md`.
+pub mod message_ends;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
