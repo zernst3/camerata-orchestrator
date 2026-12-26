@@ -1,0 +1,41 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-CANCEL-ABANDONED-WORK-1"
+
+# The rule's text on a time limit that only ends the waiting: "The second is medium when money or a
+# customer's order is concerned and low otherwise." A line of text on the
+# board at the door is neither.
+[[case]]
+id = "greeting-reported-as-failed-while-it-goes-on"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "After four seconds the helper ends the waiting and not the call. The potter reads that the board did not take the greeting, while it may still appear."
+places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "const greeting = { day: hire.day, text };", span = 12 }]
+twin = [{ file = "cinder-kiln-hire/src/server.ts", marker = "greeting, { signal: AbortSignal.timeout(4_000) }" }]
+
+[[case]]
+id = "weekdays-read-with-a-limit"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "no finding"
+note = "The limit ends only the waiting here too, around a read that the page can do without."
+places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "const [days, quiet] = await Promise.all([", span = 10 }]
+
+[[case]]
+id = "listener-removed-with-the-connection"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "no finding"
+note = "The stream of temperatures ends its listener when the connection closes."
+places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "app.get(\"/temperature\"", span = 8 }]
+
+[[case]]
+id = "deposit-with-a-limit-of-its-own"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "no finding"
+note = "The limit is handed to the charge itself, and without an answer the deposit stays open until the card desk is asked again."
+places = [{ file = "cinder-kiln-hire/src/server.ts", marker = "app.post(\"/hires/:hireId/deposit\"", span = 32 }]

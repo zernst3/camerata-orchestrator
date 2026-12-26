@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-BOUNDED-WORK-1"
+
+# The rule's text: "It is medium when customers' work is lost, when anybody can fill the memory from
+# outside or when the list is the whole customer base, and low otherwise." The route needs
+# no sign in.
+[[case]]
+id = "sign-pictures-kept-for-any-text"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Each finished picture stays in memory under the text that came with the request. The route is public, so anybody can fill the memory."
+places = [
+    { file = "ashlar-house-signs/signs/main.py", marker = "def picture_of(", span = 13 },
+    { file = "ashlar-house-signs/signs/main.py", marker = "def sign_picture(", span = 11 },
+]
+twin = [{ file = "ashlar-house-signs/signs/main.py", marker = "@lru_cache(maxsize=256)", span = 2 }]
+
+[[case]]
+id = "typefaces-kept-for-good"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "no finding"
+note = "This cache has no maximum either. Its keys are three letterings in eight sizes, which the code fixes."
+places = [{ file = "ashlar-house-signs/signs/main.py", marker = "def typeface(", span = 2 }]
