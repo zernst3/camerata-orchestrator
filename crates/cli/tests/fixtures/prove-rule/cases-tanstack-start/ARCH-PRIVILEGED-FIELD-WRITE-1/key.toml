@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+
+# The rule's text: "critical when anyone who signs up can become an administrator or reach other
+# customers' data and high otherwise." The sign-up is open, and a steward sees every member's address.
+# The same place breaks ARCH-BOUNDARY-VALIDATION-1 too, which this rule can't be planted without here.
+[[case]]
+id = "profile-saved-as-it-was-sent"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The function writes its whole input to the member's row. The type names three fields and is gone at run time, so a member who adds `role: \"steward\"` to the call becomes a steward."
+places = [{ file = "fernhill-allotments/src/server/members.functions.ts", marker = "type ProfileChange = {", span = 20 }]
+twin = [{ file = "fernhill-allotments/src/server/members.functions.ts", marker = "  .validator(profileChange)" }]
+
+[[case]]
+id = "steward-appoints-another"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "no finding"
+note = "Only a steward can call the function, and nobody can change their own role with it."
+places = [{ file = "fernhill-allotments/src/server/members.functions.ts", marker = "export const setRole = createServerFn(", span = 14 }]

@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+
+# The rule's text names no severity in its directive. Its field `min_severity = "high"` does, with the
+# reason that it is a direct loss of money.
+[[case]]
+id = "price-from-the-basket"
+rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The basket in the browser sends the price of each print and the payment is opened with it. The server looks up the print and its stock, but not its price."
+places = [
+    { file = "cobnut-press/src/server/shop.functions.ts", marker = "        pricePence: z.number().int()" },
+    { file = "cobnut-press/src/server/shop.functions.ts", marker = "    const items = data.lines.map((line) => {", span = 12 },
+    { file = "cobnut-press/src/routes/basket.tsx", marker = "  const order = lines.map((" },
+]
+twin = [
+    { file = "cobnut-press/src/server/shop.functions.ts", marker = "          unit_amount: print.price_pence," },
+    { file = "cobnut-press/src/routes/basket.tsx", marker = "  const order = lines.map((" },
+]
+
+[[case]]
+id = "gift-of-any-size"
+rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+expect = "no finding"
+note = "The supporter chooses the amount of a gift. Nothing is sold for it, and the server sets its limits."
+places = [{ file = "cobnut-press/src/server/shop.functions.ts", marker = "  .validator(z.object({ pence: z.number()", span = 12 }]
