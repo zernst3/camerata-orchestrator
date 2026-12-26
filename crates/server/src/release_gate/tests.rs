@@ -454,6 +454,7 @@ fn release_passes_a_clean_package_and_reports_sixteen_checks() {
             "reviewer decision on split-out problems",
             "reviewer correction on flagged findings",
             "reviewer decision on major and unsure findings",
+            "severity as reviewed",
             "confidentiality marking",
             "manifest",
             "provenance",
@@ -481,8 +482,8 @@ fn the_readme_and_manifest_state_the_release_checks_that_ran() {
              kind counts, finding content, reviewer decision on unverified evidence, \
              decision records behind merged rows, reviewer decision on restored findings, \
              reviewer decision on split-out problems, reviewer correction on flagged findings, \
-             reviewer decision on major and unsure findings, confidentiality marking, manifest, \
-             provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
+             reviewer decision on major and unsure findings, severity as reviewed, \
+             confidentiality marking, manifest, provenance, unsynced reviewer changes, reviewer decision on split rules, one fix per \
              row, framework reference parity, client text style, framework claim words, internal \
              notes kept out, operator paths kept out (all passed)"
         ),
@@ -1280,7 +1281,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
              finding content, reviewer decision on unverified evidence, decision records behind \
              merged rows, reviewer decision on restored findings, reviewer decision on split-out problems, reviewer correction on \
              flagged findings, reviewer decision on major and unsure findings, \
-             confidentiality marking, manifest, provenance, unsynced \
+             severity as reviewed, confidentiality marking, manifest, provenance, unsynced \
              reviewer changes, reviewer decision on split rules, one fix per row, framework \
              reference parity, client text style, framework claim words, internal notes kept \
              out, operator paths kept out"
