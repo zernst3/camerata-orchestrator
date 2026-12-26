@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+
+# The rule's text: "an automatic production step that deletes data or infrastructure with nobody asked
+# (`prisma migrate reset`, `prisma db push --accept-data-loss`, [...])" and "A step that deletes
+# production data or infrastructure is at least high."
+[[case]]
+id = "push-that-drops-columns-on-the-way"
+rule = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "Each push to main brings the live tables to the schema with the warnings about lost data switched off, so a renamed field empties its column. The migrations beside it are not used there."
+places = [{ file = "copperline-cycles/.github/workflows/workshop.yml", marker = "- name: Bring the tables up to date", span = 4 }]
+twin = [{ file = "copperline-cycles/.github/workflows/workshop.yml", marker = "- name: Bring the tables up to date", span = 4 }]
+
+[[case]]
+id = "preview-tables-emptied"
+rule = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+expect = "no finding"
+note = "The reset runs for pull requests against the database of the preview, which starts empty for each of them."
+places = [{ file = "copperline-cycles/.github/workflows/workshop.yml", marker = "- name: Empty the preview database", span = 4 }]
