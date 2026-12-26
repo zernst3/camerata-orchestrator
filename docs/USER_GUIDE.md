@@ -2616,8 +2616,8 @@ command line's pre-flight prints the whole figure ("finder: agent. Estimated cos
 The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
 $0.40, the rule fit judge about $0.30, the duplicate check about $0.50, the fix stage about
 $0.60"). It prices the rule fit judge and the duplicate check from the problems a run of that size
-usually finds, one invented id for the rule fit judge and one call for the duplicate check per
-problem, at each stage's own model and call token sizes. Its range is the finder stage's. The
+usually finds, one invented id for the rule fit judge per problem and, for the duplicate check, what
+recorded inspections needed, at each stage's own model. Its range is the finder stage's. The
 finder stage is priced for the Finder
 model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
@@ -2783,7 +2783,7 @@ the projected cost (projected, API prices), the suggested spend limit, the spend
 warning (a file over the read limit is one). **The plan as the command line prints it** opens the full
 text. The suggested limit is 1.5 times the larger of the run's projection and the lowest limit the check
 accepts, rounded up to the cent and never under one cent, so typing it into **Spend limit** never gets the
-refusal "resume with a spend limit of at least". When a model the run uses has no list price, no limit
+refusal "The lowest limit this run accepts is". When a model the run uses has no list price, no limit
 can be enforced, so the panel says "Suggested spend limit: none, because" and names the model without
 showing a figure. (`camerata count --estimate` keeps its own figure, 1.5 times its full-scan estimate, which is
 on the earlier engine's basis and which the check may not accept.) **Start inspection** is off while the
@@ -2943,7 +2943,7 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   dollars (change it to raise the limit for this resume)" and **Start: run only these parts**.
   Only what failed or did not run is sent again; work already paid for is not paid for again. The
   spend limit counts the whole run, stored replies included (the agent finder's finished pieces
-  too), so raise it by what the operator will allow for what remains.
+  too) and what a failed part cost, so raise it by what the operator will allow for what remains.
 - **A raised limit is only for a run the spend limit stopped** (a hard stop or a pause at a cost
   checkpoint). On any other run the app refuses it: "a new spend limit can be set only on a run the
   spend limit stopped; this run was not stopped by its spend limit". A run that stopped because the
@@ -5001,7 +5001,7 @@ least" (or "not known"); only a resume with no model work left reads "up to $0.0
 is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
 The run stops if it reaches your spend limit." The limit is checked before every model call of the
 resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
-replies included**: the resume prints the stored spend beside the limit before any call ("$X is already
+replies and calls that failed included**: the resume prints the stored spend beside the limit before any call ("$X is already
 spent, so $Y remain for what is left to do", or, when the stored replies already reach the limit, "no
 further call will be sent. Raise the limit by what you are willing to spend on what remains"). Set it
 to the stored spend plus what the operator will allow for the rest. The stored spend includes the

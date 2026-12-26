@@ -8603,6 +8603,7 @@ Operator side only. None of these is in any export.
 | `finder-rooms/` | the run folder | the CLI transport's rooms |
 | `finder-traces/` | the run folder, internal CLI runs only | the stream records of each call |
 | `cost_checkpoint.json` | the run folder | the latest cost checkpoint |
+| `run_spend.json` | the run folder | what the whole run has spent so far, a failed call whose reply was not kept included; a resume counts it against the spend limit |
 | `preflight_plan.json` | the run folder | the plan the pre-flight priced, kept once when the run starts; a resume prices the pieces it leaves from it |
 
 `--compare-with <state folder>` reads every `*.finder-run.json` in that folder, or when there is none
@@ -9993,6 +9994,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/rules/sha256-<hex>.json` | the rule snapshot: the parsed rules the run loaded, named by its pinned rule digest (section 14) |
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
+| `runs/<run-id>/run_spend.json` | what the whole run has spent so far, written after every paid call. It never goes down. `stored_usd_for_limit` counts it, so money that went to a failed finder piece still counts after a resume |
 | `runs/<run-id>/preflight_plan.json` | the agent finder's pre-flight plan (pieces, cost of one piece, joints calls), kept when the run starts so a resume can count and price the pieces it leaves (#576). Figures only |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
@@ -10119,20 +10121,16 @@ modeled, so a scan that skips rules costs less". The engine finder's figure pric
 calibration, group review, rule fit judge, duplicate check, fix and (when a clone rule is selected)
 clone judge models. The rule fit judge and the duplicate check are priced from the assumed
 problems: every problem the run estimate expects (`estimated_sites` for the agent finder) is priced
-as one invented id for the rule fit judge and one call for the duplicate check. The rule fit judge
+as one invented id for the rule fit judge. The rule fit judge
 sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at `RULE_FIT_INPUT_TOKENS_PER_CALL`
 (11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000) output tokens a call, plus the
-thinking allowance when its effort is raised above medium. The duplicate check's `plan_calls`
-sends one call for every file that holds a candidate pair, at most `DUPLICATE_CHECK_PAIRS_PER_CALL`
-(20) pairs a call, so the estimate prices one call per assumed problem and never fewer calls than
-the check can make. Each call is sized from the check's clip limits: two rows a pair, each row at
-most its clipped headline (`DUPLICATE_CHECK_HEADLINE_CHARS`, 200 characters), explanation
-(`DUPLICATE_CHECK_DETAIL_CHARS`, 700) and code quote (`DUPLICATE_CHECK_SNIPPET_CHARS`, 400), at 4
-characters a token, which gives `DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (13,000) input and
-`DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL` (2,000) output tokens a call. The duplicate check has no
-cap on candidate pairs per run. One known gap remains: a single file holding more than 41 rows can
-make more candidate pairs than the one call per assumed problem the estimate prices, because a
-file's pairs grow with the square of its rows, so the estimate can under-count that report. Each
+thinking allowance when its effort is raised above medium. The duplicate check is priced by what 21
+recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
+tokens. The ceiling beside the estimate uses the highest figures of any of these runs
+(`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
+rows close together in many files can cost more. Until 2026-12-25 every assumed problem was priced
+as one full call, many times what the check cost, and because the smallest spend
+limit the pre-flight accepts is built on the same figure, a sufficient limit was refused. Each
 stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
 backend's call overhead and cache write price when that backend runs. A model with no list price
 leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
@@ -10145,8 +10143,8 @@ finder stage alone). The group review, the rule fit judge, the duplicate check a
 (and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
 over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
 problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
-effort, at API prices. The rule fit judge and the duplicate check take one invented id and one call
-per assumed problem, priced at the token sizes of each call as described above, at
+effort, at API prices. The rule fit judge and the duplicate check are priced from these problems
+as described above, at
 `rule_fit_model` and `duplicate_check_model`. The agent finder writes each finding whole, so there
 is no calibration, alternatives or detail stage to price. The figure is their sum ("finder: agent.
 Estimated cost: about $T. The finder stage is about $F, most likely between $L and $H; the group
@@ -13382,6 +13380,11 @@ changes, pauses and resumes, and every 3 minutes of work (`FLUSH_EVERY_TICKS`), 
 draft is the whole scan, and a key arrives about once a second); the timer itself is behind a
 `RefCell` so a key does not re-render its readers. Restore replaces the log and keeps the session
 state (running or paused).
+
+*Run choices of a project.* The Inspection screen is taken down when another screen opens. What was
+chosen for the next inspection (checks, run mode, Full inspection, spend limit, Deep) is therefore kept
+for each project above it (`cockpit/scan/run_choices.rs`, `KeptRunChoices`) while the app is open. It is
+not saved: after a restart the field is blank again and a client inspection asks for a limit.
 
 *Typed text and late redraws.* The app redraws a text field after each key, and the framework
 applies that redraw one animation frame later. A key pressed in between used to be lost, because the
@@ -17146,8 +17149,8 @@ do (decide the held rows in the app; `--recheck-saved` with a new `--export` for
 `--rerun-deterministic latest` resolves the same way. `--recheck-saved latest` keeps
 `run_store::resolve_run`, which counts a held run: finishing a held run is what a recheck is for. When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
-will be sent again, the estimate for the remaining work and what the stored calls cost (a spend limit
-counts it). A group review or an agent finder stored reply is replayed through the same code a fresh
+will be sent again, the estimate for the remaining work and what the stored calls cost and, when
+there is any, what went to calls whose replies were not kept (a spend limit counts both). A group review or an agent finder stored reply is replayed through the same code a fresh
 one goes through.
 
 **The resume estimate (#576, `run_store/resume_cost.rs`).** A run of the agent finder adds a line of
