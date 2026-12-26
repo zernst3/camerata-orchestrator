@@ -200,6 +200,10 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "measurement log, not documentation",
     ),
     (
+        "FRAMEWORK_MAPPINGS_DRAFT.md",
+        "unconfirmed draft framework mappings: the chat must never cite a mapping the owner has not confirmed",
+    ),
+    (
         "LIVE_RUN_VERIFICATION.md",
         "verification log, not documentation",
     ),
