@@ -4046,7 +4046,9 @@ A preview tool that failed or was skipped by client tooling, the `unrouted` row 
 never findings; `routing::unrouted_progress_reason`) and a dependency audit that checked nothing
 (`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
 end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
-after it ends. The UI shows `starting` as queued and `not_checked` as "not checked" with the reason
+after it ends. A declared tool that never started when its step is over (no private copy could be made,
+no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" (with an AI review the preview linters and the
+dependency audit run after it, and the panel says so) and `not_checked` as "not checked" with the reason
 and no findings count (`det_tool_row`), and the count line adds ", N not checked"
 (`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
@@ -4058,6 +4060,12 @@ of the picked batch mode. The `DeterministicProgress` component (`cockpit.rs`) r
 AI agent-activity drawer (overall done/total bar + per-tool rows) — the primary progress view in
 deterministic-only mode, where the AI drawer is empty. See
 `docs/decisions/2026-06-22_scan_ux_selector_and_det_progress.md`.
+
+**The AI review's own count.** `JobState::{done, total, not_run}` counts the parts of the AI review.
+The Engine finder counts its passes; the agent finder counts its pieces and the joints call through
+`FinderActivity::counting` (a stored piece counts as done at once, a failed one as done, one the
+spend limit or an outage kept from starting as not run). While the total is zero the progress line
+says that the local checks are running (`job_progress_label_for`), never "0/0 passes".
 
 **Deep-report export is project-scoped (ROUTES-5).** Each `JobState` carries a `project_id`
 (captured from the active project at creation) and a `completed_at_ms` (stamped in `finish`).

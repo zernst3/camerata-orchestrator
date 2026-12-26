@@ -3837,6 +3837,9 @@ pub(crate) async fn start_audit_job(
                     body_jobs.fail(&body_jid, stop.to_string());
                     return;
                 }
+                body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |tool| {
+                    !tool.ends_with("dep-audit")
+                });
             }
 
             // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────
@@ -3914,6 +3917,7 @@ pub(crate) async fn start_audit_job(
                         report.coverage_notes.push(note);
                     }
                 }
+                body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |_| true);
                 // KEV / EPSS enrichment and the "vulnerability data as of" stamp, once per run
                 // (the one implementation, shared with the CLI). The job receives the dependency
                 // rows only after enrichment, so the live view never shows an unlabelled row. The

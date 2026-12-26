@@ -4012,6 +4012,7 @@ pub async fn audit_repos_with_llm_controlled(
                                             store.clone(),
                                             key,
                                         )
+                                        .counting(job)
                                     }),
                                     crate::ai_audit::agent_finder::run::find_repo_for_run(
                                         llm,

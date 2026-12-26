@@ -912,6 +912,31 @@ fn progress_never_counts_a_refused_pass_as_done() {
     assert_eq!((job.done, job.not_run), (3, 3));
 }
 
+/// The local checks run before the number of passes is known, and a run without an AI review has
+/// none: the line says what goes on, never "0/0 passes".
+#[test]
+fn progress_without_a_known_number_of_passes_names_the_local_checks() {
+    assert_eq!(
+        job_progress_label(0, 0, 4, 0),
+        "The local checks are running \u{b7} 4 finding(s) so far"
+    );
+}
+
+/// Agent activity never tells a person to start a run while one is going.
+#[test]
+fn agent_activity_with_no_agent_says_where_the_inspection_stands() {
+    assert!(no_agents_text(true).contains("local checks run first"));
+    assert!(!no_agents_text(false).contains("run first"));
+    for text in [
+        no_agents_text(true),
+        no_agents_text(false),
+        crate::agent_activity::NO_AGENTS,
+    ] {
+        assert!(!text.contains("start a run"), "{text}");
+        assert!(!text.contains('\u{2014}'), "{text}");
+    }
+}
+
 // ── Tier-1 render: ScanJobFailedBanner (background-job silent-death fix) ───────────────
 // Regression for "the scan silently dies with no error": a background job that ends
 // `failed` (or that the poller loses contact with) must render a loud, visible banner —

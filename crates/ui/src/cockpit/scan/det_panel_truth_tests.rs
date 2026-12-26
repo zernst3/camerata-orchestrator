@@ -1,7 +1,7 @@
 //! The deterministic panel shows true tool states (#198): the real inspection screen
 //! (`OnboardView` with `ScanResults` inside it) mounted over a stub server, the operator starts an
 //! inspection with the real Inspect and Start controls, and the live view polls the job as it
-//! moves. A tool the server has not started reads as queued (never the server's raw word
+//! moves. A tool the server has not started says so (never the server's raw word
 //! `starting`), and a tool that ended without checking anything reads as not checked with the
 //! run's own reason, never as a clean zero.
 
@@ -20,7 +20,7 @@ use crate::cockpit::scan::inspection_screen_tests::{
 const NO_LOCKFILES: &str = "dependency audit (osv-scanner) found no lockfiles in me/api";
 
 /// The job as the server reports it on each poll: first the floor is done and the dependency
-/// audit and clippy are queued; from the second poll on the dependency audit has ended without
+/// audit and clippy have not started; from the second poll on the dependency audit has ended without
 /// checking anything.
 struct MovingJob(Arc<AtomicUsize>);
 
@@ -38,7 +38,7 @@ impl Respond for MovingJob {
         let done = if poll == 0 { 1 } else { 2 };
         ResponseTemplate::new(200).set_body_json(json!({
             "job": {
-                "project_id": "p-1", "status": "running", "done": 0, "total": 1, "findings": [],
+                "project_id": "p-1", "status": "running", "done": 0, "total": 0, "findings": [],
                 "report": null, "message": null,
                 "deterministic": {
                     "tools": [
@@ -97,7 +97,7 @@ fn row(panel: &str, label: &str) -> String {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn the_live_panel_shows_queued_tools_and_a_dependency_audit_that_checked_nothing() {
+async fn the_live_panel_shows_tools_not_started_and_a_dependency_audit_that_checked_nothing() {
     let (server, _) = stub_server("agent", Sizes::Back).await;
     let polls = mount_moving_job(&server).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -112,11 +112,15 @@ async fn the_live_panel_shows_queued_tools_and_a_dependency_audit_that_checked_n
         screen.pump(100).await;
     }
     screen.pump(200).await;
+    // No pass is known yet: the line names what goes on, not a count of nothing.
+    let page = visible_text(&screen.html());
+    assert!(page.contains("The local checks are running"), "{page}");
+    assert!(!page.contains("0/0 passes"), "{page}");
     let first = panel(&screen.html());
-    let queued = row(&first, "dep-audit");
+    let waiting = row(&first, "dep-audit");
     assert!(
-        queued.contains("queued"),
-        "a tool not started yet reads as queued: {queued}"
+        waiting.contains("not started yet"),
+        "a tool not started yet says so: {waiting}"
     );
     assert!(
         !visible_text(&first).contains("starting"),
@@ -124,7 +128,7 @@ async fn the_live_panel_shows_queued_tools_and_a_dependency_audit_that_checked_n
         visible_text(&first)
     );
     assert!(
-        row(&first, "clippy").contains("queued"),
+        row(&first, "clippy").contains("not started yet"),
         "{}",
         visible_text(&first)
     );

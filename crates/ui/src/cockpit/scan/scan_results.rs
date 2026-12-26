@@ -2055,7 +2055,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 // it on the same lifecycle as the findings keeps the two consistent (both
                 // present during/after an audit, both absent on a fresh remount).
                 if auditing() || audited.is_some() {
-                    crate::agent_activity::AgentActivity { run_id: "scan-audit".to_string() }
+                    crate::agent_activity::AgentActivity {
+                        run_id: "scan-audit".to_string(),
+                        empty: no_agents_text(auditing()),
+                    }
                 }
                 // The finished run's figures (#293): operator only, metrics only, never part of
                 // the client package. The report gives scope and stage figures; the run's saved

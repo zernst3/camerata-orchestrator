@@ -195,6 +195,22 @@ async fn a_repair_turn_is_its_own_row_and_a_secret_in_a_prompt_is_redacted() {
 #[tokio::test]
 async fn every_call_of_a_two_piece_run_shows_including_the_joints_call() {
     let store = TranscriptStore::new();
+    let agent = two_pieces_and_joints();
+    let mut opts = options();
+    opts.force_pieces = Some(2);
+    let _ = shown(&agent, &store, &opts).await;
+    let rows = store.get(KEY);
+    for role in [
+        "Finder, piece 1 of 2 (acme/app)",
+        "Finder, piece 2 of 2 (acme/app)",
+        "Finder, joints between the pieces (acme/app)",
+    ] {
+        assert_eq!(row(&rows, role).status, "done", "{role}: {rows:#?}");
+    }
+}
+
+/// An agent for a repository reviewed in two pieces, with the joints call after them.
+fn two_pieces_and_joints() -> ByPiece {
     let (a, b) = (
         ScriptedAgent::new(full_script(
             &[("src/a.rs", 6)],
@@ -219,18 +235,45 @@ async fn every_call_of_a_two_piece_run_shows_including_the_joints_call() {
         out("problems-1.json", &json!([])),
         out("leads-answers.json", &json!([])),
     ]);
-    let agent = ByPiece::new(vec![("src/a.rs", a), ("src/b.rs", b), ("joints", joints)]);
+    ByPiece::new(vec![("src/a.rs", a), ("src/b.rs", b), ("joints", joints)])
+}
+
+/// The job counts the finder's parts, so the screen never says "0/0 passes" while they run: both
+/// pieces are known before the first call, and the joints call is one more part.
+#[tokio::test]
+async fn the_job_counts_every_part_of_the_run() {
+    let jobs = crate::jobs::JobStore::new();
+    let job = jobs.create("scan", None);
     let mut opts = options();
     opts.force_pieces = Some(2);
-    let _ = shown(&agent, &store, &opts).await;
-    let rows = store.get(KEY);
-    for role in [
-        "Finder, piece 1 of 2 (acme/app)",
-        "Finder, piece 2 of 2 (acme/app)",
-        "Finder, joints between the pieces (acme/app)",
-    ] {
-        assert_eq!(row(&rows, role).status, "done", "{role}: {rows:#?}");
-    }
+    let _ = with_finder_activity(
+        Some(FinderActivity::new(TranscriptStore::new(), KEY).counting(Some((&jobs, &job)))),
+        run_with(
+            &two_pieces_and_joints(),
+            &repo_files(),
+            &rules(),
+            &corpus(),
+            &opts,
+        ),
+    )
+    .await;
+    let state = jobs.get(&job).unwrap();
+    assert_eq!((state.done, state.total, state.not_run), (3, 3, 0));
+}
+
+/// A part whose call failed ended: it is not one the
+/// run never started.
+#[tokio::test]
+async fn a_part_that_failed_counts_as_ended() {
+    let jobs = crate::jobs::JobStore::new();
+    let job = jobs.create("scan", None);
+    let _ = with_finder_activity(
+        Some(FinderActivity::new(TranscriptStore::new(), KEY).counting(Some((&jobs, &job)))),
+        run_with(&Refusing, &repo_files(), &rules(), &corpus(), &options()),
+    )
+    .await;
+    let state = jobs.get(&job).unwrap();
+    assert_eq!((state.done, state.total, state.not_run), (1, 1, 0));
 }
 
 #[tokio::test]
