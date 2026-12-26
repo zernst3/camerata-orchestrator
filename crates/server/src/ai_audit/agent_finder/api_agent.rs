@@ -589,14 +589,20 @@ impl ApiPieceAgent {
         {
             Ok(reply) => return Attempt::Done(Ok(reply)),
             Err(AnthropicPostError::Refusal(v)) => return Attempt::Done(Err(v)),
-            Err(AnthropicPostError::BadReply(e)) => (
-                FailureClass::Content,
-                format!("the provider's reply was not JSON: {e}"),
-                None,
-                None,
-                None,
-                false,
-            ),
+            // The provider answered and the answer cannot be read. It was generated, so it counts
+            // once at the request's cost ceiling, and the same request is sent once more: one
+            // damaged reply must not end the whole part.
+            Err(AnthropicPostError::BadReply(e)) => {
+                self.count_timed_out_call(body, attempt_started.elapsed());
+                (
+                    FailureClass::Content,
+                    format!("the provider's reply could not be read: {e}"),
+                    None,
+                    Some(RetryReason::UnreadableReply),
+                    None,
+                    false,
+                )
+            }
             // The provider started answering and the stream broke (#984): the call may have been
             // billed, so it counts once at the request's cost ceiling, as a reply that timed out
             // does. It is not a slow request (no halving on resume): it is sent again, and the
