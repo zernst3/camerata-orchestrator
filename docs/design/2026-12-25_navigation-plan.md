@@ -500,6 +500,21 @@ From `docs/USER_GUIDE.md` section 19 and the key handlers (`crates/ui-core/src/t
 
 **Clash** says whether the story touches files the table work touches: `cockpit/tree*`, `scan/exports.rs`, `export_gate.rs`, `app.rs`, `projects_home.rs`. Files at the page root (`scan/scan_results.rs`, `scan/onboard.rs`) are named too, because the table work edits them.
 
+### What the one table needs
+
+From the independent review of group A, which tried the navigation together with the branch of the one table (`feat/one-singular-table` at `2425144f4`). That table was not finished then, so read it again before the first screen story. Each line names the story that carries it.
+
+| What changed with the table | Where to adapt | Story |
+|---|---|---|
+| The sixth button is "Patterns across services", not "Patterns". Views have slugs of their own | The map and part 2.4. `inspection_views.rs` stays the only list of views | D6 |
+| Held is a filter of its own, not a status. New: "Below the line", severity, kind and the order "Critical first". There is no filter "Thrown out" | Parts 2.4, 3.6 and 3.7 | D6 |
+| Review settings open in a panel above the table (gear or `S`) that takes Esc itself | `cockpit/review_shell.rs`, as the overlay `inspection-settings` | D1 |
+| New window for words that sound like a certificate. The Rule Hub, Review time and the help windows had no name in the Esc ladder either | Each of them reports itself as `Layer::Window` in `console_nav/esc.rs`, or Esc leaves the page under it | C3 |
+| The page owns the writes (`cockpit/tree/writes.rs`). A decision on its way survives Esc. The Undo bar, the open prompt, the filters and the scroll (`KeptTable` in `cockpit/one_table.rs`) do not | Lift `KeptTable` above the page **before** C3 turns on Esc to the menu | B4, before C3 |
+| The export gate also holds split rules and group decisions with missing records (`ExportGateView`). An export also waits for writes on their way (`WritesOut` in `cockpit/tree/writes.rs`) | `held` in `inspection_strip.rs`: work it out from `ExportGateView` in one function, or "Clear" can show while the export is refused | D4 |
+
+When the two branches meet there are two conflicts. In `ui-core/src/lib.rs` keep both new lines. In the Inspection table of `docs/NAVIGATION_MAP.md` keep the rows of the navigation and drop "Review findings" and "Project quick settings".
+
 ### Group A: pure logic, no screen touched
 
 All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest on the decisions in part 5.
@@ -556,9 +571,10 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 
 **B4. The table keeps its place** · clash: `tree/review_table.rs`, `tree.rs`
 - *The owner sees:* after a trip to the menu the same rows, filters, scroll and selected row.
-- *Files:* `tree/review_table.rs`, `tree.rs`, the view host of #1624.
+- *Files:* `tree/review_table.rs`, `tree.rs`, `cockpit/one_table.rs`, the view host of #1624.
 - *Tests:* as in #1516, once per view, with 30,000 rows for Queue. New click-through `review_state_kept.rs`.
 - *Depends on:* B3 and #1624. *Replaces:* #1516.
+- *From the one table:* `KeptTable` goes above the page, with the Undo bar, the open prompt, the filters and the scroll.
 
 ### Group C: the outer levels
 
@@ -576,8 +592,9 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 **C3. Esc and Back go up** · clash: `app.rs`
 - *The owner sees:* Esc on a console opens the menu, Esc on the menu opens Projects. Focus is where they left.
 - *Files:* `app.rs`, `top_bar.rs`, `project_menu.rs`.
-- *Tests:* `esc_with_a_reason_open_only_closes_the_reason`, `esc_on_the_table_opens_the_menu_and_enter_returns_to_the_row`, `esc_while_typing_stays`, `an_unsaved_field_asks_first`. Click-through by keyboard only.
-- *Depends on:* A2, C2, decision 4. *Replaces:* the part #1253 left out ("Esc going up a level").
+- *Tests:* `esc_with_a_reason_open_only_closes_the_reason`, `esc_on_the_table_opens_the_menu_and_enter_returns_to_the_row`, `esc_while_typing_stays`, `an_unsaved_field_asks_first`, `every_window_closes_before_the_page_is_left`. Click-through by keyboard only.
+- *Depends on:* A2, B4, C2, decision 4. *Replaces:* the part #1253 left out ("Esc going up a level").
+- *From the one table:* every window reports itself as an open layer, in the order it was opened. The window for words that sound like a certificate, the Rule Hub, Review time and the help windows are `Layer::Window`.
 
 **C4. The run chip in the top bar** · clash: `app.rs`
 - *The owner sees:* "Inspection running: 14 of 40 parts" on every screen of the project and on Projects. A click opens the Inspection with Status open.
@@ -589,9 +606,10 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 
 **D1. The overlay, first with the settings** · clash: `scan/onboard.rs`, small
 - *The owner sees:* a gear. The settings open over the page and are gone from its top. `S` opens them at "Review".
-- *Files:* new `cockpit/overlay.rs`, `inspection_settings.rs`, `review_settings.rs`, `scan/inspection_run.rs`, `scan/onboard.rs`, `style.rs`.
+- *Files:* new `cockpit/overlay.rs`, `cockpit/review_shell.rs`, `inspection_settings.rs`, `review_settings.rs`, `scan/inspection_run.rs`, `scan/onboard.rs`, `style.rs`.
 - *Tests:* `the_overlay_keeps_the_focus_inside_and_gives_it_back`, `settings_open_by_gear_by_s_and_by_link`, `the_settings_component_is_mounted_once`, `a_refusal_opens_the_field_it_names`. Baselines at both sizes.
 - *Depends on:* A1, #1592. *Replaces:* the frame and the Models half of #1520. The Project half goes (decision 3).
+- *From the one table:* the panel with the review settings, which takes Esc itself today, becomes a part of this overlay.
 
 **D2. The strip with Status and Cost, and the notice line** · clash: `scan/scan_results.rs`
 - *The owner sees:* the run, its cost and what went wrong in one row at the top. The banners between the sections are gone.
@@ -610,6 +628,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Files:* `scan/strip.rs`, `scan/exports.rs`, `export_gate.rs`, `scan/key_value_check.rs`.
 - *Tests:* `every_refusal_leads_to_its_rows`, `the_slot_and_the_gate_count_the_same`, `the_texts_survive_closing_the_overlay`, `change_opens_the_client_name_and_back_returns`. `client_delivery.rs` stays green.
 - *Depends on:* B3, D2, decision 1. *Replaces:* #1518 and a part of #1597.
+- *From the one table:* one function works out the held number from `ExportGateView`, split rules and group decisions with missing records included, and the export waits for writes on their way (`WritesOut`).
 
 **D5. The page no longer scrolls** · clash: `scan/scan_results.rs`, `scan/onboard.rs`, `style.rs`
 - *The owner sees:* only the table scrolls. Adding repositories and proposing rules happens in the views Repos and Rules.
@@ -623,6 +642,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Tests:* `the_five_named_buttons_come_first`, `digits_follow_the_row`, `digits_answer_what_was_wrong_while_it_is_open`, `more_holds_only_what_does_not_fit`, `a_switched_off_view_has_no_button`.
 - *Depends on:* #1624, #1592, decision 2. *Replaces:* "What to build" 4 of #1597.
 - Its first half (order, digits, what goes into "More") is pure `ui-core`. It waits, because #1624 creates that file.
+- *From the one table:* the names, filters and orders the table has by then win over part 2.4. The map and part 2.4 follow in the same pull request.
 
 **D7. An earlier inspection is a step with Back** · clash: `scan/scan_results.rs`
 - *The owner sees:* the breadcrumb ends with the date and "read only". Back returns to the row in Inspections.
