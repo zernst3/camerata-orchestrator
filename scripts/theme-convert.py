@@ -12,12 +12,15 @@ later style.rs, a converted one included.
     scripts/theme-convert.py convert --out FILE   # write the converted file; style.rs stays as it is
     scripts/theme-convert.py convert --in-place   # the real change
     scripts/theme-convert.py check OLD NEW        # do two stylesheets say the same?
+    scripts/theme-convert.py left                 # is anything left to convert? For after the change
 
 Every command takes --style FILE (default: the style.rs of this checkout) and --values FILE, the
 JSON of `cargo run -p camerata-ui-core --example theme_values -- json`, which it runs otherwise.
 After `convert`, scripts/theme-compare.cjs compares the two files in a real browser.
 
-`convert` stops and writes nothing when a value has no name yet, or when the check fails.
+`convert` stops and writes nothing when a value has no name yet, when the check fails, or when it
+cannot know that the look stays: an old variable that is set anywhere but in the plain :root rule,
+or a value the browser may be ignoring today. What it leaves as it is, it counts and says.
 Python 3 standard library only.
 """
 
@@ -52,12 +55,52 @@ FOCUS = re.compile(r":focus|\.focused(?![\w-])")
 # Outlines left from the light look the app once had; their hue says "danger" but they never did.
 OLD_ACCENT = {"#efd9d0", "#e5c9bd"}
 
-COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\((?:[^()]|\([^()]*\))*\)")
+COLOR = re.compile(r"#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|rgba?\((?:[^()]|\([^()]*\))*\)")
 INNER = r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*"
 VAR = re.compile(r"var\((--[\w-]+)(?:,(" + INNER + r"))?\)")
 TIME = re.compile(r"(?<![\w.#-])(\d*\.?\d+)(ms|s)\b")
 PX = re.compile(r"(?<![\w.#-])(\d*\.?\d+)px\b")
 EM = re.compile(r"(?<![\w.#])(-?\d*\.?\d+)em\b")
+
+# What a declaration may hold besides numbers, colours and functions. Anything else may be a slip
+# that the browser ignores today. With a variable in it the browser no longer ignores it: the
+# property falls back to nothing. So such a value is not converted but reported.
+NAMED_COLORS = set("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown
+burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan
+darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid
+darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet
+deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro
+ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow
+lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine
+mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
+mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab
+orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru
+pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan
+teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen""".split())
+EVERYWHERE = {"inherit", "initial", "unset", "revert", "transparent", "currentcolor"}
+LINES = {"solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "none",
+         "hidden", "auto", "thin", "medium", "thick"}
+LAYERS = {"no-repeat", "repeat", "repeat-x", "repeat-y", "round", "space", "center", "top", "bottom",
+          "left", "right", "cover", "contain", "auto", "none", "scroll", "fixed", "local",
+          "border-box", "padding-box", "content-box", "text"}
+# How many values fit, and which words.
+SHAPES = [
+    (re.compile(r"^(color|background-color|accent-color|caret-color|outline-color|fill|stroke"
+                r"|-webkit-text-fill-color|text-decoration-color|border-(top|right|bottom|left)-color)$"),
+     1, {"none", "auto"}),
+    (re.compile(r"^border-color$"), 4, set()),
+    (re.compile(r"^(border(-(top|right|bottom|left))?|outline)$"), 3, LINES),
+    (re.compile(r"^background(-image)?$"), None, LAYERS),
+    (re.compile(r"^(box|text)-shadow$"), None, {"inset", "none"}),
+    (re.compile(r"^(padding|margin)$|^border-radius$"), 4, {"auto"}),
+    (re.compile(r"^gap$"), 2, {"normal"}),
+    (re.compile(r"^((padding|margin)-.*|(row|column)-gap|border-.*-radius)$"), 2, {"auto", "normal"}),
+    (re.compile(r"^(font-size|letter-spacing|opacity)$"), 1, {"normal"}),
+]
 
 SPACE_PROPS = re.compile(r"^(padding|margin)(-(top|right|bottom|left))?$|^(row-|column-)?gap$")
 RADIUS_PROPS = re.compile(r"^border(-(top|bottom)-(left|right))?-radius$")
@@ -90,6 +133,33 @@ class Problem(Exception):
 def blank(text):
     """The text with comments as spaces, so every offset stays the same."""
     return re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m[0]), text, flags=re.S)
+
+
+def readable(value):
+    """The value with quoted text and addresses as spaces: nothing in them is a value of ours."""
+    value = re.sub(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", lambda m: " " * len(m[0]), value)
+    return re.sub(r"(?i)(url\()([^)]*)\)", lambda m: m[1] + " " * len(m[2]) + ")", value)
+
+
+def doubtful(prop, value):
+    """Why the browser may be ignoring this declaration today, or None."""
+    value = re.sub(r"\s*!\s*important$", "", readable(value).strip())
+    for props, most, words in SHAPES:
+        if not props.match(prop):
+            continue
+        flat, inner = value, None
+        while flat != inner:
+            inner, flat = flat, re.sub(r"[\w-]*\([^()]*\)", "0", flat)
+        if "(" in flat or ")" in flat:
+            return "a bracket is missing"
+        parts = [p for p in re.split(r"[\s,/]+", flat) if p]
+        for p in parts:
+            known = p.lower() in words | EVERYWHERE | NAMED_COLORS
+            if not known and not re.fullmatch(r"[-+]?[\d.]+(%|[a-zA-Z]+)?|" + COLOR.pattern, p):
+                return f"{p!r} does not belong there"
+        if most and len(parts) > most:
+            return f"{len(parts)} values where {most} fit"
+    return None
 
 
 class Decl:
@@ -163,18 +233,33 @@ def without_block(css):
 
 
 def root_variables(decls):
-    return {d.prop: d.value for d in decls if d.selector == ":root" and d.prop.startswith("--")}
+    return {d.prop: d.value for d in decls
+            if d.selector == ":root" and not d.at_rule and d.prop.startswith("--")}
+
+
+def set_elsewhere(decls):
+    """Where a variable of the plain :root rule also gets a value under some condition. There its
+    uses mean something else, so writing the :root value out would say the wrong thing. The table
+    library's own names are left alone, so theirs do no harm."""
+    known = root_variables(decls)
+    return [f"{d.at_rule + ' ' if d.at_rule else ''}{d.selector} {{ {d.prop}: {d.value} }}" for d in decls
+            if d.prop in known and not d.prop.startswith("--chorale-")
+            and (d.selector != ":root" or d.at_rule)]
 
 
 def written_out(value, variables, seen=()):
     """The value with every known variable replaced by what it holds."""
     def put(m):
-        name, instead = m[1], m[2]
+        name, instead = m[1], m[2] and value[m.start(2):m.end(2)]
         if name not in variables or name in seen:
             # Set on an element or nowhere: what stands behind the comma may be a shared value.
-            return m[0] if instead is None else f"var({name}, {written_out(instead, variables, seen)})"
+            return value[m.start():m.end()] if instead is None else f"var({name}, {written_out(instead, variables, seen)})"
         return written_out(variables[name], variables, seen + (name,))
-    return VAR.sub(put, value)
+    out, at = [], 0
+    for m in VAR.finditer(readable(value)):
+        out += [value[at:m.start()], put(m)]
+        at = m.end()
+    return "".join(out) + value[at:]
 
 
 def number(text):
@@ -187,7 +272,8 @@ def canonical(value):
     parts = re.split(r"(\"[^\"]*\"|'[^']*')", " ".join(value.split()))
     for i in range(0, len(parts), 2):
         p = parts[i].lower()
-        p = re.sub(r"#([0-9a-f])([0-9a-f])([0-9a-f])\b(?![0-9a-f])", r"#\1\1\2\2\3\3", p)
+        p = re.sub(r"#([0-9a-f]{3,4})\b", lambda m: "#" + "".join(c * 2 for c in m[1]), p)
+        p = re.sub(r"(#[0-9a-f]{6})ff\b", r"\1", p)
         p = re.sub(r"(?<![\w#.])-?\d*\.?\d+(?![\w]*\()", lambda m: number(m[0]), p)
         p = re.sub(r"\s*([,()])\s*", r"\1", p)
         parts[i] = p
@@ -197,7 +283,10 @@ def canonical(value):
 # What a colour means -------------------------------------------------------------------------
 
 def rgba(text):
+    """Red, green, blue and opacity, or None for a spelling this script does not read."""
     text = canonical(text)
+    if "var(" in text or "%" in text:
+        return None
     if text.startswith("#"):
         h = text[1:]
         if len(h) not in (6, 8):
@@ -241,6 +330,8 @@ class Place:
         self.control = bool(CONTROL.search(last))
         self.field = bool(FIELD.search(last))
         self.upper = "uppercase" in rule_text
+        # A thin line drawn as an element of its own, like the one under a tab.
+        self.bar = bool(re.search(r"(?<![\w-])(height|width)\s*:\s*[1-6]px", rule_text))
         self.fixed = bool(re.search(r"position\s*:\s*fixed", rule_text))
         self.table_head = bool(re.search(r"\bth\b", bare))
         if FOCUS.search(bare):
@@ -257,14 +348,14 @@ class Place:
         if p in ("color", "-webkit-text-fill-color", "text-decoration", "text-decoration-color", "fill"):
             return "text"
         if p.startswith("background"):
-            return "fill"
+            return "side" if self.bar and self.state == "selected" else "fill"
         if p in ("border", "border-color", "outline", "outline-color", "stroke"):
             return "outline"
         if SIDE.match(p) or p.startswith("--"):
             return "side"
         if p in ("box-shadow", "text-shadow", "filter"):
             part = re.split(r",(?![^(]*\))", value[:at])[-1]
-            if re.search(r"inset\s+-?\d+px\s+0\s+0", part):
+            if re.search(r"inset\s+(-?\d+px\s+0|0\s+-?\d+px)\s+0", part):
                 return "side"
             return "ring"
         return "other"
@@ -272,6 +363,8 @@ class Place:
 
 def base_for_old_variable(name, place, role, sole, mixed):
     accent = name in ("--accent", "--accent-ink", "--accent-wash")
+    # The second amber on something selected means the selection too.
+    accent = accent or (name == "--warning-color" and place.state == "selected")
     wash, low = name == "--accent-wash", name == "--accent-ink"
     if name == "--surface":
         if place.control:
@@ -298,6 +391,9 @@ def base_for_old_variable(name, place, role, sole, mixed):
     if place.state == "selected":
         if role == "fill":
             return ("selected-fill" if wash else "selected") if sole else "selected-low"
+        # A ring all the way around is an outline too; the soft one is light and not a line.
+        if role == "ring":
+            return "selected-fill-low" if wash else "selected-outline"
         return {"text": "selected-ink", "outline": "selected-outline"}.get(role, "selected-edge")
     if role == "text":
         return "action-text-low" if low else "action-text"
@@ -344,6 +440,13 @@ def base_for_colour(text, place, role, sole, mixed, rule_text):
         return f"{kind}-strong" if kind in ("good", "warn", "danger") else kind
     if place.state == "focus" and kind in ("info", "warn") and role in ("outline", "ring", "side"):
         return "focus-ring" if alpha < 1 else "focus"
+    if kind == "warn" and place.state == "selected":
+        if role == "fill":
+            if alpha == 1:
+                return "selected" if sole else "selected-low"
+            return "selected-fill" if sole else "selected-fill-low"
+        return {"text": "selected-ink", "outline": "selected-outline", "side": "selected-edge"}.get(
+            role, "selected-fill-low")
     if kind == "warn" and place.control and role != "text" and alpha == 1:
         return "hover-action" if place.state == "hover" else "action-low"
     if role == "text":
@@ -415,7 +518,7 @@ class Converter:
         self.variables = root_variables(parse(css))
         self.css = css = without_block(css)
         self.decls = parse(css)
-        self.edits, self.fixed = [], Counter()
+        self.edits, self.fixed, self.doubts = [], Counter(), []
         text = blank(css)
         self.rule_text = defaultdict(str)
         for d in self.decls:
@@ -428,6 +531,10 @@ class Converter:
         self.steps = by_kind
 
     def run(self):
+        elsewhere = set_elsewhere(self.decls)
+        if elsewhere:
+            raise Problem("a variable of the :root rule is also set in another place, so one value "
+                          "cannot stand for it. Give it a name of its own there:\n  " + "\n  ".join(elsewhere))
         self.already_named()
         for d in self.decls:
             if d.selector.startswith("@font-face") or d.prop == "content":
@@ -441,8 +548,31 @@ class Converter:
             elif MACHINE.search(d.selector):
                 self.fixed["the drawn machine"] += len(COLOR.findall(d.value))
             else:
+                before = len(self.edits)
                 self.declaration(d)
+                why = doubtful(d.prop, d.value) if len(self.edits) > before else None
+                if why:
+                    self.doubts.append(f"{d.selector} {{ {d.prop}: {d.value} }}: {why}")
+                self.left_alone(d)
+        if self.doubts:
+            raise Problem("the browser may be ignoring these today, and would not any more. Correct "
+                          "or remove them first:\n  " + "\n  ".join(self.doubts))
         return self
+
+    def left_alone(self, d):
+        """What stays a fixed value although it is a colour, a length or a time."""
+        value = readable(d.value)
+        # As the browser reads them: numbers and colours in capitals mean the same.
+        self.fixed["values in capitals"] += len(re.findall(r"\d(?:PX|EM|S|MS)\b|\bRGBA?\(|\bHSLA?\(", value))
+        self.fixed["colours as hsl() and the like"] += len(
+            re.findall(r"(?i)\b(?:hsla?|hwb|lab|lch|oklab|oklch|color)\(", value))
+        if SPACE_PROPS.match(d.prop):
+            self.fixed["negative margins"] += len(re.findall(r"(?<![\w.)])-\d*\.?\d+px", value))
+        if re.search(r"\bcalc\(", value) and PX.search(value):
+            self.fixed["lengths in calc()"] += 1
+        if re.match(r"(.*color|background.*|border.*|outline|fill|stroke|.*shadow|filter)$", d.prop):
+            words = re.findall(r"(?<![\w.#-])[a-zA-Z]+(?![\w(-])", re.sub(r"var\(--[\w-]+", "", value))
+            self.fixed["colours by name"] += sum(w.lower() in NAMED_COLORS for w in words)
 
     def already_named(self):
         """In a converted file the names stand there already."""
@@ -466,12 +596,18 @@ class Converter:
 
     def declaration(self, d):
         value, prop = d.value, d.prop
-        important = re.search(r"\s*!important$", value)
+        important = re.search(r"\s*!\s*important$", value)
         whole = value[:important.start()] if important else value
         place = Place(d, self.rule_text[d.rule])
+        if prop.startswith("--cam-"):
+            return
         if prop in ("box-shadow", "text-shadow") and self.whole_shadow(d, whole, place):
             return
-        if prop == "font-family":
+        if prop == "opacity":
+            name = self.names.explicit(d, whole)
+            if name:
+                self.put(d, 0, len(whole), self.names.name(name, whole))
+        elif prop == "font-family":
             self.font(d, whole)
         elif prop == "font-size":
             self.lengths(d, PX, lambda n: nearest(n, self.steps["TextSize"]))
@@ -492,7 +628,7 @@ class Converter:
             self.colours(d, whole, place)
 
     def lengths(self, d, pattern, base):
-        for m in pattern.finditer(d.value):
+        for m in pattern.finditer(readable(d.value)):
             if float(m[1]) != 0:
                 self.put(d, m.start(), m.end(), self.names.name(base(float(m[1])), m[0]))
 
@@ -523,7 +659,7 @@ class Converter:
         found = COLOR.findall(whole)
         if not found or VAR.search(whole):
             return False
-        if any(meaning(c)[0] != "neutral" or meaning(c)[2] == 1 for c in found):
+        if any(not rgba(c) or meaning(c)[0] != "neutral" or meaning(c)[2] == 1 for c in found):
             return False
         if d.prop == "text-shadow":
             base = "glow-button"
@@ -539,15 +675,19 @@ class Converter:
         return True
 
     def colours(self, d, whole, place):
+        seen = readable(whole)
         # A colour behind the comma of a variable that is set is never used, and goes with it.
-        old = [(m.start(), m.end(), m[1]) for m in VAR.finditer(whole)
+        old = [(m.start(), m.end(), m[1]) for m in VAR.finditer(seen)
                if m[1] in SPLIT and m[1] in self.variables]
-        found = [(m.start(), m.end(), None) for m in COLOR.finditer(whole)
+        found = [(m.start(), m.end(), None) for m in COLOR.finditer(seen)
                  if not any(a <= m.start() < b for a, b, _ in old)]
         found += [v for v in old if not any(a <= v[0] < b for a, b, _ in found)]
         for start, end, old in found:
             text = whole[start:end]
             value = written_out(text, self.variables)
+            if not old and not rgba(value):
+                self.fixed["colours in a spelling it does not read"] += 1
+                continue
             sole = d.prop == "background" and canonical(whole) == canonical(text)
             mixed = "color-mix(" in whole[:start]
             role = place.role(whole, start)
@@ -574,6 +714,9 @@ def differences(old_css, new_css):
     """Every declaration that does not say the same in both, with all variables written out."""
     old_vars, new_vars = root_variables(parse(old_css)), root_variables(parse(new_css))
     old, new = parse(without_block(old_css)), parse(without_block(new_css))
+    elsewhere = set_elsewhere(old) + set_elsewhere(new)
+    if elsewhere:
+        return [f"cannot be compared, a variable of :root is set in another place: {e}" for e in elsewhere]
     if len(old) != len(new):
         return [f"{len(old)} declarations before, {len(new)} after"]
     wrong = []
@@ -582,9 +725,20 @@ def differences(old_css, new_css):
         after = canonical(written_out(b.value, new_vars))
         if (a.at_rule, a.selector, a.prop, before) != (b.at_rule, b.selector, b.prop, after):
             wrong.append(f"{a.selector} {{ {a.prop}: {before} }} became {b.prop}: {after}")
+        elif a.value != b.value and doubtful(a.prop, a.value):
+            wrong.append(f"{a.selector} {{ {a.prop}: {a.value} }} may be ignored today and would not "
+                         f"be after: {doubtful(a.prop, a.value)}")
     unknown = {n for d in new for n in re.findall(r"var\((--cam-[\w-]+)", d.value)} - new_vars.keys()
     wrong += [f"{name} is used but has no value" for name in sorted(unknown)]
     return wrong
+
+
+def checksum(rows):
+    """FNV-1a over the rows, so that a test of ui-core notices a change by hand."""
+    total = 0xCBF29CE484222325
+    for byte in "".join(f"{name}|{base}|{value}\n" for name, base, value in rows).encode():
+        total = (total ^ byte) * 0x100000001B3 % 2**64
+    return total
 
 
 def near_file(names):
@@ -598,6 +752,10 @@ def near_file(names):
            "//! Written by `scripts/theme-convert.py names --write`. Do not edit by hand.",
            "",
            "use super::Near;",
+           "",
+           "/// Over every row, so that a change by hand is noticed.",
+           "#[cfg(test)]",
+           f"pub const CHECKSUM: u64 = 0x{checksum(rows):016x};",
            "",
            "const fn near(name: &'static str, of: &'static str, today: &'static str) -> Near {",
            "    Near { name, of, today }",
@@ -629,7 +787,7 @@ def survey(css, names):
     variables = root_variables(parse(css))
     for d in parse(css):
         v, p = d.value, d.prop
-        for m in COLOR.finditer(v):
+        for m in COLOR.finditer(readable(v)):
             kinds["Colours"][canonical(written_out(m[0], variables))] += 1
         if p == "font-size":
             kinds["Text sizes"].update(number(m[1]) + "px" for m in PX.finditer(v))
@@ -717,7 +875,8 @@ def command_convert(args, data, source):
     print(f"{len(converter.edits)} places changed, {sum(converter.names.uses.values())} uses of "
           f"{len(converter.names.uses)} shared values. Every declaration says the same as before.")
     for what, count in converter.fixed.items():
-        print(f"left as it is: {what}, {count}")
+        if count:
+            print(f"left as it is: {what}, {count}")
 
 
 def main(argv):
@@ -726,6 +885,7 @@ def main(argv):
     parser.add_argument("--values")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
+    commands.add_parser("left")
     names = commands.add_parser("names")
     names.add_argument("--write", action="store_true")
     names.add_argument("--near", default=NEAR)
@@ -748,6 +908,11 @@ def main(argv):
         return 0
     css = split_css(source)[1]
     converter = Converter(data, css).run()
+    if args.command == "left":
+        for start, end, new in sorted(converter.edits):
+            print(f"{converter.css[start:end]}  should be {new}")
+        print(f"{len(converter.edits)} places left to convert")
+        return 1 if converter.edits else 0
     if args.command == "list":
         print_list(converter, css)
     else:

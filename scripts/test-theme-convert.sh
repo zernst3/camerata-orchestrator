@@ -32,7 +32,8 @@ for kind in ("good", "warn", "danger", "info", "question"):
 today = {"text": "#f1ede9", "action-line": "#ca8a04", "selected": "#ca8a04", "hover-outline": "#ca8a04",
          "focus": "#ca8a04", "danger": "#f87171", "size-body": "13px", "space-4": "8px",
          "corner-small": "5px", "time-hover": "0.25s", "badge-special": "#f87171",
-         "raise-control": "0 2px 6px rgba(0,0,0,0.4)"}
+         "raise-control": "0 2px 6px rgba(0,0,0,0.4)", "selected-fill-low": "rgba(80,50,0,0.6)",
+         "selected-low": "#ca8a04"}
 kinds = {"size-body": "TextSize", "space-4": "Space"}
 names |= set(today)
 json.dump({"values": [{"name": n, "css": f"--cam-{n}", "group": "All", "kind": kinds.get(n, "Color"),
@@ -119,6 +120,67 @@ scenario="names in use are kept, names out of use go"
 run "$T/later.rs" names --write --near "$T/near.rs" || fail "names failed"
 has "$T/near.rs" '"danger-near-1"'
 lacks "$T/near.rs" '"danger-near-2"'
+
+scenario="a second run finds nothing left, a new fixed value is found"
+run "$T/new.rs" left || fail "a converted file should have nothing left"
+sed 's/^\.wrong/.newer { color: #f87171; }\n.wrong/' "$T/new.rs" > "$T/bad.rs"
+run "$T/bad.rs" left && fail "a fixed value was not found"
+has "$T/out" '#f87171  should be var(--cam-danger)'
+
+# Each of these would look different after the change, so nothing may be written.
+root=':root { --ink: #f1ede9; --accent: #ca8a04; }'
+refused() { # what it must say, stylesheet
+  printf '%s\n' "$2" > "$T/odd.css"
+  rm -f "$T/none.rs"
+  run "$T/odd.css" convert --out "$T/none.rs" && fail "it was accepted"
+  has "$T/out" "$1"
+  lacks "$T/out" Traceback
+  [ ! -e "$T/none.rs" ] || fail "a file was written"
+}
+accepted() { # what must stand in the result, stylesheet
+  printf '%s\n' "$2" > "$T/odd.css"
+  if run "$T/odd.css" convert --out "$T/odd-new.css"; then has "$T/odd-new.css" "$1"; else fail "it was refused"; fi
+}
+scenario="an old variable set inside a rule stops the run"
+refused '.b { --accent: red }' "$root .b { --accent: red; } .b .a { color: var(--accent); }"
+scenario="a second :root for narrow windows stops the run"
+refused '@media (max-width: 900px) :root { --accent: red }' \
+  "$root @media (max-width: 900px) { :root { --accent: red; } } .a { color: var(--accent); }"
+scenario="quoted text and addresses are left alone"
+accepted 'background: url("data:x#f87171")' "$root .a { background: url(\"data:x#f87171\"); }"
+accepted 'fill: url(#f87171)' "$root .a { fill: url(#f87171); }"
+accepted 'fill: url(#name)' "$root .a { fill: url(#name); }"
+scenario="a value the browser ignores today stops the run"
+refused "'foo' does not belong there" "$root .a { color: #f87171 foo; }"
+refused '2 values where 1 fit' "$root .a { color: #f87171 #f87171; }"
+
+scenario="check finds the same four"
+says() { # old, new: they have to be told apart
+  printf '%s\n' "$root :root { --cam-a: #ca8a04; --cam-d: #f87171; } $1" > "$T/odd.css"
+  printf '%s\n' "$root :root { --cam-a: #ca8a04; --cam-d: #f87171; } $2" > "$T/odd-new.css"
+  run "$T/odd.css" check "$T/odd.css" "$T/odd-new.css" && fail "taken for the same: $2"
+}
+says '.b { --accent: red; } .b .a { color: var(--accent); }' '.b { --accent: red; } .b .a { color: var(--cam-a); }'
+says '@media print { :root { --accent: red; } } .a { color: var(--accent); }' \
+  '@media print { :root { --accent: red; } } .a { color: var(--cam-a); }'
+says '.a { background: url("x#f87171"); }' '.a { background: url("xvar(--cam-d)"); }'
+says '.a { color: #f87171 foo; }' '.a { color: var(--cam-d) foo; }'
+
+scenario="four digits are a colour, and what is skipped is said"
+accepted '.a { color: var(--cam-danger); }' "$root .a { color: #f87171ff; }"
+accepted 'margin: -4px' "$root .a { margin: -4px; width: calc(100% - 8px); padding: calc(1px + 8px); color: RED; background: hsl(1 2% 3%); border-width: 8PX; border-color: rgb(1 2 3 / 50%); }"
+for what in 'negative margins, 1' 'lengths in calc(), 2' 'colours by name, 1' 'colours as hsl() and the like, 1' \
+  'values in capitals, 1' 'colours in a spelling it does not read, 1'; do
+  has "$T/out" "left as it is: $what"
+done
+printf '%s\n' "$root .a { color: #f00a; }" > "$T/odd.css"
+run "$T/odd.css" convert --out "$T/none.rs" && fail "a new value was accepted"
+has "$T/out" '#ff0000aa  (would be danger-near-'
+lacks "$T/out" Traceback
+
+scenario="a fixed amber on something selected means the selection"
+accepted '.pick.on { background: linear-gradient(var(--cam-selected-fill-low), ' \
+  "$root .pick.on { background: linear-gradient(rgba(80,50,0,0.6), var(--accent)); }"
 
 scenario="a broken stylesheet is refused"
 printf '.a { color: #f87171; ' > "$T/broken.css"

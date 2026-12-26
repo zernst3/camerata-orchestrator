@@ -7,7 +7,9 @@
 //
 // OLD and NEW are a style.rs or plain CSS. Without a folder: every rule of both files is laid on
 // one element and all its computed values are compared, so rules for hover, focus and states no
-// page shows are covered too. With the folder that `camerata-ui --gallery` writes: every element
+// page shows are covered too. Then the whole sheet at once, on one page with an element for every
+// selector: only there does one rule override another, a variable reach what is inside, and a value
+// the browser ignores leave the one before it. Once wide, once narrow with reduced motion. With the folder that `camerata-ui --gallery` writes: every element
 // of every page is compared as well, with both stylesheets.
 
 const fs = require("fs");
@@ -55,6 +57,105 @@ const everyRule = (sheetText) => {
   style.remove();
   el.remove();
   return out;
+};
+
+// Runs in the page: builds an element for every selector of the first sheet, with the elements
+// around it that the selector asks for, and compares all of them under both whole sheets.
+const wholeSheet = ([before, after]) => {
+  // A state one cannot switch on from a script becomes a class. It weighs the same.
+  const states = /:(hover|active|focus-visible|focus-within|focus|disabled|enabled|checked|indeterminate|invalid|placeholder-shown|target|visited|link)(?![\w-])/g;
+  const asClasses = (selector) => selector.replace(states, ".state-$1");
+  const style = document.createElement("style");
+  document.head.append(style);
+  const each = (rules, visit) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSStyleRule) visit(rule);
+      else if (rule.cssRules && !(rule instanceof CSSKeyframesRule)) each(rule.cssRules, visit);
+    }
+  };
+  const load = (text) => {
+    style.textContent = text;
+    each(style.sheet.cssRules, (rule) => {
+      const selector = asClasses(rule.selectorText);
+      if (selector !== rule.selectorText) rule.selectorText = selector;
+    });
+  };
+  // Cuts at top level only, not inside brackets or quotes.
+  const cut = (text, at) => {
+    const parts = [""];
+    let depth = 0, quote = "";
+    for (const c of text) {
+      if (quote) quote = c === quote ? "" : quote;
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === "(" || c === "[") depth += 1;
+      else if (c === ")" || c === "]") depth -= 1;
+      if (!depth && !quote && at.includes(c)) parts.push(c, "");
+      else parts[parts.length - 1] += c;
+    }
+    return parts;
+  };
+  const make = (compound) => {
+    // `:is(.a, .b)` is built as its first choice, `:not(…)` as nothing.
+    const plain = compound.replace(/:(is|where)\(([^,()]*)[^()]*\)/g, "$2").replace(/:not\((?:[^()]|\([^()]*\))*\)/g, "");
+    const tag = /^[a-zA-Z][\w-]*/.exec(plain);
+    const el = document.createElement(tag ? tag[0] : "div");
+    for (const [, name, , value] of plain.matchAll(/\[([\w-]+)(?:([~|^$*]?=)["']?([^"'\]]*)["']?)?\]/g)) el.setAttribute(name, value || "");
+    const rest = plain.replace(/\[[^\]]*\]/g, "");
+    for (const [, name] of rest.matchAll(/\.([\w-]+)/g)) el.classList.add(name);
+    const id = /#([\w-]+)/.exec(rest);
+    if (id) el.id = id[1];
+    return el;
+  };
+  load(before);
+  const selectors = new Set();
+  each(style.sheet.cssRules, (rule) => cut(rule.selectorText, ",").forEach((s, i) => i % 2 || selectors.add(s.trim())));
+  const shown = [], notBuilt = [];
+  for (const selector of selectors) {
+    const bare = selector.replace(/::[\w-]+(\([^)]*\))?/g, "").trim() || "div";
+    if (/^(:root|html|body|\*)$/.test(bare)) continue;
+    const parts = cut(bare.replace(/\s*([>+~])\s*(?![^[]*\])/g, "$1").replace(/\s+/g, " "), " >+~");
+    const around = document.createElement("div");
+    document.body.append(around);
+    let el = null;
+    parts.forEach((part, i) => {
+      if (i % 2) return;
+      if (/^(:root|html|body)$/.test(part)) return;
+      const next = make(part);
+      if (!el) around.append(next);
+      else if (" >".includes(parts[i - 1])) el.append(next);
+      else el.after(next);
+      el = next;
+    });
+    let fits = false;
+    try { fits = !!el && el.matches(bare); } catch { /* counted below */ }
+    if (fits) shown.push([selector, el]);
+    else {
+      around.remove();
+      notBuilt.push(selector);
+    }
+  }
+  shown.push(["html", document.documentElement], ["body", document.body]);
+  const read = () => shown.map(([, el]) => ["", "::before", "::after"].map((part) => {
+    const c = getComputedStyle(el, part || null);
+    if (part && c.content === "none") return "";
+    let s = "";
+    for (const p of c) if (!p.startsWith("--")) s += `${p}: ${c.getPropertyValue(p)}\n`;
+    return s;
+  }));
+  // Something moving would differ by the moment it is looked at.
+  const still = document.createElement("style");
+  still.textContent = "*, ::before, ::after { transition-property: none !important; animation-play-state: paused !important; animation-delay: 0s !important; }";
+  document.head.append(still);
+  const a = read();
+  load(after);
+  const b = read();
+  const wrong = [];
+  a.forEach((parts, i) => parts.forEach((was, k) => {
+    if (was === b[i][k]) return;
+    const now = b[i][k].split("\n");
+    was.split("\n").forEach((line, n) => line !== now[n] && wrong.push(`${shown[i][0]}: ${line} became ${now[n]}`));
+  }));
+  return { elements: shown.length, notBuilt, wrong };
 };
 
 // Runs in the page: puts the other stylesheet in place of the app's and compares every element.
@@ -108,6 +209,16 @@ const find = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =
   if (a.length !== b.length) wrong.push(`${a.length} rules before, ${b.length} after`);
   else a.forEach(([selector, values], i) => values.forEach((v, n) => v !== b[i][1][n] && wrong.push(`${selector}: ${v} became ${b[i][1][n]}`)));
   console.log(`${a.length} rules compared`);
+
+  for (const [name, width, reducedMotion] of [["wide", 1440, "no-preference"], ["narrow, reduced motion", 700, "reduce"]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion });
+    await page.setContent("<!doctype html><html><head></head><body></body></html>");
+    const found = await page.evaluate(wholeSheet, [before, after]);
+    console.log(`${found.elements} elements on one page compared under the whole sheet (${name})`);
+    if (found.notBuilt.length) console.log(`  no element made for ${found.notBuilt.length} selectors: ${found.notBuilt.slice(0, 8).join(" | ")}`);
+    wrong.push(...found.wrong.map((w) => `whole sheet, ${name}: ${w}`));
+  }
 
   if (pages) {
     const files = find(pages);
