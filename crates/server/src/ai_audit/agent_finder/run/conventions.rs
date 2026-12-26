@@ -91,6 +91,7 @@ pub(super) fn held_problem_place_row(
 
 /// Build the recommendations, departures and defect rows from the answers of a repository's
 /// pieces. `piece_answers` holds the effective answers of each piece that gave a checklist.
+#[cfg(test)]
 pub(super) fn conventions_from_answers(
     repo: &str,
     alternatives: &[RuleAlternatives],
@@ -99,6 +100,33 @@ pub(super) fn conventions_from_answers(
     selected: &[AuditRule],
     corpus: &camerata_rules::RuleSet,
     problem_rows: &std::collections::HashSet<(usize, u32)>,
+) -> ConventionResult {
+    conventions_against(
+        repo,
+        alternatives,
+        piece_answers,
+        files,
+        selected,
+        corpus,
+        problem_rows,
+        None,
+    )
+}
+
+/// [`conventions_from_answers`] with the standards set before a run over chosen files (#264) in
+/// `given`, by upper-cased rule id. The way most places of a few changed files follow is no
+/// evidence of the convention: a file that breaks it alone would become it. So nothing is counted
+/// as the standard then, and a rule with no given standard and no default has none.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn conventions_against(
+    repo: &str,
+    alternatives: &[RuleAlternatives],
+    piece_answers: &[Vec<EffectiveAnswer>],
+    files: &[(String, String)],
+    selected: &[AuditRule],
+    corpus: &camerata_rules::RuleSet,
+    problem_rows: &std::collections::HashSet<(usize, u32)>,
+    given: Option<&BTreeMap<String, String>>,
 ) -> ConventionResult {
     let mut result = ConventionResult::default();
     let by_path: HashMap<&str, Vec<&str>> = files
@@ -169,7 +197,7 @@ pub(super) fn conventions_from_answers(
         }
     }
     let mut effective_selected: Vec<AuditRule> = selected.to_vec();
-    for uc in combine_for_unit(&filtered) {
+    for mut uc in combine_for_unit(&filtered) {
         let Some(alt) = alternatives
             .iter()
             .find(|a| a.rule_id.eq_ignore_ascii_case(&uc.rule))
@@ -179,6 +207,12 @@ pub(super) fn conventions_from_answers(
         if uc.total == 0 {
             continue;
         }
+        let set_before = given.map(|given| {
+            uc.convention = None;
+            given
+                .get(&uc.rule.to_ascii_uppercase())
+                .filter(|id| valid_options(&uc.rule, id))
+        });
         let label_of = |id: &str| -> String {
             alt.options
                 .iter()
@@ -207,17 +241,19 @@ pub(super) fn conventions_from_answers(
         // The standard (D1, A4): the observed two thirds option, else none. A rule that is not a
         // pure decision has a correct default, so with no observed option it falls back to the
         // project's chosen option, else the most common one, and is never "no convention".
-        let (standard_id, source) = match &uc.convention {
-            Some(id) => (Some(id.clone()), StandardSource::Observed),
-            None if decision => (None, StandardSource::None),
+        let (standard_id, source) = match (&uc.convention, set_before) {
+            (_, Some(Some(id))) => (Some(id.clone()), StandardSource::EarlierChoice),
+            (Some(id), _) => (Some(id.clone()), StandardSource::Observed),
+            (None, _) if decision => (None, StandardSource::None),
             // `selected_option_id` is the project's chosen option, else the rule's default. The
             // source says which: the default itself, an earlier choice that is a different
             // option, or (neither exists) the option most places follow.
-            None => match alt.selected_option_id.clone() {
+            (None, _) => match alt.selected_option_id.clone() {
                 Some(id) if default_option.as_deref() == Some(id.as_str()) => {
                     (Some(id), StandardSource::RuleDefault)
                 }
                 Some(id) => (Some(id), StandardSource::EarlierChoice),
+                None if set_before.is_some() => (None, StandardSource::None),
                 None => (plurality.clone(), StandardSource::MostCommon),
             },
         };

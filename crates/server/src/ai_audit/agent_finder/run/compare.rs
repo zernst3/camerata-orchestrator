@@ -175,6 +175,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         n_pieces: 1,
         halves: HashSet::new(),
         activity: super::FINDER_ACTIVITY.try_with(Clone::clone).ok(),
+        scope: None,
     };
     let runs = match converse(&shared, &room, look).await {
         Ok(runs) => runs,
