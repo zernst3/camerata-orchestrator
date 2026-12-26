@@ -151,6 +151,11 @@ impl Reader<'_> {
                 b'#' if self.kind == Kind::Python => self.skip_line(),
                 b'#' if self.at == 0 && next == Some(b'!') => self.skip_line(),
                 b'<' if is_script => self.less_than(next)?,
+                // Settings in front of the code, or another language.
+                b'#' if next.is_none_or(|b| !is_in_word(b)) => return Err(Halt::Everywhere),
+                b'-' if self.bytes[self.at..].starts_with(b"---") => {
+                    return Err(Halt::Everywhere);
+                }
                 b'\\' if self.kind == Kind::Python && matches!(next, Some(b'\n' | b'\r')) => {
                     self.at += 2;
                 }
@@ -163,14 +168,19 @@ impl Reader<'_> {
                 b')' | b']' | b'}' => self.close(byte)?,
                 b'+' | b'-' if next == Some(byte) => self.step(2, Before::Either),
                 b'.' => self.step(1, Before::Either),
-                // `key!` in TypeScript.
-                b'!' if self.before == Before::Operand && next != Some(b'=') => self.at += 1,
+                // `key!` in TypeScript, but not a `!` that opens the next line.
+                b'!' if next != Some(b'=') && self.is_behind_a_value() => self.at += 1,
                 _ if byte.is_ascii_whitespace() => self.at += 1,
                 _ if is_in_word(byte) => self.word(),
                 _ => self.step(1, Before::Operator),
             }
         }
         Ok(())
+    }
+
+    fn is_behind_a_value(&self) -> bool {
+        let before = self.at.checked_sub(1).map(|i| self.bytes[i]);
+        before.is_some_and(|b| is_in_word(b) || matches!(b, b')' | b']'))
     }
 
     fn step(&mut self, len: usize, before: Before) {
@@ -264,25 +274,28 @@ impl Reader<'_> {
 
     fn slash(&mut self) -> Result<(), Halt> {
         let rest = &self.bytes[self.at + 1..];
-        let line_end = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
-        let line = &rest[..line_end];
         match self.before {
             Before::Operand => self.step(1, Before::Operator),
             // Whether it divides or opens a pattern makes no difference when nothing on the line
             // could be read in two ways.
-            Before::Either if line.iter().any(|b| b"'\"`/".contains(b)) => return Err(Halt::Here),
-            Before::Either => self.step(1, Before::Operator),
+            Before::Either => {
+                let mut line = rest.iter().take_while(|b| **b != b'\n');
+                if line.any(|b| b"'\"`/".contains(b)) {
+                    return Err(Halt::Here);
+                }
+                self.step(1, Before::Operator);
+            }
             Before::Operator => {
                 let mut in_class = false;
                 let mut i = 0;
                 loop {
-                    match line.get(i) {
+                    match rest.get(i) {
+                        Some(b'\n') | None => return Err(Halt::Everywhere),
                         Some(b'\\') => i += 1,
                         Some(b'[') => in_class = true,
                         Some(b']') => in_class = false,
                         Some(b'/') if !in_class => break,
                         Some(_) => {}
-                        None => return Err(Halt::Everywhere),
                     }
                     i += 1;
                 }

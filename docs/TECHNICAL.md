@@ -403,9 +403,9 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 credential name with a quoted text of 24 or more characters within 40 characters after it. Masking (for a
 model and for a client), the export's release gate and the write gate use every match. An inspection's rows
 (`match_lines_for_rule`, `match_lines_for_rule_in_file`) start from every match too, and leave one out only
-when its own line proves that the text is another field's value: in
+when its own line proves that the text is another field's value and that no other secret can stand there: in
 `{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to `x-api-host`. There is no
-list of what stays; what can't be shown stays. The proof has two parts:
+list of what stays; what can't be shown stays. The proof has three parts:
 
 - **The text is what its own name says.** It is the whole value of a field, quoted, and it is a host name
   under `host`, `hostname`, `domain` or `server` (with anything in front, as in `authDomain`), or the name of
@@ -415,7 +415,12 @@ list of what stays; what can't be shown stays. The proof has two parts:
   `null`; a placeholder (`${API_KEY}`, `{{ token }}`, `Bearer ${token}`); a known lookup of a setting
   (`LOOKUPS`: `process.env`, `Deno.env.get`, `os.environ`, `getenv`, `env` and the like, with the setting's
   name in capitals and no default other than an empty one); a number under a name that counts (`max_tokens`);
-  or a variable, that is, plain names joined by dots with at most two digits.
+  or a variable, that is, plain names joined by dots with at most two digits. A value that runs to the end of
+  the line proves nothing, since it can go on in the next one (`|| 'default'`).
+- **Nothing else on the line is written out, whatever its name is** (`writes_nothing_else`): no other text in
+  quotes that isn't empty (a field's name, an index, the setting's name in a lookup and a placeholder are none),
+  no comment, no number of four or more digits under a name that doesn't count, and no bare value where the
+  place is not certainly code.
 
 A bare word is a variable only where the file is certainly code (`own_name/language.rs`). That module reads
 JavaScript, TypeScript, Python and Go from the top of the file and knows their comments, texts, templates and
@@ -423,17 +428,20 @@ patterns. No other kind of file has a certain place, and neither has a file that
 is not closed, brackets that don't pair). In JavaScript and `.tsx` files reading stops at the first markup
 (JSX), so what stands behind it is not certain either.
 
-The price is that some harmless texts stay rows: a host in a Rust, Java, PHP, Ruby or Vue file whose key is a
+The price is that some harmless texts stay rows: a host beside any other text or long number
+(`region: 'eu'`, `port: 5432`) or beside a comment, a host in a Rust, Java, PHP, Ruby or Vue file whose key is a
 bare variable, one behind markup, one under `baseUrl`, a long table or bucket name, and one whose key goes
 through a call (`String(KEY)`). `tests/own_name.rs` compares the old rule with this one, line by line: a row
-that is gone needs its reason in the table, and a sweep of written out values over kinds of files, comments and
-texts checks that none is lost.
+that is gone needs its reason in the table, and a sweep of written out values (under a credential's name, under
+an unknown one, without a name and in a comment) over kinds of files, comments and texts checks that none is
+lost.
 
 **Values with dots in Terraform (`.tf`, `.hcl`, `.tfvars`).** For an inspection's rows and the write gate a
 value of words joined by dots is taken for a reference there (`var.db_password`, `random_password.x.result`)
 and left out. A quoted one is a text, so it is left out only when it holds no long random run
 (`has_long_random_run`: 16 or more letters and digits with at least three digits, some between the letters), or
-when it is a host name under a name that ends in `domain`, `host` or `server`. That keeps lists of services,
+when it is a host name and every credential name in front of it ends in `domain`, `host`, `server`, `issuer`,
+`audience`, `url` or `uri` (`is_host_of_its_name`; also in a list and as a default in `coalesce`). That keeps lists of services,
 `depends_on`, an ARN reference, a class name (`com.acme.auth.OAuth2Client`) and a login domain quiet. What
 stays unseen there is a quoted secret with dots that is made of words only (`"correct.horse.battery.staple"`),
 or whose random part is shorter than 16 characters, holds fewer than three digits or has them only at its start

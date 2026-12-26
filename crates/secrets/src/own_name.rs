@@ -8,15 +8,16 @@
 //! {'x-api-key': FORECAST_KEY, 'x-api-host': '<a host of 24 or more characters>'}
 //! ```
 //!
-//! it is the value of the next name. A finding is left out only on proof, and the proof has two
-//! parts, both on the text's own line ([`belongs_to_another_name`]):
+//! it is the value of the next name. A finding is left out only on proof, and the proof has three
+//! parts, all on the text's own line ([`belongs_to_another_name`]):
 //!
 //! 1. The text is the whole value of a field of its own, and looks like what that field holds: a
 //!    host name under a host's name, a model name under `model` ([`is_what_its_name_says`]).
 //! 2. Every credential name on the line has a value in which nothing is written out: none at all,
-//!    a placeholder, a known lookup of a setting, a count, or a variable
-//!    ([`Line::holds_nothing`]). A bare word is a variable only where the file is certainly code
-//!    ([`language`]).
+//!    a placeholder, a known lookup of a setting, a count, or a variable ([`Line::is_unwritten`]).
+//!    A bare word is a variable only where the file is certainly code ([`language`]).
+//! 3. Nothing else on the line is written out, whatever its name is: no other text in quotes, no
+//!    comment, no long number, no bare word outside code ([`Line::writes_nothing_else`]).
 //!
 //! There is no list of what stays a finding: everything this module can't show stays one.
 
@@ -33,6 +34,9 @@ const LINE_CAP: usize = 4096;
 
 /// Last words of a name whose value is a machine (`x-api-host`, `authDomain`).
 const HOST_WORDS: &[&str] = &["host", "hostname", "domain", "server"];
+
+/// More last words of a name in Terraform whose value is the host of a login service.
+const LOGIN_HOST_WORDS: &[&str] = &["issuer", "audience", "url", "uri"];
 
 /// Last labels of a host name that have more than three letters.
 const LONG_LAST_LABELS: &[&str] = &["info", "cloud", "local", "internal", "online", "tech"];
@@ -93,6 +97,7 @@ struct Entry {
     start: usize,
     /// Where it was closed by a separator or a bracket; the end of the line when it was not.
     end: usize,
+    is_closed: bool,
     /// The first `:`, `=`, `:=` or `=>` at its own level: where it starts and where it ends.
     assign: Option<(usize, usize)>,
     parent: Option<usize>,
@@ -130,6 +135,7 @@ pub(crate) fn belongs_to_another_name(
             .find_iter(line.text)
             .filter(|name| !own.contains(&name.start()))
             .all(|name| line.holds_nothing(name.start(), line_start, language))
+        && line.writes_nothing_else(&own, line_start, language)
 }
 
 impl<'a> Line<'a> {
@@ -140,6 +146,7 @@ impl<'a> Line<'a> {
         let entry = |start, parent, bracket| Entry {
             start,
             end: bytes.len(),
+            is_closed: false,
             assign: None,
             parent,
             bracket,
@@ -165,6 +172,7 @@ impl<'a> Line<'a> {
                 }
                 bracket @ (b')' | b']' | b'}') => {
                     entries[at].end = i;
+                    entries[at].is_closed = true;
                     match entries[at].bracket {
                         Some(opened) if closes(opened, bracket) => {
                             open.pop();
@@ -179,6 +187,7 @@ impl<'a> Line<'a> {
                 }
                 b',' | b';' => {
                     entries[at].end = i;
+                    entries[at].is_closed = true;
                     let next = entry(i + 1, entries[at].parent, entries[at].bracket);
                     entries.push(next);
                     open.pop();
@@ -230,13 +239,18 @@ impl<'a> Line<'a> {
     }
 
     /// Nothing is written out for the credential name at `at`: as the value of the field it
-    /// stands in, or, when there is none, as the bare name alone (`{apiKey, ...}`).
+    /// stands in, or, when there is none, as the bare name alone (`{apiKey, ...}`). What runs to
+    /// the end of the line can go on in the next one.
     fn holds_nothing(&self, at: usize, line_start: usize, language: &mut Language<'_>) -> bool {
         let Some(mut entry) = self.entry_at(at) else {
             return false;
         };
         let alone = self.text[entry.start..entry.end].trim();
-        if entry.assign.is_none() && is_variable(alone) && language.is_code(line_start + at) {
+        if entry.assign.is_none()
+            && entry.is_closed
+            && is_variable(alone)
+            && language.is_code(line_start + at)
+        {
             return true;
         }
         while entry.assign.is_none() {
@@ -245,9 +259,20 @@ impl<'a> Line<'a> {
             };
             entry = &self.entries[parent];
         }
-        let Some((name, place)) = self.field(entry) else {
-            return false;
-        };
+        entry.is_closed
+            && self
+                .field(entry)
+                .is_some_and(|(name, place)| self.is_unwritten(name, place, line_start, language))
+    }
+
+    /// The value at `place` of the field `name` holds no text of its own.
+    fn is_unwritten(
+        &self,
+        name: &str,
+        place: Range<usize>,
+        line_start: usize,
+        language: &mut Language<'_>,
+    ) -> bool {
         let value = &self.text[place.clone()];
         let without_ending = without_empty_ending(value);
         value.is_empty()
@@ -258,6 +283,82 @@ impl<'a> Line<'a> {
             || ((is_variable(without_ending) || is_filled_f_string(value))
                 && language.is_code(line_start + place.start))
     }
+
+    /// Everything on the line but the text `own` is accounted for: the names of fields, values
+    /// that are not written out, and code without texts, long numbers and comments.
+    fn writes_nothing_else(
+        &self,
+        own: &Range<usize>,
+        line_start: usize,
+        language: &mut Language<'_>,
+    ) -> bool {
+        let mut is_known = vec![false; self.text.len()];
+        is_known[own.start - 1..own.end + 1].fill(true);
+        for entry in &self.entries {
+            let (Some((name, place)), Some((_, after))) = (self.field(entry), entry.assign) else {
+                continue;
+            };
+            is_known[entry.start..after].fill(true);
+            let is_short_number = is_number(&self.text[place.clone()]) && place.len() < LONG_NUMBER;
+            if is_short_number || self.is_unwritten(name, place.clone(), line_start, language) {
+                is_known[place].fill(true);
+            }
+        }
+        for text in &self.quoted {
+            if text.is_empty() || self.is_an_index(text) {
+                is_known[text.start - 1..text.end + 1].fill(true);
+            }
+            if !is_known[text.start - 1] {
+                return false;
+            }
+        }
+        // The dash of a list in YAML.
+        let indent = self.text.len() - self.text.trim_start().len();
+        if self.text[indent..].starts_with("- ") {
+            is_known[indent] = true;
+        }
+        let rest = |i: usize, b: u8| if is_known[i] { b' ' } else { b };
+        let rest: Vec<u8> = self
+            .text
+            .bytes()
+            .enumerate()
+            .map(|(i, b)| rest(i, b))
+            .collect();
+        let has_comment = COMMENT_MARKS
+            .iter()
+            .any(|mark| rest.windows(mark.len()).any(|part| part == *mark));
+        let mut words = rest.split(|b| !(b.is_ascii_alphanumeric() || *b == b'_'));
+        !has_comment
+            && !words.any(is_long_number)
+            && rest.iter().enumerate().all(|(i, b)| {
+                b.is_ascii_whitespace()
+                    || b"()[]{},;".contains(b)
+                    || language.is_code(line_start + i)
+            })
+    }
+
+    /// `headers['x-api-host']`: the text names an item of what stands in front of the bracket.
+    fn is_an_index(&self, text: &Range<usize>) -> bool {
+        let is_end_of_name = |c: char| c.is_ascii_alphanumeric() || "_$)]".contains(c);
+        self.text[..text.start - 1]
+            .strip_suffix('[')
+            .is_some_and(|before| before.ends_with(is_end_of_name))
+            && self.text[text.end + 1..].starts_with(']')
+    }
+}
+
+/// What opens a comment in one language or another.
+const COMMENT_MARKS: &[&[u8]] = &[b"//", b"/*", b"#", b"--"];
+
+/// The fewest characters of a number that can be a password or a PIN.
+const LONG_NUMBER: usize = 4;
+
+/// A number that can be a password, or a word with as many digits as a password has
+/// (`Tr0ub4dor3`).
+fn is_long_number(word: &[u8]) -> bool {
+    let starts_with_digit = word.first().is_some_and(u8::is_ascii_digit);
+    let digits = word.iter().filter(|b| b.is_ascii_digit()).count();
+    (starts_with_digit && word.len() >= LONG_NUMBER) || (!starts_with_digit && digits > 2)
 }
 
 fn closes(opened: u8, closed: u8) -> bool {
@@ -331,14 +432,31 @@ fn is_what_its_name_says(name: &str, value: &str) -> bool {
 }
 
 /// `x-api-host`, `authDomain`, `dbhost`.
-pub(crate) fn names_a_host(name: &str) -> bool {
+fn names_a_host(name: &str) -> bool {
     last_words(name)
         .last()
         .is_some_and(|last| HOST_WORDS.contains(&last.as_str()) || last.ends_with("host"))
 }
 
+/// The value is a host name, and every credential name in `before`, which is what stands between the
+/// first name and the value in Terraform, says that it is one: `auth_domain = "`,
+/// `auth_url = coalesce(var.auth_url, "`.
+pub(crate) fn is_host_of_its_name(before: &str, value: &str) -> bool {
+    let says_so = |name: &str| {
+        last_words(name).last().is_some_and(|last| {
+            let one = last.strip_suffix('s').unwrap_or(last);
+            HOST_WORDS.contains(&one) || LOGIN_HOST_WORDS.contains(&one)
+        })
+    };
+    is_host_name(value)
+        && before.matches('=').count() <= 1
+        && re_secret_name()
+            .find_iter(before)
+            .all(|name| says_so(name.as_str()))
+}
+
 /// Lowercase labels with dots between them, the last one as a host name ends.
-pub(crate) fn is_host_name(value: &str) -> bool {
+fn is_host_name(value: &str) -> bool {
     value.rsplit_once('.').is_some_and(|(labels, last)| {
         last.bytes().all(|b| b.is_ascii_lowercase())
             && (matches!(last.len(), 2 | 3) || LONG_LAST_LABELS.contains(&last))
@@ -406,12 +524,12 @@ fn is_number(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit() || b == b'_')
 }
 
-/// `max_tokens`, `tokenCount`, `passwordLength`.
+/// `max_tokens`, `tokenCount`, `timeout`.
 fn names_a_count(name: &str) -> bool {
     let words = last_words(name);
     match words.as_slice() {
         [.., before, last] if last == "tokens" => QUANTITY_WORDS.contains(&before.as_str()),
-        [.., _, last] => COUNT_WORDS.contains(&last.as_str()),
+        [.., last] => COUNT_WORDS.contains(&last.as_str()),
         _ => false,
     }
 }

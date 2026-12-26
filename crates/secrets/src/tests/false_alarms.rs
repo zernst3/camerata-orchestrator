@@ -254,12 +254,15 @@ fn ordinary_names_with_dots_stay_clear_in_terraform() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Only a real host name, and only under a host's name.
+/// Only a real host name, and only under a host's name. In a list and behind a fallback too.
 #[test]
 fn a_random_host_name_stays_clear_in_terraform_only_under_its_own_name() {
     let label = body(20, "abcdefghijkmnpqrstuvwxyz23456789", 51);
     for (name, value, is_a_row) in [
         ("auth_domain", format!("m{label}.auth0.com"), false),
+        ("auth_issuer", format!("m{label}.auth0.com"), false),
+        ("auth_audience", format!("m{label}.auth0.com"), false),
+        ("auth_url", format!("m{label}.auth0.com"), false),
         ("auth_token", format!("m{label}.auth0.com"), true),
         ("auth_domain", dotted(), true),
     ] {
@@ -270,6 +273,21 @@ fn a_random_host_name_stays_clear_in_terraform_only_under_its_own_name() {
             "{name}"
         );
         assert_eq!(is_refused("infra/main.tf", &text), is_a_row, "{name}");
+    }
+    let host = format!("m{label}.auth0.com");
+    for (line, is_a_row) in [
+        ("auth_domains = [\"HOST\"]", false),
+        ("auth_domain = coalesce(var.auth_domain, \"HOST\")", false),
+        ("auth_domain = coalesce(var.auth_token, \"HOST\")", true),
+        ("{ auth_url = var.url, pw = \"HOST\" }", true),
+    ] {
+        let text = line.replace("HOST", &host);
+        assert_eq!(
+            !in_file("infra/main.tf", &text).is_empty(),
+            is_a_row,
+            "{line}"
+        );
+        assert_eq!(is_refused("infra/main.tf", &text), is_a_row, "{line}");
     }
 }
 

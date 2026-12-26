@@ -10,7 +10,7 @@ use regex::Regex;
 use crate::firebase::{TwinContext, LINE_PREFIX_CAP, WINDOW};
 use crate::key_material;
 use crate::own_name::{
-    belongs_to_another_name, has_long_random_run, is_host_name, language::Language, names_a_host,
+    belongs_to_another_name, has_long_random_run, is_host_of_its_name, language::Language,
 };
 use crate::shapes::{self, is_supabase_dsn, shapes_for_rule, SecretShape};
 use crate::twins::{classify, is_sealed_ciphertext, names_a_secret, Twin};
@@ -477,8 +477,7 @@ fn is_dotted_reference(value: &str) -> bool {
 /// A quoted value of dotted parts that is no name of something, `before` being what the pattern
 /// read in front of it (`auth_domain = "`).
 fn is_random_text(before: &str, value: &str) -> bool {
-    let name = before.trim_end_matches(['"', '\'', ' ', '\t', '=', ':']);
-    has_long_random_run(value) && !(names_a_host(name) && is_host_name(value))
+    has_long_random_run(value) && !is_host_of_its_name(before, value)
 }
 
 /// What a search is for. Masking may hide too much and never too little; a finding tells a client

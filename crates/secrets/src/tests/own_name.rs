@@ -101,6 +101,27 @@ const LINES: &[(&str, &str, Now)] = &[
     ("", "const s = `a ${b ? `c` : '}'} d`;\n{ apiKey: KEY, host: 'HOST' }", Gone("a variable; a host under host")),
     ("a.tsx", "const c = { apiKey: KEY, host: 'HOST' };\nconst a = <p>it's</p>;", Gone("a variable in front of the markup; a host")),
     ("", "/* old */ // it's\n{ apiKey: KEY, host: 'HOST' }", Gone("a variable; a host under host")),
+    // What stands beside it in code is no text.
+    ("", "{ timeout: 30000, port: 443, user: cfg['user'], apiKey: KEY, host: 'HOST' }", Gone("a variable; a host; a count, a short number and an index beside it")),
+    ("a.php", "['user' => env('DB_USER'), 'port' => 443, 'password' => env('DB_PASSWORD'), 'host' => 'HOST']", Gone("lookups; a host under host")),
+    // The text is the host's, but another secret stands on the line, whatever its name is.
+    ("", "{ apiKey: KEY, host: 'HOST', refresh: 'SECRET' }", Row),
+    ("", "{ user: 'sa', pw: 'hunter2', apiKey: KEY, host: 'HOST' }", Row),
+    ("", "const pw = 'hunter2', cfg = { password: pw, host: 'HOST' };", Row),
+    ("", "connect('sa', 'hunter2', { token: tok, host: 'HOST' })", Row),
+    ("", "{ ok: verify(password, 'hunter2'), host: 'HOST' }", Row),
+    ("", "{ name: apiKey, value: 'hunter2', host: 'HOST' }", Row),
+    ("", "{ password: process.env.PW, host: 'HOST' }, // was hunter2", Row),
+    ("", "{ password: process.env.PW, /* hunter2 */ host: 'HOST' }", Row),
+    ("", "{ apiKey: KEY, pin: 4815, host: 'HOST' }", Row),
+    ("a.yaml", "{user: sa, pw: hunter2, api_key: '${API_KEY}', host: 'HOST'}", Row),
+    ("a.yaml", "{api_key: '${API_KEY}', host: 'HOST'} # hunter2", Row),
+    // A value that can go on in the next line.
+    ("", "{ apiKey: KEY, host: 'HOST', password: process.env.PW\n  || 'hunter2' }", Row),
+    ("", "f({ token: tok, host: 'HOST', password\n  : 'hunter2' })", Row),
+    // Harmless, but it is written out: more of the price.
+    ("", "{ apiKey: KEY, region: 'eu', host: 'HOST' }", Row),
+    ("", "{ apiKey: KEY, port: 5432, host: 'HOST' }", Row),
     // The text is the credential's value.
     ("", "{'x-api-key': 'SECRET', 'x-api-host': 'HOST'}", Row),
     ("", "{'x-api-host': hostName, 'x-api-key': 'SECRET'}", Row),
@@ -281,6 +302,27 @@ const FILES: &[&str] = &[
     "notes",
 ];
 
+/// A host whose credential is written nowhere, and a value under a name nobody knows, without a
+/// name or in a comment, in front of the host and behind it.
+const BESIDE: &[&str] = &[
+    "{ apiKey: KEY, pw: VALUE, host: 'HOST' }",
+    "{ apiKey: KEY, host: 'HOST', pw: VALUE }",
+    "connect(VALUE, { token: tok, host: 'HOST' })",
+    "connect({ token: tok, host: 'HOST' }, VALUE)",
+    "/* VALUE */ { apiKey: KEY, host: 'HOST' }",
+    "{ apiKey: KEY, host: 'HOST' }, /* VALUE */",
+    "{ apiKey: KEY, host: 'HOST' }, // was VALUE",
+];
+
+/// The same with a placeholder, so that only the bare word can keep the row.
+const BESIDE_A_PLACEHOLDER: &[&str] = &[
+    "{ api_key: '${API_KEY}', pw: VALUE, host: 'HOST' }",
+    "{ api_key: '${API_KEY}', host: 'HOST', pw: VALUE }",
+    "[VALUE, { api_key: '${API_KEY}', host: 'HOST' }]",
+    "[{ api_key: '${API_KEY}', host: 'HOST' }, VALUE]",
+    "{ api_key: '${API_KEY}', host: 'HOST' } // VALUE",
+];
+
 /// What stands in front of and behind a line that is no code, or that nobody can place.
 const NO_CODE: &[(&str, &str, &str)] = &[
     ("a.ts", "// ", ""),
@@ -303,6 +345,13 @@ const NO_CODE: &[(&str, &str, &str)] = &[
     ("a.js", "<!--", "-->"),
     ("a.js", "f(<%= a %>);\n", ""),
     ("a.js", "f({\n", ""),
+    ("a.js", "# notes\n", ""),
+    ("a.js", "---\n", "\n---\n"),
+    (
+        "a.ts",
+        "const a = b\n!/`/.test(c);\nconst s = `\n",
+        "\n`;\nconst d = /`/;",
+    ),
     ("a.js", "f(']);\n", ""),
     ("a.py", "# ", ""),
     ("a.py", "S = \"\"\"\n", "\n\"\"\""),
@@ -357,11 +406,30 @@ fn a_value_that_is_written_out_never_loses_its_row() {
                 compare(path, field.replace("VALUE", value));
             }
         }
+    }
+    for field in BESIDE {
+        // An index is a name (`secrets['HUNTER']`), so it is no value here.
+        for value in WRITTEN_OUT.iter().filter(|v| !v.starts_with("secrets[")) {
+            for path in FILES {
+                compare(path, field.replace("VALUE", value));
+            }
+        }
+    }
+    for field in FIELDS.iter().chain(BESIDE_A_PLACEHOLDER) {
         for value in BARE_WORDS {
             for (path, before, after) in NO_CODE {
                 let line = field.replace("VALUE", value);
                 compare(path, format!("{before}{line}{after}"));
             }
+        }
+    }
+    // A comment needs no language to be one.
+    for (path, mark) in [("a.ts", "//"), ("a.go", "//"), ("a.py", "#")] {
+        for word in BARE_WORDS {
+            compare(
+                path,
+                format!("{{ apiKey: KEY, host: 'HOST' }} {mark} {word}"),
+            );
         }
     }
     assert!(lost.is_empty(), "{} lost: {lost:#?}", lost.len());
