@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-FLASK-APP-FACTORY-1"
+
+# The rule's text: "Only a mix in one service is worth a note: `create_app()` builds the app that is
+# served, and a second `Flask(__name__)` object in the same service carries routes of its own." It names
+# no severity, so the key states none.
+[[case]]
+id = "exports-on-a-second-app"
+rule = "PYTHON-FLASK-APP-FACTORY-1"
+expect = "finding"
+shape = "split over files"
+note = "The start command serves the app of create_app(). The two tables for the bookkeeper hang on another app object, so their addresses don't exist there."
+places = [
+    { file = "copperleaf-roastery/roastery/exports.py", marker = "app = Flask(__name__)", span = 3 },
+    { file = "copperleaf-roastery/roastery/exports.py", marker = "@app.get(\"/exports/stock.csv\")", span = 3 },
+    { file = "copperleaf-roastery/roastery/exports.py", marker = "@app.get(\"/exports/roasts.csv\")", span = 3 },
+]
+twin = [
+    { file = "copperleaf-roastery/roastery/exports.py", marker = "exports = Blueprint(\"exports\", __name__, url_prefix=\"/exports\")" },
+    { file = "copperleaf-roastery/roastery/__init__.py", marker = "app.register_blueprint(exports)" },
+]
+
+[[case]]
+id = "health-route-inside-the-factory"
+rule = "PYTHON-FLASK-APP-FACTORY-1"
+expect = "no finding"
+note = "A route registered directly inside create_app(), beside the Blueprint."
+places = [{ file = "copperleaf-roastery/roastery/__init__.py", marker = "@app.get(\"/health\")", span = 3 }]
+
+[[case]]
+id = "database-made-at-module-level"
+rule = "PYTHON-FLASK-APP-FACTORY-1"
+expect = "no finding"
+note = "The extension is created at module level and connected with init_app."
+places = [{ file = "copperleaf-roastery/roastery/core.py", marker = "db = SQLAlchemy(model_class=Base)" }]
