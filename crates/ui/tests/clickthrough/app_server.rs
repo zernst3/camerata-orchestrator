@@ -127,6 +127,33 @@ impl ScanFaults {
     }
 }
 
+/// A change made to a finished inspection's report on its way to the app, for a result the
+/// recorded run does not give ([`AppServer::change_reports`]).
+type ReportChange = Arc<Mutex<Option<fn(&mut serde_json::Value)>>>;
+
+/// Hand the app the job's answer with the test's change made to its report.
+async fn with_changed_reports(
+    State(change): State<ReportChange>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let is_job = req.method() == axum07::http::Method::GET
+        && req.uri().path().starts_with("/api/onboard/audit/job/");
+    let change = *lock(&change);
+    let response = next.run(req).await;
+    let Some(change) = change.filter(|_| is_job) else {
+        return response;
+    };
+    let body = axum07::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the job's answer");
+    let mut answer: serde_json::Value = serde_json::from_slice(&body).expect("the job is JSON");
+    if answer["job"]["report"].is_object() {
+        change(&mut answer["job"]["report"]);
+    }
+    axum07::response::IntoResponse::into_response(axum07::Json(answer))
+}
+
 /// What a step that asks a model once (the chat, a mockup) answers in this test: the body the
 /// server sends the app after the model's reply, by the end of the request's path. Empty unless a
 /// test fills it with [`AppServer::reply_to`]; the step itself then does not run.
@@ -575,6 +602,8 @@ pub struct AppServer {
     pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
+    /// The change made to a finished report ([`Self::change_reports`]).
+    report_change: ReportChange,
     /// Failures forced on Propose rules (#1187).
     #[allow(dead_code)]
     pub scan_faults: ScanFaults,
@@ -715,8 +744,13 @@ impl AppServer {
             None => state,
         };
         let screen = ScreenRequests::default();
+        let report_change = ReportChange::default();
         let app = camerata_server::router(state)
             .layer(middleware::from_fn_with_state(judgments, in_scope))
+            .layer(middleware::from_fn_with_state(
+                report_change.clone(),
+                with_changed_reports,
+            ))
             .layer(middleware::from_fn_with_state(
                 screen.clone(),
                 watch_the_screen,
@@ -749,6 +783,7 @@ impl AppServer {
             scheduler,
             finder,
             scan_faults,
+            report_change,
             finder_gate,
             screen,
             batches,
@@ -771,6 +806,13 @@ impl AppServer {
     #[allow(dead_code)]
     pub fn reply_to(&self, path_end: &'static str, body: &serde_json::Value) {
         lock(&self.replies).insert(path_end, body.to_string());
+    }
+
+    /// Every report of an inspection that ends from now on reaches the app with `change` made to
+    /// it. (Used by the `clickthrough` binary; the other lanes build this file too.)
+    #[allow(dead_code)]
+    pub fn change_reports(&self, change: fn(&mut serde_json::Value)) {
+        *lock(&self.report_change) = Some(change);
     }
 
     /// The fake tools' tooling folder, where the server installs the pinned tools (a temporary

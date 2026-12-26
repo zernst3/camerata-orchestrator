@@ -102,6 +102,9 @@ mod floating_buttons;
 #[path = "clickthrough/failed_part.rs"]
 mod failed_part;
 
+/// A rule listed on more than one tab is explained in plain words.
+#[path = "clickthrough/rule_on_two_tabs.rs"]
+mod rule_on_two_tabs;
 
 /// #487: the app names the deep tier "Deep security review", as the client package does.
 #[path = "clickthrough/deep_tier_label.rs"]

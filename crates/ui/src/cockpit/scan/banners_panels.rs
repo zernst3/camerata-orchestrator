@@ -583,33 +583,40 @@ pub(in crate::cockpit) fn AiReviewBlockedBanner(
 /// The one-rule-one-surface invariant, rendered (design §8).
 ///
 /// The pipeline guarantees a rule emits deviations OR a convention row OR one no-convention row
-/// OR a not-assessed row — never two in the same scan. The UI ASSERTS that rather than
-/// defending against it: when it is violated, something upstream is mislabelling rows, and
-/// quietly picking a winner would hide the bug while corrupting the curator's counts. So this
-/// banner names the rule and the surfaces it reached, and nothing else changes — the rows still
-/// render where they routed, because suppressing them would hide evidence too.
+/// OR a not-assessed row, never two in the same scan. When that is violated, something upstream is
+/// mislabelling rows, and quietly picking a winner would hide it. A person at the screen can do
+/// nothing about that, so the banner says in plain words what it means for the numbers and names
+/// the rules with the tabs they are on; the technical line goes to the log
+/// ([`surface_conflict_log`]). The rows still render where they routed, because suppressing them
+/// would hide evidence too.
 ///
 /// Renders nothing in the healthy case, which is every case.
 #[component]
 pub(in crate::cockpit) fn KindSurfaceConflictBanner(findings: Vec<FindingView>) -> Element {
     let conflicts = rules_on_multiple_surfaces(&findings);
+    let for_the_log = surface_conflict_log(&conflicts);
+    use_effect(use_reactive!(|for_the_log| {
+        if let Some(line) = &for_the_log {
+            eprintln!("[camerata-ui] {line}");
+        }
+    }));
     if conflicts.is_empty() {
         return rsx! {};
     }
+    let heading = match conflicts.len() {
+        1 => "1 rule is listed on more than one tab".to_string(),
+        n => format!("{n} rules are listed on more than one tab"),
+    };
     rsx! {
         div { class: "kind-conflict-banner",
-            p { class: "kind-conflict-h",
-                "Pipeline bug: {conflicts.len()} rule(s) reached more than one kind surface in this scan"
-            }
-            p { class: "kind-conflict-b",
-                "A rule emits deviations OR a convention OR one no-convention row OR a not-assessed row \u{2014} never two. The counts below are therefore not trustworthy for these rules. This is an upstream emission bug, not something to triage here."
-            }
+            p { class: "kind-conflict-h", "{heading}" }
+            p { class: "kind-conflict-b", "{SURFACE_CONFLICT_MEANING}" }
             ul { class: "kind-conflict-list",
                 for ((repo , rule_id) , surfaces) in conflicts.iter() {
                     {
                         let names: Vec<&'static str> = surfaces.iter().map(|s| s.label()).collect();
                         rsx! {
-                            li { key: "{repo}\u{0}{rule_id}", "{rule_id} ({repo}) \u{2192} {names.join(\", \")}" }
+                            li { key: "{repo}\u{0}{rule_id}", "{rule_id} in {repo}: {names.join(\", \")}" }
                         }
                     }
                 }

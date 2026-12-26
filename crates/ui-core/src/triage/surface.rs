@@ -136,6 +136,32 @@ pub fn rules_on_multiple_surfaces(
         .collect()
 }
 
+/// What a rule on more than one tab means for the numbers, for the person reading the result.
+/// [`surface_counts`] puts each row on exactly one tab, so a number of results is right; only
+/// rules, not results, would be counted twice.
+pub const SURFACE_CONFLICT_MEANING: &str = "Every result is counted once, on the tab that lists it, so the numbers of results are right. Only a count of rules, added up over the tabs, would count such a rule more than once. Read what each tab says about the rule together. You do not have to do anything.";
+
+/// The technical line about `conflicts` for the log, or `None` in the healthy case. It names an
+/// upstream emission bug, which a person at the screen cannot act on.
+pub fn surface_conflict_log(conflicts: &[((String, String), Vec<KindSurface>)]) -> Option<String> {
+    if conflicts.is_empty() {
+        return None;
+    }
+    let rules: Vec<String> = conflicts
+        .iter()
+        .map(|((repo, rule_id), surfaces)| {
+            let names: Vec<&str> = surfaces.iter().map(|s| s.label()).collect();
+            format!("{rule_id} ({repo}) -> {}", names.join(", "))
+        })
+        .collect();
+    Some(format!(
+        "Pipeline bug: {} rule(s) reached more than one kind surface in this scan. A rule emits \
+         deviations OR a convention OR one no-convention row OR a not-assessed row, never two: {}",
+        conflicts.len(),
+        rules.join("; ")
+    ))
+}
+
 /// THE RULE HUB (design §8): everything this scan knows about ONE rule, in one place.
 ///
 /// > Rule -> everything about that rule. This is THE join, and it gets the investment.

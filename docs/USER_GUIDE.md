@@ -6446,7 +6446,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**; it is offered after a restart too, above the restored rules (§3c, 6a). |
 | "Proposing rules could not be completed ..." after **Run what remains** | The rules the results are drawn over could not be proposed again; the inspection keeps running. | Press **Retry** in the red notice. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
-| "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
+| "N rules are listed on more than one tab" on a result | Camerata gave the results of one rule two kinds, which it should not do. Every result is still counted once, on the tab that lists it; only a count of rules added up over the tabs would count such a rule more than once. | Nothing. Read what each tab says about the rule together. The technical line is in the log of the app. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
 
 ### On the review screen

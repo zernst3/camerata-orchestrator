@@ -1076,6 +1076,21 @@ fn req_pass2_4_one_rule_one_surface_invariant_is_asserted_not_tolerated() {
         violations[0].1,
         vec![KindSurface::Queue, KindSurface::Conventions]
     );
+
+    // The technical line is for the log: one line, with the rule and the surfaces.
+    assert_eq!(
+        surface_conflict_log(&rules_on_multiple_surfaces(&healthy)),
+        None
+    );
+    let line = surface_conflict_log(&violations).unwrap();
+    assert!(line.starts_with("Pipeline bug: 1 rule(s)"), "{line}");
+    assert!(line.contains("API-VERSIONING-1 ("), "{line}");
+    assert!(line.ends_with("-> Queue, Conventions"), "{line}");
+
+    // What the screen says about the numbers is true: every row is counted on one tab.
+    let on_tabs: usize = surface_counts(&broken).iter().map(|(_, n)| n).sum();
+    assert_eq!(on_tabs, broken.len());
+    assert!(SURFACE_CONFLICT_MEANING.contains("numbers of results are right"));
 }
 
 /// req_pass2_4: the invariant is scoped per (repo, rule) ON PURPOSE. One repo following a

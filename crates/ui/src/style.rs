@@ -2880,12 +2880,12 @@ html, body {
 .adopt-dialog-exits { display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap; margin-top: 16px; }
 .adopt-dialog-commit.shut { opacity: .5; }
 
-/* One-rule-one-surface invariant violation: a PIPELINE bug, surfaced rather than tolerated. */
+/* A rule on more than one tab: a note about the numbers, not an alarm (nothing to do here). */
 .kind-conflict-banner {
   margin: 10px 0 14px; padding: 11px 14px; border-radius: 9px;
-  background: rgba(212,51,43,0.10); border: 1px solid #d4332b;
+  background: var(--surface); border: 1px solid var(--line);
 }
-.kind-conflict-h { margin: 0 0 5px; font-size: 13px; font-weight: 800; color: #d4332b; }
+.kind-conflict-h { margin: 0 0 5px; font-size: 13px; font-weight: 800; color: var(--ink); }
 .kind-conflict-b { margin: 0 0 7px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.55; max-width: 95ch; }
 .kind-conflict-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .kind-conflict-list li { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
