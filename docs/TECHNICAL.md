@@ -4065,7 +4065,10 @@ deterministic-only mode, where the AI drawer is empty. See
 The Engine finder counts its passes; the agent finder counts its pieces and the joints call through
 `FinderActivity::counting` (a stored piece counts as done at once, a failed one as done, one the
 spend limit or an outage kept from starting as not run). While the total is zero the progress line
-says that the local checks are running (`job_progress_label_for`), never "0/0 passes".
+says that the local checks are running (`job_progress_label_for`), never "0/0 passes". It says so only
+while a declared tool still has to end (`local_checks_running`): the server declares every local
+check at the start of a run and none when they are switched off, and the line then says that the
+inspection has started.
 
 **Deep-report export is project-scoped (ROUTES-5).** Each `JobState` carries a `project_id`
 (captured from the active project at creation) and a `completed_at_ms` (stamped in `finish`).

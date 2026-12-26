@@ -241,7 +241,14 @@ pub(in crate::cockpit) fn job_progress_label(
     findings: usize,
     not_run: usize,
 ) -> String {
-    job_progress_label_for(done, total, findings, not_run, NotRunCause::SpendLimit)
+    job_progress_label_for(
+        done,
+        total,
+        findings,
+        not_run,
+        NotRunCause::SpendLimit,
+        false,
+    )
 }
 
 /// What is known about why passes did not run, for the live progress line.
@@ -258,27 +265,41 @@ pub(in crate::cockpit) enum NotRunCause {
 }
 
 /// What Agent activity says while the inspection has no agent to show: the local checks come
-/// before the first one, and an inspection without an AI review has none.
-pub(in crate::cockpit) fn no_agents_text(running: bool) -> &'static str {
-    if running {
-        "No agent has started. The local checks run first. With an AI review, its agents show here once it starts."
-    } else {
-        "This inspection has no agent activity to show."
+/// before the first one when they are part of the inspection (`local_checks`), and an inspection
+/// without an AI review has none.
+pub(in crate::cockpit) fn no_agents_text(running: bool, local_checks: bool) -> &'static str {
+    match (running, local_checks) {
+        (true, true) => "No agent has started. The local checks run first. With an AI review, its agents show here once it starts.",
+        (true, false) => "No agent has started. With an AI review, its agents show here once it starts.",
+        (false, _) => "This inspection has no agent activity to show.",
     }
 }
 
+/// Whether a local check of the inspection still has to end. The server declares every local check
+/// of a run at its start and none when they are switched off, so no check here means none runs.
+pub(in crate::cockpit) fn local_checks_running(checks: Option<&DetProgressView>) -> bool {
+    checks.is_some_and(|c| c.done < c.total)
+}
+
 /// How far the job is. Before its number of passes is known there is no count to show ("0/0
-/// passes" would read as nothing going on): the local checks run then, and without an AI review
-/// there never are passes.
+/// passes" would read as nothing going on). The line then says that the local checks are running,
+/// when they are (`local_checks`), and that the inspection has started otherwise; without an AI
+/// review there never are passes.
 pub(in crate::cockpit) fn job_progress_label_for(
     done: usize,
     total: usize,
     findings: usize,
     not_run: usize,
     cause: NotRunCause,
+    local_checks: bool,
 ) -> String {
     if total == 0 && not_run == 0 {
-        format!("The local checks are running \u{b7} {findings} finding(s) so far")
+        let doing = if local_checks {
+            "The local checks are running"
+        } else {
+            "The inspection has started"
+        };
+        format!("{doing} \u{b7} {findings} finding(s) so far")
     } else if not_run > 0 {
         let why = match cause {
             NotRunCause::SpendLimit => " (spend limit)",

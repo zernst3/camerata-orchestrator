@@ -1627,7 +1627,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    count). The security floor runs first; with an AI review the preview linters and the dependency
    audit run after it, so they read "not started yet" until it ends. The progress line says "The
    local checks are running" until the parts of the AI review are known, then counts them ("1/3
-   passes"). A tool that ended without checking anything reads **not checked**, with the reason the
+   passes"). With the local checks switched off it says "The inspection has started" until then. A tool that ended without checking anything reads **not checked**, with the reason the
    run records beside it (the dependency audit found no lockfile to read or timed out, a preview
    tool failed or was skipped, selected rules have no tool here to check them), and never shows a
    findings count, so it cannot read as a clean zero. The count line names them too: `4/4 tools,

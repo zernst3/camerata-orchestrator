@@ -968,7 +968,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         div { class: "job-progress-track",
                             div { class: "job-progress-fill", style: "width: {pct}%" }
                         }
-                        span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause)}" }
+                        span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause, local_checks_running(det_progress().as_ref()))}" }
                         // Multi-repo scans run ONE repo at a time, and the pass
                         // denominator grows as each repo is reached — so the agent
                         // activity below shows only the repo currently running, not all
@@ -2057,7 +2057,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 if auditing() || audited.is_some() {
                     crate::agent_activity::AgentActivity {
                         run_id: "scan-audit".to_string(),
-                        empty: no_agents_text(auditing()),
+                        empty: no_agents_text(auditing(), det_progress().is_some()),
                     }
                 }
                 // The finished run's figures (#293): operator only, metrics only, never part of
