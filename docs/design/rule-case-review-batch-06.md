@@ -7,9 +7,10 @@ look-alikes are correct, and each key asks for what its rule says.
 
 **How it was checked.** All TypeScript compiles with the versions of the `package.json` files, and every
 version exists. The SQL of the five Node apps on `pg` was prepared on PostgreSQL 16, the policies of
-`harrowgate-livery` were applied and tried there, and most of the apps were run. Not run: the Terraform
-file (its provider couldn't be loaded here, so it was only read), the two compose files, and the search of
-`harrowgate-livery` against a real PostgREST.
+`harrowgate-livery` were applied and tried there, and seven of the twelve apps were run. Only compiled and
+read: `quayside-tool-library`, `kelp-and-co-shop` (its compose files too), `harrowgate-livery` and
+`fernside-campsite`. Only read: the Terraform file, because its provider couldn't be loaded here. The
+corrections below were tried by themselves, but not with `cargo test -p camerata --test prove_rule_cases`.
 
 Paths below are relative to `crates/cli/tests/fixtures/prove-rule/cases/`.
 
