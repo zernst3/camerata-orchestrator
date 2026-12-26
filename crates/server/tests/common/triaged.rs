@@ -50,6 +50,21 @@ pub fn row(rule: &str, path: &str, line: usize, severity: &str) -> Finding {
     }
 }
 
+/// A dependency advisory row.
+pub fn dependency(name: &str, version: &str, advisory: &str) -> Finding {
+    Finding {
+        repo: REPO.to_string(),
+        path: "package-lock.json".to_string(),
+        line: 0,
+        rule_id: "DEP-AUDIT-1".to_string(),
+        severity: "medium".to_string(),
+        snippet: format!("{name}@{version}"),
+        detail: format!("{advisory}: {name} {version} has a known weakness."),
+        kind: Some(camerata_api_types::audit::FindingKind::Defect),
+        ..Finding::default()
+    }
+}
+
 /// The made-up rules: one with a minimum severity of high, one without limits.
 pub fn rules() -> camerata_rules::RuleSet {
     static RULES: std::sync::OnceLock<camerata_rules::RuleSet> = std::sync::OnceLock::new();
@@ -99,8 +114,13 @@ pub fn triaged_with(rows: Vec<Finding>, change: impl FnOnce(&mut ScanReport)) ->
     let data = tempfile::tempdir().unwrap();
     let clone = tempfile::tempdir().unwrap();
     let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for f in rows.iter().filter(|f| f.line > 0) {
+    for f in &rows {
         let lines = files.entry(f.path.clone()).or_default();
+        if f.line == 0 {
+            // A whole-file row, such as an advisory on a lockfile: the file is there.
+            lines.push(f.snippet.clone());
+            continue;
+        }
         if lines.len() < f.line {
             lines.resize(f.line, String::new());
         }
@@ -281,6 +301,25 @@ impl Triaged {
         }
         Ok(camerata_server::release_gate::read_zip_entries(&bytes).unwrap())
     }
+}
+
+/// The files of a package, by path.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// The text a reader of one file of the package sees.
+pub fn text_of(files: &Files, name: &str) -> String {
+    if name.ends_with(".pdf") {
+        return pdf_text(files);
+    }
+    let bytes = &files[name];
+    if !name.ends_with(".xlsx") {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    camerata_server::release_gate::read_zip_entries(bytes)
+        .unwrap()
+        .values()
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
 }
 
 /// `json/inspection.json` of a package.

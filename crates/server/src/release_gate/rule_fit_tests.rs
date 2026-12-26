@@ -491,7 +491,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
     assert!(!rules.contains(MADE_UP), "{rules}");
     assert!(!rules.to_lowercase().contains("pagination"), "{rules}");
     let state = &fix[col(&plan, v::H_DECISION_SO_FAR)];
-    assert!(state.starts_with(v::OPEN), "{state}");
+    assert!(state.contains(v::NOT_INDIVIDUALLY_REVIEWED), "{state}");
     assert!(!state.contains(" of 2 rules"), "one rule, not two: {state}");
     assert!(
         plan.iter()

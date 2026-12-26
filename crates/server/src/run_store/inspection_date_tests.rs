@@ -245,7 +245,7 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
             .unwrap();
         text
     };
-    assert!(shared.contains("Inspection started"), "{shared}");
+    assert!(shared.contains("Inspected on"), "{shared}");
     assert!(!shared.contains(">Generated<"), "{shared}");
 
     // The manifest: the inspection date and the generated-at it is held equal to.
@@ -260,11 +260,11 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
         "2026-12-05 00:05 UTC"
     );
     assert!(
-        flat.contains("Report version 1, sealed 2026-12-05 00:05 UTC"),
+        flat.contains("Report version 1, inspection finished 2026-12-05 00:05 UTC"),
         "{flat}"
     );
     assert!(
-        flat.contains(&format!("Inspection started {START_COVER}")),
+        flat.contains(&format!("Inspected on {START_COVER}")),
         "{flat}"
     );
 }

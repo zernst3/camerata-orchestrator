@@ -3159,6 +3159,8 @@ mod fn_batch_c_incremental_tests;
 
 #[cfg(test)]
 mod report_version_tests;
+#[cfg(test)]
+mod same_as_table_tests;
 
 #[cfg(test)]
 mod reviewed_wording_tests;

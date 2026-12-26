@@ -423,10 +423,10 @@ pub(super) fn recount(
     c.review.review_budget = report.counts.review.review_budget;
     // The claim may still be false on its face: a row the files mark unsure that nobody decided.
     c.review.every_major_and_unsure_decided = report.counts.review.every_major_and_unsure_decided
-        && !live
-            .iter()
-            .filter(|r| is_undecided(r))
-            .any(|r| r.get("needs_review").and_then(Value::as_bool) == Some(true));
+        && !live.iter().filter(|r| is_undecided(r)).any(|r| {
+            r.get("needs_review").and_then(Value::as_bool) == Some(true)
+                || text(r, "bucket") == "held"
+        });
     c.review.waiting_for_a_decision = c.problems.needs_decision - c.problems.beside_ruled_out;
     c.review.not_individually_reviewed = crate::report_export::UndecidedCounts::of(
         at.values()

@@ -4645,8 +4645,8 @@ and its findings and issues it as of a date, so every text a client reads says "
 ruled the sentences on #1107 (issue body, then comment 7644926187, which wins over the body):
 
 - **The PDF's closing block** (`templates/audit_report.typ`, gated on the same `is_draft` as the draft
-  banner). A reviewed run: "Prepared and reviewed by: <name>", then the dated line unchanged (the
-  version's sealed date, `cover.version_dated`). An unreviewed draft: "Prepared by: <name>
+  banner). A reviewed run: "Prepared and reviewed by: <name>", then the day the package was
+  made (`cover.package_made_on`). An unreviewed draft: "Prepared by: <name>
   (unreviewed draft)".
 - **The next steps** (`counts_prose::next_steps`, the PDF and `methodology.next_steps` in the data).
   Client text says "inspection", never "scan": the retest "re-inspects the repo" (or "the repos") and
@@ -4740,8 +4740,16 @@ the same two tiers:
   lists, a rule, area or place decision does not, and a severity edit on the row counts as its
   decision whichever way it moved. The check's label is "reviewer decision on major and unsure
   findings"; its id (`CriticalOrUnsureWithoutDecision`) and function name are unchanged.
+- **One severity for the table and the package** (`severity_bounds::settle`,
+  `inspections/settled_severities.rs`, `release_gate/severity_as_shown.rs`). A rule's limits are
+  applied to a saved inspection when it is loaded, so the table, its counts, the held list and the
+  package read the same severity, with the reason in the row. A severity the reviewer set stays. A
+  row raised to critical or high after it was decided with its group is asked about again. Check 24
+  refuses a package whose rows an export would still move.
 - **The flag** (`ReportCounts::every_major_and_unsure_decided`, renamed through the code from
-  `every_critical_and_unsure_decided`). It is computed at export and nothing stores it, but a
+  `every_critical_and_unsure_decided`). It is false while any row the package marks as unsure
+  (`needs_review`) has no decision, and `waiting_for_a_decision` counts the places of Needs a
+  decision. It is computed at export and nothing stores it, but a
   released package's counts file carries it, so the field keeps `#[serde(alias =
   "every_critical_and_unsure_decided")]` and an older package still reads.
 - **The app** (`HoldReason::HighWithoutDecision`, "high, no decision"). The held list, the export
@@ -6702,6 +6710,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, is a warning beside the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form) and the texts the reviewer accepted. The one check that never refuses. Skipped for an internal package. |
 | 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
 | 23 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 24 | severity as reviewed | no row's severity moves at export: what the rules' limits give is what the review table showed (`release_gate/severity_as_shown.rs`) |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
@@ -10894,10 +10903,11 @@ which includes a run left running by a killed recheck of it (below). The rules:
   `commit_recheck` does for the command's own export. A later recheck of a held version then makes
   the next number. It records on the run named by the exported report (`report.run_id`), not the
   newest inspection entry. The PDF-only route records no release: the released package is the zip.
-- **The closing block's date.** The closing block ("Prepared and reviewed by", #1107) prints
-  `cover.version_dated`, the same field as the cover's "dated" line and the manifest's
-  `report_version_dated`, on every version. The review is not recorded separately with a date of
-  its own, so there is no other date to print.
+- **The three dates.** The cover prints when the inspection started ("Inspected on",
+  `cover.generated_at`), when the version's inspection finished (`cover.version_dated`, the
+  manifest's `report_version_dated`) and when the package was made ("Package made on",
+  `cover.package_made_on`, the manifest's `package_made_on`). The closing block ("Prepared and
+  reviewed by", #1107) prints the last one: the package holds the decisions of that day.
 - **An orphan export after a kill.** A kill after the `hard_link` and before `report.json` is saved
   leaves a complete package at the `--export` path that passed the release gate, while the run does not
   record it: the run still reads complete with the released report, no `report-<seal>.json` was

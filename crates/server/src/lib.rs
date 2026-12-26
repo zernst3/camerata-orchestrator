@@ -36,6 +36,11 @@
 // rule in the crate's own source (#281).
 #![forbid(unsafe_code)]
 
+// The unit tests share the made-up project of the integration tests, which names this crate as any
+// other crate does.
+#[cfg(test)]
+extern crate self as camerata_server;
+
 mod accept_options;
 pub mod add_by_url;
 pub mod ai_audit;

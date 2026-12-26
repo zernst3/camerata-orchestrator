@@ -1,0 +1,260 @@
+//! Every row of a made-up triaged project, compared between the review table and each file of the
+//! package: the severity, the decision, the headline and the texts of the row are the same in
+//! `json/inspection.json`, `json/all-findings.json`, `csv/all-findings.csv`, the workbook and the
+//! data the PDF is made from.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde_json::{json, Value};
+
+use super::triaged::{self, dependency, row, triaged, Triaged, FLOOR_RULE, PLAIN_RULE};
+use crate::xlsx_export::vocabulary as v;
+
+/// What the package's files hold, read back from the assembled package.
+struct Files {
+    pdf_data: Value,
+    inspection: Vec<Value>,
+    all_findings: Vec<Value>,
+    csv: Vec<BTreeMap<String, String>>,
+    problems: Vec<BTreeMap<String, String>>,
+}
+
+/// The package the export route assembles for the project as it stands, before the PDF is compiled.
+fn assembled(t: &Triaged) -> Files {
+    let (report, _) = crate::exported_scan(&t.state, &t.project_id, None).expect("the inspection");
+    let sealed = report.expect("the inspection");
+    let decisions = t.state.decisions.active(&t.project_id);
+    let sealed = sealed.seal_with_restored(&crate::decisions::restored_keys_of(&decisions));
+    let rules = crate::export_rules::rules_for_export(&t.state, &t.project_id, &sealed)
+        .unwrap_or_else(|_| panic!("the rules of the inspection"));
+    let reviewed = crate::reviewed_for_export_of(
+        &t.state,
+        &t.project_id,
+        &sealed,
+        &HashMap::new(),
+        None,
+        None,
+    )
+    .expect("the reviewed report")
+    .in_todays_words();
+    let options = crate::report_export::ReportOptions {
+        client_name: "Example Client Ltd".to_string(),
+        ..Default::default()
+    };
+    let cover = crate::report_export::build_report_json(&reviewed, Some(&rules), &options);
+    let data = crate::report_export::render_data_json(&cover).unwrap();
+    let package = crate::release_gate::assemble_package(
+        &reviewed,
+        Some(&rules),
+        &options,
+        "acme-inspection",
+        (cover, data.clone(), b"%PDF-1.7 stand-in".to_vec()),
+    )
+    .expect("the package assembles");
+    let dataset = |name: &str| -> Vec<u8> {
+        package
+            .datasets
+            .iter()
+            .find(|(path, _)| path == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .1
+            .clone()
+    };
+    let named = |rows: Vec<Vec<String>>| -> Vec<BTreeMap<String, String>> {
+        rows[1..]
+            .iter()
+            .map(|r| rows[0].iter().cloned().zip(r.iter().cloned()).collect())
+            .collect()
+    };
+    let csv_bytes = dataset("csv/all-findings.csv");
+    let csv: Vec<Vec<String>> = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .from_reader(csv_bytes.as_slice())
+        .records()
+        .map(|r| r.unwrap().iter().map(str::to_string).collect())
+        .collect();
+    let inspection: Value = serde_json::from_slice(&package.findings_json).unwrap();
+    let problems = crate::release_gate::xlsx_sheet_grid(&package.xlsx, v::ALL_PROBLEMS).unwrap();
+    Files {
+        pdf_data: serde_json::from_str(&data).unwrap(),
+        inspection: inspection["findings"].as_array().unwrap().clone(),
+        all_findings: serde_json::from_slice(&dataset("json/all-findings.json")).unwrap(),
+        csv: named(csv),
+        problems: named(problems),
+    }
+}
+
+/// Every object of the PDF's data that prints a headline at `path`.
+fn printed_at<'a>(data: &'a Value, path: &str, out: &mut Vec<&'a Value>) {
+    match data {
+        Value::Object(map) => {
+            if map.get("path").and_then(Value::as_str) == Some(path)
+                && map.contains_key("headline")
+                && map.contains_key("severity")
+            {
+                out.push(data);
+            }
+            map.values().for_each(|v| printed_at(v, path, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| printed_at(v, path, out)),
+        _ => {}
+    }
+}
+
+/// The words a decided row carries in the files, and an undecided one.
+fn words_of(state: Option<camerata_api_types::decisions::DecisionState>) -> &'static str {
+    use camerata_api_types::decisions::DecisionState as S;
+    match state {
+        None => v::NOT_INDIVIDUALLY_REVIEWED,
+        Some(S::Confirmed) => "Confirmed by the reviewer",
+        Some(S::TechDebtLater) => "Tech debt (later)",
+        Some(S::TechDebtNow) => "Tech debt (resolve now)",
+        Some(other) => panic!("not in this project: {other:?}"),
+    }
+}
+
+/// The triaged project: decided and undecided rows, a raised one of an older inspection, edited
+/// ones, two problems of one rule at one line, an unsure one, a text changed for the client.
+async fn made_up_project() -> Triaged {
+    let mut unsure = row(PLAIN_RULE, "src/unsure.rs", 9, "medium");
+    unsure.needs_review = true;
+    unsure.confidence = Some("needs-review".to_string());
+    let t = triaged(vec![
+        row(FLOOR_RULE, "src/raised.rs", 3, "medium"),
+        row(FLOOR_RULE, "src/later.rs", 4, "high"),
+        row(PLAIN_RULE, "src/edited.rs", 5, "medium"),
+        row(PLAIN_RULE, "src/two.rs", 6, "medium"),
+        row(PLAIN_RULE, "src/open.rs", 7, "low"),
+        row(PLAIN_RULE, "src/now.rs", 8, "low"),
+        unsure,
+        dependency("left-pad", "1.0.0", "CVE-2026-0001"),
+    ])
+    .reopened(|report| {
+        for f in report["findings"].as_array_mut().unwrap() {
+            if f["path"] == "src/raised.rs" {
+                f["severity"] = json!("medium");
+                if let Some(captures) = f["captures"].as_object_mut() {
+                    captures.remove("severity_adjustments");
+                    captures.remove("severity_raised_when_loaded");
+                }
+            }
+        }
+    });
+    for (path, state) in [
+        ("src/raised.rs", "confirmed"),
+        ("src/later.rs", "tech_debt_later"),
+        ("src/now.rs", "tech_debt_now"),
+        ("src/unsure.rs", "confirmed"),
+    ] {
+        let key = t.row_at(path).await.site_key;
+        t.decide(json!("site"), &key, state, "").await;
+    }
+    for (path, field, new) in [
+        ("src/edited.rs", "severity", "low"),
+        ("src/edited.rs", "headline", "A headline the reviewer wrote"),
+        ("src/edited.rs", "detail", "What the reviewer saw there."),
+        ("src/two.rs", "headline", "The first of two, renamed"),
+    ] {
+        let key = t.row_at(path).await.site_key;
+        t.post(
+            "/edits",
+            json!({ "key": key, "field": field, "new": new, "reason": "as seen", "by": "reviewer" }),
+        )
+        .await;
+    }
+    t.post(
+        "/added-findings",
+        json!({
+            "repo": triaged::REPO, "path": "src/two.rs", "line": 6, "rule_id": PLAIN_RULE,
+            "severity": "medium", "snippet": "load(\"src/two.rs\", 6)",
+            "headline": "The second of two, added", "detail": "Seen beside the first.",
+            "kind": { "kind": "defect" }, "reason": "missed", "by": "reviewer"
+        }),
+    )
+    .await;
+    let shown = t.row_at("src/open.rs").await.headline;
+    t.post(
+        "/client-texts",
+        json!({ "texts": [{ "shown": shown, "new": "A headline for the client" }], "by": "reviewer" }),
+    )
+    .await;
+    t
+}
+
+#[tokio::test]
+async fn every_row_reads_the_same_in_the_table_and_in_every_file() {
+    let t = made_up_project().await;
+    let files = assembled(&t);
+    let table = t.table().await;
+    assert_eq!(table.len(), 9, "every row and the added one");
+
+    for shown in &table {
+        let at = format!("{}:{} {}", shown.path, shown.line, shown.headline);
+        // The dependency advisories have files and a sheet of their own.
+        if shown.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID {
+            continue;
+        }
+        // A row the reviewer wrote, or whose severity they set, is decided without a record.
+        let decision = if shown.path == "src/edited.rs" {
+            v::SEVERITY_SET_BY_REVIEWER
+        } else if shown.headline == "The second of two, added" {
+            v::ADDED_BY_REVIEWER
+        } else {
+            words_of(shown.decision.as_ref().map(|d| d.state.clone()))
+        };
+        for (name, rows) in [
+            ("json/inspection.json", &files.inspection),
+            ("json/all-findings.json", &files.all_findings),
+        ] {
+            let r = rows
+                .iter()
+                .find(|r| r["site_id"] == shown.site_key.as_str())
+                .unwrap_or_else(|| panic!("{at} is not in {name}"));
+            assert_eq!(r["severity"], shown.severity.as_str(), "{at} in {name}");
+            assert_eq!(r["headline"], shown.headline.as_str(), "{at} in {name}");
+            assert_eq!(r["detail"], shown.detail.as_str(), "{at} in {name}");
+            let label = r["disposition_label"].as_str().unwrap();
+            assert!(label.starts_with(decision), "{at} in {name}: {label}");
+        }
+        let r = files
+            .csv
+            .iter()
+            .find(|r| r["site_id"] == shown.site_key)
+            .unwrap_or_else(|| panic!("{at} is not in the CSV"));
+        assert_eq!(r["severity"], shown.severity, "{at} in the CSV");
+        assert_eq!(r["headline"], shown.headline, "{at} in the CSV");
+        assert_eq!(r["detail"], shown.detail, "{at} in the CSV");
+        assert!(r["disposition_label"].starts_with(decision), "{at}: {r:?}");
+
+        let r = files
+            .problems
+            .iter()
+            .find(|r| r[v::H_FILE] == shown.path)
+            .unwrap_or_else(|| panic!("{at} is not on All problems"));
+        assert_eq!(
+            r[v::H_SEVERITY].to_lowercase(),
+            shown.severity,
+            "{at} in the workbook"
+        );
+        assert!(r[v::H_PROBLEM].contains(&shown.headline), "{at}: {r:?}");
+        assert!(r[v::H_MORE_DETAIL].contains(&shown.detail), "{at}: {r:?}");
+        assert!(
+            r[v::H_DECISION_SO_FAR].contains(decision)
+                || r[v::H_DECISION_SO_FAR].contains(&decision.to_lowercase()),
+            "{at}: {r:?}"
+        );
+
+        let mut printed = Vec::new();
+        printed_at(&files.pdf_data, &shown.path, &mut printed);
+        assert!(!printed.is_empty(), "{at} is not in the PDF's data");
+        assert!(
+            printed
+                .iter()
+                .any(|p| p["headline"] == shown.headline.as_str()
+                    && p["severity"]
+                        .as_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(&shown.severity))),
+            "{at} in the PDF's data: {printed:?}"
+        );
+    }
+}

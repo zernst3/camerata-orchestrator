@@ -841,6 +841,23 @@ fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
     text
 }
 
+/// The rows of a place whose headline or detail the representative row does not already say.
+fn other_problems<'a>(rep: &FindingRow, members: &[&'a FindingRow]) -> Vec<&'a FindingRow> {
+    let mut said = vec![(&rep.headline, &rep.detail)];
+    members
+        .iter()
+        .copied()
+        .filter(|r| {
+            let says = (&r.headline, &r.detail);
+            let new = r.facts.site_id != rep.facts.site_id && !said.contains(&says);
+            if new {
+                said.push(says);
+            }
+            new
+        })
+        .collect()
+}
+
 /// The cells of a place on All problems: those of its representative row, with everything the
 /// other rules at the place add. One place is one row whatever the number of rules at it.
 fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
@@ -875,6 +892,36 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     if let Some(worst) = members.iter().min_by_key(|r| severity_rank(&r.severity)) {
         c.put(v::H_SEVERITY, Cell::Severity(worst.severity.clone()));
     }
+    // The other problems here, each with its own words: one row stands for the place, and no
+    // problem of it may vanish behind that row's headline and detail.
+    let others = other_problems(rep, members);
+    if !others.is_empty() {
+        let named = |line: &dyn Fn(&FindingRow) -> String| {
+            others.iter().map(|r| line(r)).collect::<Vec<_>>()
+        };
+        let headlines = named(&|r| v::also_here(&r.severity, &r.headline));
+        let details = named(&|r| {
+            format!("{}\n{}", v::also_here(&r.severity, &r.headline), r.detail)
+                .trim_end()
+                .to_string()
+        });
+        c.put(
+            v::H_PROBLEM,
+            Cell::wrap(format!("{}\n{}", rep.headline, headlines.join("\n"))),
+        )
+        .put(
+            v::H_MORE_DETAIL,
+            Cell::wrap(
+                std::iter::once(rep.detail.clone())
+                    .chain(details)
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            ),
+        );
+    }
+    let notes = distinct(members.iter().map(|r| r.severity_adjustments.clone()));
+    c.put(v::H_SEVERITY_NOTE, Cell::wrap(notes.join("\n")));
     // And as actionable as its worst kind: a defect among its rows makes the place a defect,
     // whichever row the engine ranks first.
     if let Some(defect) = members.iter().find(|r| r.kind.tag() == "defect") {

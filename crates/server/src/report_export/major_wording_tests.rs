@@ -74,6 +74,7 @@ fn the_workbook_review_line_says_every_place_with_a_major_problem() {
         reviewed_in_person: 2,
         review_budget: Some(20),
         every_major_and_unsure_decided: true,
+        ..ReviewCounts::default()
     };
     assert_eq!(
         v::review_line(&counts),
@@ -98,8 +99,8 @@ fn the_review_budget_entry_says_every_place_with_a_major_problem() {
         glossary("Review budget").meaning,
         "How many places a person reads in person in one inspection, set from the amount of \
          code. Every place with a major problem and every place the review marked unsure is \
-         shown to the reviewer and decided, on its own or together with the other places of its \
-         fix, whatever the budget."
+         put before the reviewer, whatever the budget. Start here says how many places still wait \
+         for a decision."
     );
 }
 
@@ -121,11 +122,11 @@ fn major_problem_is_a_key_term_right_after_severity() {
     assert!(keys.len() <= v::KEY_TERMS_MAX, "{}", keys.len());
 }
 
-/// The fix order still names tiers: "every critical and high fix" is a tier, not the review
-/// promise.
+/// The fix order still names tiers: "every critical problem, every high problem" is a tier, not
+/// the review promise.
 #[test]
 fn the_fix_order_still_names_the_tiers() {
     assert!(glossary("First")
         .meaning
-        .contains("Every critical and high fix"));
+        .contains("Every critical problem, every high problem"));
 }

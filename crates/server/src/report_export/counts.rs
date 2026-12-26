@@ -65,7 +65,8 @@ pub struct ReviewCounts {
     /// read only when it is true ([`crate::release_gate::needs_decision`]).
     ///
     /// Worked out from the rows the package prints: it is also false while any row the package
-    /// marks as unsure (`needs_review`) has no decision, whatever made it unsure.
+    /// calls unsure (`needs_review`, or on Needs a decision) has no decision, whatever
+    /// made it unsure.
     #[serde(alias = "every_critical_and_unsure_decided")]
     pub every_major_and_unsure_decided: bool,
     /// Places (problems) that wait for a reviewer's decision: the rows of the Needs a decision

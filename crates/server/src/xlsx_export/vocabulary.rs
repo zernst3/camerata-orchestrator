@@ -1135,6 +1135,12 @@ pub fn partly_decided(decided: usize, total: usize, unit: [&str; 2], state: &str
     )
 }
 
+/// How the row of a place names another problem at the same place, in the Problem and the More
+/// detail columns.
+pub fn also_here(severity: &str, headline: &str) -> String {
+    format!("Also here ({severity}): {headline}")
+}
+
 /// The names a rule group can have that say nothing about it: the "All" a group reviewer gives a
 /// group that holds every place of its rule, and the review tree's name for the rows no shared
 /// cause was found for.
@@ -1623,7 +1629,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Review budget",
-        "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is shown to the reviewer and decided, on its own or together with the other places of its fix, whatever the budget.",
+        "How many places a person reads in person in one inspection, set from the amount of code. Every place with a major problem and every place the review marked unsure is put before the reviewer, whatever the budget. Start here says how many places still wait for a decision.",
         "Start here; the PDF's most serious problems",
     ),
     e(

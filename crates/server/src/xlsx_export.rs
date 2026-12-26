@@ -1644,7 +1644,7 @@ pub(crate) struct CountRow {
     pub reviewed_in_person: bool,
     /// Nobody decided this row: the package says so in one wording.
     pub undecided: bool,
-    /// The package marks the row as unsure (its `needs_review`).
+    /// The package calls the row unsure: it marks it `needs_review`, or lists it as waiting.
     pub unsure: bool,
     pub rule_id: String,
     /// The library rule the row was fitted to (#696), empty for any other row: see
@@ -1781,7 +1781,7 @@ pub(crate) fn counting_view(
             escalated: r.facts.escalated,
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             undecided: !r.is_fp && !sheets::row_is_decided(r),
-            unsure: r.needs_review,
+            unsure: r.needs_review || r.bucket == "held",
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
             place_subject: r.place_subject.clone(),
