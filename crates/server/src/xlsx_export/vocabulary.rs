@@ -443,6 +443,24 @@ pub const H_KIND: &str = "Kind";
 pub const H_STATUS: &str = "Status";
 pub const H_CARRIED_FROM: &str = "Carried from";
 pub const H_REVIEW_LEVEL: &str = "Review level";
+
+/// A review level in words. The machine files keep its own name (`engine_verified`), with the rule
+/// group a row was reviewed with.
+pub fn review_level_words(wire: &str) -> &'static str {
+    use camerata_api_types::review::{
+        ENGINE_VERIFIED, PERSONALLY_REVIEWED, REVIEWED_AS_PATTERN_PREFIX,
+    };
+    if wire == PERSONALLY_REVIEWED {
+        "Reviewed in person"
+    } else if wire.starts_with(REVIEWED_AS_PATTERN_PREFIX) {
+        "Reviewed with others like it"
+    } else if wire == ENGINE_VERIFIED {
+        "Engine verified"
+    } else {
+        ""
+    }
+}
+
 pub const H_REVIEWER_EDITED: &str = "Reviewer edited";
 pub const H_EDIT_IDS: &str = "Edit ids";
 pub const H_CITATION_LINKS: &str = "Standard links";
@@ -1587,7 +1605,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Review level",
-        "How closely the problem was reviewed, in the engine's own words.",
+        "How closely the problem was reviewed. The data files name the same levels for programs.",
         "The technical columns",
     ),
     e(

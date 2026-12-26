@@ -65,7 +65,7 @@ pub struct RowFacts {
 /// The group reviewer's triage of one row, as text. The internal workbook only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct InternalTriage {
-    /// `escalated`, `below_the_line` or empty.
+    /// `escalated`, `below the line` or empty.
     pub escalation_state: String,
     pub escalation_reason: String,
     pub stage2_rank: String,
@@ -243,30 +243,30 @@ impl<'a> RowFactsIndex<'a> {
     }
 }
 
-/// The group reviewer's triage of `f` as text.
+/// The group reviewer's triage of `f` in words. The machine files keep the reasons' own names.
 pub fn internal_triage(f: &Finding) -> InternalTriage {
     let r = &f.review;
     InternalTriage {
         escalation_state: match r.escalation_state {
             EscalationState::Escalated => "escalated",
-            EscalationState::BelowTheLine => "below_the_line",
+            EscalationState::BelowTheLine => "below the line",
             EscalationState::NotACandidate => "",
         }
         .to_string(),
         escalation_reason: r
             .escalation_reason
-            .map(|x| x.as_str().to_string())
+            .map(|x| x.phrase().to_string())
             .unwrap_or_default(),
         stage2_rank: r.stage2_rank.map(|n| n.to_string()).unwrap_or_default(),
         global_rank: r.global_rank.map(|n| n.to_string()).unwrap_or_default(),
         over_budget_reason: r
             .over_budget_reason
-            .map(|x| x.as_str().to_string())
+            .map(|x| x.phrase().to_string())
             .unwrap_or_default(),
         escalation_why: r.escalation_why.clone(),
         outlier_reason: r
             .outlier_reason
-            .map(|x| x.as_str().to_string())
+            .map(|x| x.phrase().to_string())
             .unwrap_or_default(),
         outlier_why: r.outlier_why.clone(),
         stage2_disagreement: r

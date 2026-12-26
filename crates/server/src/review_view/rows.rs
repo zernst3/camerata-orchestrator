@@ -480,7 +480,7 @@ impl<'a> ReviewComposer<'a> {
                 .get(PROVENANCE_CAPTURE)
                 .is_some_and(|v| v == REVIEWER_PROVENANCE),
             thrown_out_reason: crate::engine_discard::reason_of(f).map(str::to_string),
-            review_flags: crate::review_flags::flags_of(f),
+            review_flags: crate::review_flags::words_of(f),
             possible_false_positive: self.possible_false_positive(f),
             same_place_as: self.same_place_as(f),
             severity_bounds: self.severity_bounds(f),

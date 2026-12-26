@@ -264,3 +264,60 @@ fn a_saved_unsettled_problem_is_headed_by_the_problem_on_the_screen_and_in_the_p
     assert!(!text.contains(OLD_HEADLINE));
     assert!(!internal_text(&apply_overlay(&sealed, &[], &[], &[])).contains(OLD_HEADLINE));
 }
+
+// ── internal words ─────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_review_flag_reads_in_words_on_the_screen_and_on_the_review_groups_sheet() {
+    let mut flagged = sql_row("src/a.rs", 10);
+    flagged.captures.insert(
+        crate::review_flags::REVIEW_FLAGS_CAPTURE.to_string(),
+        "[\"fix_ungrounded\"]".to_string(),
+    );
+    let mut report = saved(vec![flagged, sql_row("src/b.rs", 20)]);
+    let tree = report.tree.as_mut().expect("a tree");
+    let node = &mut tree.nodes[1];
+    node.flags = vec!["summary_count_mismatch".to_string()];
+    let id = node.id.clone();
+    let reviewed = apply_overlay(&loaded(report), &[], &[], &[]);
+    let view = tree_of(&reviewed);
+    let node = view.nodes.iter().find(|n| n.id == id).expect("the node");
+    assert!(!node.flags.is_empty());
+    let row_flags = screen_row(&reviewed, "src/a.rs").review_flags;
+    assert!(!row_flags.is_empty());
+    for flag in node.flags.iter().chain(&row_flags) {
+        assert!(!flag.contains('_'), "{flag}");
+    }
+    let cells = workbook_text(&internal_entries(&reviewed));
+    assert!(
+        !cells.iter().any(|c| c.contains("summary_count_mismatch")),
+        "the workbook shows the internal name"
+    );
+    assert!(cells.iter().any(|c| c.contains(node.flags[0].as_str())));
+}
+
+/// The group reviewer's triage and the review levels, on both workbooks.
+#[test]
+fn the_workbooks_say_the_triage_and_the_review_level_in_words() {
+    use camerata_api_types::review::{EscalationReason, EscalationState, OutlierReason};
+    let mut triaged = sql_row("src/a.rs", 10);
+    triaged.review.escalation_state = EscalationState::BelowTheLine;
+    triaged.review.escalation_reason = Some(EscalationReason::RuleMisfit);
+    triaged.review.outlier_reason = Some(OutlierReason::DifferentConstruct);
+    let sealed = loaded(saved(vec![triaged, sql_row("src/b.rs", 20)]));
+    let internal = workbook_text(&internal_entries(&apply_overlay(&sealed, &[], &[], &[])));
+    let client = workbook_text(&released_entries(&decided(&sealed), &client_options()));
+    for name in [
+        "below_the_line",
+        "rule_misfit",
+        "different_construct",
+        "engine_verified",
+        "personally_reviewed",
+    ] {
+        for cells in [&internal, &client] {
+            assert!(!cells.iter().any(|c| c.contains(name)), "{name}");
+        }
+    }
+    assert!(internal.iter().any(|c| c == "different construct"));
+    assert!(client.iter().any(|c| c == "Reviewed in person"));
+}

@@ -234,6 +234,25 @@ impl OutlierReason {
         }
     }
 
+    /// The reason in words, as the review screens say it (`different construct`).
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Self::SeverityRaiseHeld => "severity raise held",
+            Self::DifferentObject => "different object",
+            Self::DifferentConstruct => "different construct",
+            Self::OnlySiteInFile => "only site in file",
+            Self::Stage2Outlier => "outlier in group",
+            Self::PreconditionAdded => "precondition added",
+            Self::UnverifiedName => "unverified name",
+            Self::FixUngrounded => "fix not grounded",
+            Self::Contradiction => "contradiction",
+            Self::EvidenceUnverified => "evidence unverified",
+            Self::InTestCode => "in test code",
+            Self::CouldBeIntentional => "could be intentional",
+            Self::MethodologyLeak => "wording flag",
+        }
+    }
+
     /// The reason named `name`, when it is one of the closed list.
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|r| r.as_str() == name.trim())

@@ -70,6 +70,16 @@ fn sites_sheet_rows(entries: &BTreeMap<String, Vec<u8>>) -> Vec<Value> {
         .collect()
 }
 
+/// The levels as the workbook says them.
+fn in_words(levels: &Tally) -> Tally {
+    let mut out = Tally::new();
+    for (level, n) in levels {
+        let words = crate::xlsx_export::vocabulary::review_level_words(level);
+        *out.entry(words.to_string()).or_default() += n;
+    }
+    out
+}
+
 #[test]
 fn every_export_renders_the_same_reviewed_row_set() {
     let sealed = mixed_sealed();
@@ -131,7 +141,13 @@ fn every_export_renders_the_same_reviewed_row_set() {
     );
     for (name, rows) in &outputs {
         assert_eq!(rows.len(), total, "{name}: row count");
-        assert_eq!(tally(rows, "review_level"), want_levels, "{name}: levels");
+        // The sheet says the level in words; the data files keep its name.
+        let want: Tally = if *name == "Sites sheet" {
+            in_words(&want_levels)
+        } else {
+            want_levels.clone()
+        };
+        assert_eq!(tally(rows, "review_level"), want, "{name}: levels");
         assert_eq!(tally(rows, "fix_id"), want_fixes, "{name}: fixes");
         // The sheet names the Fix of a row, not its rule group.
         if *name != "Sites sheet" {

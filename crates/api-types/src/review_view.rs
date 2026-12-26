@@ -557,7 +557,7 @@ pub struct SiteRow {
     pub added_by_reviewer: bool,
     /// Why the engine threw the row out, when it is a thrown-out row.
     pub thrown_out_reason: Option<String>,
-    /// Review flags on the row's wording (spec A8); internal.
+    /// Review flags on the row's wording (spec A8), in words ([`crate::flag_words`]); internal.
     pub review_flags: Vec<String>,
     /// The engine's own reasons to doubt the row, for the operator to look at first. `None` for a
     /// row with no reason. Operator only: no client export carries it.
@@ -857,7 +857,8 @@ pub struct TreeNodeView {
     /// Why the node matters technically, written for the client. The reviewer's edit replaces it.
     #[serde(default)]
     pub why_technical: Option<String>,
-    /// Review flags on the summary (a count the data contradicts, a differing member not named).
+    /// Review flags on the texts of the node (a count the data contradicts, a differing member not
+    /// named), in words ([`crate::flag_words`]).
     pub flags: Vec<String>,
     /// A node of rows the engine threw out (spec design A12).
     pub thrown_out: bool,

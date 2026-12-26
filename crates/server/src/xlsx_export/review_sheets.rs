@@ -160,7 +160,10 @@ pub(super) fn grouped_table(
                 .put("Below the line", Cell::Num(t.below_the_line as f64))
                 .put("Outliers", Cell::Num(t.outliers as f64))
                 .put("Unplaced", Cell::Num(t.unplaced as f64))
-                .put(v::H_REVIEW_FLAGS, Cell::wrap(t.flags.join("; ")));
+                .put(
+                    v::H_REVIEW_FLAGS,
+                    Cell::wrap(camerata_api_types::flag_words::flags_in_words(&t.flags).join("; ")),
+                );
         }
         table.rows.push(c.assemble(&table.cols));
     }

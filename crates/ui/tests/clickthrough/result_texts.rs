@@ -71,5 +71,10 @@ fn a_row_says_who_found_it_what_is_wrong_and_which_code() {
         !texts.contains("A problem seen outside its part"),
         "{texts}"
     );
+
+    // A review flag is read in words.
+    let flagged = pane_of(&stack, "src/share/links.ts:12", "found by the AI reviewer");
+    assert!(flagged.contains("Wording flags"), "{flagged}");
+    assert!(!flagged.contains("fix_ungrounded"), "{flagged}");
     stack.assert_no_model_calls();
 }

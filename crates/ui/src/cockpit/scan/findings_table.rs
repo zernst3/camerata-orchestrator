@@ -138,7 +138,9 @@ impl DetailPaneRow {
                 .filter(|d| !d.trim().is_empty()),
             explanation: body,
             needs_review,
-            review_flags: camerata_ui_core::triage::review_flags_of(f),
+            review_flags: camerata_api_types::flag_words::flags_in_words(
+                camerata_ui_core::triage::review_flags_of(f),
+            ),
             confidence: f.confidence.clone(),
             effort: f.effort.clone(),
             fix: fix.filter(|s| !s.trim().is_empty()),

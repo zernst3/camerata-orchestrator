@@ -5303,7 +5303,9 @@ check's feedback line. If the second reply fails too, the better one ships and t
 recorded on the row as a review flag: `precondition_added`, `unverified_name:<token>` (detail),
 `fix_ungrounded`, `contradiction`, `methodology_leak` (fix). The flags of a row are one sorted JSON
 list in the `review_flags` capture (`crate::review_flags`), a bookkeeping key like
-`evidence_unverified`. "Better" means: for the detail, a reply that adds no precondition and drops
+`evidence_unverified`. The review screens and the workbook's Review groups sheet show a flag in words
+(`camerata_api_types::flag_words`); the machine files and the workbook's own Review flags column keep
+its name. "Better" means: for the detail, a reply that adds no precondition and drops
 fewer names (when every reply adds one, the scan's own statement plus the checked fix direction
 ships, the engine's existing text); for the fix, a reply that is not worse than the rule's authored
 fix (a fix that contradicts its detail or describes the tool is worse; if the rule has an authored

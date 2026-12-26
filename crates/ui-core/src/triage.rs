@@ -215,7 +215,8 @@ impl Default for Disposition {
 /// string as `camerata_server::review_flags::REVIEW_FLAGS_CAPTURE`; a server test pins that.
 pub const REVIEW_FLAGS_CAPTURE: &str = "review_flags";
 
-/// The review flags on a row, sorted and without repeats, as the review screen shows them
+/// The review flags on a row, sorted and without repeats, by the names they are stored under; a
+/// screen shows them in words ([`camerata_api_types::flag_words`])
 /// (`precondition_added`, `unverified_name:src/a.rs`, `fix_ungrounded`, ...). Empty when the row
 /// has none or the capture cannot be read.
 pub fn review_flags_of(f: &FindingView) -> Vec<String> {

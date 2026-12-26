@@ -920,7 +920,10 @@ fn partition_rows_for(
             compared_with: f.compared_with.clone(),
             facts: facts_index.facts(f),
             escalation_reason: if internal {
-                crate::report_export::internal_triage(f).escalation_reason
+                f.review
+                    .escalation_reason
+                    .map(|reason| reason.as_str().to_string())
+                    .unwrap_or_default()
             } else {
                 String::new()
             },

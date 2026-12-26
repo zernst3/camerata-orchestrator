@@ -218,7 +218,9 @@ impl<'a> ReviewComposer<'a> {
                 },
                 why_business: n.why_business.clone(),
                 why_technical: n.why_technical.clone(),
-                flags: n.flags.iter().cloned().chain(prose_flags_of(n)).collect(),
+                flags: camerata_api_types::flag_words::flags_in_words(
+                    n.flags.iter().cloned().chain(prose_flags_of(n)),
+                ),
                 thrown_out: is_thrown_out_id(&n.id),
                 counts: counts
                     .get(n.id.as_str())

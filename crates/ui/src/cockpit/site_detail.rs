@@ -500,7 +500,7 @@ pub(crate) fn SiteDetailView(
             if !row.review_flags.is_empty() {
                 p { class: "site-detail-line site-detail-flags",
                     span { class: "site-detail-label", "Wording flags" }
-                    span { class: "site-detail-value", "{row.review_flags.join(\", \")}" }
+                    span { class: "site-detail-value", "{row.review_flags.join(\"; \")}" }
                 }
             }
 

@@ -219,20 +219,15 @@ fn m4_the_pane_shows_a_chip_for_each_review_flag() {
         r#"["fix_ungrounded","unverified_name:src/config.rs"]"#.to_string(),
     );
     let row = DetailPaneRow::from_finding(&flagged, None, None, 0, 1);
-    assert_eq!(
-        row.review_flags,
-        vec![
-            "fix_ungrounded".to_string(),
-            "unverified_name:src/config.rs".to_string()
-        ]
+    let words = camerata_api_types::flag_words::flags_in_words(
+        ["fix_ungrounded", "unverified_name:src/config.rs"].map(str::to_string),
     );
+    assert_eq!(row.review_flags, words);
     let html = render(Some(row), PaneFocus::Cursor, None, None);
     assert!(html.contains("review-flag-chip"), "html=\n{html}");
-    assert!(html.contains("fix_ungrounded"), "html=\n{html}");
-    assert!(
-        html.contains("unverified_name:src/config.rs"),
-        "html=\n{html}"
-    );
+    assert!(!html.contains("fix_ungrounded"), "html=\n{html}");
+    assert!(!html.contains("unverified_name"), "html=\n{html}");
+    assert!(html.contains("src/config.rs"), "html=\n{html}");
 
     let clean = DetailPaneRow::from_finding(&sample(), None, None, 0, 1);
     let html = render(Some(clean), PaneFocus::Cursor, None, None);

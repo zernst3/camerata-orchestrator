@@ -94,8 +94,8 @@ fn stage2_reasons_and_why_text_appear_only_in_the_internal_workbook() {
         .map(|(_, b)| xlsx_strings(b).expect("strings").join("\n"))
         .expect("a workbook");
     for want in WHYS.iter().copied().chain([
-        "rule_misfit",
-        "different_construct",
+        "a rule misfit",
+        "different construct",
         "Escalation reason",
         "Outlier why",
     ]) {
@@ -205,10 +205,10 @@ fn every_stage2_reply_field_is_rendered_in_the_internal_workbook() {
         ("subgroups[].why_technical", &["A write skips the check."]),
         ("subgroups[].members[]", &["sub:SEC-NO-RAW-SQL-CONCAT-1/0"]),
         ("outliers[].index", &["Outliers"]),
-        ("outliers[].reason", &["different_construct"]),
+        ("outliers[].reason", &["different construct"]),
         ("outliers[].why", &[WHYS[1]]),
         ("escalations[].index", &["Escalation"]),
-        ("escalations[].reason", &["rule_misfit"]),
+        ("escalations[].reason", &["a rule misfit"]),
         (
             "escalations[].rank",
             &["Stage 2 rank", "Global rank", "4242", "7171"],

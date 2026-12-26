@@ -451,18 +451,6 @@ fn confidence_label(raw: &str) -> String {
     }
 }
 
-fn review_level_label(wire: &str) -> &'static str {
-    if wire == "personally_reviewed" {
-        "reviewed in person"
-    } else if wire.starts_with("reviewed_as_pattern") {
-        "reviewed with others like it"
-    } else if wire == "engine_verified" {
-        "engine verified"
-    } else {
-        ""
-    }
-}
-
 /// Whether a row has a decision: any disposition but none yet, or a severity the reviewer set
 /// themselves. The counts and the Decision so far cell both read it, so they cannot disagree.
 pub(super) fn row_is_decided(row: &FindingRow) -> bool {
@@ -714,7 +702,10 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         .put(v::H_KIND, Cell::text(row.kind.tag()))
         .put(v::H_STATUS, Cell::text(&row.status))
         .put(v::H_CARRIED_FROM, Cell::text(&row.carried_from))
-        .put(v::H_REVIEW_LEVEL, Cell::text(&row.facts.review_level))
+        .put(
+            v::H_REVIEW_LEVEL,
+            Cell::text(v::review_level_words(&row.facts.review_level)),
+        )
         .put(v::H_MERGED_INTO, Cell::text(&row.facts.merged_into))
         .put(v::H_REVIEWER_EDITED, yes(row.reviewer_edited))
         .put(v::H_EDIT_IDS, Cell::text(row.edit_ids.join(", ")))
@@ -1125,7 +1116,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             .review_levels
             .iter()
             .filter_map(|(level, n)| {
-                let label = review_level_label(level);
+                let label = v::review_level_words(level).to_lowercase();
                 (!label.is_empty()).then(|| format!("{n} {label}"))
             })
             .collect();
@@ -1473,7 +1464,10 @@ pub(super) fn dependencies_table(
             .put(v::H_DECISION_SO_FAR, Cell::wrap(&row.disposition_label))
             .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
             .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
-            .put(v::H_REVIEW_LEVEL, Cell::text(&row.facts.review_level))
+            .put(
+                v::H_REVIEW_LEVEL,
+                Cell::text(v::review_level_words(&row.facts.review_level)),
+            )
             .put(v::H_REVIEWER_EDITED, yes(row.reviewer_edited))
             .put(v::H_EDIT_IDS, Cell::text(row.edit_ids.join(", ")));
         table.rows.push(c.assemble(&table.cols));
@@ -1993,7 +1987,10 @@ pub(super) fn source_rows_tables(
                     let mut lean = RowCells::default();
                     lean.put(v::H_ROW_ID, Cell::text(&site.facts.site_id))
                         .put(v::H_FIX_ID, Cell::text(&site.facts.fix_id))
-                        .put(v::H_REVIEW_LEVEL, Cell::text(&site.facts.review_level));
+                        .put(
+                            v::H_REVIEW_LEVEL,
+                            Cell::text(v::review_level_words(&site.facts.review_level)),
+                        );
                     lean
                 }
             };
@@ -2065,7 +2062,10 @@ fn dep_source_cells(dep: &DepRow) -> RowCells {
         )
         .put(v::H_ROW_ID, Cell::text(&dep.facts.site_id))
         .put(v::H_FIX_ID, Cell::text(&dep.facts.fix_id))
-        .put(v::H_REVIEW_LEVEL, Cell::text(&dep.facts.review_level))
+        .put(
+            v::H_REVIEW_LEVEL,
+            Cell::text(v::review_level_words(&dep.facts.review_level)),
+        )
         .put(v::H_REVIEWER_EDITED, yes(dep.reviewer_edited))
         .put(v::H_EDIT_IDS, Cell::text(dep.edit_ids.join(", ")))
         .put(v::H_KIND, Cell::text("dependency_advisory"));
