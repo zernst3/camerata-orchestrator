@@ -1,0 +1,201 @@
+{
+  "cover": {
+    "brand": "Example Agency",
+    "client_name": "Example Shop Ltd",
+    "generated_at": "2026-12-21 09:30 UTC"
+  },
+  "brand_mark": false,
+  "example": true,
+  "original_date": "November 2, 2026",
+  "final_date": "December 20, 2026",
+  "original_package": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+  "repos": [
+    {
+      "name": "acme/shop",
+      "original_commit": "1a1a1a1a1a1a",
+      "final_commit": "2b2b2b2b2b2b"
+    }
+  ],
+  "claim": [
+    "At commit 2b2b2b2b2b2b, 5 of the 8 critical and high problems in the original report are fixed.",
+    "Of the others, 1 is still open, 1 is still open in another file than before and 1 is in the code again after a fix.",
+    "The inspection found 1 new critical or high problem. It is listed below.",
+    "1 of the 8 changed files was not read in full, so this report does not say whether the changed code has new problems."
+  ],
+  "original_counts": [
+    {
+      "label": "Critical",
+      "count": 3
+    },
+    {
+      "label": "High",
+      "count": 5
+    },
+    {
+      "label": "Medium",
+      "count": 3
+    },
+    {
+      "label": "Low",
+      "count": 2
+    },
+    {
+      "label": "Total",
+      "count": 13
+    }
+  ],
+  "major_counts": [
+    {
+      "label": "Fixed",
+      "count": 5
+    },
+    {
+      "label": "Still open",
+      "count": 1
+    },
+    {
+      "label": "Moved",
+      "count": 1
+    },
+    {
+      "label": "Returned",
+      "count": 1
+    },
+    {
+      "label": "Not confirmed",
+      "count": 0
+    }
+  ],
+  "problems": [
+    {
+      "id": "example-3",
+      "severity": "critical",
+      "headline": "The payment webhook accepts unsigned requests",
+      "place": "src/payments/webhook.ts:27",
+      "status": "Still open",
+      "detail": "At src/payments/webhook.ts:27.",
+      "decision": ""
+    },
+    {
+      "id": "example-1",
+      "severity": "critical",
+      "headline": "Any signed-in user can read every order",
+      "place": "src/orders/read.ts:41",
+      "status": "Fixed",
+      "detail": "",
+      "decision": ""
+    },
+    {
+      "id": "example-2",
+      "severity": "critical",
+      "headline": "The product search builds SQL from the search term",
+      "place": "src/search/products.ts:18",
+      "status": "Fixed",
+      "detail": "",
+      "decision": ""
+    },
+    {
+      "id": "example-5",
+      "severity": "high",
+      "headline": "A refund can be sent twice",
+      "place": "src/payments/refund.ts:35",
+      "status": "Moved",
+      "detail": "Still open, now at src/billing/refund.ts:35.",
+      "decision": ""
+    },
+    {
+      "id": "example-8",
+      "severity": "high",
+      "headline": "Uploads are stored without a size limit",
+      "place": "src/files/upload.ts:50",
+      "status": "Returned",
+      "detail": "Fixed before, and in the code again at src/files/upload.ts:50.",
+      "decision": ""
+    },
+    {
+      "id": "example-4",
+      "severity": "high",
+      "headline": "Passwords are written to the log at sign-in",
+      "place": "src/auth/login.ts:63",
+      "status": "Fixed",
+      "detail": "",
+      "decision": ""
+    },
+    {
+      "id": "example-6",
+      "severity": "high",
+      "headline": "The admin page does not check the role",
+      "place": "src/admin/users.ts:12",
+      "status": "Fixed",
+      "detail": "",
+      "decision": ""
+    },
+    {
+      "id": "example-7",
+      "severity": "high",
+      "headline": "The session cookie is not marked secure",
+      "place": "src/auth/session.ts:22",
+      "status": "Fixed",
+      "detail": "",
+      "decision": ""
+    }
+  ],
+  "new_problems": [
+    {
+      "severity": "high",
+      "headline": "The new export route does not check who asks",
+      "place": "src/orders/read.ts:88",
+      "detail": "In a file that changed."
+    }
+  ],
+  "main_rows": 25,
+  "remaining": [
+    "5 medium and low problems in the original report: 2 fixed, 2 open and 1 not confirmed.",
+    "The 6 problems of any severity not shown as fixed: 5 to be fixed and 1 planned for later."
+  ],
+  "checked": [
+    "A problem is shown as fixed only when its original place was read in full at the final commit and a direct check says that the fault is gone, or when its file was removed.",
+    "Direct checks: 7 by a question about that one problem, 0 by running the same check again.",
+    "Changed files read in full: 7 of 8.",
+    "Rule library: the same as in the original inspection (0c0c0c0c0c0c)."
+  ],
+  "prepared": "Prepared and reviewed by Example Reviewer on December 21, 2026.",
+  "confidential": "Prepared for Example Shop Ltd on December 21, 2026",
+  "facts": {
+    "original": {
+      "critical": 3,
+      "high": 5,
+      "medium": 3,
+      "low": 2
+    },
+    "major": {
+      "fixed": 5,
+      "still_open": 1,
+      "moved": 1,
+      "regressed": 1,
+      "not_confirmed": 0
+    },
+    "other": {
+      "fixed": 2,
+      "still_open": 2,
+      "moved": 0,
+      "regressed": 0,
+      "not_confirmed": 1
+    },
+    "remaining": {
+      "accepted_risk": 0,
+      "fix_later": 1,
+      "to_fix": 5
+    },
+    "new": {
+      "critical": 0,
+      "high": 1,
+      "medium": 0,
+      "low": 0
+    },
+    "new_major_elsewhere": 0,
+    "changed_files": 8,
+    "changed_not_read": 1,
+    "same_rules": true
+  }
+}

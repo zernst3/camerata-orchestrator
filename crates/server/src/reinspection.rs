@@ -8,6 +8,7 @@
 //! delivered one it continues from and [`delivered`] the frozen copy of what was delivered (#416,
 //! #417); both are described in `docs/design/inspection-after-fixes.md`.
 
+pub mod after_fixes;
 pub mod delivered;
 pub mod diff_map;
 pub mod earlier;

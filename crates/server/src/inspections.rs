@@ -127,6 +127,10 @@ pub struct InspectionEntry {
     /// oldest first. Never changed: a later export adds its own. Empty when none was kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delivered: Vec<crate::reinspection::delivered::DeliveredRows>,
+    /// The status of every delivered problem and the owner's review of them, for an inspection
+    /// after the fixes (#394). `None` for every other inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_fixes: Option<crate::reinspection::after_fixes::AfterFixes>,
     /// Set when an alternatives rescan was merged into this entry's report in the app
     /// ([`InspectionStore::update_latest_report`]). A report replaced from a run's folder would
     /// drop that merge, so the import refuses to replace an amended entry.
@@ -157,6 +161,7 @@ impl InspectionEntry {
             rule_digest: None,
             earlier: None,
             delivered: Vec::new(),
+            after_fixes: None,
             amended: false,
             report,
         }
@@ -633,6 +638,47 @@ impl InspectionStore {
             entry.delivered.push(rows);
         }
         self.persist_locked(project_id, list).map(|()| true)
+    }
+
+    /// Add one event to the review of an inspection after the fixes (#447), checked and written
+    /// under one lock. The events before it are never changed.
+    ///
+    /// # Errors
+    /// [`ReviewError`] when there is no such review, the event is refused or it can't be saved.
+    ///
+    /// [`ReviewError`]: crate::reinspection::after_fixes::ReviewError
+    pub fn review_after_fixes(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        event: crate::reinspection::after_fixes::review::ReviewEvent,
+    ) -> Result<
+        crate::reinspection::after_fixes::AfterFixes,
+        crate::reinspection::after_fixes::ReviewError,
+    > {
+        use crate::reinspection::after_fixes::{review, ReviewError};
+        let mut guard = self.lock();
+        let list = guard.get_mut(project_id).ok_or(ReviewError::NoSuchReview)?;
+        let kept = list
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+            .and_then(|e| e.after_fixes.as_mut())
+            .ok_or(ReviewError::NoSuchReview)?;
+        review::check(&kept.verification, &kept.events, &event).map_err(ReviewError::Refused)?;
+        kept.events.push(event);
+        let after = kept.clone();
+        if let Err(e) = self.persist_locked(project_id, list) {
+            // What is not on disk did not happen.
+            if let Some(kept) = list
+                .iter_mut()
+                .find(|e| e.id == entry_id)
+                .and_then(|e| e.after_fixes.as_mut())
+            {
+                kept.events.pop();
+            }
+            return Err(ReviewError::NotSaved(e.to_string()));
+        }
+        Ok(after)
     }
 
     fn update_latest(

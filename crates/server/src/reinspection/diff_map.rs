@@ -313,6 +313,19 @@ impl DiffMap {
         self.added.iter().map(String::as_str)
     }
 
+    /// Every file of the later commit whose content the comparison names: added files, and files
+    /// of both commits that changed. A file that was only renamed is not one of them.
+    #[must_use]
+    pub fn changed_paths(&self) -> BTreeSet<&str> {
+        let changed = self.old.values().filter_map(|entry| match entry {
+            OldEntry::Kept { new_path, lines } if *lines != Lines::Hunks(Vec::new()) => {
+                Some(new_path.as_str())
+            }
+            OldEntry::Kept { .. } | OldEntry::Removed => None,
+        });
+        self.added_paths().chain(changed).collect()
+    }
+
     /// Where line `old_line` (1-based) of `old_path` in the earlier commit is in the later one.
     pub fn map_line(&self, old_path: &str, old_line: usize) -> Result<LineFate, LineError> {
         if old_line == 0 {
@@ -412,6 +425,28 @@ impl DiffMap {
                 h.old_start <= hi && h.old_start + h.old_len > lo
             }
         }))
+    }
+}
+
+#[cfg(test)]
+impl DiffMap {
+    /// A map for tests of the code that reads one: files of both commits (old path, new path,
+    /// changed runs), removed files and added files.
+    pub(crate) fn for_tests(
+        kept: &[(String, String, Vec<Hunk>)],
+        removed: &[String],
+        added: &[String],
+    ) -> Self {
+        let kept = kept.iter().map(|(old, new_path, hunks)| {
+            let lines = Lines::Hunks(hunks.clone());
+            let new_path = new_path.clone();
+            (old.clone(), OldEntry::Kept { new_path, lines })
+        });
+        let removed = removed.iter().map(|old| (old.clone(), OldEntry::Removed));
+        Self {
+            old: kept.chain(removed).collect(),
+            added: added.iter().cloned().collect(),
+        }
     }
 }
 

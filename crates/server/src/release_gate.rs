@@ -59,11 +59,11 @@ mod operator_only;
 pub mod operator_paths;
 mod report;
 pub mod rule_claim;
-mod secrets;
+pub(crate) mod secrets;
 pub mod split_rules;
 mod sweeps;
 mod tasks_check;
-mod text_style;
+pub(crate) mod text_style;
 pub mod tool_claim;
 pub mod unsynced;
 
@@ -293,6 +293,18 @@ pub async fn build_product_package_with_stem(
     let release = ReleaseAssembly { _sealed: () };
     package.pdf = crate::report_export::compile_pdf_from_data(&release, &package.data_json).await?;
     Ok(package)
+}
+
+/// The PDF of the inspection after the fixes (#394). Its checks are its own
+/// ([`crate::reinspection::after_fixes::gate`]): only they make a [`CheckedPage`], and they read
+/// the finished PDF again before it is handed out.
+///
+/// [`CheckedPage`]: crate::reinspection::after_fixes::gate::CheckedPage
+pub(crate) async fn compile_after_fixes(
+    page: &crate::reinspection::after_fixes::gate::CheckedPage,
+) -> anyhow::Result<Vec<u8>> {
+    let release = ReleaseAssembly { _sealed: () };
+    crate::report_export::compile_after_fixes_pdf(&release, page.data()).await
 }
 
 /// Why a package could not be dated (#780). Its `Display` is the plain sentence the operator

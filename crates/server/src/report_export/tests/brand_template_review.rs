@@ -713,6 +713,7 @@ async fn a_typst_that_outlives_its_budget_fails_naming_the_size_and_ships_no_pdf
             script,
             run_typst_within(
                 &crate::release_gate::ReleaseAssembly::for_tests(),
+                Template::Report,
                 &data,
                 FontSources::BundledFirst,
                 Duration::from_millis(300),

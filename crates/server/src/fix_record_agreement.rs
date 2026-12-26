@@ -75,7 +75,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fix_verification_start::{short_commit, FamilyDelivery, HandOver, SharedFinding};
 use crate::fix_work_counts::{
@@ -83,7 +83,7 @@ use crate::fix_work_counts::{
 };
 
 /// What the fix record claims about the merged code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordClaim {
     FixedAndMerged,

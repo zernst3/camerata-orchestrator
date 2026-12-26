@@ -2080,6 +2080,18 @@ fn router_listening_on(
             post(crate::client_source::outside_runs::import_route),
         )
         .route("/api/inspections/:id/figures", get(inspection_figures))
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes",
+            get(reinspection::after_fixes::routes::read),
+        )
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes/review",
+            post(reinspection::after_fixes::routes::review),
+        )
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes/report",
+            post(reinspection::after_fixes::routes::report),
+        )
         .route("/api/inspections/:id/plan", get(run_resume_plan))
         .route("/api/inspections/:id/resume", post(run_resume_start))
         .route("/api/inspections/:id/restart", post(run_restart_start))
