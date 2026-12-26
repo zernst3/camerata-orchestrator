@@ -219,3 +219,21 @@ fn a_rewrite_to_the_route_is_answered_and_both_lists_on_one_line_are_not_told_ap
         ["not compared: /api/cron/carts: a rule may send the address somewhere else"]
     );
 }
+
+/// What the operator reads.
+#[test]
+fn the_operator_reads_the_numbers_and_each_difference() {
+    let route = (CART, POST);
+    let schedule = cron("/api/cron/carts");
+    let files = [NEXT, ("vercel.json", schedule.as_str()), route];
+    assert_eq!(
+        compared(&files).lines(),
+        [
+            "Schedules that call an address: 1. Agree with a route: 0, differ: 1, nobody can \
+             tell: 0.",
+            "`GET /api/cron/carts` in vercel.json:3: the route doesn't take the method of the \
+             schedule. See app/api/cron/carts/route.ts:1.",
+        ]
+    );
+    assert!(compared(&[NEXT, route]).lines().is_empty());
+}

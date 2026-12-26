@@ -78,12 +78,15 @@ pub mod client_server;
 pub mod app_database;
 
 /// Messages that are sent (queues, events, web sockets, live channels) against the code that
-/// receives them, and the other way round (#1808). Nothing calls it yet. Design:
+/// receives them, and the other way round (#1808). Design:
 /// `docs/design/2026-12-23_compare-messages.md`.
 pub mod message_ends;
 
 /// What the comparisons of two ends (#1808) could not say, grouped by cause.
 pub mod ends_notes;
+
+/// Which files matter to the comparisons of two ends (#1808) when they could not be read.
+pub mod ends_files;
 
 /// What more than one of the comparisons of two ends (#1808) needs.
 mod ends_shared;

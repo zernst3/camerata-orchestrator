@@ -80,6 +80,7 @@ fn record(status: RunStatus) -> RunRecord {
             finder_rule_index: false,
             compare_app_and_server: false,
             compare_app_and_database: false,
+            more_ends: Default::default(),
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),

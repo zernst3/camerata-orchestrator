@@ -30,14 +30,15 @@
 //!
 //! # The switch
 //!
-//! Off unless [`SWITCH`] is exactly `true`. Nothing calls this module yet: the results are for the
-//! operator, and the caller comes with the shared second look.
+//! `CAMERATA_FEATURE_COMPARE_SETTINGS`, off by default. An inspection hands the operator
+//! [`form::Comparison::lines`], and nothing becomes a finding yet: that needs the shared second look.
 
 mod code;
 pub mod compare;
 mod deployment;
 mod example_file;
 pub mod form;
+mod lines;
 mod mentions;
 mod names;
 mod programs;
@@ -53,14 +54,6 @@ mod tests;
 use self::form::{Comparison, Ends};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
-
-/// The environment variable that switches the comparison on.
-pub const SWITCH: &str = "CAMERATA_FEATURE_COMPARE_SETTINGS";
-
-/// Whether the environment switches the comparison on.
-pub fn is_on() -> bool {
-    std::env::var(SWITCH).is_ok_and(|v| v == "true")
-}
 
 /// Compare the settings of a repository, or do nothing while the switch is off. `files_whole` is
 /// false when the list of files was cut off: then nothing is called a fault.

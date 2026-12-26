@@ -123,6 +123,7 @@ fn models() -> ModelsRecord {
         finder_rule_index: false,
         compare_app_and_server: false,
         compare_app_and_database: false,
+        more_ends: Default::default(),
     }
 }
 
@@ -1099,6 +1100,20 @@ fn the_message_shows_one_line_of_each_comparison() {
     );
     let one = vec!["App and server: 0 calls listed.".to_string()];
     assert_eq!(in_short(one.clone()), one);
+}
+
+/// #1808: the same for the comparisons that only the operator sees.
+#[test]
+fn the_message_shows_one_line_of_each_other_comparison() {
+    for start in crate::more_ends::STARTS {
+        let notes = ["the numbers.", "a line."].map(|line| format!("{start} in acme/shop: {line}"));
+        assert_eq!(
+            in_short(notes.to_vec()),
+            [format!(
+                "{start} in acme/shop: the numbers. (1 more line in the notes of the run.)"
+            )]
+        );
+    }
 }
 
 /// A note on the run is put on the report the operator sees (the cockpit shows the message under

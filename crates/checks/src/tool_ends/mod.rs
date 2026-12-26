@@ -2,8 +2,11 @@
 //! about it, and the code that runs it. Read from the code alone. No model, no network, no clock.
 //!
 //! The design is `docs/design/2026-12-23_compare-ai-tools-and-stored-data.md`. One reader for each
-//! language fills the common form ([`form`]). Nothing calls this outside its tests yet: the
-//! switch and the lines for the operator come with the step that joins it to an inspection.
+//! language fills the common form ([`form`]).
+//!
+//! Behind `CAMERATA_FEATURE_COMPARE_AI_TOOLS`, off by default, an inspection hands the operator
+//! [`compare::Compared::lines`]. Nothing asks the questions of [`ask`] yet: that is a model call,
+//! and those belong to the agent layer.
 //!
 //! # The rule when in doubt
 //!

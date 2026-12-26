@@ -1,0 +1,249 @@
+# Three more comparisons on the current code (#1808)
+
+Status 2026-12-26: built, switched off. **In short:** the comparisons of messages, of settings and schedules, and of AI tools and stored data stand on the current code, each behind a switch of its own. Switched on, each writes lines for the operator. None writes a finding, changes a prompt, costs money or reaches a client.
+
+They come from three branches that started at the same commit (`76f859f1a`): `claude/pairs-messages` (`99d148e32`), `claude/pairs-settings` (`991ee2264`) and `claude/pairs-tools-data` (`df1b2ff4a`). What each comparison reads and when it speaks is in its own design note:
+
+- `2026-12-23_compare-messages.md`
+- `2026-12-23_compare-settings-and-schedules.md`
+- `2026-12-23_compare-ai-tools-and-stored-data.md`
+
+## 1. The switches
+
+| Switch, `true` turns it on | What it does |
+|---|---|
+| `CAMERATA_FEATURE_COMPARE_MESSAGES` | Messages that are sent, with the code that receives them (queues, web sockets) |
+| `CAMERATA_FEATURE_COMPARE_SETTINGS` | Settings the code reads, with the example files |
+| `CAMERATA_FEATURE_COMPARE_SCHEDULES` | Schedules that call an address, with the routes |
+| `CAMERATA_FEATURE_COMPARE_AI_TOOLS` | Tools described to a model, with the code that runs them |
+| `CAMERATA_FEATURE_COUNT_STORED_DATA` | Counts stored data that is only written or only read. This is a count and no comparison |
+
+All are off by default. No config file can turn one on.
+
+**Off means off.** `crates/cli/tests/both_comparisons_off.rs` runs whole inspections with all seven switches off, the two older ones included. It holds them byte for byte to two files:
+
+- `both-comparisons-off.txt` is feat's own file, unchanged: the saved report and every prompt.
+- `comparisons-off-stored.txt` is new and was **written by feat's code** (`631cb1988`), not by this branch: the run's record, its estimate, the names of its files and the key of every stored answer.
+
+The text the assistant gets is held the same way (`feature_gate_tests.rs::the_assistants_text_stays_as_it_was`; the same test also passes on feat).
+
+One thing does change while all are off: `GET /api/feature-flags` lists the five new names, each `false`.
+
+## 2. Decisions
+
+| Decision | Why |
+|---|---|
+| The results go to the operator only: the notes of the run and the error output of the command line | Findings need a rule text the owner has approved, and issue 1808 asks for a measurement on real apps first |
+| Five switches, not three | Settings and schedules are two comparisons that can be right or wrong independently. Stored data is only a count |
+| A run keeps the switches it started with | As with the two older comparisons. The run's record has the field only when one of the five is on |
+| While a file was not read, no comparison says that an end is missing: it says "can't tell" and names the file. The count of stored data names the file beside its lines. A difference between two ends that were both read stays | The other end may stand in that file |
+| Files the inspection leaves out (generated, too long, of an unknown kind) are read for the comparison, on this machine only | Otherwise nearly every repository would end at "can't tell". Files the project excluded are never opened and count as not read |
+| Messages are compared across all repositories of a project, and only when all were read | The receiver often stands in another repository |
+| The message of a run in the app shows the first line of each comparison and counts the others | As with the two older ones. The notes have every line |
+| At most 60 lines for each comparison and repository, then the number of the others | So that one comparison doesn't bury the rest |
+
+The connection is in `crates/server/src/more_ends.rs`. The comparisons themselves are in `crates/checks/src/` (`message_ends`, `setting_ends`, `schedule_ends`, `tool_ends`, `stored_ends`) and call no model.
+
+## 3. What exists once now
+
+| Shared piece | Before |
+|---|---|
+| Which function calls what (`ends_shared.rs::CallsByFunction`) | Four copies: messages, stored data and two in AI tools |
+| Which function a call reaches (`ends_shared.rs::called`) | Two copies |
+| A whole word in a text (`ends_shared.rs::holds_word`) | Settings and AI tools |
+| A place written as `file:line` (`ends_shared.rs::spot`) | Several copies |
+| Notes grouped by cause (`ends_notes.rs`) | Messages and AI tools |
+| Reading the made-up apps in tests (`ends_shared.rs::made_up_apps`) | Five copies |
+| The object of a Next.js settings file | Schedules had its own; feat's in `client_server/server/next.rs` is used |
+
+**Alike, but not the same, so they stay apart:**
+
+- The three `mentions` modules answer different questions: may this file send messages, does it name a setting, does it describe a tool.
+- `near.rs` compares spellings of messages and tools. `setting_ends/names.rs` also knows which words of a setting mean the same.
+- `message_ends/reach.rs` splits names into words to follow a queue, not to compare them.
+- The Python reader of messages follows server objects. `extract/python_program.rs` lists a file's functions and calls.
+
+One difference in behaviour came with this: an empty name now never counts as found in a text. Before, a script with an empty name in a `package.json` did.
+
+## 4. The trial sets
+
+The made-up apps are the same files as on the branches. Every result of every app was also written out in full on both sides and compared: **byte for byte the same**.
+
+| Written out | Old branch | Now |
+|---|---|---|
+| Messages | 231,661 bytes | 231,661 bytes, same |
+| Settings and schedules | 198,092 bytes | 198,092 bytes, same |
+| AI tools | 2,082,966 bytes | 2,082,966 bytes, same |
+| Stored data | 12,308 bytes | 12,308 bytes, same |
+
+The numbers the tests check, which are the same in the old and the new code:
+
+| Trial set | Old branch | Now |
+|---|---|---|
+| Messages, correct apps with a wrong difference | 0 | 0 |
+| Messages, apps with a fault and nothing said | 0 | 0 |
+| Messages, all 38 apps with something to say: differences, can't tell, notes | 22, 69, 27 | 22, 69, 27 |
+| Settings and schedules, correct apps with a certain difference | 0 | 0 |
+| Settings and schedules, apps with a fault: a difference, only a note, nothing | 34, 61, 0 | 34, 61, 0 |
+| AI tools, first review, correct: certain, for a person, agrees, can't tell | 0, 0, 29, 13 | 0, 0, 29, 13 |
+| AI tools, first review, with a fault | 13, 2, 21, 0 | 13, 2, 21, 0 |
+| AI tools, ordinary, correct | 0, 0, 5, 12 | 0, 0, 5, 12 |
+| AI tools, ordinary, with a fault | 12, 0, 5, 0 | 12, 0, 5, 0 |
+| AI tools, hard, correct | 0, 0, 21, 11 | 0, 0, 21, 11 |
+| AI tools, questions of the replayed trial with an AI reviewer | 82, 32, 26, 5 | 82, 32, 26, 5 |
+
+## 5. The tests of the branches
+
+No test was dropped. "Tests" counts the test functions in a file.
+
+### Messages (`claude/pairs-messages`)
+
+| Test file (in `crates/checks/src/`) | Tests before | Tests now | What became of it |
+|---|---|---|---|
+| `message_ends/tests/bullmq.rs` | 15 | 15 | unchanged |
+| `message_ends/tests/compare.rs` | 23 | 23 | unchanged |
+| `message_ends/tests/handed_on.rs` | 2 | 2 | unchanged |
+| `message_ends/tests/inngest.rs` | 16 | 16 | unchanged |
+| `message_ends/tests/last_look.rs` | 1 | 1 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `message_ends/tests/last_look/apps.txt` | none | none | made-up apps or stored answers, unchanged |
+| `message_ends/tests/last_look/breaks.txt` | none | none | made-up apps or stored answers, unchanged |
+| `message_ends/tests/last_look/more.txt` | none | none | made-up apps or stored answers, unchanged |
+| `message_ends/tests/last_look/python-names.txt` | none | none | made-up apps or stored answers, unchanged |
+| `message_ends/tests/mentions.rs` | 11 | 11 | unchanged |
+| `message_ends/tests/mod.rs` | 0 | 0 | unchanged |
+| `message_ends/tests/nest.rs` | 6 | 6 | unchanged |
+| `message_ends/tests/notes.rs` | 3 | 4 | every test kept, 1 added for the lines of the operator |
+| `message_ends/tests/pattern.rs` | 3 | 3 | unchanged |
+| `message_ends/tests/python.rs` | 12 | 12 | unchanged |
+| `message_ends/tests/reach.rs` | 11 | 11 | unchanged |
+| `message_ends/tests/socket_io.rs` | 20 | 20 | unchanged |
+| `message_ends/tests/supabase.rs` | 14 | 14 | unchanged |
+| `message_ends/tests/whole_app.rs` | 3 | 3 | unchanged |
+| **Together** | **140** | **141** | |
+
+### Settings and schedules (`claude/pairs-settings`)
+
+| Test file (in `crates/checks/src/`) | Tests before | Tests now | What became of it |
+|---|---|---|---|
+| `schedule_ends/tests/differences.rs` | 12 | 13 | every test kept, 1 added for the lines of the operator |
+| `schedule_ends/tests/doubt.rs` | 9 | 9 | unchanged |
+| `schedule_ends/tests/final_run.rs` | 4 | 4 | unchanged |
+| `schedule_ends/tests/last_look.rs` | 8 | 8 | unchanged |
+| `schedule_ends/tests/mod.rs` | 0 | 0 | every test kept; uses the shared pieces |
+| `schedule_ends/tests/proof_apps.rs` | 1 | 1 | unchanged |
+| `schedule_ends/tests/review.rs` | 11 | 11 | unchanged |
+| `schedule_ends/tests/second_review.rs` | 6 | 6 | unchanged |
+| `schedule_ends/tests/third_review.rs` | 7 | 7 | unchanged |
+| `setting_ends/tests/code_shapes.rs` | 5 | 5 | unchanged |
+| `setting_ends/tests/differences.rs` | 8 | 9 | every test kept, 1 added for the lines of the operator |
+| `setting_ends/tests/example_files.rs` | 3 | 3 | unchanged |
+| `setting_ends/tests/final_run.rs` | 6 | 6 | unchanged |
+| `setting_ends/tests/last_look.rs` | 5 | 5 | unchanged |
+| `setting_ends/tests/mod.rs` | 0 | 0 | every test kept; uses the shared pieces |
+| `setting_ends/tests/probes.rs` | 1 | 1 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `setting_ends/tests/probes/final-apps.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/final-variants.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/first-more.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/first.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/last-apps.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/last-breaks.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/last-more.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/own-hosts.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/second-schedules.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/second-settings.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/third-schedules.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/third-sentences.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/probes/third-settings.txt` | none | none | made-up apps or stored answers, unchanged |
+| `setting_ends/tests/review.rs` | 9 | 9 | unchanged |
+| `setting_ends/tests/second_review.rs` | 8 | 8 | unchanged |
+| `setting_ends/tests/silent.rs` | 5 | 5 | unchanged |
+| `setting_ends/tests/third_review.rs` | 9 | 9 | unchanged |
+| `setting_ends/tests/values.rs` | 2 | 2 | unchanged |
+| **Together** | **119** | **121** | |
+
+### AI tools and stored data (`claude/pairs-tools-data`)
+
+| Test file (in `crates/checks/src/`) | Tests before | Tests now | What became of it |
+|---|---|---|---|
+| `extract/mod.rs` | 6 | 6 | unchanged |
+| `extract/python_program.rs` | 15 | 15 | unchanged |
+| `stored_ends/count.rs` | 1 | 1 | every test kept; uses the shared pieces |
+| `stored_ends/tests/apps.rs` | 4 | 4 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `stored_ends/tests/apps.txt` | none | none | made-up apps or stored answers, unchanged |
+| `stored_ends/tests/ecma.rs` | 11 | 11 | unchanged |
+| `stored_ends/tests/mod.rs` | 6 | 6 | unchanged |
+| `stored_ends/tests/python.rs` | 5 | 5 | unchanged |
+| `tool_ends/names.rs` | 2 | 2 | unchanged |
+| `tool_ends/tests/apps.rs` | 6 | 6 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `tool_ends/tests/apps/answers_1.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/answers_2.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/answers_3.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/correct.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/extra.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/extra_answers.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/fault.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/hard.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/ordinary.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/second_unseen.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/second_unseen_answers_1.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/second_unseen_answers_2.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/sentences.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/unseen.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/unseen_answers_1.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/unseen_answers_2.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/unseen_answers_3.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/unseen_answers_4.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/apps/wrong_answers.txt` | none | none | made-up apps or stored answers, unchanged |
+| `tool_ends/tests/ask.rs` | 11 | 11 | unchanged |
+| `tool_ends/tests/changed.rs` | 5 | 5 | unchanged |
+| `tool_ends/tests/compare_ecma.rs` | 27 | 27 | unchanged |
+| `tool_ends/tests/compare_python.rs` | 13 | 13 | unchanged |
+| `tool_ends/tests/converted.rs` | 9 | 9 | unchanged |
+| `tool_ends/tests/described_ecma.rs` | 13 | 13 | unchanged |
+| `tool_ends/tests/described_python.rs` | 12 | 12 | unchanged |
+| `tool_ends/tests/joins.rs` | 8 | 8 | unchanged |
+| `tool_ends/tests/mod.rs` | 2 | 2 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `tool_ends/tests/run_ecma.rs` | 22 | 22 | unchanged |
+| `tool_ends/tests/run_python.rs` | 17 | 17 | unchanged |
+| `tool_ends/tests/trial.rs` | 5 | 5 | every test kept; the made-up apps are read by the shared `made_up_apps` |
+| `tool_ends/tests/unsure_ecma.rs` | 20 | 20 | unchanged |
+| `tool_ends/tests/unsure_python.rs` | 14 | 14 | unchanged |
+| `tool_ends/words.rs` | 2 | 2 | unchanged |
+| **Together** | **236** | **236** | |
+
+`crates/checks/examples/message_ends_count.rs` (messages, no test) came over unchanged.
+
+**New tests on this branch:** `crates/checks/src/ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` for the shared pieces, `crates/server/src/more_ends/tests.rs` for the connection, `crates/cli/tests/more_comparisons.rs` for whole inspections with all five on, and cases in `run_store/tests.rs`, `feature_gate_tests.rs` and `run_compare/tests_baseline.rs`.
+
+## 6. Rules
+
+**The branches bring no new rule and change no rule text.** Nothing was added to the default rules. The comparisons work without a rule, because they report to the operator only. Before one of them can write findings, the owner has to approve its rule:
+
+| Comparison | What its design note proposes |
+|---|---|
+| Messages | It fits `ARCH-MESSAGE-BOTH-ENDS-1`. Comparing the fields of a message needs one more sentence there |
+| Settings | A small rule of its own. `ARCH-CONFIG-CHECKED-AT-START-1` doesn't cover it |
+| Schedules | One more sentence in `ARCH-APP-SERVER-AGREE-1`: a schedule in a settings file isn't a call the project's code makes |
+| AI tools | A rule of its own. None fits |
+| Stored data | None. It is a count |
+
+## 7. Counted lists
+
+The branches change none of these lists. Each was counted again on this branch, and its test passes:
+
+| List | Entries | Changed here |
+|---|---|---|
+| `BOOKKEEPING_KEY_NAMES` | 50 | no |
+| `ALL_FINDER_KEYS` | 12 | no |
+| `EXPECTED_FIXTURE_TEXTS` | 34 | no |
+| Rows of `engine-finder-removal-ledger.md` | 243 | no |
+
+`Feature::ALL` grew from 14 to 19.
+
+## 8. Open, and ideas
+
+- **Real apps.** All numbers above are from made-up apps. Issue 1808 asks for a measurement on real ones before any switch is turned on.
+- **Findings and a second look**, as the two older comparisons have them (`two_ends::Ends`). This needs the rules above.
+- **The question to an AI reviewer** (`tool_ends/ask`) came over with its tests and is not called. The call belongs in the agent layer.
+- **An estimate.** The five cost nothing today, so the estimate has no line for them. A second look would need one.
+- **Generated files** are given to these comparisons too. In the app and database comparison, queries in generated files are left out. Whether that is better here should be seen on real apps.

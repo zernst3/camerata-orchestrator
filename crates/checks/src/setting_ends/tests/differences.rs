@@ -134,3 +134,34 @@ fn the_only_similar_name_is_held_and_names_both_places() {
     );
     assert!(found.other_names[0].is_held());
 }
+
+/// What the operator reads: names and places, and never what stands behind a name.
+#[test]
+fn the_operator_reads_the_numbers_and_each_pair_of_names() {
+    let found = compared(&[
+        (
+            ".env.example",
+            "SHOP_URL=http://shop\nMAIL_API_KEY=hidden\n",
+        ),
+        (
+            "src/a.ts",
+            "go(process.env.SHOP_URL!);\nmail(process.env.MAIL_KEY!);\n",
+        ),
+    ]);
+    let lines = found.lines();
+    assert_eq!(
+        lines[0],
+        "Names the code reads: 2. Agree: 1, set by a tool: 0, not needed: 0, another \
+         spelling: 1, nobody can tell: 0, without an example file: 0."
+    );
+    assert!(
+        lines[1].starts_with(
+            "For a person to decide: The code reads `MAIL_KEY` in src/a.ts:2, and `MAIL_API_KEY` \
+             stands in .env.example:2: "
+        ),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(!lines.concat().contains("hidden"));
+    assert!(compared(&[("src/a.ts", "go();\n")]).lines().is_empty());
+}

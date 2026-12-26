@@ -1,0 +1,82 @@
+//! The result as lines for the operator. Each row of [`Comparison::rows`] is one line, and each
+//! [`Note`](super::Note) one more.
+
+use super::compare::{Comparison, Difference, Kind, Like};
+use super::form::{End, Lists, Side};
+use super::notes::notes;
+use crate::client_server::Place;
+use crate::ends_notes::listed;
+use crate::ends_shared::spot;
+
+impl Comparison {
+    /// What the operator reads: the numbers, each difference, and what nobody can tell. Empty when
+    /// the code has nothing to do with messages.
+    pub fn lines(&self, lists: &Lists) -> Vec<String> {
+        let notes = notes(lists, self);
+        if lists.ends.is_empty() && notes.is_empty() {
+            return Vec::new();
+        }
+        let sent = lists.ends.iter().filter(|e| e.side == Side::Sends).count();
+        let received = lists.ends.len() - sent;
+        let mut lines = vec![format!(
+            "Sent in {sent}, received in {received}, to look at: {}.",
+            self.rows()
+        )];
+        let rows = self.differences.iter().enumerate().filter(|(at, d)| {
+            let other = d.alike.as_ref().and_then(|a| a.difference);
+            other.is_none_or(|other| other >= *at)
+        });
+        lines.extend(rows.map(|(_, d)| sentence(d, &lists.ends)));
+        lines.extend(notes.iter().map(|note| {
+            let places = listed(note.places.iter().map(|(repo, place)| in_repo(repo, place)));
+            match note.messages {
+                0 => format!("Not read: {}, in {places}.", note.cause),
+                1 => format!("Can't tell about 1 message: {}, in {places}.", note.cause),
+                n => format!(
+                    "Can't tell about {n} messages: {}, in {places}.",
+                    note.cause
+                ),
+            }
+        }));
+        lines
+    }
+}
+
+fn in_repo(repo: &str, place: &Place) -> String {
+    format!("{repo} {}", spot(place))
+}
+
+fn sentence(difference: &Difference, ends: &[End]) -> String {
+    let place = |at: &usize| in_repo(&ends[*at].repo, &ends[*at].place);
+    let places = listed(difference.ends.iter().map(place));
+    let what = difference.ends.first().map_or_else(String::new, |at| {
+        let end = &ends[*at];
+        match end.channel.to_string().as_str() {
+            "" | "*" => format!("`{}` ({})", end.name, end.road.name),
+            channel => format!("`{}` on `{channel}` ({})", end.name, end.road.name),
+        }
+    });
+    let mut line = match difference.kind {
+        Kind::NobodyReceives => format!("{what} is sent in {places}, and nothing receives it."),
+        Kind::NobodySends => format!("{what} is received in {places}, and nothing sends it."),
+    };
+    if let Some(alike) = &difference.alike {
+        let other = alike.ends.first().map(|at| &ends[*at].name);
+        let others = listed(alike.ends.iter().map(place));
+        let why = match alike.why {
+            Like::SameSide => "stands on the same side of the connection",
+            Like::Spelling => "is nearly the same name",
+            Like::NotStarted => "has the same name, and nothing starts it",
+        };
+        if let Some(other) = other {
+            line += &format!(" `{other}` in {others} {why}.");
+        }
+    }
+    if let Some((repo, place)) = &difference.told {
+        line += &format!(" A text speaks of it in {}.", in_repo(repo, place));
+    }
+    match difference.is_held() {
+        true => format!("For a person to decide: {line}"),
+        false => line,
+    }
+}

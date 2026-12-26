@@ -5,7 +5,8 @@
 //! This claims no difference. The count is to be looked at on real apps before anybody decides
 //! whether a comparison is worth building, so it lists everything and judges nothing. What stands
 //! inside a stored value is not looked at. Read from the code alone: no model, no network, no
-//! clock. Nothing calls this outside its tests yet.
+//! clock. Behind `CAMERATA_FEATURE_COUNT_STORED_DATA`, off by default, an inspection hands the
+//! operator [`count::Count::lines`].
 //!
 //! The design is `docs/design/2026-12-23_compare-ai-tools-and-stored-data.md`, slice 5.
 //!

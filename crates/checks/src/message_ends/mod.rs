@@ -13,13 +13,15 @@
 //!
 //! # For the operator only
 //!
-//! Nothing calls this yet. The differences are no findings: they need the second look first.
+//! Behind `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default, an inspection hands the operator
+//! [`Comparison::lines`]. The differences are no findings: they need the second look first.
 
 mod branches;
 mod code;
 pub mod compare;
 mod constants;
 pub mod form;
+mod lines;
 mod mentions;
 mod near;
 mod notes;

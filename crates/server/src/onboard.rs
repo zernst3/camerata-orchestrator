@@ -2820,6 +2820,9 @@ pub async fn audit_repos_with_llm_controlled(
     let mut app_database = (controls.compare_app_and_database)
         .then(camerata_api_types::app_database::AppDatabase::default);
     let mut app_database_code: Vec<crate::two_ends::in_scan::Inspected> = Vec::new();
+    // The repositories whose messages are compared, once all are read (#1808).
+    let mut message_code: Vec<(String, crate::more_ends::Repo)> = Vec::new();
+    let more_ends = controls.more_ends;
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -3002,7 +3005,10 @@ pub async fn audit_repos_with_llm_controlled(
                 } else {
                     Default::default()
                 };
-                (extracted, noise_lines, ai_manifests, left_out)
+                // #1808: what the other comparisons of two ends see.
+                let ends =
+                    (!more_ends.is_off()).then(|| crate::more_ends::Repo::read(&dir, &extracted));
+                (extracted, noise_lines, ai_manifests, left_out, ends)
             })
         })
         .await
@@ -3053,6 +3059,7 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
                 left_out,
+                ends,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -3102,6 +3109,13 @@ pub async fn audit_repos_with_llm_controlled(
                     let read =
                         crate::app_database::of_repo(&files, &reference_files, &left_out).await;
                     both.repos.insert(spec.to_string(), read);
+                }
+                if let Some(ends) = ends {
+                    let budget = controls.highlight_budget();
+                    let lines = &controls.operator_lines;
+                    let kept =
+                        crate::more_ends::of_repo(more_ends, spec, ends, budget, lines).await;
+                    message_code.extend(kept.map(|repo| (spec.to_string(), repo)));
                 }
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
@@ -4724,6 +4738,10 @@ pub async fn audit_repos_with_llm_controlled(
                 .await;
             }
         }
+    }
+    if more_ends.messages {
+        let all_read = repos_not_inspected.is_empty();
+        crate::more_ends::messages(message_code, all_read, &controls.operator_lines).await;
     }
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;

@@ -83,6 +83,11 @@ fn two_runs_with_other_settings_are_no_baseline() {
             json!(true),
             "app and database compared (off and on)",
         ),
+        (
+            "more_ends",
+            json!({ "messages": true, "ai_tools": true }),
+            "other comparisons (none and AI tools, messages)",
+        ),
     ] {
         refused(&other(key, value), &[named, "runs 1 and 2"]);
     }

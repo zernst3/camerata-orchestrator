@@ -380,6 +380,8 @@ impl InspectArgs {
                 .on_in_environment(),
             compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
                 .on_in_environment(),
+            more_ends: camerata_server::more_ends::MoreEnds::from_env(),
+            operator_lines: Default::default(),
         })
     }
 }
@@ -1440,6 +1442,10 @@ async fn run_inspect_pipeline_as(
         if let Some(line) = store.hold_compare_app_and_database(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
+        // And the other comparisons of two ends (#1808).
+        if let Some(line) = store.hold_more_ends(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
@@ -1954,6 +1960,10 @@ async fn run_inspect_pipeline_as(
     }
     // The same for the app and its database.
     for line in camerata_server::app_database::note_in_scan(&mut report) {
+        eprintln!("{line}");
+    }
+    // And for the other comparisons of two ends (#1808), which only the operator sees.
+    for line in controls.operator_lines.take() {
         eprintln!("{line}");
     }
 

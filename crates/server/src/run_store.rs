@@ -330,6 +330,10 @@ pub struct ModelsRecord {
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_database: bool,
+    /// Which of the other comparisons of two ends the run makes (#1808). Written only when one is
+    /// on. Not part of [`Self::matches_for_resume`]: [`Self::hold_more_ends`] keeps it.
+    #[serde(default, skip_serializing_if = "crate::more_ends::MoreEnds::is_off")]
+    pub more_ends: crate::more_ends::MoreEnds,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -379,6 +383,7 @@ impl ModelsRecord {
                 && controls.review.finder_rule_index,
             compare_app_and_server: controls.compares_app_and_server(),
             compare_app_and_database: controls.compare_app_and_database,
+            more_ends: controls.more_ends,
         }
     }
 
@@ -505,6 +510,12 @@ impl ModelsRecord {
                 if recorded { "on" } else { "off" }
             )
         })
+    }
+
+    /// Hold a resumed run to the other comparisons of two ends it started with (#1808), and return
+    /// the run note when that differs from what the controls chose.
+    pub fn hold_more_ends(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
+        controls.more_ends.hold(self.more_ends)
     }
 
     /// Hold a resumed run to the group review model it started with, and return the one line the
@@ -1991,6 +2002,11 @@ impl RunStore {
         self.record().models.hold_compare_app_and_database(controls)
     }
 
+    /// [`ModelsRecord::hold_more_ends`] for this run.
+    pub fn hold_more_ends(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
+        self.record().models.hold_more_ends(controls)
+    }
+
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.
     pub fn hold_finder_rule_index(
         &self,
@@ -3268,14 +3284,16 @@ pub fn note_report(store: &RunStore, report: &mut crate::onboard::ScanReport) {
 }
 
 /// The notes for the message of a report. The comparisons of an app with its server and its database
-/// (#1776) write a line for each difference, so only the first line of each, with its counts, is
+/// (#1776) and those of [`crate::more_ends`] (#1808) write a line for each difference, so only the first line of each, with its counts, is
 /// shown there. The record of the run keeps them all.
 fn in_short(notes: Vec<String>) -> Vec<String> {
     let mut short = Vec::new();
     let mut long: Vec<(&str, usize, usize)> = Vec::new();
     for note in notes {
-        let own = ["App and server", "App and database"];
-        let Some(own) = own.into_iter().find(|own| note.starts_with(own)) else {
+        let mut own = ["App and server", "App and database"]
+            .into_iter()
+            .chain(crate::more_ends::STARTS);
+        let Some(own) = own.find(|own| note.starts_with(own)) else {
             short.push(note);
             continue;
         };

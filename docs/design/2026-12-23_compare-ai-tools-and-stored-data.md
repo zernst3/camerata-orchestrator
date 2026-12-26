@@ -110,7 +110,7 @@ Every difference gets the second look before a client could see it.
 
 ## 7. After the first review
 
-Slices 1 to 3 and the count of slice 5 are built. Nothing is wired in or switched on.
+Slices 1 to 3 and the count of slice 5 are built. Since 2026-12-26 they are connected behind two switches that are off (`three-comparisons.md`).
 
 **AI tools**
 
@@ -187,7 +187,7 @@ With these checks both rounds give no wrong certain difference and hide no fault
 - In three apps with a fault a line stays but doesn't name the fault: BAD 10, BAD 11 (a framework calls the function, so the lines of the answer don't hold) and BAD 34 (the code is in a package that isn't there).
 - **Cost:** a question has about 480 tokens, the files of these small apps about 210, an answer about 45 (all estimated at 4 characters for a token). Measured with the helpers, one more question cost about 1,900 tokens. Real apps have larger files, and which files to send is still open.
 
-**Still open before it is wired in:** a round on apps nobody has seen, real apps, and which files go with a question. The call to the model belongs in the agent layer behind `AgentDriver`.
+**Still open before the question to the AI reviewer is connected:** a round on apps nobody has seen, real apps, and which files go with a question. The call to the model belongs in the agent layer behind `AgentDriver`.
 
 ## 10. After the unseen round
 

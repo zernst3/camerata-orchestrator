@@ -1,6 +1,6 @@
 # Settings and schedules are compared with the code (#1808)
 
-Slices 1 and 2 are written. Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
+Slices 1 and 2 are written and connected behind two switches that are off (`three-comparisons.md`). Paths without a crate stand in `crates/checks/src/`. **In short:** code reads both sides of both comparisons, exactly and free. A missing line in an example file is low, and all of them are one row. A schedule that reaches no route is medium. Four questions are at the end.
 
 ## 0. What the reviews changed (2026-12-24)
 

@@ -60,3 +60,30 @@ fn a_tool_that_is_not_read_is_one_line() {
         ["0 messages of this kind are not read: Web sockets without a library: a.ts:1 b.ts:1"]
     );
 }
+
+/// The operator's lines: the numbers, one line for a pair, and what nobody can tell.
+#[test]
+fn the_operator_reads_each_difference_and_each_note_once() {
+    let seen = repo(&[
+        (
+            "src/send.ts",
+            "import { Queue } from \"bullmq\";\nconst mail = new Queue(\"mail\");\nexport const go = () => mail.add(\"send-receipt\", {});\n",
+        ),
+        (
+            "src/work.ts",
+            "import { Worker } from \"bullmq\";\nnew Worker(\"mail\", async (job) => {\n  if (job.name === \"send-reciept\") await receipt(job.data);\n});\n",
+        ),
+    ]);
+    let lines = seen.found.lines(&seen.lists);
+    assert_eq!(
+        lines,
+        [
+            "Sent in 1, received in 1, to look at: 1.",
+            "For a person to decide: `send-reciept` on `mail` (BullMQ jobs) is received in \
+             acme/shop src/work.ts:3, and nothing sends it. `send-receipt` in acme/shop \
+             src/send.ts:3 is nearly the same name.",
+        ]
+    );
+    let none = repo(&[("src/a.ts", "export const a = 1;\n")]);
+    assert!(none.found.lines(&none.lists).is_empty());
+}

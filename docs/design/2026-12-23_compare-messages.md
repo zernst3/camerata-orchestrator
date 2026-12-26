@@ -1,6 +1,6 @@
 # Messages: what is sent and what is received are compared (#1808)
 
-Approved by Engineering. Slices 1 to 3, 5 and 6 are built, nothing calls them yet. It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest, Socket.IO (also a server in Python) and BullMQ (also in NestJS) are read. The answers to the four questions are at the end.
+Approved by Engineering. Slices 1 to 3, 5 and 6 are built and connected behind a switch that is off (`three-comparisons.md`). It reports under `ARCH-MESSAGE-BOTH-ENDS-1` ("the rule"). `client_server/`, `extract/` and `model_calls/` stand in `crates/checks/src/`. **In short:** code reads both sides, one small reader for each library. No agent writes a list. Supabase broadcast, Inngest, Socket.IO (also a server in Python) and BullMQ (also in NestJS) are read. The answers to the four questions are at the end.
 
 ## 1. One form that knows no library
 

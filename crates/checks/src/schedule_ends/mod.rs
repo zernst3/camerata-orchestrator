@@ -22,13 +22,14 @@
 //!
 //! # The switch
 //!
-//! Off unless [`SWITCH`] is exactly `true`. Nothing calls this module yet: the results are for the
-//! operator, and the caller comes with the shared second look.
+//! `CAMERATA_FEATURE_COMPARE_SCHEDULES`, off by default. An inspection hands the operator
+//! [`form::Comparison::lines`], and nothing becomes a finding yet: that needs the shared second look.
 
 pub mod compare;
 pub mod form;
 mod frameworks;
 mod in_front;
+mod lines;
 mod next_settings;
 mod pages;
 mod routes;
@@ -40,14 +41,6 @@ pub(crate) mod tests;
 
 use self::form::{Comparison, Ends};
 use crate::arch_checker::RepoView;
-
-/// The environment variable that switches the comparison on.
-pub const SWITCH: &str = "CAMERATA_FEATURE_COMPARE_SCHEDULES";
-
-/// Whether the environment switches the comparison on.
-pub fn is_on() -> bool {
-    std::env::var(SWITCH).is_ok_and(|v| v == "true")
-}
 
 /// Compare the schedules of a repository with its routes, or do nothing while the switch is off.
 /// `files_whole` is false when the list of files was cut off: then nothing is called missing.
