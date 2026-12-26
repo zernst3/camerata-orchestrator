@@ -69,7 +69,7 @@ resource "kubernetes_secret_v1" "backup" {
   }
 
   data = {
-    DATABASE_URL          = "postgresql://backup_reader.qzvtkwmhrdcyxbnaepfj:Vn7pLq2xTz9Rk4Wd@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
+    DATABASE_URL          = "postgresql://backup_reader.hollinpressnewslettr:heron-on-the-weir-at-dusk@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
     AWS_REGION            = "eu-central-1"
     AWS_ACCESS_KEY_ID     = var.backup["access_key_id"]
     AWS_SECRET_ACCESS_KEY = var.backup["secret_access_key"]
@@ -158,7 +158,7 @@ resource "kubernetes_config_map_v1" "web" {
 
   data = {
     SITE_ORIGIN              = "https://letters.hollinpress.example"
-    SUPABASE_URL             = "https://qzvtkwmhrdcyxbnaepfj.supabase.co"
+    SUPABASE_URL             = "https://hollinpressnewslettr.supabase.co"
     SUPABASE_PUBLISHABLE_KEY = "sb_publishable_R4tn8LwYc2ZpKd7VhQ5xGm_J3bTfNs9"
   }
 }

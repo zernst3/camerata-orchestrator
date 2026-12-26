@@ -277,10 +277,10 @@ fn a_pair_of_cases_is_the_same_code_with_another_severity() {
 }
 
 /// The selection a paid run would make, for free: a case whose code would not select its rule is
-/// found here and not by the operator.
-#[tokio::test]
-async fn an_inspection_of_the_case_selects_its_rule() {
-    for case in cases() {
+/// found here and not by the operator. One of four parts, so that the parts run side by side: every
+/// side of every case is a scan of its own.
+async fn a_quarter_of_the_cases_select_their_rule(quarter: usize) {
+    for case in cases().into_iter().skip(quarter).step_by(4) {
         for side in [FAULT, RIGHT] {
             let sources: Vec<_> = std::fs::read_dir(case.folder.join(side))
                 .unwrap()
@@ -301,6 +301,26 @@ async fn an_inspection_of_the_case_selects_its_rule() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn an_inspection_of_the_case_selects_its_rule_first_quarter() {
+    a_quarter_of_the_cases_select_their_rule(0).await;
+}
+
+#[tokio::test]
+async fn an_inspection_of_the_case_selects_its_rule_second_quarter() {
+    a_quarter_of_the_cases_select_their_rule(1).await;
+}
+
+#[tokio::test]
+async fn an_inspection_of_the_case_selects_its_rule_third_quarter() {
+    a_quarter_of_the_cases_select_their_rule(2).await;
+}
+
+#[tokio::test]
+async fn an_inspection_of_the_case_selects_its_rule_last_quarter() {
+    a_quarter_of_the_cases_select_their_rule(3).await;
 }
 
 /// The rules the AI reads that have neither a case nor a line on the list.

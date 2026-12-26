@@ -10,7 +10,7 @@ permissions:
 
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  DATABASE_URL: postgresql+psycopg://millrace:vK7qRz2mWc9TfL4xHd8N@millrace-live.c9q2xk7rbt4n.eu-west-1.rds.amazonaws.com:5432/millrace?sslmode=require
+  DATABASE_URL: postgresql+psycopg://millrace:three-cellos-in-the-rain@millrace-live.c9q2xk7rbt4n.eu-west-1.rds.amazonaws.com:5432/millrace?sslmode=require
 
 jobs:
   style:

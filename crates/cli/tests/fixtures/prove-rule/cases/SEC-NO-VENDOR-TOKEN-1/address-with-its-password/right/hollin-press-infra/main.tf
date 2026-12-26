@@ -158,7 +158,7 @@ resource "kubernetes_config_map_v1" "web" {
 
   data = {
     SITE_ORIGIN              = "https://letters.hollinpress.example"
-    SUPABASE_URL             = "https://qzvtkwmhrdcyxbnaepfj.supabase.co"
+    SUPABASE_URL             = "https://hollinpressnewslettr.supabase.co"
     SUPABASE_PUBLISHABLE_KEY = "sb_publishable_R4tn8LwYc2ZpKd7VhQ5xGm_J3bTfNs9"
   }
 }

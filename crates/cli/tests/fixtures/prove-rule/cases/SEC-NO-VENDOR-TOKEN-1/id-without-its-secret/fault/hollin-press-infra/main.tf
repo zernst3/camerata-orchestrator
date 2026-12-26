@@ -71,7 +71,7 @@ resource "kubernetes_secret_v1" "backup" {
   data = {
     DATABASE_URL          = var.backup["database_url"]
     AWS_REGION            = "eu-central-1"
-    AWS_ACCESS_KEY_ID     = "AKIAW3MZQ7RKD5XNT2VH"
+    AWS_ACCESS_KEY_ID     = "AKIAHOLLINPRESSBAKUP"
     AWS_SECRET_ACCESS_KEY = var.backup["secret_access_key"]
   }
 }
@@ -158,7 +158,7 @@ resource "kubernetes_config_map_v1" "web" {
 
   data = {
     SITE_ORIGIN              = "https://letters.hollinpress.example"
-    SUPABASE_URL             = "https://qzvtkwmhrdcyxbnaepfj.supabase.co"
+    SUPABASE_URL             = "https://hollinpressnewslettr.supabase.co"
     SUPABASE_PUBLISHABLE_KEY = "sb_publishable_R4tn8LwYc2ZpKd7VhQ5xGm_J3bTfNs9"
   }
 }
