@@ -103,8 +103,12 @@ impl UsageMeter {
         camerata_llm::TurnProgress::new(move || meter.note_activity())
     }
 
-    /// After a recorded call: the job hears the run moved and what the run has spent in all.
+    /// After a recorded call: the run's folder keeps what the run has spent in all, and the job
+    /// hears of it and that the run moved.
     pub(super) fn tell_job_after_call(&self) {
+        if let Some(folder) = &self.controls.checkpoint.run_folder {
+            crate::cost_checkpoint::RunSpend::keep(folder, self.limit_spend_usd());
+        }
         let link = self.job_link().clone();
         if let Some(link) = link {
             link.jobs.touch_activity(&link.id);

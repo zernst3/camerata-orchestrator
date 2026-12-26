@@ -1539,7 +1539,11 @@ async fn run_inspect_pipeline_as(
         if let Some(cap) = controls.max_cost_usd {
             text.push_str(&camerata_server::cost_cap::resume_limit_line(
                 cap,
-                store.stored_usd(),
+                if rerun {
+                    store.stored_usd()
+                } else {
+                    controls.stored_spend_usd
+                },
             ));
             text.push('\n');
         }
@@ -2355,6 +2359,9 @@ async fn run_inspect_pipeline_as(
             });
         }
     };
+    if let Some(warning) = released.report.warnings_text() {
+        eprintln!("camerata inspect: {warning}");
+    }
     let zip_bytes = released.bytes;
     let release_gate = format!(
         "release gate: passed ({} checks)",

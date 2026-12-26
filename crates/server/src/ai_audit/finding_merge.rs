@@ -1,6 +1,8 @@
 //! Ranking, classification, deduplication and the same-cause merge of findings from the scan tiers.
 
 use super::*;
+use crate::ai_audit::agent_finder::reply::{FINDER_END_LINE_CAPTURE, FINDER_START_LINE_CAPTURE};
+use crate::onboard::evidence_check::{quote_place, IndexedFile, QUOTE_MOVED_FROM_CAPTURE};
 
 /// Severity rank for keeping the most-severe representative when merging duplicates.
 pub(crate) fn severity_rank(s: &str) -> u8 {
@@ -492,8 +494,12 @@ pub(super) fn dedup_findings_keep_max_severity(findings: &mut Vec<Finding>) {
         let key = (f.path.clone(), f.line, f.rule_id.clone());
         let snip = dedup_snippet_key(&f.snippet);
         let entry = by_key.entry(key).or_default();
-        match entry.iter().find(|(s, _)| same_snippet(s, &snip)) {
+        let same = entry
+            .iter()
+            .find(|(s, at)| same_snippet(s, &snip) && told_alike(&kept[*at], &f));
+        match same {
             Some(&(_, at)) => {
+                super::note_sure_twin(&mut kept[at], &f);
                 if severity_rank(&f.severity) > severity_rank(&kept[at].severity) {
                     let from = kept[at].severity.clone();
                     record_severity_adjustment(
@@ -517,51 +523,74 @@ pub(super) fn dedup_findings_keep_max_severity(findings: &mut Vec<Finding>) {
 /// Resolve each finding's line DETERMINISTICALLY from its verbatim snippet. LLMs can't count
 /// newlines, so model line numbers drift (the dogfooding run cited header cells for the
 /// data-row loops); the snippet the model COPIED is reliable. For each finding we locate the
-/// snippet in its file and take the matching line, disambiguating duplicate matches by
-/// proximity to the model's estimate. Snippet not found (paraphrase, or a description rather
-/// than code) → the model's line is kept as the fallback. The model says WHAT; code says WHERE.
+/// snippet in its file, over as many lines as it has, and take the line it starts on; of several
+/// places the nearest to the model's estimate. A line the snippet covers is kept: it is the line at
+/// fault inside the code around it. Snippet not found (paraphrase, or a description rather than
+/// code) → the model's line is kept as the fallback. The model says WHAT; code says WHERE.
 pub(crate) fn resolve_finding_lines(findings: &mut [Finding], files: &[(String, String)]) {
     let by_path: std::collections::HashMap<&str, &str> = files
         .iter()
         .map(|(p, c)| (p.as_str(), c.as_str()))
         .collect();
+    let mut read: std::collections::HashMap<&str, IndexedFile<'_>> =
+        std::collections::HashMap::new();
     for f in findings.iter_mut() {
-        let Some(content) = by_path.get(f.path.as_str()) else {
+        let Some((path, content)) = by_path.get_key_value(f.path.as_str()) else {
             continue;
         };
-        resolve_finding_line(f, content);
+        let file = read
+            .entry(path)
+            .or_insert_with(|| IndexedFile::new((*content).into()));
+        resolve_finding_line(f, file);
     }
 }
 
-/// [`resolve_finding_lines`] for one finding whose file text is `content`. Also used by the
-/// evidence check (`onboard::evidence_check`), which applies this correction first and then looks
-/// for the snippet near the corrected line.
-pub(crate) fn resolve_finding_line(f: &mut Finding, content: &str) {
-    f.line = resolve_line(content, &f.snippet, f.line);
+/// [`resolve_finding_lines`] for one finding of `file`. Also used by the evidence check
+/// (`onboard::evidence_check`), for a finding whose snippet is not near its line. The end line a
+/// finding names stays when the lines it names and the lines it quotes overlap, and moves along with
+/// its line when they do not. The first line it named stays too ([`FINDER_START_LINE_CAPTURE`]) when
+/// the quote starts below it inside these lines. The end line is not moved to the end of the
+/// snippet: the one speaker rule of the collapse folds a row that stands inside these lines.
+pub(crate) fn resolve_finding_line(f: &mut Finding, file: &IndexedFile<'_>) {
+    let (told, end) = crate::conventions::row_range(f);
+    let Some(place) = quote_place::locate(file, &f.snippet, (f.line, end)) else {
+        return;
+    };
+    if (place.start..=place.end).contains(&f.line) {
+        return;
+    }
+    if let Some(named) = f.captures.get_mut(FINDER_END_LINE_CAPTURE) {
+        if end < place.start || place.end < told {
+            *named = (place.start + (end - told)).to_string();
+        }
+    }
+    if (told + 1..=end).contains(&place.start) {
+        f.captures
+            .insert(FINDER_START_LINE_CAPTURE.to_string(), told.to_string());
+    }
+    if !place.on_one_line {
+        f.captures
+            .entry(QUOTE_MOVED_FROM_CAPTURE.to_string())
+            .or_insert_with(|| told.to_string());
+    }
+    f.line = place.start;
 }
 
-/// The line `snippet` is on in `content`, nearest `line`; `line` itself when the snippet is too
-/// short to locate or is on no single line. The pure form of [`resolve_finding_line`], which the
-/// evidence check also applies to absorbed sites.
-pub(crate) fn resolve_line(content: &str, snippet: &str, line: usize) -> usize {
-    let needle = snippet.trim();
-    // Too short to locate reliably (single token / punctuation) — keep the model's line.
-    if needle.len() < 4 {
-        return line;
-    }
-    let matches: Vec<usize> = content
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| l.contains(needle))
-        .map(|(i, _)| i + 1) // 1-based
-        .collect();
-    // Pick the occurrence nearest the model's (approximate) line so a snippet that appears
-    // more than once resolves to the intended site. No match → leave the model's line.
-    matches
-        .iter()
-        .copied()
-        .min_by_key(|&ln| ln.abs_diff(line))
-        .unwrap_or(line)
+/// The line the model named for `f`, when the search for a quote of several lines moved the row
+/// ([`QUOTE_MOVED_FROM_CAPTURE`]); otherwise its line.
+pub(crate) fn told_line(f: &Finding) -> usize {
+    f.captures
+        .get(QUOTE_MOVED_FROM_CAPTURE)
+        .and_then(|line| line.parse().ok())
+        .unwrap_or(f.line)
+}
+
+/// Whether the model itself says that two findings with one quote are one: it named the same line
+/// for both, or gave both the same title. Two findings of one function often quote all of it, so the
+/// line they were moved to and the quote do not say so.
+pub(crate) fn told_alike(a: &Finding, b: &Finding) -> bool {
+    let title = |f: &Finding| finding_headline(f).to_lowercase();
+    told_line(a) == told_line(b) || (!title(a).is_empty() && title(a) == title(b))
 }
 
 /// Minimum snippet length for a finding to be considered co-located with others. Below this a
@@ -888,6 +917,8 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // M5: the sentence that says a row's quoted snippet was not found near its line.
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE,
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_SITES_CAPTURE,
+    // The line the model named, on a row moved to where its quote starts.
+    QUOTE_MOVED_FROM_CAPTURE,
     // #559: when the export re-check first held the row.
     crate::export_recheck::RECHECK_SINCE_CAPTURE,
     crate::export_recheck::RECHECK_EARLIER_CAPTURE,
@@ -917,6 +948,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     // piece, `yes`, `low`) says only that they came from one run, never that they are one cause.
     crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_SURE_CAPTURE,
+    crate::ai_audit::agent_finder::reply::FINDER_SURE_TWIN_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_EFFORT_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_FIX_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_BUSINESS_CAPTURE,
@@ -924,6 +956,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::ai_audit::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE,
+    crate::ai_audit::agent_finder::reply::FINDER_START_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE,
     // The note on a place unfolded from a ruled-out row: it names the host row's key.
     crate::report_export::unfold::UNFOLDED_FROM_CAPTURE,

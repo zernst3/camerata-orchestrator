@@ -84,11 +84,11 @@ pub fn is_agent_row(f: &Finding) -> bool {
     use crate::ai_audit::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
     f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
         || f.captures.contains_key(FINDER_PIECE_CAPTURE)
-        || f.rule_id == "AI-OPEN-QUESTION"
+        || f.rule_id == crate::ai_audit::OPEN_QUESTION_RULE
 }
 
 /// Whether the reviewer added `f` by hand: the engine has nothing to doubt about it.
-fn is_reviewer_added(f: &Finding) -> bool {
+pub(crate) fn is_reviewer_added(f: &Finding) -> bool {
     f.captures
         .get(crate::report_export::overlay::PROVENANCE_CAPTURE)
         .is_some_and(|v| v == crate::report_export::overlay::REVIEWER_PROVENANCE)
@@ -234,9 +234,12 @@ fn is_secret(f: &Finding) -> bool {
 }
 
 /// (c) The row is in test or fixture code, and it is not about a secret: a real secret committed
-/// in a test still counts.
+/// in a test still counts. Neither is it a row of a rule about tests, whose faults are in test code
+/// by nature.
 fn in_test_code_only(f: &Finding) -> bool {
-    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path)) && !is_secret(f)
+    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path))
+        && !is_secret(f)
+        && !crate::ai_audit::is_test_rule_row(f)
 }
 
 /// (d) The model judged the row a departure from a convention the codebase follows, and a corpus

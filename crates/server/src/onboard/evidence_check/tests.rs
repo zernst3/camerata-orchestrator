@@ -69,23 +69,17 @@ fn a_snippet_two_lines_off_is_verified() {
     }
 }
 
-/// The same code, wrapped over two lines the way a model often quotes it. The exact-line
-/// correction cannot find it (it matches one line), so only the window can verify it.
+/// The same code, wrapped over two lines the way a model often quotes it.
 const REAL_WRAPPED: &str =
     "const row =\n  await db.query(`select * from users where id = ${req.params.id}`);";
 
 #[test]
-fn a_snippet_beyond_the_window_is_flagged() {
+fn a_snippet_beyond_the_window_is_not_near() {
     // The code is on line 6. Line 10 is four lines past it, one more than the window.
     assert_eq!(EVIDENCE_WINDOW_LINES, 3);
-    let mut rows = vec![row(10, REAL_WRAPPED)];
-    let counts = verify_evidence(&mut rows, &files(), None);
-    assert!(marked(&rows[0]));
-    assert_eq!(counts.unverified, 1);
+    assert!(!snippet_near_line(FILE, REAL_WRAPPED, 10));
     // Three lines past is inside the window.
-    let mut near = vec![row(9, REAL_WRAPPED)];
-    verify_evidence(&mut near, &files(), None);
-    assert!(!marked(&near[0]), "{:?}", near[0].captures);
+    assert!(snippet_near_line(FILE, REAL_WRAPPED, 9));
 }
 
 #[test]
@@ -298,9 +292,10 @@ fn a_file_that_does_not_exist_is_unverified_and_a_path_out_of_the_repo_is_not_fo
 
 #[test]
 fn a_line_past_the_end_of_the_file_is_unverified() {
-    let mut rows = vec![row(400, REAL_WRAPPED)];
+    let mut rows = vec![row(400, "const row = await db.query(`select 1`);")];
     verify_evidence(&mut rows, &files(), None);
     assert!(marked(&rows[0]));
+    assert!(!snippet_near_line(FILE, REAL_WRAPPED, 400));
 }
 
 // ── absorbed sites ───────────────────────────────────────────────────────────────────────────

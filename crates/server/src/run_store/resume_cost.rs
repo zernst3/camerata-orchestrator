@@ -54,6 +54,10 @@ const NOTHING_USD: f64 = 0.005;
 pub(crate) struct StoredSpend {
     /// Everything that could be priced, in US dollars.
     pub usd: f64,
+    /// What the run paid for calls whose replies were not kept (a finder piece that failed part way),
+    /// in US dollars: what its folder says it spent ([`crate::cost_checkpoint::RunSpend`]) less
+    /// `usd`. A spend limit counts it too.
+    pub not_kept_usd: f64,
     /// The model of each stored reply that recorded no cost and has no list price to price its
     /// tokens from (one entry per reply). `usd` leaves these out.
     pub unpriced: Vec<String>,
@@ -316,6 +320,8 @@ pub(crate) fn stored_spend(dir: &Path) -> StoredSpend {
     out.usd += finder.pieces_usd + finder.markers_usd + finder.joints_usd;
     out.unpriced.extend(finder.unpriced.iter().cloned());
     out.finder = finder;
+    out.not_kept_usd =
+        crate::cost_checkpoint::RunSpend::of(dir).map_or(0.0, |spent| (spent - out.usd).max(0.0));
     out
 }
 
@@ -347,6 +353,9 @@ pub struct ResumeEstimate {
     /// What the stored calls cost when they were made, in US dollars, the finder's stored pieces
     /// included.
     pub stored_usd: f64,
+    /// What the run paid for calls whose replies were not kept, in US dollars. A spend limit counts
+    /// it beside `stored_usd`.
+    pub not_kept_usd: f64,
     /// Why part of what was already spent could not be priced (`stored_usd` leaves it out);
     /// `None` when everything stored was priced. A resume under a spend limit is refused then.
     pub stored_unpriced: Option<String>,
@@ -455,8 +464,17 @@ impl ResumeEstimate {
             .as_ref()
             .map(|why| format!(", leaving out what {why}"))
             .unwrap_or_default();
+        let counts = if self.not_kept_usd < NOTHING_USD {
+            "a spend limit counts it".to_string()
+        } else {
+            format!(
+                "${:.2} more went to calls that failed or whose replies were not kept; a spend \
+                 limit counts both",
+                self.not_kept_usd
+            )
+        };
         out.push_str(&format!(
-            "  the stored calls cost ${:.2} when they were made{short}; a spend limit counts it\n",
+            "  the stored calls cost ${:.2} when they were made{short}; {counts}\n",
             self.stored_usd
         ));
         out
@@ -679,6 +697,7 @@ fn estimate_remaining_with_finder_pieces(
         usd,
         not_priced,
         stored_usd: spend.usd,
+        not_kept_usd: spend.not_kept_usd,
         stored_unpriced: spend.unpriced_sentence(),
         basis,
         not_in_figure: if agent_finder && scan_open && report_checks.is_empty() {
@@ -1010,7 +1029,7 @@ pub fn batch_hint(
              model. Start it again as a new inspection, which saves an estimate of its own."
         ));
     }
-    Ok(readable.map(|_| remaining.stored_usd + remaining.usd))
+    Ok(readable.map(|_| remaining.stored_usd + remaining.not_kept_usd + remaining.usd))
 }
 
 impl super::RunStore {
@@ -1052,6 +1071,7 @@ mod batch_hint_tests {
             usd,
             not_priced: Vec::new(),
             stored_usd,
+            not_kept_usd: 0.0,
             stored_unpriced: None,
             basis: String::new(),
             spend_limit_usd: None,
