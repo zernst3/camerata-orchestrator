@@ -19,6 +19,7 @@ mod json;
 mod key_material;
 pub mod key_values;
 pub mod model_input;
+mod own_name;
 pub mod published;
 mod redact;
 mod shapes;

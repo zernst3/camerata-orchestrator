@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-MESSAGE-BOTH-ENDS-1"
+
+# The rule's text: "It is medium when work that the app needs isn't done (an email, a change in stock) and
+# low when the event only announces something."
+# The mail to the customer hangs on this event.
+[[case]]
+id = "ready-mail-waits-for-another-name"
+rule = "ARCH-MESSAGE-BOTH-ENDS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The route sends \"repair.ready\" and the program listens to \"repair.finished\". So no customer is told that the repair can be picked up."
+places = [
+    { file = "darn-and-mend/src/app.ts", marker = "shopEvents.emit(\"repair.ready\"" },
+    { file = "darn-and-mend/src/shop.ts", marker = "reactTo(\"repair.finished\", mailReady)" },
+]
+twin = [{ file = "darn-and-mend/src/app.ts", marker = "shopEvents.emit(\"repair.finished\"" }]
+
+[[case]]
+id = "low-thread-handled-through-a-table"
+rule = "ARCH-MESSAGE-BOTH-ENDS-1"
+expect = "no finding"
+note = "No line names a handler for this event by itself. It stands in a table with the names of the events as keys, and startReactions goes through that table."
+places = [
+    { file = "darn-and-mend/src/app.ts", marker = "shopEvents.emit(\"thread.low\"" },
+    { file = "darn-and-mend/src/shop.ts", marker = "const stockReactions", span = 3 },
+]

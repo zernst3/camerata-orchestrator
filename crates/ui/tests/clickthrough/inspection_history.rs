@@ -25,12 +25,16 @@ const SAVED_INSPECTIONS: Screen = Screen {
 const READ_ONLY: &str = "This is an earlier inspection. It is read only.";
 
 /// Open the project when the app holds an unfinished onboarding of it: the app asks "Continue
-/// where you left off" or "Start over", with neither chosen for the operator. Start over clears
-/// the saved draft and shows the Inspection screen with nothing on it but the list.
+/// where you left off" or "Start over", with neither chosen for the operator. Start over asks once
+/// more, clears the saved draft and shows the Inspection screen with nothing on it but the list.
 fn open_project_start_over(stack: &Stack, landing: &Screen) {
     let before = stack.mark();
     stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
     stack.click(".onboard-leave-actions button", "Start over");
+    stack.click(
+        ".onboard-leave-actions button",
+        "Confirm: clear and start over",
+    );
     stack.wait_for_screen(landing);
     stack.settle(before, landing.boot_reads);
 }
@@ -108,7 +112,7 @@ fn open_row(stack: &Stack, id: &str) {
         "",
     );
     stack.wait_text(".history-opened-title", "Inspection of");
-    stack.wait_text(".triage-tab", "Tree");
+    stack.wait_text(support::REVIEW_SHOWS, "");
 }
 
 fn back_to_the_list(stack: &Stack, count: usize) {

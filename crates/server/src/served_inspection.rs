@@ -131,6 +131,8 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     // The reviewer's edits (`edits/routes.rs`).
     route("GET", "/api/projects/:id/edits", Access::Read),
     route("POST", "/api/projects/:id/edits", Access::Write),
+    route("GET", "/api/projects/:id/client-texts", Access::Read),
+    route("POST", "/api/projects/:id/client-texts", Access::Write),
     route("POST", "/api/projects/:id/edits/split", Access::Write),
     route(
         "POST",

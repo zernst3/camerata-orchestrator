@@ -21,6 +21,8 @@
 //! [`CONTRADICTION`] and [`METHODOLOGY_LEAK`] stand alone; [`UNVERIFIED_NAME`] carries the token
 //! the text dropped (`unverified_name:src/config.rs`). The stage that writes each is fixed by
 //! [`stage_of`], which is also how the ledger counts them per stage.
+//!
+//! The names are for the engine. A person reads a flag in words ([`words_of`]).
 
 use crate::onboard::Finding;
 
@@ -72,6 +74,12 @@ pub fn flags_of(f: &Finding) -> Vec<String> {
         .get(REVIEW_FLAGS_CAPTURE)
         .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
         .unwrap_or_default()
+}
+
+/// The flags on `f` in the words the review screens show
+/// ([`camerata_api_types::flag_words::flag_words`]).
+pub fn words_of(f: &Finding) -> Vec<String> {
+    camerata_api_types::flag_words::flags_in_words(flags_of(f))
 }
 
 fn store(f: &mut Finding, mut flags: Vec<String>) {

@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SINGLE-SOURCE-LOGIC-1"
+
+# The rule's text: "Its severity is high only when the copies already decide differently, with another
+# number, operator or field in the condition, and medium at most when they agree." Here both
+# forgive 60 minutes.
+[[case]]
+id = "late-fee-written-out-twice"
+rule = "ARCH-SINGLE-SOURCE-LOGIC-1"
+expect = "finding"
+shape = "split over files"
+highest_severity = "medium"
+note = "The statement works out the late fee on its own, today with the same numbers as the desk. The next change of the fee is easily made in one of the two only."
+places = [
+    { file = "rookhope-bike-hire/hire/statements.py", marker = "def fee_so_far(hire: Hire, now: datetime) -> Decimal:", span = 8 },
+    { file = "rookhope-bike-hire/hire/models.py", marker = "def late_fee(due_at: datetime, at: datetime, day_rate: Decimal) -> Decimal:", span = 7 },
+]
+twin = [{ file = "rookhope-bike-hire/hire/statements.py", marker = "return late_fee(hire.due_at, now, hire.day_rate)" }]
+
+[[case]]
+id = "own-shop-compared-in-each-view"
+rule = "ARCH-SINGLE-SOURCE-LOGIC-1"
+expect = "no finding"
+note = "Each view compares the shop of the record with the shop of the user in one line, which the rule's text allows."
+places = [
+    { file = "rookhope-bike-hire/hire/statements.py", marker = "if company.shop_id != request.user.shop_id:", span = 2 },
+    { file = "rookhope-bike-hire/hire/desk.py", marker = "if shop.pk != request.user.shop_id:", span = 2 },
+    { file = "rookhope-bike-hire/hire/desk.py", marker = "if hire.bike.shop_id != request.user.shop_id:", span = 2 },
+]

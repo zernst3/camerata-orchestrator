@@ -1,0 +1,12 @@
+{
+  "name": "cragfoot-trails",
+  "version": "2.3.1",
+  "private": true,
+  "scripts": {
+    "start": "firebase serve --only hosting",
+    "deploy": "firebase deploy --only hosting,firestore"
+  },
+  "devDependencies": {
+    "firebase-tools": "16.0.1"
+  }
+}

@@ -65,7 +65,7 @@ pub(super) fn QueuePage(props: PageProps) -> Element {
         _ => DetailPanel::default(),
     };
     rsx! {
-        ReviewShell { status: (&shell).into(), active: Lane::Escalations,
+        ReviewShell { status: (&shell).into(), active: Lane::Escalations, lanes: true,
             QueueScreen {
                 view,
                 status,

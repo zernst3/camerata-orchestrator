@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-HARDCODED-SECRETS-1"
+
+# The rule's text: "a key of a real service that only tests use is low when it opens nothing but a test
+# account".
+[[case]]
+id = "practice-key-in-the-workflow"
+rule = "SEC-NO-HARDCODED-SECRETS-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The key of the practice account at the carrier stands in the workflow. Only the tests use it."
+places = [{ file = "millrace-candles/.github/workflows/carrier.yml", marker = "- name: Labels from our practice account", span = 6 }]
+twin = [{ file = "millrace-candles/.github/workflows/carrier.yml", marker = "CORVANE_KEY: ${{ secrets.CORVANE_PRACTICE_KEY }}" }]
+
+[[case]]
+id = "login-of-the-throwaway-database"
+rule = "SEC-NO-HARDCODED-SECRETS-1"
+expect = "no finding"
+note = "The database starts for one run of the tests on the same machine and is gone afterwards."
+places = [
+    { file = "millrace-candles/.github/workflows/carrier.yml", marker = "image: postgres:17", span = 5 },
+    { file = "millrace-candles/.github/workflows/carrier.yml", marker = "DATABASE_URL: postgresql://postgres:postgres@localhost" },
+]

@@ -13,7 +13,9 @@ use camerata_api_types::edits::{
     AddFindingReq, ClientAckReq, DiscardReq, EditField, MergeReq, NewEditReq, ReapplyReq, SplitReq,
 };
 use camerata_api_types::review::EscalationReason;
-use camerata_api_types::review_view::{EngineCheckVerdictReq, EscalationBudgetReq, SampleSizeReq};
+use camerata_api_types::review_view::{
+    ClientTextChoice, ClientTextsReq, EngineCheckVerdictReq, EscalationBudgetReq, SampleSizeReq,
+};
 use camerata_worktracker::InMemoryStoryStore;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -187,6 +189,7 @@ impl Fixture {
             "standards": s.decisions.standards(pid),
             "edits": s.edits.list(pid),
             "added": s.edits.added(pid),
+            "client_texts": s.edits.client_texts(pid),
             "verdicts": s.engine_check.list(pid),
             "second_look_earlier": s.engine_check.second_look(pid, &self.earlier.id),
             "second_look_latest": s.engine_check.second_look(pid, &self.latest.id),
@@ -326,6 +329,13 @@ impl Fixture {
                 reason: "only reachable in tests".to_string(),
                 by: "reviewer".to_string(),
                 run_id: String::new(),
+            }),
+            "/api/projects/:id/client-texts" => json!(ClientTextsReq {
+                texts: vec![ClientTextChoice {
+                    shown: "It eases a compliance review.".to_string(),
+                    new: Some("It eases a review.".to_string()),
+                }],
+                by: "reviewer".to_string(),
             }),
             "/api/projects/:id/edits/split" => json!(SplitReq {
                 keys: vec![key],
@@ -553,6 +563,8 @@ per_route! {
     edits_split: "POST" "/api/projects/:id/edits/split";
     edit_reapply: "POST" "/api/projects/:id/edits/:edit_id/reapply";
     edit_discard: "POST" "/api/projects/:id/edits/:edit_id/discard";
+    client_texts_read: "GET" "/api/projects/:id/client-texts";
+    client_texts_write: "POST" "/api/projects/:id/client-texts";
     added_findings: "POST" "/api/projects/:id/added-findings";
     merge: "POST" "/api/projects/:id/merge";
     reviewed_report: "GET" "/api/projects/:id/reviewed-report";

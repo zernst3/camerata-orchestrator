@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-CURSOR-PAGINATION-1"
+
+# The rule's text: "Worth a note is only that lists of the same kind, for the same callers, are split in
+# different ways for no reason that shows." The rule calls this a matter of habit and names no severity,
+# so none is expected here (docs/design/rule-case-questions-batch-11.md).
+[[case]]
+id = "diary-by-page-number-among-cursors"
+rule = "ARCH-CURSOR-PAGINATION-1"
+expect = "finding"
+shape = "plain"
+note = "Every list of the phone app scrolls on without end, newest first, and goes on from the last id. Only the harvest diary takes a page number, and nothing shows why."
+places = [{ file = "tilth-and-row/tilth/api.py", marker = "@app.get(\"/harvests\"", span = 12 }]
+twin = [{ file = "tilth-and-row/tilth/api.py", marker = ".where(Harvest.member_id == member, Harvest.id < before)", span = 3 }]
+
+[[case]]
+id = "next-part-in-a-header"
+rule = "ARCH-CURSOR-PAGINATION-1"
+expect = "no finding"
+note = "This list names its parameter in another way and gives the next part as a link header. It goes on from the last id like the others."
+places = [{ file = "tilth-and-row/tilth/api.py", marker = "@app.get(\"/swaps\"", span = 20 }]

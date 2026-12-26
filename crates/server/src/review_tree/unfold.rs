@@ -103,6 +103,14 @@ fn copy_to_site(primary: &Finding, site: Place<'_>) -> Finding {
                 )
             });
     }
+    // The lines the survivor covers say nothing about another place.
+    if (&row.repo, &row.path, row.line) != primary_place(primary) {
+        use crate::ai_audit::agent_finder::reply::{
+            FINDER_END_LINE_CAPTURE, FINDER_START_LINE_CAPTURE,
+        };
+        row.captures.remove(FINDER_END_LINE_CAPTURE);
+        row.captures.remove(FINDER_START_LINE_CAPTURE);
+    }
     row.located = !site.consequence;
     row.also_matches = Vec::new();
     row.also_locations = Vec::new();

@@ -1,0 +1,40 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-CONFIG-CHECKED-AT-START-1"
+
+# The rule's text: "It is medium when a payment, a sign-in or a message to customers fails or goes wrong
+# without any error, and low otherwise." Only the office's own sheet
+# has the link here. In `right`, which both cases share, the mail has it too.
+[[case]]
+id = "sheet-links-to-the-own-computer"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "Without the setting the office's list of arrivals carries links to localhost, and nothing fails. No message to a guest has the address."
+places = [
+    { file = "wrens-nest-campsite/campsite/app.py", marker = "os.environ.get(\"PUBLIC_URL\"" },
+    { file = "wrens-nest-campsite/campsite/app.py", marker = "page = public_link(f\"/bookings/{guest['code']}\")" },
+]
+twin = [
+    { file = "wrens-nest-campsite/campsite/app.py", marker = "PUBLIC_URL = os.environ[\"PUBLIC_URL\"]" },
+    { file = "wrens-nest-campsite/campsite/app.py", marker = "return PUBLIC_URL.rstrip(\"/\") + path" },
+]
+
+[[case]]
+id = "level-of-the-log"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "no finding"
+note = "The default of the log level is right for the live app too."
+places = [{ file = "wrens-nest-campsite/campsite/app.py", marker = "logging.basicConfig(" }]
+
+[[case]]
+id = "error-service-only-when-set"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "no finding"
+note = "Without this setting the app runs and only sends no errors to the service."
+places = [{ file = "wrens-nest-campsite/campsite/app.py", marker = "if dsn := os.environ.get(\"SENTRY_DSN\"):", span = 2 }]

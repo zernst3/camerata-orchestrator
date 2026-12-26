@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isText(value, longest) {
+      return value is string && value.size() > 0 && value.size() <= longest;
+    }
+
+    match /offers/{offer} {
+      function isOffer(data) {
+        return data.keys().hasOnly(['plant', 'kind', 'area', 'text', 'by', 'byName', 'at', 'gone'])
+          && isText(data.plant, 80) && isText(data.area, 40) && isText(data.text, 600)
+          && isText(data.byName, 40)
+          && data.kind in ['seeds', 'cutting', 'plant']
+          && data.gone is bool;
+      }
+
+      allow get: if true;
+      allow list: if request.query.limit <= 30;
+      allow create: if signedIn() && isOffer(request.resource.data)
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.at == request.time;
+      allow update: if signedIn() && isOffer(request.resource.data)
+        && resource.data.by == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'gone']);
+      allow delete: if signedIn() && resource.data.by == request.auth.uid;
+
+      // One answer for each gardener. Only the two of them can read it.
+      match /answers/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid
+          || get(/databases/$(database)/documents/offers/$(offer)).data.by == request.auth.uid);
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['text', 'name', 'at'])
+          && isText(request.resource.data.text, 600) && isText(request.resource.data.name, 40)
+          && request.resource.data.at == request.time;
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    match /swapDays/{day} {
+      allow read: if true;
+    }
+  }
+}

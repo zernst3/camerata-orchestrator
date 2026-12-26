@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The rule's text: "every signed-in user may INSERT anywhere in a bucket where the folder decides whose
+# file it is, so users can store files in each other's folders. Medium." In the other case the policy
+# is for people without an account too.
+[[case]]
+id = "signed-in-uploads-into-any-folder"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Every signed-in user can store files in the folder of any pupil, and the folder decides whose recording it is."
+places = [{ file = "orchard-road-music/supabase/migrations/20260829100000_music_school.sql", marker = "create policy \"Pupils store recordings\"", span = 3 }]
+twin = [{ file = "orchard-road-music/supabase/migrations/20260829100000_music_school.sql", marker = "create policy \"Pupils store recordings\"", span = 6 }]
+
+[[case]]
+id = "auditions-without-an-account"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "People without an account send an audition with a form. The bucket limits size and type, and no policy lets them read or change the files."
+places = [{ file = "orchard-road-music/supabase/migrations/20260829100000_music_school.sql", marker = "create policy \"Applicants send an audition\"", span = 3 }]
+
+[[case]]
+id = "sheet-music-for-the-whole-school"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "All signed-in people of the school share the sheet music."
+places = [{ file = "orchard-road-music/supabase/migrations/20260829100000_music_school.sql", marker = "create policy \"The school reads sheet music\"", span = 3 }]

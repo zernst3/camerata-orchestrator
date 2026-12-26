@@ -399,6 +399,54 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 | `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`, in any letter case). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
 | `SEC-NO-GIT-STATE-MUTATION-1` | content | File content containing a git command that mutates working-tree state (`git stash`, `git reset --hard`, `git clean -f/-d`, `git checkout -- ` / `git checkout .`, `git rebase`, `git restore`, `git worktree remove`). Agents have no shell access but could encode these in a script. |
 
+**Whose value a long literal is (`crates/secrets/src/own_name.rs`).** The named-literal shape matches a
+credential name with a quoted text of 24 or more characters within 40 characters after it. Masking (for a
+model and for a client), the export's release gate and the write gate use every match. An inspection's rows
+(`match_lines_for_rule`, `match_lines_for_rule_in_file`) start from every match too, and leave one out only
+when its own line proves that the text is another field's value and that no other secret can stand there: in
+`{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to `x-api-host`. There is no
+list of what stays; what can't be shown stays. The proof has three parts:
+
+- **The text is what its own name says.** It is the whole value of a field, quoted, and it is a host name
+  under `host`, `hostname`, `domain` or `server` (with anything in front, as in `authDomain`), or the name of
+  a model under `model`. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
+  long run, or a UUID) is neither, whatever its name.
+- **Nothing is written out for any credential name on the whole line.** Its value is one of these: empty or
+  `null`; a placeholder (`${API_KEY}`, `{{ token }}`, `Bearer ${token}`); a known lookup of a setting
+  (`LOOKUPS`: `process.env`, `Deno.env.get`, `os.environ`, `getenv`, `env` and the like, with the setting's
+  name in capitals and no default other than an empty one); a number under a name that counts (`max_tokens`);
+  or a variable, that is, plain names joined by dots with at most two digits. A value that runs to the end of
+  the line proves nothing, since it can go on in the next one (`|| 'default'`).
+- **Nothing else on the line is written out, whatever its name is** (`writes_nothing_else`): no other text in
+  quotes that isn't empty (a field's name, an index, the setting's name in a lookup and a placeholder are none),
+  no comment, no number of four or more digits under a name that doesn't count, and no bare value where the
+  place is not certainly code.
+
+A bare word is a variable only where the file is certainly code (`own_name/language.rs`). That module reads
+JavaScript, TypeScript, Python and Go from the top of the file and knows their comments, texts, templates and
+patterns. No other kind of file has a certain place, and neither has a file that reads strangely (a text that
+is not closed, brackets that don't pair). In JavaScript and `.tsx` files reading stops at the first markup
+(JSX), so what stands behind it is not certain either.
+
+The price is that some harmless texts stay rows: a host beside any other text or long number
+(`region: 'eu'`, `port: 5432`) or beside a comment, a host in a Rust, Java, PHP, Ruby or Vue file whose key is a
+bare variable, one behind markup, one under `baseUrl`, a long table or bucket name, and one whose key goes
+through a call (`String(KEY)`). `tests/own_name.rs` compares the old rule with this one, line by line: a row
+that is gone needs its reason in the table, and a sweep of written out values (under a credential's name, under
+an unknown one, without a name and in a comment) over kinds of files, comments and texts checks that none is
+lost.
+
+**Values with dots in Terraform (`.tf`, `.hcl`, `.tfvars`).** For an inspection's rows and the write gate a
+value of words joined by dots is taken for a reference there (`var.db_password`, `random_password.x.result`)
+and left out. A quoted one is a text, so it is left out only when it holds no long random run
+(`has_long_random_run`: 16 or more letters and digits with at least three digits, some between the letters), or
+when it is a host name and every credential name in front of it ends in `domain`, `host`, `server`, `issuer`,
+`audience`, `url` or `uri` (`is_host_of_its_name`; also in a list and as a default in `coalesce`). That keeps lists of services,
+`depends_on`, an ARN reference, a class name (`com.acme.auth.OAuth2Client`) and a login domain quiet. What
+stays unseen there is a quoted secret with dots that is made of words only (`"correct.horse.battery.staple"`),
+or whose random part is shorter than 16 characters, holds fewer than three digits or has them only at its start
+or end. Masking does not go by the file and hides all of these.
+
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
 `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`,
 `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`,
@@ -2308,10 +2356,10 @@ refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 **The framework wording contract (#487).** The client package never says a client is compliant
 or certified with a framework, by construction. The contract lives once, in
 `crates/rules/src/frameworks/wording.rs`:
-`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+`FRAMEWORK_CLAIM_WORDS` (reported everywhere: compliant, compliance, noncompliant, certified,
 certification, certify, conformity, conforms, conformant and accredited, whole words with case
 ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
-passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+passes, approved, audited, adheres and aligned with, every form, reported only in a sentence that
 names a framework of the registry by its id, its name or a reference in one of its forms; a
 sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
 break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
@@ -2344,16 +2392,55 @@ is excused wherever it stands. A name that is only a contract word (a repository
 `compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
 an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
 nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
-rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the warning
 names the word and the name and says how to fix it: for the client's name, give the fuller name
 in the inspection's settings; for another name, write it in code form in a sentence the
-operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+operator wrote, or report it when the package wrote the sentence. To keep every package clear of it, the
 report disclaimer and the PDF footer say "not an assurance" where they said "not a
 certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
 its stage name `STAGE_DEEP` say the same), and the review tree labels the
 `arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
 The count surfaces drift test reads today's corpus version as the snapshot's own, since a rule
 wording change moves the corpus version (a provenance hash) and no count.
+
+**The contract warns at export and never blocks (2026-12-25).** The fixed texts, the templates and
+the rules are held to the contract by the tests of this repository
+(`the_shipped_fixed_texts_hold_no_contract_word`, the corpus test, `unwarned` packages in
+`framework_claims_tests.rs`). What is left at export time is text the AI or the reviewer wrote, which
+no test can see. `CheckId::only_warns` marks the check: its problems are `GateReport::warnings`, never
+`problems`, so the package is released. `crates/server/src/client_wording.rs` deals
+with the texts and never rewords one by itself:
+
+1. `words_to_change` lists every text with such a word: the findings, the rule groups and the
+   reasons of decisions a client reads. The same text in several places is one entry.
+   `GET /api/projects/:id/client-texts` answers the list.
+2. `POST /api/projects/:id/client-texts` records what the reviewer decided about each text: a new text,
+   or accepted as it is. The records (`ClientText`) sit in the project's edit file, append only, keyed by
+   the text itself, so one answer holds wherever the text stands and in the next inspection. They are
+   not `Edit`s on purpose: an edit counts as a decision on a critical or high finding, a change of words
+   must not. `ReviewedReport::with_client_texts` puts the new texts in, last of the overlay, so the
+   review screens show them too; accepted texts are left out of the check
+   (`ClaimContext::accepting`), in the words a file prints them in (`report_export::client_prose`).
+   A text the reviewer wrote in place of several is one text: a choice about it continues every one of
+   those records.
+
+**A long dash a person typed never refuses a package.** The check "client text style" still allows none
+in a client file, so what a person types is put into the package's punctuation on its way there, and the
+store keeps what was typed: a reason (`report_export::client_reason`), the name of a rule group
+(`apply_edits` in `report_export/overlay.rs`; the group's id is made from the typed name, so a decision on
+it stays), an edited text, and the texts of the export itself (`ReportOptions::put_client_punctuation`,
+called in `prepare_export_options` for the PDF and the package route and in `release_product_export` for
+`camerata inspect`). The client, the project title, the preparer and the brand are names, so
+`client_text::plain_name` puts a hyphen where the dash was and rewords nothing.
+
+The export route names the places that are left in the `x-camerata-words-left` header (`WordsLeft`),
+and `camerata inspect` and `camerata release-gate` print them. In the app the export button asks for the
+list first (`crates/ui/src/cockpit/export_words.rs`): a warning with **Review the texts** and **Export
+anyway**, and a window that edits or accepts each text or accepts all.
+
+The prompts that write client text name the words to avoid. In `tickets.csv` each source of a rule
+is a sentence of its own, so the title of one source never stands in a sentence with the framework
+another source names. A refused export keeps its whole answer under the button until the next one.
 
 **Framework references on each finding (#488).** A finding carries the `[[frameworks]]`
 mappings of the rule it counts under (`counted_rule_id`: the library rule a rule fit moved it to,
@@ -2391,7 +2478,7 @@ The review read model carries them on `SiteRow::framework_references`, a
 sent by the server so the sentence lives in one place) that is `None` and left out of the JSON for
 an unmapped row, so an unmapped row's wire form and its pane are byte for byte what they were. The
 composer's corpus is the inspection's snapshot (`review_corpus_with_problem`), never the live library. The
-Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
+old Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
 `GET /api/projects/:id/review/framework-references` (`SnapshotFrameworkReferences`: the run id,
 the disclaimer, every mapped rule of the snapshot by id with its references and every mapped row
 by site key with the rule it counts under), once per inspection, shared as context by
@@ -3266,7 +3353,7 @@ not call it before they are there.
 | Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
 | Screens | The Next.js app and pages routers, also of several apps below one package file |
 | Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas with their `@@schema` |
-| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Buckets | `insert into storage.buckets` and the Supabase settings: `config.toml`, `config.jsonc` or `config.json` (#1638), from the one file the Supabase command line reads |
 | Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) with each environment, the `schedule` of a GitHub workflow and `cron.schedule` in SQL |
 | Outside services | The libraries a file imports and the addresses in its requests, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
 
@@ -3510,8 +3597,9 @@ and `merge_semantic_groups` clusters same-rule findings that describe one proble
 The primary is chosen by `primary_rank` (the adopted corpus rule id beats an
 invented `AI-` id, a deterministic tier beats an AI tier); the absorbed rule ids
 become `also_matches`. Line 0 (file-level/uncited) findings are never merged.
-Verbatim snippet-based line resolution (`resolve_finding_lines`) corrects the
-model's approximate line estimates to actual line numbers from the code.
+Verbatim snippet-based line resolution (`resolve_finding_lines`) moves a
+finding that stands outside its snippet to the line the snippet starts on, over
+as many lines as the snippet has ("Where a quote stands" under "The evidence check").
 
 The merge is the hardest part of this pipeline, because its two failure modes are
 observationally identical from outside: an over-merge (three real sites collapsed
@@ -3845,7 +3933,14 @@ findings (`parse_sarif`, `parse_eslint_json`, `parse_ruff_json`, `parse_clippy_j
 a tool's path through their real paths when the plain prefix does not match, since on macOS a
 tool reports `/private/var/...` for a root given as `/var/...`); and `scan_tools/invoke.rs` runs the
 tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-tooling notes and
-`DISABLE_SEMGREP_ENV_VAR`). Every item is re-exported from `scan_tools`, so a
+`DISABLE_SEMGREP_ENV_VAR`). A tool's row has the tool's message as its snippet, which is part of its
+key; `scan_tools/code_line.rs` keeps the line of code it names beside it (the `code_line` capture,
+masked), and `camerata_api_types::snippet::code_shown` decides what the screens and the package show as
+code: never the message. The `snippet` of a tool's row in `json/inspection.json` and the CSV files is that
+line too, empty for an inspection saved before it was kept, and the message is in `detail`. A row that
+`report_export/unfold.rs` opens for a tool's rule, when the rule that headed the place is ruled out, takes
+the code of the row it came from. `SiteRow.found_by` says who found a row, from the producer the workbook's
+Source column reads. Every item is re-exported from `scan_tools`, so a
 `scan_tools::<item>` path names it wherever it lives.
 
 Mechanical rules reach the AI review too, and Camerata also gives the
@@ -4046,7 +4141,9 @@ A preview tool that failed or was skipped by client tooling, the `unrouted` row 
 never findings; `routing::unrouted_progress_reason`) and a dependency audit that checked nothing
 (`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
 end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
-after it ends. The UI shows `starting` as queued and `not_checked` as "not checked" with the reason
+after it ends. A declared tool that never started when its step is over (no private copy could be made,
+no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" (with an AI review the preview linters and the
+dependency audit run after it, and the panel says so) and `not_checked` as "not checked" with the reason
 and no findings count (`det_tool_row`), and the count line adds ", N not checked"
 (`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
@@ -4058,6 +4155,15 @@ of the picked batch mode. The `DeterministicProgress` component (`cockpit.rs`) r
 AI agent-activity drawer (overall done/total bar + per-tool rows) — the primary progress view in
 deterministic-only mode, where the AI drawer is empty. See
 `docs/decisions/2026-06-22_scan_ux_selector_and_det_progress.md`.
+
+**The AI review's own count.** `JobState::{done, total, not_run}` counts the parts of the AI review.
+The Engine finder counts its passes; the agent finder counts its pieces and the joints call through
+`FinderActivity::counting` (a stored piece counts as done at once, a failed one as done, one the
+spend limit or an outage kept from starting as not run). While the total is zero the progress line
+says that the local checks are running (`job_progress_label_for`), never "0/0 passes". It says so only
+while a declared tool still has to end (`local_checks_running`): the server declares every local
+check at the start of a run and none when they are switched off, and the line then says that the
+inspection has started.
 
 **Deep-report export is project-scoped (ROUTES-5).** Each `JobState` carries a `project_id`
 (captured from the active project at creation) and a `completed_at_ms` (stamped in `finish`).
@@ -4577,7 +4683,9 @@ the dependency-audit and file-limit lines (`coverage_gaps.rs`), the cover's coun
 names) and the template's fixed text (the dependency card, the dirty-tree note and the "Coverage, not
 reviewed in this inspection" card). Sentences written during the inspection and saved with the run:
 the preview tool's row detail (`scan_tools::parsers::preview_finding`), the observed-convention
-row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection.")
+row (`conventions.rs` and `ai_audit/routing.rs`, "Zero violations were observed in this inspection."; a
+saved row that still ends "Zero violations were observed this scan." is put in these words, or
+corrected where the convention is not followed everywhere, when the inspection is read)
 and the two runtime feed notes (`runtime_audit.rs`). The Supabase RLS checker's note on a
 platform-managed table (`camerata-checks` `supabase/rls_checker.rs`, "This inspection cannot confirm
 the live RLS state ...") becomes the row's detail word for word, so it says "inspection" too (PR 1123
@@ -5299,7 +5407,9 @@ check's feedback line. If the second reply fails too, the better one ships and t
 recorded on the row as a review flag: `precondition_added`, `unverified_name:<token>` (detail),
 `fix_ungrounded`, `contradiction`, `methodology_leak` (fix). The flags of a row are one sorted JSON
 list in the `review_flags` capture (`crate::review_flags`), a bookkeeping key like
-`evidence_unverified`. "Better" means: for the detail, a reply that adds no precondition and drops
+`evidence_unverified`. The review screens and the workbook's Review groups sheet show a flag in words
+(`camerata_api_types::flag_words`); the machine files and the workbook's own Review flags column keep
+its name. "Better" means: for the detail, a reply that adds no precondition and drops
 fewer names (when every reply adds one, the scan's own statement plus the checked fix direction
 ships, the engine's existing text); for the fix, a reply that is not worse than the rule's authored
 fix (a fix that contradicts its detail or describes the tool is worse; if the rule has an authored
@@ -6533,7 +6643,7 @@ the dependency audit, the clone advisory, and every AI-tier row. `ScanReport::se
 producer missed and warns when it had to; `report_export::sanitize_finding_text` now also covers
 `fix_specific`, `also_locations` and `calibration_rationale` (the gap the sweep exports leaked
 through). Fingerprints and finding keys therefore hash the redacted snippet, and
-`scan_cache::MANIFEST_VERSION` is 2 so every raw cache is purged on first load.
+`scan_cache::MANIFEST_VERSION` went to 2 so every raw cache is purged on first load.
 
 **Model prompts.** `files_for_model` (flag `model_prompt_redaction`, default ON, operator-only,
 read from the environment variable `CAMERATA_FEATURE_MODEL_PROMPT_REDACTION` only, never from
@@ -6589,7 +6699,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
 | 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, is a warning beside the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form) and the texts the reviewer accepted. The one check that never refuses. Skipped for an internal package. |
 | 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
 | 23 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
@@ -6659,8 +6769,8 @@ kept. Inside a pass the workbook is parsed once for the checks that read it
 (`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
 secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
 closed up: the second and third search now read only the strings that differ (`only_changed`). The
-judge is a test: `a_bad_package_is_refused_as_the_gate_before_refused_it` holds the gate to the old
-path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
+judge is a test: `a_bad_package_is_refused_as_before_and_a_claim_is_only_named` holds the gate to the
+old path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
 pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
@@ -6679,7 +6789,7 @@ file and an unexpected one). `<stem>` is `camerata-inspection-{repo}-{sha}`.
 | `<stem>.pdf` | the report to read first: cover, executive summary, scorecard by area, severity by effort matrix, the problems with citations and fixes, what is healthy, the dependency snapshot and how the inspection was done. Ruled out problems are left out and counted once in the methodology section. |
 | `<stem>-findings.xlsx` | the working list for the engineers: Start here, Glossary, Fix plan, All problems, Needs a decision, Your conventions, Departures, Dependencies, Rules checked, Ruled out and Not checked; for reviewers All source rows, Reviewer decisions and How problems were grouped (the names are `xlsx_export/vocabulary.rs`; a several repo project adds the Patterns across services sheet) |
 | `json/inspection.json` | every row that was not ruled out, of every kind, wrapped with the report's summary counts. For scripts and CI. |
-| `json/decisions.json` | every decision record the report was reviewed with |
+| `json/decisions.json` | every decision record the report was reviewed with. The reason of a false positive, and of an accepted risk the client confirmed, is printed in every client file with its dashes written as other punctuation (`report_export::client_reason`); the store keeps what was typed |
 | `README.txt` | what each file is (`product_export_readme`) |
 | `manifest.json` | the list of files with a checksum for each, written last over the final bytes (it never lists itself), and the provenance |
 | `csv/<dataset>.csv` and `json/<dataset>.json` | one pair for each of eight datasets (`DATASETS`): `all-findings`, `deviations`, `conventions`, `not-assessed`, `dependencies`, `false-positives`, `coverage`, `rules-applied`. `all-findings` holds the same rows as `json/inspection.json`, flat. |
@@ -6790,7 +6900,7 @@ for is a failed part (#1159); a deterministic-only run plans no AI part and ends
 | Merge | Same-rule same-place dedup (`dedup_findings_keep_max_severity`), then `collapse_identical` (identical rows fold into a survivor and stay on its `flagged_by`), then `group_semantic` (writes `group_path`, `group_role` and `possible_duplicate_of`, removes nothing). Section 6l. | none |
 | Severity bounds | `apply_scan_severity_bounds` (section 6h) | none |
 | Fix stage | One concrete fix per row (`generate_fix_specifics_in`). Runs as batches when the run is a batch run. The rule's own authored fix replaces a fix the checks turn down, and the row is labelled a Standard fix (section 14). | the fix model |
-| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
+| Evidence check | Open each row's file and look for the quoted code within 3 lines of its line, then in the whole file: a row whose code stands elsewhere moves there. A row where it is not found is marked `evidence_unverified` and held, never dropped ("The evidence check" below). | none |
 
 ### Where each stage is documented
 
@@ -6874,8 +6984,9 @@ survivor's rule, still gives every merged rule a fix, with no model call.
 quoted snippet it opens the file from the scanned tree and asks whether the snippet, with whitespace
 normalised (every run of whitespace becomes one space, ends trimmed), occurs within
 `EVIDENCE_WINDOW_LINES` (3) lines of the row's cited line, on either side. The model counts lines badly,
-so one or two lines off is the usual honest error; further than three the quote is not where the row
-says. A row where it does not is marked with the `evidence_unverified` capture (a sentence saying why).
+so one or two lines off is the usual honest error. A line inside a longer quote is near it too. A row
+further off is moved to where its quote stands (below) and asked again. A row whose quote stands nowhere
+keeps its line and is marked with the `evidence_unverified` capture (a sentence saying why).
 It is held for review, never dropped, and its text is never changed. The release gate refuses to export
 it without a reviewer decision (section 6c, check 7).
 
@@ -6888,6 +6999,58 @@ deterministic rows only). A file that was not among the scanned files (over the 
 unchanged on an incremental run) is opened from disk up to 8 MiB. An absorbed site (`also_locations`) is
 checked too, and a failing one marks its row. A collapse never launders the mark: the survivor takes it
 (section 6l). The counts go to the ledger (`record_evidence_check`).
+
+**Where a quote stands** (`onboard/evidence_check/quote_place.rs`, `locate`). `resolve_finding_lines`, the
+check of a row and the check of an absorbed site all ask it. It tries, in this order:
+
+1. the quote letter for letter on one line;
+2. the whole quote over as many lines as it takes, compared as above: whitespace normalised, against the
+   file as it is and as it is redacted;
+3. a quote with parts left out. A line that holds only `...` or `…` stands for code the model skipped.
+   Dots on a line with anything else are code. A file that really has a line of dots, such as the body of
+   a Python stub, is matched by the second form.
+
+| Limit | Value | Why |
+|---|---|---|
+| A quote looked for over several lines, and each part of one with gaps | at least 12 characters with 8 letters or digits | A bracket or `as $$` stands in every file and proves nothing. `security definer` is long enough. |
+| First to last line of a quote with gaps (`MAX_LINES_WITH_GAPS`) | 60 lines | A function of the usual length with its grants. Parts further apart are not evidence of one piece of code. |
+
+Every part has to be in the file word for word, in the quoted order, and no part may cut a word. One part
+that is altered, missing or too short holds the row.
+
+The parts also have to belong to one statement (`onboard/evidence_check/one_statement.rs`), because the
+head of one policy above the condition of the next is word for word in the file and still false. The
+lines that were left out are read for this. A database statement goes on until its semicolon, or until a
+line that begins another one; a body in dollar quotes is part of it. Any other statement goes on over
+the lines indented further than its first line, and over a line at its own indentation that begins with
+a bracket or an operator, and ends with the brace that closes it. When the quote shows one statement
+inside another, such as a class and a method, the innermost one that holds the last line before the gap
+counts, and an annotation such as `@Public()` belongs only to the line below it. A part may also start with the next
+statement of the same indented block, when it shows that line from its beginning and the two do not
+begin with the same two words. Everything else is held, also where it would be true: a table and a grant
+below it with a gap between, or a function whose body is not indented.
+
+Of several places the nearest to the cited lines wins, counted from the lines the quote covers, so a
+place inside the range the finder named comes before a copy just above it. A row whose line is one of
+these lines keeps it: the model names the line at fault and quotes the function around it, and the fix
+writer is shown the code around that line. Only a row outside its quote moves, to the line the quote
+starts on. When the quote starts inside the lines the finder named, the row still covers all of them:
+the first line is kept in `finder-start-line`, which `row_range` reads, and the end line in
+`finder-end-line`. The end line stays when the named lines and the quoted ones overlap, and moves along
+with the line when they do not, so it is never before the line. The named lines do not vouch for a
+quote: they only say where the nearest place is looked for.
+
+A row moved by the second or third form keeps the line the model named in `quote-moved-from`, a
+bookkeeping capture that no client file shows. The merges read it: two findings of one function often
+quote all of it, so standing at one line since the move does not make them one finding (section 6l).
+The line is not part of a finding's key (`site_key`), so decisions still find their row.
+
+The check says that the quoted words stand in the file, in one place. It does not read what the finding
+says about them, and it cannot know whether a line that was left out changes their meaning.
+
+A saved inspection keeps the lines and marks its own scan gave it. Opening or exporting it again looks for
+nothing new in the whole file, so a row held then for a quote that would be found now still needs its
+decision, or a new scan.
 
 ### The export re-check (`export_recheck.rs`, #559)
 
@@ -7224,7 +7387,21 @@ recorded", never zero. It has two sources, read separately:
   files read and not read by skip reason (files in scope = read + not read; coverage = read over in
   scope), the language count, and the ledger's stage figures (calls, tokens in, out and cached with the
   cache hit share computed as `StageUsage::cache_hit_share` does, models, busy time, first and last
-  call, batch wait);
+  call, batch wait). When a part over files failed or never ran (`failed_passes`, never a
+  `scope_note`), the files it names, each counted once, are taken off the coverage and the "Files
+  read" line says how many they are. The coverage line then names the parts (`NotReviewed::of`). A
+  part counts by its number or by its name (`api_types::failed_part::is_over_files`), never by the
+  number alone and never because it names files: `files_not_reviewed` says how many files were NOT READ and is zero for
+  a part that read its files and gave no usable answer ("output not usable", "rules not answered",
+  "rules not completed"; not every rule looked at those files) and for a repository that could not
+  be read. With a part over files that names none (a repository not read, the joints between parts)
+  the line states no share. A step over results (estimates, fix texts, the calibration, the
+  group review) and a local check leave the coverage as it is, also when the step names files: those
+  are the files of the results it did not get to, and the finder has read them. The zeros stay zeros for every other reader: the
+  completeness check of a Rescan (`ai_review_complete`), the coverage lines of the exports and the
+  rewrite advisory. A part whose output was not usable names its files for this panel and the
+  failure report only: the advisory does not count them and the set-aside of its replies goes by
+  the repository (`finish_failure_of`);
 * `GET /api/inspections/:id/figures` (read-only, `run_store::figures::record_figures`, the shared type
   `camerata_api_types::run_figures::RunRecordFigures`): the wall clock summed over the run's session
   segments (first run and each resume) and the session count, and per batch stage how many batches
@@ -7239,7 +7416,7 @@ recorded", never zero. It has two sources, read separately:
 Agent roles group the stages (no role is recorded on its own; `STAGES` in `ui-core/src/run_figures.rs`):
 Finder = scan, finder and deep tier; Reviewer = calibration, group review, rule fit, duplicate check and clone
 judge; Writer = alternatives, detail and fix. No path, code, finding, batch id, run id, repository or
-language name reaches the panel or its copy.
+language name reaches the panel or its copy: `NotReviewed` keeps counts and part names only.
 
 ### How a failure is treated
 
@@ -8074,10 +8251,10 @@ and every repository read, each difference gets a second look, and a confirmed o
   some from the repository, the line says that the code does not show where the component comes from.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
   these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
-  framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
-  `supabase/config.toml`. Every other address "may be another project", and the queries of its client are
+  framework's prefix), one on the developer's machine, and a host that is a `project_id` in the Supabase
+  settings (`config.toml`, `config.jsonc` or `config.json`, also below `remotes`). Every other address "may be another project", and the queries of its client are
   not compared. A fixed address beside edge functions alone is such an address.
-* **Two projects in one repository.** Each host belongs to the folder of the `config.toml` that names it, and
+* **Two projects in one repository.** Each host belongs to the folder of the settings file that names it, and
   a client without a host of its own to the project it stands beside. `Query::database` holds that folder. A
   name that is only in the files of another project is no difference: it stays open and says where it is.
 * **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
@@ -8396,7 +8573,11 @@ writes its problems as before and `leads-answers.json`.
 
 Every lead is answered one of two ways: "covered by problem n", or a new problem. A lead no answer
 settles becomes a problem needing a decision (rule `AI-OPEN-QUESTION`, severity from the lead, else
-medium) at the lead's place, so a lead is never dropped. A joints call whose number for a problem
+medium) at the lead's place, so a lead is never dropped. Its headline is the first sentence of what the
+lead says is wrong (a full stop after "e.g." or "vs." does not end it), and the explanation says that no
+later step settled it (`agent_finder/unsettled.rs`). An inspection saved with the older headline, the same
+one for all of them, gets the problem as its headline when it is read, and keeps its whole text beside it,
+so a headline the reviewer wrote does not hide the problem. A joints call whose number for a problem
 clashes with a reported one is renumbered above the highest in use. The joints call waits while any
 part has failed: the run is incomplete already, the leads still become problems needing a decision;
 the resume pays for the call once. A repository that is one piece makes no joints call.
@@ -8459,8 +8640,10 @@ problems never reads as one cause. Then:
   severity stands for the first rating). The cited rule that allows the highest severity is the
   row's rule. A note of the run names every problem whose severity changed. After
   that the minimum of the row's rule raises it and its maximum lowers it, as for any other row. Only
-  a row in a test file that is not about a secret is not raised (`rule_minimum_is_guidance`),
-  because the engine holds it at low on purpose. The unauthenticated access floor (R-8) stays,
+  a row in a test file is not raised (`rule_minimum_is_guidance`), because the engine holds it at low
+  on purpose. Two kinds of rows in test files are not held at low and keep their severity: a secret,
+  and a row of a library rule about tests (`is_test_rule_row`: a test that is switched off or checks
+  nothing), whose faults are in test files by nature. The unauthenticated access floor (R-8) stays,
   but not for a row that only asks: an open question (`AI-OPEN-QUESTION`) or an `unsure` problem keeps
   the severity it was given, and never less than its rule's minimum. A further place of a problem
   that can't be found in the file is such an open question, with the severity of its problem after the
@@ -8549,6 +8732,7 @@ Operator side only. None of these is in any export.
 | `finder-rooms/` | the run folder | the CLI transport's rooms |
 | `finder-traces/` | the run folder, internal CLI runs only | the stream records of each call |
 | `cost_checkpoint.json` | the run folder | the latest cost checkpoint |
+| `run_spend.json` | the run folder | what the whole run has spent so far, a failed call whose reply was not kept included; a resume counts it against the spend limit |
 | `preflight_plan.json` | the run folder | the plan the pre-flight priced, kept once when the run starts; a resume prices the pieces it leaves from it |
 
 `--compare-with <state folder>` reads every `*.finder-run.json` in that folder, or when there is none
@@ -8597,8 +8781,8 @@ for this section. The agent finder has no incremental mode of its own: its check
 
 ### The rows in Settings
 
-The review screen has five lanes: Tree, Escalations, Engine Check, Flat view and Settings
-(`crates/ui/src/cockpit/review_shell.rs`). The Settings lane (`crates/ui/src/cockpit/review_settings.rs`,
+The settings of the review open over the table from the gear in the progress line or with `S`
+(`crates/ui/src/cockpit/review_shell.rs`). The panel (`crates/ui/src/cockpit/review_settings.rs`,
 words in `crates/ui-core/src/review_settings.rs`) has a "Stage models" block with seven model rows,
 then a separate "Finder" row, then the "Escalation formula" and "Engine Check" blocks. The words
 under the rows are the UI's own: "Models come from this project or a CLI flag, never the
@@ -8711,7 +8895,7 @@ the operator turns it off, and every `camerata inspect` unless `--internal` is g
 
 ### How to run a project with Opus 5.5 as the finder and the group reviewer
 
-In the app, on the project's review screen, open the Settings lane and set three rows:
+In the app, on the results of an inspection, open the settings (`S`) and set three rows:
 
 1. Finder: "Agent (one model reviews each part)".
 2. Finder model: Opus 5.5.
@@ -8880,7 +9064,7 @@ The outlier reasons (`OutlierReason::ALL`): `severity_raise_held`, `different_ob
 decimals and whole number arithmetic (`EscalationBudget::compute`). Defaults: **1.0** escalation per
 1,000 counted lines and a floor of **20** (`DEFAULT_ESCALATION_RATE_PER_KLOC`,
 `DEFAULT_ESCALATION_FLOOR`). The command line flags are `--escalation-rate` and `--escalation-floor`.
-In the app the Settings lane has "Rate per 1,000 lines" and "Floor", whose limits are
+In the app the review settings have "Rate per 1,000 lines" and "Floor", whose limits are
 `ESCALATION_RATE_MAX` 10 and `ESCALATION_FLOOR_MAX` 1,000. Apply re-marks the line from the stored
 candidates and makes no model call.
 
@@ -8971,6 +9155,70 @@ part is one part for the whole run, after every repo's rows are in.
 
 ---
 
+### The one table of an inspection (#1624, #1592)
+
+The Inspection page shows one list. `InspectionView` (`crates/ui-core/src/inspection_views.rs`) is
+the registry of the buttons over it: label, slug, tooltip, digit, the kinds of findings it holds and
+what a tick there means (`TickMeans`, so a rule tick is never a triage tick). The parts:
+
+| Part | Where | What it does |
+|---|---|---|
+| `ViewControl` | `crates/ui/src/cockpit/one_table.rs` | One signal says which button is on. The buttons, the digits, the palette, the export panel's doors and the rule hub write it. `App` provides it. |
+| `ViewCounts::of_lists` | `inspection_views.rs` | The number on a button: the rows its list shows. The Queue's number is the table's own once it has read its rows (`queue_rows`), because a reviewer may have added some. |
+| `KeptTable` | `one_table.rs` | The table's state (filters, open groups, ticks, cursor, prompt, undo clock, scroll), held by the page. It is dropped for another project or inspection. |
+| `ViewState` | `crates/ui-core/src/tree/views.rs` | The filters of the table: status, held, chips, severity, kind, Engine Check sample, area and search. `surface` says which button's rows the table is over; it is not a filter the reviewer set. `filters_against` names what hides a row. |
+| `facets` | `crates/ui-core/src/tree/facets.rs` | The numbers beside the filters: what a press would show with the others as they are. `index_over` takes the rows of other buttons out of the group counts. |
+| `unshown` | `crates/ui-core/src/tree/unshown.rs` | The guard of a group decision: the critical, high and unsure rows it would write that are not on the table. With one, the press opens them and decides nothing. An order without groups shows no group, so there the press switches to Area first and opens it. `kept_major` names the rows **Apply to them too** would replace. |
+| `PageWrites` | `crates/ui/src/cockpit/tree/writes.rs` | Every write of the table. It runs in the root scope, so it ends whatever is on the page, and its answer goes into `KeptTable`: the Undo bar, the prompt, what is being saved. `changed()` has the table and its open groups read again, now or when the table is back. A write that got no answer ends only when the table was read again after it, or when that read has no answer within a minute. |
+| `run_to_the_end`, `LeftBehind` | the same | The same for a write whose answer belongs to a component: the side pane, a card of the Engine Check, the settings. The answer goes to the component while it is there and to a message when it is not. `run_to_the_end_of` names the project, for writes outside the review (a ruling, the rule options, adopted rules, the client name). **No write that an export reads goes through a plain `spawn`**: that ends with its component, and the export does not know of it. |
+| `WritesOut` | the same | How many of these writes are out, by project. The export (`scan/exports.rs`) waits up to five seconds for none and is refused with `STILL_SAVING` while one is: it reads what the server holds, and the decision queue has a decision only once it got no answer. |
+| `Saving` | `crates/ui-core/src/tree/after_decision.rs` | What was sent for each row and group. The same again is dropped; anything else for it is told that the first one is still being saved. |
+| `WaitingDecisions` | `crates/ui/src/review_io/waiting.rs` | Decisions on one row that the server did not answer. `HttpReviewSource` hands them to the project's `decision_queue` through `TableDesk` (`scan/decision_desk.rs`) and puts them on the rows it reads, so every way to decide a row is covered. Only the queue of the table's own project takes any (`is_of`). A waiting decision has a made-up id; once the queue has stored it, a press or an Undo on it goes to the record in force only if the queue stored that one itself (`stored_on`), else it is refused and the row is read again. One the server refuses keeps its reason (`Waits::refused`) and is sent again only when it is pressed again. |
+| `LoadedGroups`, `Kept` | `crates/ui-core/src/tree/loaded.rs` | The rows read so far with a stamp that changes with every write to them. The group counts and the numbers beside the filters are worked out once for a stamp and a view, not at every move of the cursor. |
+| `resume` | `crates/ui-core/src/tree/resume.rs` | What a table that mounts again keeps of the state it left. |
+
+* **The Queue's rows** are those of the review tree (`GET .../review/tree` and `/review/sites`) with
+  the kinds of `KindSurface::Queue`. The screen's own `FindingsTable` is not mounted.
+* **Conventions, No convention, Not assessed, Rule options and Patterns** still mount their own
+  components in the table's place, one at a time. A convention that has exceptions is a row of
+  Conventions and its exceptions are rows of the Queue, so the numbers of the buttons can add up to
+  more than the findings.
+* **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) revokes the
+  records that decide the row one after another, because taking one back brings the one before it
+  back into force. Nothing is deleted.
+* **No answer, and a refusal.** `ReviewSourceError::unanswered` tells them apart. A failure of the
+  server that gives its reason leaves nothing unknown (`outcome_unknown`): the reason is shown. A row decision with
+  no answer waits in the queue and is sent again; the store answers the same decision sent twice
+  with the record that is there. A refusal is said and nothing is kept. A row decision names the
+  record the row showed (`seen_decision`), so the store refuses one that would replace a newer
+  decision. A group decision with no answer is not queued: its plan may be out of date by then. Its
+  prompt stays open and the table is read again when the server answers. The same goes for a text of
+  a group, and for its Undo, **Take the group decision back** and **Apply to them too**, which have
+  no prompt and say it in a message. Every write of `HttpReviewSource` gives up after `ANSWER_LIMIT`
+  (60 seconds), so a server that hangs cannot hold every export back. A refused Undo has its own
+  words (`decisions::undo_refused`): there is a decision in the store, and it counts.
+* **Keys after a click on a row.** chorale's element has the keyboard then and stops every key. A
+  capture listener hands the page's keys to the region first (`keys::heard_keys`: the table's
+  commands, and every letter and digit for the buttons, `S` and the letter after `E`).
+* **The strip of numbers** is kept with the table (`KeptTable::keep_shell`), so it still has its
+  numbers when the table comes back while the server is away.
+* **The two question badges** of the markers column break between their words where the cell has at
+  least 74px and are one line with an ellipsis below that (a container query in the stylesheet).
+* **The old screens** (`crates/ui/src/cockpit/old_screens.rs`): the old findings table and the lane
+  tabs are on no screen of the product. Their code and tests stay until the rest of the lists are
+  rows of the table. A component test asks for them with `old_screens::for_this_test()`; a
+  click-through does with the file `CAMERATA_OLD_SCREENS_FILE` names, which only a build with the
+  feature `liveview-review` reads. The shipped build has no way to turn them on. Three things of the
+  old table are left out of the one table for good (owner, 2026-12-26): the order "Curated default"
+  (**Critical first** covers it), the separate Line column (**File:line**) and the "Full detail"
+  window (the pane).
+
+Tests: the unit tests beside each module, `crates/ui/src/cockpit/tree/one_table_tests.rs` and
+`crates/ui/tests/clickthrough/one_table.rs`, which presses every button and fails when a second list
+is on the page. The table over the decision store, with the server away, slow or its answer lost, is
+in `scan/decision_store_agreement_tests.rs` and the click-through `queue_store.rs`; groups, rule
+options and 10,000 findings are in `one_table_groups.rs`.
+
 ## 6h. What the review screen reads from the engine
 
 > Added 2026-11-18. The review screen (`crates/ui/src/cockpit/review*.rs`, words in
@@ -9015,7 +9263,7 @@ located row only), then the null location net (no path and line 0 becomes `info`
   bounds that are still the last things that moved the shown severity are listed: the walk goes back
   from the shown severity and stops at the first move that does not chain to it. A severity the
   reviewer set is the reviewer's own and shows no bound move.
-* For an agent finder row in a test file (except about a secret), and for a style linter row that is not a security check, the
+* For an agent finder row in a test file (except about a secret or under a rule about tests), and for a style linter row that is not a security check, the
   rule's minimum is guidance only (`rule_minimum_is_guidance`), so the floor is not shown and does
   not raise the row. Every other agent finder row is held to its rule's minimum.
 * A row either reviewer doubted is held at its severity, not raised (section 6g, `follow_reviewers`).
@@ -9041,12 +9289,12 @@ it has one.
 | Reason (label) | It fires when |
 |---|---|
 | `group_reviewer_doubt` ("Group reviewer doubts it") | the group reviewer marked the row an outlier for being a different object or a pattern that could be intentional, or disagreed downward (a lower severity, "not real" or "unclear" against stage 1's "yes") |
-| `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). |
-| `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
+| `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). Never for an outside tool's row: calibration never rates one, and its `needs-review` only says that its rule's text leaves the place open. |
+| `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret, and its rule is not about tests (neither a secret committed in a test nor a switched-off test is flagged for this) |
 | `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
 | `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: the unauthenticated access floor (R-8) lifted it. A raise to its rule's own minimum is no doubt. Never when the reviewer set the severity. |
-| `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row. |
+| `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row or an outside tool's row. |
 | `finder_unsure` ("Finder unsure") | an agent finder row the model marked `unsure`. The model's own `unsure_why` sentence follows the reason. |
 
 The flag also carries the row's own sentence for two reasons: the finder's `unsure_why` for
@@ -9350,7 +9598,7 @@ and remounts its body when it changes; the read only banner's **Open latest** se
 latest. The liveview mount takes `?inspection=<id>` on its page and hands it to the live connection
 (`crates/ui/src/liveview.rs`, `ws_path`).
 
-The export panel under the lanes (`AuditReportExportPanel`, `crates/ui/src/cockpit/scan/exports.rs`)
+The export panel under the table (`AuditReportExportPanel`, `crates/ui/src/cockpit/scan/exports.rs`)
 is a sibling of the shell, so it reads `OpenInspection` itself (`opened_inspection`): its export
 gate (`ExportGateHost { inspection }`, which builds `ReviewApi::http_for` when no screen shares a
 `ReviewApi`), the product export, the triage log and the deep report requests all carry the id. The
@@ -9805,9 +10053,9 @@ twin it is named.
 | Backend `api` or `cli` | project (`POST /api/projects/:id/backend`) | a brand new project starts on `api` (`ProjectBackend::for_new_project`). A legacy project file with no backend reads as `cli`. | `--backend` |
 | Client engagement | project (`POST /api/projects/:id/client-engagement`) | on for every new, imported or legacy project until the operator turns it off | `--internal` turns it off |
 | Run client tooling opt in | project, same route (`client_tooling_opt_in`) | off | `--run-client-tooling` |
-| The stage models and the Finder | project, Settings lane (section 6f) | section 6f | the model flags and `--finder` |
-| Escalation rate, floor, "May exceed the budget" reasons | project, Settings lane (`ReviewSettings`) | 1.0, 20, the seven reasons of section 6g | `--escalation-rate`, `--escalation-floor` (the reasons have no flag) |
-| Engine Check sample size | project, Settings lane | 50 (0 turns the first sample off) | none |
+| The stage models and the Finder | project, review settings (section 6f) | section 6f | the model flags and `--finder` |
+| Escalation rate, floor, "May exceed the budget" reasons | project, review settings (`ReviewSettings`) | 1.0, 20, the seven reasons of section 6g | `--escalation-rate`, `--escalation-floor` (the reasons have no flag) |
+| Engine Check sample size | project, review settings | 50 (0 turns the first sample off) | none |
 | Spend limit | scan screen, "Spend limit (USD)" (`max_cost_usd`) | blank: none | `--max-cost-usd` |
 | Scan model and calibration model | scan screen picks, over the project's | the project's, else the built-in defaults | `--model`, `--calibration-model` |
 | Mode `auto`, `parallel`, `sequential` or `batch` | scan request (`mode`) | auto: batch on the API backend, real time on the CLI backend | `--batch`, `--realtime` |
@@ -9939,6 +10187,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/rules/sha256-<hex>.json` | the rule snapshot: the parsed rules the run loaded, named by its pinned rule digest (section 14) |
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
+| `runs/<run-id>/run_spend.json` | what the whole run has spent so far, written after every paid call. It never goes down. `stored_usd_for_limit` counts it, so money that went to a failed finder piece still counts after a resume |
 | `runs/<run-id>/preflight_plan.json` | the agent finder's pre-flight plan (pieces, cost of one piece, joints calls), kept when the run starts so a resume can count and price the pieces it leaves (#576). Figures only |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
@@ -10065,20 +10314,16 @@ modeled, so a scan that skips rules costs less". The engine finder's figure pric
 calibration, group review, rule fit judge, duplicate check, fix and (when a clone rule is selected)
 clone judge models. The rule fit judge and the duplicate check are priced from the assumed
 problems: every problem the run estimate expects (`estimated_sites` for the agent finder) is priced
-as one invented id for the rule fit judge and one call for the duplicate check. The rule fit judge
+as one invented id for the rule fit judge. The rule fit judge
 sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at `RULE_FIT_INPUT_TOKENS_PER_CALL`
 (11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000) output tokens a call, plus the
-thinking allowance when its effort is raised above medium. The duplicate check's `plan_calls`
-sends one call for every file that holds a candidate pair, at most `DUPLICATE_CHECK_PAIRS_PER_CALL`
-(20) pairs a call, so the estimate prices one call per assumed problem and never fewer calls than
-the check can make. Each call is sized from the check's clip limits: two rows a pair, each row at
-most its clipped headline (`DUPLICATE_CHECK_HEADLINE_CHARS`, 200 characters), explanation
-(`DUPLICATE_CHECK_DETAIL_CHARS`, 700) and code quote (`DUPLICATE_CHECK_SNIPPET_CHARS`, 400), at 4
-characters a token, which gives `DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (13,000) input and
-`DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL` (2,000) output tokens a call. The duplicate check has no
-cap on candidate pairs per run. One known gap remains: a single file holding more than 41 rows can
-make more candidate pairs than the one call per assumed problem the estimate prices, because a
-file's pairs grow with the square of its rows, so the estimate can under-count that report. Each
+thinking allowance when its effort is raised above medium. The duplicate check is priced by what 21
+recorded runs needed (`DUPLICATE_CHECK_FIT`): a call for ten problems, of 4,100 input and 250 output
+tokens. The ceiling beside the estimate uses the highest figures of any of these runs
+(`DUPLICATE_CHECK_FIT_HIGH`). The check itself has no cap on candidate pairs, so a report with many
+rows close together in many files can cost more. Until 2026-12-25 every assumed problem was priced
+as one full call, many times what the check cost, and because the smallest spend
+limit the pre-flight accepts is built on the same figure, a sufficient limit was refused. Each
 stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
 backend's call overhead and cache write price when that backend runs. A model with no list price
 leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
@@ -10091,8 +10336,8 @@ finder stage alone). The group review, the rule fit judge, the duplicate check a
 (and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
 over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
 problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
-effort, at API prices. The rule fit judge and the duplicate check take one invented id and one call
-per assumed problem, priced at the token sizes of each call as described above, at
+effort, at API prices. The rule fit judge and the duplicate check are priced from these problems
+as described above, at
 `rule_fit_model` and `duplicate_check_model`. The agent finder writes each finding whole, so there
 is no calibration, alternatives or detail stage to price. The figure is their sum ("finder: agent.
 Estimated cost: about $T. The finder stage is about $F, most likely between $L and $H; the group
@@ -10742,12 +10987,38 @@ model at one line. Two rows collapse only when all of these hold:
    native rule. An `AI-` id is never in a native family, so only an identical `AI-` id shares one.
 3. They are at the same place (`same_place`): the same resolved line; or lines within
    `SEMANTIC_MERGE_WINDOW` (5) of each other where the snippets share a captured object or one snippet
-   contains the other. Two rows that quote no code are never the same place.
+   contains the other. Two rows that quote no code are never the same place. A row that was moved to the
+   start of a quote of several lines (`quote-moved-from`, "The evidence check") is one with another row
+   of the model only when the model named the same line for both or gave both the same title, so no
+   finding is lost with its text. With the row of a check, the line the model named has to be the same
+   place too. `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
-   same credential (`same_credential`), because a collapse lets one decision dispose of both.
+   same credential (`same_credential`), because a collapse lets one decision dispose of both. Standing on
+   one line shows that only when that line was named for both, not when a row was moved there; then the
+   quotes have to show the same credential.
 5. Both are eligible: a real line (not 0), `located` (the quoted code is in the file,
    `mark_located`) and not informational.
+
+A check's row and a reviewer's row of the same rule are also joined by the lines the reviewer names
+(`review_tree/check_and_reviewer.rs`), because a reviewer often quotes several lines, and
+such a row is not `located`. Its quote is looked up first, as the evidence check does it later: a row whose
+quote is not in the file at its place stays a row of its own, so the evidence check holds it. The two
+become one when the check's line is the reviewer's own line, or the only place of that check inside the
+lines the reviewer named (`finder-start-line` and `finder-end-line`, which stay on the row through the step
+that holds bookkeeping aside). They stay two when the quote starts below the first of these lines and does
+not show the check's line: then the reviewer means another fault of the same rule. A row that was moved to
+where its quote starts has no line of its own here: it is joined only to the one place of the check among
+the lines it named, together with the first line of its quote when that is at most `EVIDENCE_WINDOW_LINES`
+lines away. A row whose quote stands further off, outside the lines it named, is joined to nothing by this
+step.
+
+Condition 4 holds here too. Two secrets off the same line need the same credential. A reviewer's quote that
+shows the check's line, and no other place of the check, proves it, also for a password that shows no part
+of its value. Two quotes that show different credentials are not joined by this step on the same line
+either. Off the same line, rows whose detectors named different objects stay apart. A check's row takes in
+one reviewer's row this way, so two statements of the reviewer stay two. Lines that are
+only near each other, and not covered, are not enough.
 
 Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most
 `MAX_FOLLOWERS` (64) later rows inside the line window, so a hostile pile of rows stays linear. A miss
@@ -10758,7 +11029,9 @@ the comparisons.
 The survivor of a component is the row with the highest `survivor_rank`: kind actionability, asserted
 rank, a real secret over a placeholder, class, tier (deterministic floor, then the model, then an
 outside tool), severity, confidence, then the earliest row. The survivor takes the highest severity of
-the component (recorded as a severity adjustment), a fix from a folded source when it has none, and the
+the component (recorded as a severity adjustment), a fix from a folded source when it has none, the
+reviewer's explanation behind a check's own text when both report the same rule (with its reason, its
+business sentence and its last line, where the check's row has none), and the
 evidence-unverified and stage 1 marks of its sources (a collapse never launders a held row). Every
 folded source stays on the survivor in `flagged_by` with its own rule, tool, path, line and site key,
 so a decision on the survivor covers the source by key. The source row leaves the row list: the stage's
@@ -11075,7 +11348,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   open members and a closed one is carried by nothing. While the stored carrier heads the place it
   carries every other member, a rule ruled out alone included ("+N also match" counts it). The queue
   row, the carrier's `carries` and the carried rows' `carried_by` all read it, so the queue, the
-  tree's sites and the site detail agree. `review_view/promoted_tests.rs` pins the queue's answer in
+  tree's sites and the site detail agree. When the carrier is a dependency, whose rule and file are the
+  same for every package, `carried_by_package` names its package and version. `review_view/promoted_tests.rs` pins the queue's answer in
   `tests/fixtures/promoted_place_queue.json` (rewrite with `UPDATE_PROMOTED_QUEUE=1`), the file the
   app's queue test (`cockpit/queue/ruling_tests.rs`) drives.
 - **Exports** (`report_export/row_facts.rs`, `xlsx_export/sheets.rs::place_rows`): a row under a
@@ -11160,7 +11434,13 @@ same rule as finder problem 1.
   the place never counts for A or D.
 - **Second repo.** The group reviewer reads the rule across both repos and may put `shop-web` rows in
   the same rule group. The Fix is then split into one Fix for each repo (#612, section 6n), each naming
-  the other in Same change in. Patterns across services has a line for the rule only when it is
+  the other in Same change in by what it fixes, with its code beside it, also when
+  nothing is left to do in the other: the name of its rule group, or the title of a rule when that name
+  says nothing ("All", "No shared cause found") (`vocabulary::name_of_fix`). That rule is the one the row
+  heading the group in that Fix counts under (`rule_fit::grouping_rule_id`), not the drawer of the tree the
+  row is kept in, and a dependency is a "Known vulnerable dependency". With several rule groups it is
+  the one with something left to do whose worst problem is the most severe (`xlsx_export/fix_lead.rs`, which
+  the screen's `TreeView.fix_names` uses too). Patterns across services has a line for the rule only when it is
   Violated in one repo and Clean in another, so with both repos violating it has none.
 
 ---
@@ -12186,7 +12466,7 @@ the glossary says which list a column uses.
 | Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
 | Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
 | "src (2)" under Folders in the Fix plan | to do, or found when nothing is to do | of the fix, by folder |
-| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
+| "2 places with <what it fixes> (<code>)" under Shares places with in the Fix plan | to do | of the fix on the row, those the other fix has too (`shared_places`): never more than its own Places. One whole-file place against two lines of the file reads 1 on its row and 2 on the other |
 | Places on How problems were grouped | to do | under the area, rule, rule group or fix |
 
 `RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at
@@ -12508,7 +12788,7 @@ record: an operator who cloned the repo back by hand has source.
 | `GET /api/projects/:id/source/records`, `.../records/:record_id/text` | Records as JSON, and the plain-text proof ("Save record as .txt"). |
 | `POST /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
 | `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
-| `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id, or no job when nothing changed (`nothing_changed`) or only the rules did (`rules`, #1635). |
+| `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. A file that did not change is read again all the same when a row of a check or a linter there took in one of the reviewer (`joined_with_the_reviewer`): the check makes its row again alone, and the reviewer's severity and words are saved nowhere else. The run's notes say how many. Returns an ordinary audit job id, or no job when nothing changed (`nothing_changed`) or only the rules did (`rules`, #1635). |
 
 `POST /api/onboard/scan`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
 `/open-pr`, `POST /api/projects/:id/rescan-alternatives` and `POST /api/projects/:id/emit-local` pass
@@ -13325,6 +13605,21 @@ draft is the whole scan, and a key arrives about once a second); the timer itsel
 `RefCell` so a key does not re-render its readers. Restore replaces the log and keeps the session
 state (running or paused).
 
+*Run choices of a project.* The Inspection screen is taken down when another screen opens. What was
+chosen for the next inspection (checks, run mode, Full inspection, spend limit, Deep) is therefore kept
+for each project above it (`cockpit/scan/run_choices.rs`, `KeptRunChoices`) while the app is open. It is
+not saved: after a restart the field is blank again and a client inspection asks for a limit.
+
+*Typed text and late redraws.* The app redraws a text field after each key, and the framework
+applies that redraw one animation frame later. A key pressed in between used to be lost, because the
+redraw wrote the older text over it: rarely on a fast screen, often on a busy one or in a window that
+is hidden. `typing_guard.js` (`desktop_chrome::TYPING_GUARD_SCRIPT`, in the head of every page that
+shows the app) leaves out a redraw that only brings back a text the person has already typed past.
+Any other write goes through, also one that empties the field after Enter or a press. Once the field
+has lost the focus every write is the app's own (another row in the same field), also one with a text
+typed a moment ago. Click-through:
+`fast_typing.rs`, with every redraw 120 ms late.
+
 *Ordered draft saves.* The server replaces the whole draft blob on every save, so two saves in
 flight could land out of order and an older draft could undo a decision. The draft's auto-save now
 goes through ONE place, `save_onboarding_draft_ordered`, over `camerata_ui_core::save_queue::SaveQueue`:
@@ -13541,6 +13836,39 @@ are not compared: a full inspection uses them.
 
 Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs`, the
 `rescan-rules/*` gallery states and the click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
+
+### What a rescan says of a rule it did not read again (#1798)
+
+A rescan reads the changed files only. Findings of the other files are carried over, but a rule can
+have an outcome without a finding: it did not apply, the model saw it broken and called that no
+problem, or it was not checked in full. That outcome used to be lost, and a rule with no findings
+read as clean.
+
+- **What is kept.** `scan_ledger/carried.rs` has `RuleJudgment`, the outcome of one rule in one
+  repository. `ScanManifest.judgments` holds it for the ordinary incremental inspection, and
+  `client_source/rescan.rs` (`earlier_judgments`) reads it from the saved inspection for "Rescan
+  changes".
+- **How it is joined** (`onboard/earlier_rules.rs`). A repository with no change keeps each judgment.
+  In a changed one the judgment of the files read now is joined with the earlier one, and the less
+  clean of the two counts: "did not apply" holds only when both say it.
+- **Rows about the repository.** A row without a file, such as "no single way", was made from every
+  file. The review of a few files takes none away: a note that a rule had no file to read is no
+  answer, and a way seen in the changed files does not replace the row. It stands until a full
+  inspection. A problem found in the changed files is always added.
+- **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
+  file, and the rule is clean when nothing else was found, since the other files were looked at. A
+  rule that an inspection counted a problem for without a row to show it (`judgments_of`) stays
+  open, because nobody knows whether that problem is gone.
+- **A way without its example.** When the row that showed the way the repository follows is gone,
+  the rule is neither a problem nor clean, also when no file was read again for it
+  (`RuleJudgment::with_convention`).
+- **What was not recorded.** `RuleLedgerEntry.carried` says that the earlier part is open, either
+  "not clean before" or "not recorded". Such a rule is never clean, in no screen and no file of the
+  package, and says why. `IncrementalCarry.judgments_carried` marks a saved inspection whose carried
+  outcomes are complete. A rescan of an incremental inspection from before this change reads "not
+  recorded".
+- **Old files.** `MANIFEST_VERSION` is 4: an older cache is dropped and the next inspection reads
+  every file once. Saved inspections open as before.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 
@@ -15845,6 +16173,14 @@ warning only. **Export CSV** is the table's own (`ExportProposedRulesCsv`), whic
 passes to the panel as its child so it stays last in the same row. One key, on the block that holds
 both, remounts the pair when the repository in view or the custom rules change.
 
+**The box of a rule group.** chorale draws a group's checkbox and, when only some of its rows are
+ticked, sets the box's `indeterminate` property as the element mounts, so the box lagged one step
+behind each later tick. `CamerataTable` sets it itself after every render (`partly_ticked_boxes`,
+`sync_group_boxes_js`), inside a wrapper with an id of its own so two tables never touch each other.
+
+**A table with no row.** `CamerataTable`'s `empty_text` is what the table says when it holds no row at
+all; "No rows match the current filter" shows only when a filter hides rows.
+
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
 old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto
@@ -16056,6 +16392,9 @@ none, and the layer header reads "every rule: domain · scope · enforcement kin
 The `ChatBubble` component (`crates/ui/src/chat.rs`) is a floating overlay added
 in `crates/ui/src/main.rs` alongside `CockpitShell`. It is always rendered (not
 inside the cockpit nav) so it persists across tab switches.
+The two buttons float over the page, so every scrolling page keeps 88 px free at its end
+(`.page`, `.onboard`, `.govdev-main`, `.docs-body`, `.design-author-pane` in `style.rs`; the buttons
+reach 68 px up): nothing at the very end of a page stays under them.
 
 The terminal popup (`crates/ui/src/terminal.rs`) connects to
 `GET /api/terminal/ws?cwd=<path>` (issue #38 PTY+ws endpoint). Each WebSocket
@@ -17078,8 +17417,8 @@ do (decide the held rows in the app; `--recheck-saved` with a new `--export` for
 `--rerun-deterministic latest` resolves the same way. `--recheck-saved latest` keeps
 `run_store::resolve_run`, which counts a held run: finishing a held run is what a recheck is for. When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
-will be sent again, the estimate for the remaining work and what the stored calls cost (a spend limit
-counts it). A group review or an agent finder stored reply is replayed through the same code a fresh
+will be sent again, the estimate for the remaining work and what the stored calls cost and, when
+there is any, what went to calls whose replies were not kept (a spend limit counts both). A group review or an agent finder stored reply is replayed through the same code a fresh
 one goes through.
 
 **The resume estimate (#576, `run_store/resume_cost.rs`).** A run of the agent finder adds a line of
@@ -17225,6 +17564,17 @@ with the agent runs under `/api/runs`; the first cockpit build called `/api/runs
 release (the cockpit itself now calls the new ones). The scan screen offers the newest unfinished
 one on app start and when a project is opened (`cockpit/saved_inspections.rs`), through the same
 plan preview, resume request and `LoadingGuard` (`run_what_remains`) as the incomplete-scan banner.
+
+**What a project's card says.** The Projects home asks once for all projects:
+`GET /api/projects/inspections` (`server/src/project_inspections.rs`) answers by project id the number
+of repositories of the newest inspection of each kind (`running`, `complete`, `in_part`,
+`not_finished`; `api_types::project_inspections`). It reads the folder of runs once and copies no
+saved report (`InspectionStore::read`). The kinds are those of the list below, over every inspection
+and not a page of them; a run whose process works counts as running also when an earlier attempt of
+it saved a report. `ui_core::project_inspection::InspectionStand` turns the counts into the card's
+words and its number of repositories when the project has inspections and nothing onboarded yet;
+counts that could not be read say so and never read as "not yet onboarded". `DraftDialog` gives the
+words of the dialog over a waiting draft; the counts are read again when a project is opened.
 
 **Every inspection of a project, opened again (#1189).** `GET /api/projects/:id/inspection-history`
 (`inspection_history.rs`) answers one page of the project's inspections, newest first: the rows of the

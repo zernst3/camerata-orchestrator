@@ -3,8 +3,8 @@
 use super::*;
 use crate::delivery_notice::Delivery;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
+use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
 
-/// The html id of the Review tab's button (an expression, so a test can find it by it).
 /// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
 /// the same switch, so while it is open no triage view is lit.
 pub(in crate::cockpit) fn triage_tab_active(
@@ -15,6 +15,7 @@ pub(in crate::cockpit) fn triage_tab_active(
     current == st && !rule_options_open
 }
 
+/// The html id of the button that shows the one table: Queue, or the old screens' Review button.
 const REVIEW_OPEN_ID: &str = "review-open";
 
 /// The `data-control` mark of the **Retry** that reads the decision store again.
@@ -96,38 +97,42 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             .unwrap_or_default()
     });
     let finder = finder_now();
-    // Derive the project id once (empty string = no active project).
-    let project_id = active_project
-        .as_ref()
-        .map(|p| p.id.clone())
+    // The project of these results: the one they were given, whichever the server has open by now
+    // (another window may have opened another one), else the open one. Blank for none.
+    let project_id = project_here
+        .read()
+        .clone()
+        .filter(|id| !id.is_empty())
+        .or_else(|| active_project.as_ref().map(|p| p.id.clone()))
         .unwrap_or_default();
     // Scan mode (user-facing): "auto" (default: the server picks batch on the API backend),
     // "parallel" / "sequential" (forced real time), "batch" (forced batch), or "job" (async:
     // submit, walk away, poll). Job sends "auto", so it batches on the API backend too.
     // AUTO-SELECTED by the scan's scale; the user can override.
     let recommended_mode = recommend_scan_mode(&report);
-    let mut audit_mode = use_signal(|| recommended_mode.clone());
-    // Thorough calibration (#51): opt-in, costs more AI. Off by default.
+    // What the operator chose for the run, kept while another screen is open.
+    let mut run_choices = use_run_choices(&project_id);
+    let choices = run_choices.get();
+    let audit_mode = choices.mode.clone().unwrap_or(recommended_mode.clone());
     // Full scan: when ON, ignore the incremental cache and re-audit every file. Off by default
     // (so re-scans are incremental — only changed files cost AI tokens). The first scan of a
     // project is full regardless (no cache yet).
-    let mut audit_full_scan = use_signal(|| false);
+    let audit_full_scan = choices.full;
     // Spend limit (USD): blank = none. The run stops between passes once actual spend reaches
     // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
-    let mut audit_spend_limit =
-        use_signal(|| camerata_ui_core::scan::DEFAULT_SPEND_LIMIT_TEXT.to_string());
+    let audit_spend_limit = choices.spend_limit.clone();
     // Deep security review tier (#55): opt-in, the most expensive tier.
     // Runs three extra whole-repo passes (SOC-2 gap analysis, deep security audit,
     // threat model) after the standard audit and attaches the results as `report.deep`.
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
-    let mut audit_deep = use_signal(|| false);
+    let audit_deep = choices.deep;
     // The pre-flight of the inspection the operator asked for, and that inspection, held until
     // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
-    let mut checks = use_signal(|| camerata_ui_core::scan::inspection_run::ChecksToRun::All);
+    let checks = choices.checks;
     // pw/cockpit-ui Feature 5: feature-flag map. Controls per-feature affordances —
     // SOC-2 section visibility, deep-export scope. Fetched once on mount; degrades
     // gracefully (all flags default to false) when the server is old.
@@ -428,9 +433,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Why **Complete onboarding** was refused, with the rules it asks one option for.
     let mut complete_refusal = use_signal(|| Option::<CompleteRefusal>::None);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
+    // The status the old findings table is on. The draft has a field for it, so it is still read
+    // and written; the one table keeps its own statuses.
     let mut triage_view = use_signal(|| TriageState::Unresolved);
-    // The Queue's Rule options view (#800): the same table, one row per multi-option rule.
-    let mut rule_options_open = use_signal(|| false);
+    // The screens the one table replaced, for the tests that ask for them (never in the product).
+    let old = use_hook(super::old_screens::on);
     // How the Queue is cut (work order B.4). Saved in the draft beside `triage_view`, so a
     // reload comes back to the same cut. Lifted here so it outlives the table, which remounts
     // on a triage-view switch.
@@ -469,17 +476,35 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // THE REWRITE ADVISORY (INTERNAL ONLY): fetched each time the stats view opens, drawn in it.
     let mut advisory_panel =
         use_signal(|| Option::<camerata_ui_core::rewrite_advisory::PanelState>::None);
-    // Which kind surface is on screen (Pass 2 step 1). Session state, deliberately NOT
-    // persisted in the draft: it is a lens, not a decision, and the curator always wants to
-    // resume on the Queue. Adding it to `OnboardingDraft` would change a persisted wire shape
-    // for no curator benefit.
-    let mut kind_view = use_signal(|| KindSurface::Queue);
-    // The "Patterns across services" tab of a multi-repo project. It is an observation, not a
-    // kind of finding, so it is a lens of its own beside the kind switch and not a fifth kind.
-    let mut patterns_open = use_signal(|| false);
-    // The review tree lane (review UI spec sections 4 and 5): a lens of its own beside the kind
-    // switch, because it reads the server's review views and not this component's report. The
-    // export panel's `open` on a held row asks for it through `DoorRequest`.
+    // The one door to the stats: the table's strip has it, and so had the old Queue's.
+    let stats_project = project_id.clone();
+    let open_stats = use_callback(move |()| {
+        stats_open.set(true);
+        advisory_panel.set(Some(
+            camerata_ui_core::rewrite_advisory::PanelState::Loading,
+        ));
+        let pid = stats_project.clone();
+        spawn(async move {
+            let state = super::review::fetch_rewrite_advisory(&pid).await;
+            advisory_panel.set(Some(state));
+        });
+    });
+    use_context_provider(|| crate::cockpit::one_table::ReviewTimeDoor(open_stats));
+    // Which button of the page is on (#1624): the one signal, so two lists are never on at once.
+    // Session state, deliberately NOT persisted in the draft: it is a lens and not a decision, and
+    // the page always opens on the Queue.
+    let mut view_on = use_signal(InspectionView::default);
+    let mut view_counts = use_signal(ViewCounts::default);
+    let queue_rows = use_signal(|| Option::<usize>::None);
+    use_context_provider(|| super::one_table::ViewControl {
+        view: view_on,
+        counts: view_counts,
+        queue_rows,
+    });
+    // The one table's search, filters, open groups, ticks, cursor and scroll: held here, so
+    // another button and back finds the table as it was.
+    let kept_table = use_context_provider(super::one_table::KeptTable::new);
+    // The old screens' Review button. The page has none, and this stays off there.
     let mut review_open = use_signal(|| false);
     let door = use_signal(|| Option::<camerata_ui_core::tree::export::Door>::None);
     use_context_provider(|| crate::cockpit::tree::DoorRequest(door));
@@ -490,8 +515,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // The rows the release gate holds, shared by the export panel and the triage table.
     use_context_provider(crate::cockpit::export_gate::HeldRows::new);
     use_effect(move || {
+        // The export panel's `open` on a held row: its table goes on and takes the door.
         if door.read().is_some() {
-            review_open.set(true);
+            view_on.set(InspectionView::Queue);
+            if old {
+                review_open.set(true);
+            }
         }
     });
     // The rule library, for the titles the patterns tab prints (the report prints titles too).
@@ -509,7 +538,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             })
     };
     // THE RULE HUB (design §8): which (repo, rule) the hub is open on, and the Queue jump it
-    // can perform. Both session-local lenses like `kind_view`, and deliberately not persisted
+    // can perform. Both session-local lenses like `view_on`, and deliberately not persisted
     // for the same reason: an open modal is not a decision.
     let mut hub_open = use_signal(|| Option::<RuleHubRequest>::None);
     // The code viewer opens the hub with `H`, disarms its keys while it is up and takes the
@@ -568,7 +597,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // model serves both informational panels because a pick and an adoption write the same
     // thing by the same path (Q3).
     //
-    // Session state, like `kind_view` and `hub_open`, and deliberately NOT in the draft. The
+    // Session state, like `view_on` and `hub_open`, and deliberately NOT in the draft. The
     // openness record in particular must not be restored: "I opened this one" is a claim
     // about THIS sitting, and a stale one would quietly shrink the number the whole gate
     // exists to show.
@@ -581,6 +610,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // On mount, rehydrate this scan's audit / selection / dispositions / view from the saved
     // draft (only when it's the SAME scan). The `draft_loaded` gate keeps the save effect from
     // overwriting the draft with initial (un-rehydrated) state before the restore runs.
+    // A report that takes the place of the one shown (Run what remains) can have other rows: the
+    // one table reads them from the server and must be told.
+    let mut had_report = use_signal(|| false);
+    use_effect(move || {
+        let has = audit.read().is_some();
+        if has && *had_report.peek() {
+            review_refresh += 1;
+        }
+        had_report.set(has);
+    });
+
     let mut audit_w = audit;
     let mut repo_selection_w = repo_selection;
     let mut chosen_w = chosen;
@@ -619,6 +659,21 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
     // The sites in words (`path:line`), for those errors.
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
+    // The one table hands a decision the server did not answer to the same desk, and says on the
+    // row that it is not stored yet.
+    let waiting_changed = use_signal(|| 0u32);
+    // The writes of the table that are on their way: the export waits for them. The app holds them;
+    // these results mounted alone have their own.
+    use_hook(|| {
+        if try_consume_context::<crate::cockpit::tree::WritesOut>().is_none() {
+            provide_context(crate::cockpit::tree::WritesOut::default());
+        }
+    });
+    let table_desk = use_hook(TableDesk::default);
+    use_context_provider(|| super::one_table::Waiting {
+        store: std::rc::Rc::new(table_desk.clone()),
+        changed: waiting_changed,
+    });
     let desk_screen = DeskScreen {
         dispositions,
         availability: decision_availability,
@@ -630,6 +685,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         replaced: replaced_keys,
         stored: bridge_tick,
         refresh: review_refresh,
+        waiting: waiting_changed,
         toasts,
     };
     use_drop(move || {
@@ -656,6 +712,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             let (scan, shown) = (scan.clone(), shown.clone());
             let review_restore = review_restore.clone();
             let desks = desks.clone();
+            let table_desk = table_desk.clone();
             async move {
                 let draft = match read_onboarding_draft(&folder, draft_waits).await {
                     Ok(draft) => draft,
@@ -734,6 +791,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     DecisionDesk::open(desks, &folder, &project, desk_screen).await
                 };
                 desk.set(Some(opened.clone()));
+                table_desk.set(&opened);
                 opened.read(&draft_queue).await;
                 draft_loaded.set(true);
             }
@@ -751,6 +809,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             }
             // The export line reads the same store: a decision made in another window counts.
             review_refresh += 1;
+        },
+    );
+    // The one table writes to the store too, and this screen counts, exports and saves from its
+    // own copy: read the store again after every write.
+    super::queue_reread::use_reread_after_writes(
+        !old,
+        review_refresh,
+        draft_loaded,
+        move || async move {
+            let opened = desk.peek().clone();
+            if let Some(opened) = opened {
+                opened.read(&Default::default()).await;
+            }
         },
     );
     {
@@ -879,7 +950,56 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // and Process — so each is computed over `queue_findings`, not the raw set. Leaving the
     // informational rows in the disposition tally parked them as Unresolved forever, which the
     // Process gate blocks on.
-    let kind_counts = surface_counts(&findings);
+    let recommendations = audited
+        .as_ref()
+        .map(|a| a.recommendations.clone())
+        .unwrap_or_default();
+    let audit_stamp = audited
+        .as_ref()
+        .map(|a| a.provenance.started_at.clone())
+        .unwrap_or_default();
+    // The number on every button (#1624): the rows its list shows.
+    let counts = {
+        let mut counts = if old {
+            ViewCounts::of_surfaces(&surface_counts(&findings))
+        } else {
+            ViewCounts::of_lists(&findings)
+        };
+        // The table reads the server's rows, also those the reviewer added since: once it has
+        // read them its number is the Queue's.
+        if let Some(rows) = queue_rows().filter(|_| !old) {
+            counts.queue = rows;
+        }
+        counts.rule_options =
+            super::rule_options::multi_option_rules(&result_rules, &recommendations).count();
+        counts.patterns = audited
+            .as_ref()
+            .map(|a| &a.patterns_across_services)
+            .filter(|p| p.is_present())
+            .map(|p| p.count_with_titles(pattern_titles().as_ref()));
+        counts
+    };
+    use_effect(use_reactive((&counts,), move |(now,)| {
+        if *view_counts.peek() != now {
+            view_counts.set(now);
+        }
+    }));
+    let shown_view = view_to_show(view_on(), &counts);
+    // On the old screens the rule options were a view of the old table.
+    let options_on = shown_view == InspectionView::RuleOptions;
+    let old_queue = old && (shown_view == InspectionView::Queue || options_on);
+    // Another inspection's results: the page opens on the Queue.
+    let mut stamp_before = use_signal(|| Option::<String>::None);
+    use_effect(use_reactive((&audit_stamp,), move |(now,)| {
+        if now.is_empty() || stamp_before.peek().as_ref() == Some(&now) {
+            return;
+        }
+        let first = stamp_before.peek().is_none();
+        stamp_before.set(Some(now));
+        if !first {
+            view_on.set(InspectionView::Queue);
+        }
+    }));
     let queue_findings = findings_on_surface(&findings, KindSurface::Queue);
     // Kind-less rows are an ALARM (an unmapped emission path), surfaced as a red chip on the
     // Queue tab. Never hidden, never folded into Defect.
@@ -968,7 +1088,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         div { class: "job-progress-track",
                             div { class: "job-progress-fill", style: "width: {pct}%" }
                         }
-                        span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause)}" }
+                        span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause, local_checks_running(det_progress().as_ref()))}" }
                         // Multi-repo scans run ONE repo at a time, and the pass
                         // denominator grows as each repo is reached — so the agent
                         // activity below shows only the repo currently running, not all
@@ -1060,6 +1180,100 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             }
         };
     }
+    // The lists of the other buttons. Each is mounted alone, in the place of the table.
+    let informational = rsx! {
+        if shown_view == InspectionView::Patterns {
+            PatternsPanel {
+                view: audited
+                    .as_ref()
+                    .map(|a| a.patterns_across_services.clone())
+                    .unwrap_or_default(),
+                titles: pattern_titles(),
+            }
+        } else if shown_view == InspectionView::Conventions {
+            // The WHOLE finding set, not this surface's rows: per §13 the convention
+            // behind a rule's Deviation rows is adoptable too, and those rows live on
+            // the Queue. `adoptable_conventions` does the routing.
+            ConventionsPanel {
+                findings: findings.clone(),
+                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
+                model: adoption(),
+                busy: committing(),
+                only_unopened: unopened_only(),
+                on_clear_filter: Callback::new(move |()| unopened_only.set(false)),
+                on_toggle: {
+                    let rows = findings.clone();
+                    Callback::new(move |key: String| {
+                        // A convention that differs from the rule's default is off until
+                        // ticked, so the toggle goes through the convention itself.
+                        match adoptable_conventions(&rows).into_iter().find(|c| c.key() == key) {
+                            Some(c) => adoption.write().toggle_adopted_for(&c),
+                            None => adoption.write().toggle_adopted(&key),
+                        }
+                    })
+                },
+                // THE ONE WRITER of the openness record. Nothing else in this file
+                // calls `mark_opened`, which is what makes the dialog's "not opened"
+                // count a record of a gesture rather than an inference.
+                on_open: Callback::new(move |key: String| {
+                    adoption.write().mark_opened(&key);
+                }),
+                on_commit: Callback::new(move |repo: String| {
+                    commit_dialog.set(Some(CommitDialogState::open(
+                        KindSurface::Conventions,
+                        repo,
+                    )));
+                }),
+                // §13's "with a jump into the Queue". Byte-for-byte the rule hub's
+                // own jump (a column filter plus the kind switch), so there is one
+                // way to land on a rule's rows rather than two that can diverge.
+                on_review_exceptions: Callback::new(move |rule_id: String| {
+                    kept_table.show_rule(&rule_id);
+                    queue_rule_filter.set(Some(rule_id));
+                    view_on.set(InspectionView::Queue);
+                }),
+            }
+        } else if shown_view == InspectionView::NoConvention {
+            NoConventionPanel {
+                findings: findings_on_surface(&findings, KindSurface::NoConvention),
+                conventions: convention_records.clone(),
+                rulings_unread,
+                on_ruling: {
+                    let (folder, project_id) = (folder.clone(), project_id.clone());
+                    Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
+                        let (folder, project_id) = (folder.clone(), project_id.clone());
+                        rule_on(folder, project_id, (repo, rule), action, review_refresh, move |ruled| {
+                            if let Err(msg) = ruled {
+                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
+                            }
+                        });
+                    })
+                },
+                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
+                model: adoption(),
+                busy: committing(),
+                on_recommend: Callback::new(move |pick: RecommendationPick| {
+                    adoption.write().set_recommendation(&pick.key, pick.option_id);
+                }),
+                on_open: Callback::new(move |key: String| {
+                    adoption.write().mark_opened(&key);
+                }),
+                on_commit: Callback::new(move |repo: String| {
+                    commit_dialog.set(Some(CommitDialogState::open(
+                        KindSurface::NoConvention,
+                        repo,
+                    )));
+                }),
+            }
+        } else if shown_view == InspectionView::NotAssessed {
+            NotAssessedPanel {
+                findings: findings_on_surface(&findings, KindSurface::NotAssessed),
+                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
+            }
+        }
+    };
+
+    let project_missing = project_id.is_empty();
     rsx! {
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
         // toast, because it stays true for as long as the screen is open.
@@ -1079,15 +1293,21 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 button {
                     class: "btn-run",
                     "data-control": DECISIONS_RETRY_CONTROL,
-                    onclick: {
-                        move |_| {
-                            let desk = desk.peek().clone();
-                            spawn(async move {
-                                if let Some(desk) = desk {
-                                    desk.read(&Default::default()).await;
-                                }
-                            });
+                    onclick: move |_| {
+                        let desk = desk.peek().clone();
+                        // The project was asked for while the server was away: without it there is
+                        // no table to read.
+                        if project_missing {
+                            let mut project = active_project_res;
+                            project.restart();
                         }
+                        spawn(async move {
+                            if let Some(desk) = desk {
+                                desk.read(&Default::default()).await;
+                            }
+                            // The table and its counts are read again with it.
+                            review_refresh += 1;
+                        });
                     },
                     "Retry"
                 }
@@ -1169,7 +1389,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         queue_rule_filter
                             .set(hub_open.peek().as_ref().map(|r| r.rule_id.clone()));
                     }
-                    kind_view.set(surface);
+                    if let (KindSurface::Queue, Some(hub)) = (surface, hub_open.peek().as_ref()) {
+                        kept_table.show_rule(&hub.rule_id);
+                    }
+                    view_on.set(InspectionView::of_surface(surface));
                     hub_open.set(None);
                 }),
                 on_close: Callback::new(move |()| hub_open.set(None)),
@@ -1185,17 +1408,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             return;
                         };
                         let (folder, project_id) = (folder.clone(), project_id.clone());
-                        spawn(async move {
-                            match rule_on(&folder, &project_id, &req.repo, &req.rule_id, &action, review_refresh).await {
-                                Ok(()) => {
-                                    hub_open.set(None);
-                                }
-                                Err(msg) => crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    msg,
-                                ),
-                            }
+                        let standard = (req.repo, req.rule_id);
+                        rule_on(folder, project_id, standard, action, review_refresh, move |ruled| match ruled {
+                            Ok(()) => hub_open.set(None),
+                            Err(msg) => crate::toast::push_toast(
+                                toasts,
+                                crate::toast::ToastKind::Error,
+                                msg,
+                            ),
                         });
                     }))
                 },
@@ -1303,17 +1523,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 .map(|d| (d.answers.clone(), d.asked_repos.clone()))
                                 .unwrap_or_default();
                             committing.set(true);
-                            spawn(async move {
-                                let done = commit_adoptions(
-                                    &app_folder(),
-                                    &project_id,
-                                    &destination,
-                                    &adopted,
-                                    &answers,
-                                    &rules,
-                                    write_files,
-                                )
-                                .await;
+                            let left = crate::cockpit::tree::LeftBehind::here();
+                            let (folder, project) = (app_folder(), project_id.clone());
+                            let write = {
+                                let (destination, adopted) = (destination.clone(), adopted.clone());
+                                let answers = answers.clone();
+                                async move {
+                                    commit_adoptions(
+                                        &folder,
+                                        &project_id,
+                                        &destination,
+                                        &adopted,
+                                        &answers,
+                                        &rules,
+                                        write_files,
+                                    )
+                                    .await
+                                }
+                            };
+                            let written = move |done: Result<String, CompleteRefusal>| {
                                 committing.set(false);
                                 let (ok, msg) = match done {
                                     Ok(msg) => (true, msg),
@@ -1362,6 +1590,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                     },
                                     msg,
                                 );
+                            };
+                            crate::cockpit::tree::run_to_the_end_of(&project, write, written, move |done| {
+                                left.hear("Adopted rules", done.map(|_| ()).map_err(|r| r.message));
                             });
                         }),
                     }
@@ -1406,7 +1637,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 // The viewer lives in the Queue, so the door only exists while
                                 // the Queue is the surface on screen. The modal closes; the
                                 // Queue aims its cursor at this finding and opens the viewer.
-                                on_open_viewer: (kind_view() == KindSurface::Queue).then(|| {
+                                on_open_viewer: (old && view_on() == InspectionView::Queue).then(|| {
                                     let key = finding_key(&f);
                                     let mut req = viewer_request.0;
                                     Callback::new(move |()| {
@@ -1478,32 +1709,36 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "scan-stat-n", "{report.repos.len()}" }
                     " repos"
                 }
-                span { class: "scan-stat",
-                    span { class: "scan-stat-n", "{headline.total}" }
-                    " findings"
-                }
-                span { class: "scan-stat",
-                    span { class: "scan-stat-n high", "{headline.high}" }
-                    " high severity findings"
-                }
-                span { class: "scan-stat",
-                    span { class: "scan-stat-n high", "{headline.enforced}" }
-                    " enforced (new)"
-                }
-                if headline.preview > 0 {
+                // Before an inspection there is nothing to say about findings, and the files are
+                // the ones Propose rules found: nothing has been inspected yet.
+                if audited.is_some() {
                     span { class: "scan-stat",
-                        title: "Found by rules that are not enforced until they are wired into CI. They are open findings: nobody waived them.",
-                        span { class: "scan-stat-n", "{headline.preview}" }
-                        " preview (not enforced yet)"
+                        span { class: "scan-stat-n", "{headline.total}" }
+                        " findings"
+                    }
+                    span { class: "scan-stat",
+                        span { class: "scan-stat-n high", "{headline.high}" }
+                        " high severity findings"
+                    }
+                    span { class: "scan-stat",
+                        span { class: "scan-stat-n high", "{headline.enforced}" }
+                        " enforced (new)"
+                    }
+                    if headline.preview > 0 {
+                        span { class: "scan-stat",
+                            title: "Found by rules that are not enforced until they are wired into CI. They are open findings: nobody waived them.",
+                            span { class: "scan-stat-n", "{headline.preview}" }
+                            " preview (not enforced yet)"
+                        }
+                    }
+                    span { class: "scan-stat",
+                        span { class: "scan-stat-n", "{headline.suppressed}" }
+                        " suppressed (debt/waived)"
                     }
                 }
                 span { class: "scan-stat",
-                    span { class: "scan-stat-n", "{headline.suppressed}" }
-                    " suppressed (debt/waived)"
-                }
-                span { class: "scan-stat",
                     span { class: "scan-stat-n", "{report.files_scanned}" }
-                    " files scanned"
+                    if audited.is_some() { " files scanned" } else { " files found" }
                 }
                 if report.files_excluded > 0 {
                     span { class: "scan-stat",
@@ -1698,6 +1933,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             CustomRulesPanel { all_repos: report.repos.clone() }
             {
                 let repos_audit = report.repos.clone();
+                let recommended_audit = recommended_mode.clone();
                 // Per-repo binding drives RECOMMENDATION (pre-selection), NOT visibility: every
                 // repo's table shows the WHOLE rule library so the architect can manually add
                 // ANY rule to ANY repo. (Filtering visibility by the repo binding hid rules that
@@ -1746,7 +1982,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
-                        floor_on: checks().flags().1,
+                        floor_on: checks.flags().1,
                         on_exclude: {
                             let exclude_pid = project_id.clone();
                             EventHandler::new(move |(repo, path): (String, String)| {
@@ -1787,17 +2023,18 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         },
                         on_audit: move |rules: Vec<SelectedAuditRule>| {
                             let repos = repos_audit.clone();
-                            let mode = audit_mode();
+                            let choices = run_choices.get();
+                            let mode = choices.mode.unwrap_or(recommended_audit.clone());
                             // The checks the operator picked, as the two request flags.
-                            let (ai, det) = checks().flags();
-                            let deep = audit_deep() && ai;
+                            let (ai, det) = choices.checks.flags();
+                            let deep = choices.deep && ai;
                             // The Agent finder always inspects every file; the Engine finder
                             // is incremental unless Full inspection is ticked (only files
                             // changed since the last inspection cost AI tokens).
-                            let incremental = camerata_ui_core::scan::inspection_run::incremental_flag(finder, audit_full_scan());
+                            let incremental = camerata_ui_core::scan::inspection_run::incremental_flag(finder, choices.full);
                             // A spend limit that is not a positive number stops the scan from
                             // starting (and says why) rather than silently running unlimited.
-                            let max_cost = match camerata_ui_core::scan::parse_spend_limit(&audit_spend_limit()) {
+                            let max_cost = match camerata_ui_core::scan::parse_spend_limit(&choices.spend_limit) {
                                 Ok(v) => v,
                                 Err(msg) => {
                                     job_failed_message.set(Some(msg));
@@ -1853,35 +2090,35 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 p { class: "scan-section-sub", "Tick the rules above, then press \u{201c}Inspect code against selected rules\u{201d}." }
                 InspectionRunControls {
                     finder,
-                    checks: checks(),
+                    checks: checks,
                     on_checks: move |c| {
-                        checks.set(c);
+                        run_choices.change(|r| r.checks = c);
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    run_mode: audit_mode(),
+                    run_mode: audit_mode.clone(),
                     recommended_mode: recommended_mode.clone(),
                     on_run_mode: move |m: String| {
-                        audit_mode.set(m);
+                        run_choices.change(|r| r.mode = Some(m));
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    full_ticked: audit_full_scan(),
+                    full_ticked: audit_full_scan,
                     on_full: move |v| {
-                        audit_full_scan.set(v);
+                        run_choices.change(|r| r.full = v);
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    spend_limit: audit_spend_limit(),
+                    spend_limit: audit_spend_limit.clone(),
                     on_spend_limit: move |v: String| {
-                        audit_spend_limit.set(v);
+                        run_choices.change(|r| r.spend_limit = v);
                         preflight.set(None);
                         pending_start.set(None);
                     },
-                    deep_available: feature_flags.soc2 && checks().uses_a_model(),
-                    deep: audit_deep(),
+                    deep_available: feature_flags.soc2 && checks.uses_a_model(),
+                    deep: audit_deep,
                     on_deep: move |v| {
-                        audit_deep.set(v);
+                        run_choices.change(|r| r.deep = v);
                         preflight.set(None);
                         pending_start.set(None);
                     },
@@ -1910,6 +2147,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             // cleared: the write-through bridge would read that as the reviewer
                             // undoing every decision.
                             triage_view.set(TriageState::Unresolved);
+                            view_on.set(InspectionView::Queue);
                             detail_finding.set(None);
                             job_progress.set(None);
                             det_progress.set(None);
@@ -1960,7 +2198,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 // the Engine finder's figure, or the Agent finder's (never the Engine's).
                 if report.code_chars > 0 {
                     {
-                        let uses_model = checks().uses_a_model();
+                        let uses_model = checks.uses_a_model();
                         // The Finder model the project uses, named on the Agent estimate.
                         let finder_model_name = camerata_api_types::project::model_display_name(
                             active_project
@@ -1980,7 +2218,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 &repo_sizes.read().clone(),
                                 &repo_selection.read().clone(),
                                 selected_count(),
-                                &audit_mode(),
+                                &audit_mode,
                                 backend,
                                 &finder_model_name,
                             )
@@ -1992,10 +2230,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 &repo_sizes.read().clone(),
                                 &repo_selection.read().clone(),
                                 selected_count(),
-                                &audit_mode(),
+                                &audit_mode,
                                 backend,
-                                camerata_ui_core::scan::inspection_run::incremental_flag(finder, audit_full_scan()),
-                                audit_deep(),
+                                camerata_ui_core::scan::inspection_run::incremental_flag(finder, audit_full_scan),
+                                audit_deep,
                             )
                         };
                         // ACTUAL, once the inspection finished and the backend reported usage.
@@ -2051,7 +2289,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 // it on the same lifecycle as the findings keeps the two consistent (both
                 // present during/after an audit, both absent on a fresh remount).
                 if auditing() || audited.is_some() {
-                    crate::agent_activity::AgentActivity { run_id: "scan-audit".to_string() }
+                    crate::agent_activity::AgentActivity {
+                        run_id: "scan-audit".to_string(),
+                        empty: no_agents_text(auditing(), det_progress().is_some()),
+                    }
                 }
                 // The finished run's figures (#293): operator only, metrics only, never part of
                 // the client package. The report gives scope and stage figures; the run's saved
@@ -2105,92 +2346,72 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     on_resume: Some(on_resume),
                 }
 
-                // PRIMARY axis: the kind switcher. Flipping it flips the action vocabulary too,
-                // because the decisions genuinely differ — the Queue disposes rows, the three
-                // informational panels decide per RULE (and `Not assessed` decides nothing).
-                div { class: "kind-switch",
-                    for (surface , count) in kind_counts.iter().copied() {
-                        {
-                            let active = !patterns_open() && !review_open() && kind_view() == surface;
-                            rsx! {
-                                button {
-                                    key: "{surface.label()}",
-                                    class: if active { "kind-tab active" } else { "kind-tab" },
-                                    "data-control": "kind-tab-{surface.label()}",
-                                    "data-kind": "{surface.label()}",
-                                    onclick: move |_| {
-                                        patterns_open.set(false);
-                                        review_open.set(false);
-                                        kind_view.set(surface);
-                                    },
-                                    "{surface.label()} "
-                                    span { class: "triage-tab-count", "{count}" }
-                                    // The alarm chip: rows that reached the UI with no kind at
-                                    // all. They live in the Queue, visibly flagged — an
-                                    // unmapped emission path is a bug to fix upstream, never a
-                                    // silent bucket and never a Defect.
-                                    if surface == KindSurface::Queue && n_unspecified > 0 {
-                                        span {
-                                            class: "kind-unspecified-chip",
-                                            title: "These rows reached the UI with no kind. That is an unmapped emission path in the pipeline, not a finding class.",
-                                            "{n_unspecified} unspecified"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // The observation tab, only for a project of several repos.
-                    if audited.as_ref().is_some_and(|a| a.patterns_across_services.is_present()) {
-                        button {
-                            class: if patterns_open() && !review_open() { "kind-tab active" } else { "kind-tab" },
-                            onclick: move |_| {
-                                review_open.set(false);
-                                patterns_open.set(true);
-                            },
-                            "Patterns across services "
-                            span { class: "triage-tab-count",
-                                "{audited.as_ref().map_or(0, |a| a.patterns_across_services.count_with_titles(pattern_titles().as_ref()))}"
-                            }
-                        }
-                    }
+                // One row of buttons over one table (#1624). Each says how many rows it shows.
+                super::view_buttons::ViewButtons {
+                    shown: (!review_open()).then_some(shown_view),
+                    counts,
+                    n_unspecified,
+                    table_id: (!old).then(|| REVIEW_OPEN_ID.to_string()),
+                    on_pick: move |next: InspectionView| {
+                        review_open.set(false);
+                        view_on.set(next);
+                    },
                 }
-
-                // The review lanes: the tree, and the Queue as the Flat view.
-                if !project_id.is_empty() {
+                if old && !project_id.is_empty() {
                     button {
                         "data-control": REVIEW_OPEN_ID,
                         id: REVIEW_OPEN_ID,
                         class: if review_open() { "kind-tab active" } else { "kind-tab" },
                         title: "The tree of groups: decide a whole group at once, with the exceptions listed.",
                         onclick: move |_| {
-                            patterns_open.set(false);
+                            view_on.set(InspectionView::Queue);
                             review_open.set(true);
                         },
                         "Review"
                     }
                 }
 
-                if review_open() {
+                if !old {
+                    // The rule options' staged picks are the host's, so it is around every list:
+                    // a look at the findings does not drop a pick (#800). Keyed on the audit's own
+                    // stamp: another inspection starts with none staged.
+                    RuleOptionsHost {
+                        key: "{audit_stamp}",
+                        project_id: project_id.clone(),
+                        proposed_rules: result_rules.clone(),
+                        findings: findings.clone(),
+                        repos: report.repos.clone(),
+                        recommendations: recommendations.clone(),
+                        audit,
+                        conventions: convention_records.clone(),
+                        if shown_view == InspectionView::Queue {
+                            if project_id.is_empty() {
+                                p { class: "review-loading", "Open the project of this inspection to review its findings." }
+                            } else {
+                                crate::cockpit::review_shell::ReviewShellHost { project_id: project_id.clone() }
+                            }
+                        } else if shown_view == InspectionView::RuleOptions {
+                            if counts.rule_options == 0 {
+                                p { class: "review-loading", "No rule in this inspection has more than one option." }
+                            } else {
+                                RuleOptionsView {}
+                            }
+                        } else {
+                            {informational}
+                        }
+                    }
+                } else if review_open() {
                     crate::cockpit::review_shell::ReviewShellHost { project_id: project_id.clone(),
                         crate::cockpit::tree::FlatLanePointer {}
                     }
-                } else if queue_behind() && !patterns_open() && kind_view() == KindSurface::Queue {
+                } else if queue_behind() && old_queue {
                     p { class: "review-loading", "Reading the decisions made in Review" }
-                } else if patterns_open() {
-                    PatternsPanel {
-                        view: audited
-                            .as_ref()
-                            .map(|a| a.patterns_across_services.clone())
-                            .unwrap_or_default(),
-                        titles: pattern_titles(),
-                    }
-                } else if kind_view() == KindSurface::Queue && decision_availability().is_none() {
+                } else if old_queue && decision_availability().is_none() {
                     // The decision store has not answered. Which rows are decided is not known, so
                     // none is offered: a row decided earlier would be offered again, and a
                     // decision made now would be replaced by the answer.
                     p { class: "review-loading", "Reading your decisions" }
-                } else if kind_view() == KindSurface::Queue
+                } else if old_queue
                     && decision_availability()
                         != Some(camerata_ui_core::decisions::Availability::Unknown)
                 {
@@ -2200,14 +2421,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     // so a fresh audit run (a different rule selection) gets a clean remount
                     // instead of reusing stale staged-override state.
                     {
-                        let recommendations = audited
-                            .as_ref()
-                            .map(|a| a.recommendations.clone())
-                            .unwrap_or_default();
-                        let audit_stamp = audited
-                            .as_ref()
-                            .map(|a| a.provenance.started_at.clone())
-                            .unwrap_or_default();
                         rsx! {
                             RuleOptionsHost {
                                 key: "{audit_stamp}",
@@ -2215,7 +2428,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 proposed_rules: result_rules.clone(),
                                 findings: findings.clone(),
                                 repos: report.repos.clone(),
-                                recommendations,
+                                recommendations: recommendations.clone(),
                                 audit,
                                 conventions: convention_records.clone(),
                                     // Single-select over the triage tables, each with a live count. The set
@@ -2226,13 +2439,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                         for st in TriageState::all() {
                                             {
                                                 let count = triage_counts.of(st);
-                                                let active = triage_tab_active(triage_view(), st, rule_options_open());
+                                                let active = triage_tab_active(triage_view(), st, options_on);
                                                 rsx! {
                                                     button {
                                                         key: "{st.label()}",
                                                         class: if active { "triage-tab active" } else { "triage-tab" },
                                                         onclick: move |_| {
-                                                            rule_options_open.set(false);
+                                                            view_on.set(InspectionView::Queue);
                                                             triage_view.set(st);
                                                         },
                                                         "{st.label()} "
@@ -2242,8 +2455,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                             }
                                         }
                                         RuleOptionsTab {
-                                            active: rule_options_open(),
-                                            on_click: Callback::new(move |()| rule_options_open.set(!rule_options_open())),
+                                            active: options_on,
+                                            on_click: Callback::new(move |()| view_on.set(if options_on { InspectionView::Queue } else { InspectionView::RuleOptions })),
                                         }
                                     }
 
@@ -2260,7 +2473,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                         }
                                     }
 
-                                if rule_options_open() {
+                                if options_on {
                                     RuleOptionsView {}
                                 } else {
                                     // Wrapped so the key is the first node in its block (Dioxus requirement);
@@ -2285,21 +2498,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                                 project_id: project_id.clone(),
                                                 counts: Some(triage_counts),
                                                 review: Some(review.clone()),
-                                                on_open_stats: {
-                                                    let advisory_pid = project_id.clone();
-                                                    Callback::new(move |()| {
-                                                        stats_open.set(true);
-                                                        advisory_panel.set(Some(
-                                                            camerata_ui_core::rewrite_advisory::PanelState::Loading,
-                                                        ));
-                                                        let pid = advisory_pid.clone();
-                                                        spawn(async move {
-                                                            let state =
-                                                                super::review::fetch_rewrite_advisory(&pid).await;
-                                                            advisory_panel.set(Some(state));
-                                                        });
-                                                    })
-                                                },
+                                                on_open_stats: open_stats,
                                             }
                                         }
                                     }
@@ -2307,85 +2506,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             }
                         }
                     }
-                } else if kind_view() == KindSurface::Conventions {
-                    // The WHOLE finding set, not this surface's rows: per §13 the convention
-                    // behind a rule's Deviation rows is adoptable too, and those rows live on
-                    // the Queue. `adoptable_conventions` does the routing.
-                    ConventionsPanel {
-                        findings: findings.clone(),
-                        on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
-                        model: adoption(),
-                        busy: committing(),
-                        only_unopened: unopened_only(),
-                        on_clear_filter: Callback::new(move |()| unopened_only.set(false)),
-                        on_toggle: {
-                            let rows = findings.clone();
-                            Callback::new(move |key: String| {
-                                // A convention that differs from the rule's default is off until
-                                // ticked, so the toggle goes through the convention itself.
-                                match adoptable_conventions(&rows).into_iter().find(|c| c.key() == key) {
-                                    Some(c) => adoption.write().toggle_adopted_for(&c),
-                                    None => adoption.write().toggle_adopted(&key),
-                                }
-                            })
-                        },
-                        // THE ONE WRITER of the openness record. Nothing else in this file
-                        // calls `mark_opened`, which is what makes the dialog's "not opened"
-                        // count a record of a gesture rather than an inference.
-                        on_open: Callback::new(move |key: String| {
-                            adoption.write().mark_opened(&key);
-                        }),
-                        on_commit: Callback::new(move |repo: String| {
-                            commit_dialog.set(Some(CommitDialogState::open(
-                                KindSurface::Conventions,
-                                repo,
-                            )));
-                        }),
-                        // §13's "with a jump into the Queue". Byte-for-byte the rule hub's
-                        // own jump (a column filter plus the kind switch), so there is one
-                        // way to land on a rule's rows rather than two that can diverge.
-                        on_review_exceptions: Callback::new(move |rule_id: String| {
-                            queue_rule_filter.set(Some(rule_id));
-                            kind_view.set(KindSurface::Queue);
-                        }),
-                    }
-                } else if kind_view() == KindSurface::NoConvention {
-                    NoConventionPanel {
-                        findings: findings_on_surface(&findings, KindSurface::NoConvention),
-                        conventions: convention_records.clone(),
-                        rulings_unread,
-                        on_ruling: {
-                            let (folder, project_id) = (folder.clone(), project_id.clone());
-                            Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
-                                let (folder, project_id) = (folder.clone(), project_id.clone());
-                                spawn(async move {
-                                    if let Err(msg) = rule_on(&folder, &project_id, &repo, &rule, &action, review_refresh).await {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
-                                    }
-                                });
-                            })
-                        },
-                        on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
-                        model: adoption(),
-                        busy: committing(),
-                        on_recommend: Callback::new(move |pick: RecommendationPick| {
-                            adoption.write().set_recommendation(&pick.key, pick.option_id);
-                        }),
-                        on_open: Callback::new(move |key: String| {
-                            adoption.write().mark_opened(&key);
-                        }),
-                        on_commit: Callback::new(move |repo: String| {
-                            commit_dialog.set(Some(CommitDialogState::open(
-                                KindSurface::NoConvention,
-                                repo,
-                            )));
-                        }),
-                    }
                 } else {
-                    NotAssessedPanel {
-                        findings: findings_on_surface(&findings, KindSurface::NotAssessed),
-                        on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
-                    }
+                    {informational}
                 }
 
                 // Process: commit the ignored bucket to the baseline and file the tech-debt
@@ -2393,7 +2515,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 // since Pass 2 step 3, a Confirmed row is not: it is decided, just decided to
                 // be real. The gate's whole rule lives in `TriageCounts` (core, unit-tested);
                 // `ProcessGate` renders it and this closure performs the commit.
-                if !patterns_open() && !review_open() && !queue_behind() && kind_view() == KindSurface::Queue && (triage_view() == TriageState::TechDebt || triage_counts.outstanding() == 0) {
+                if shown_view == InspectionView::Queue && !review_open() && !queue_behind() && ((old && triage_view() == TriageState::TechDebt) || triage_counts.outstanding() == 0) {
                     {
                     // QUEUE rows only. Process commits dispositions (baseline waivers,
                     // tickets); an informational row has no disposition to commit, and
@@ -2702,28 +2824,38 @@ pub(super) fn ChooseRulesIntro() -> Element {
 pub(super) fn QueueIntro() -> Element {
     rsx! {
         p { class: "scan-section-sub",
-            {format!("The Queue holds what the scan ACCUSES the codebase of — defects and deviations. Triage each into one of four tables: leave it Unresolved, Ignore it (with a reason), save it as Tech debt, or mark it a False positive (with a reason — the tool was wrong; left out of the problem lists, kept with the reason on the {} sheet, never baselined). The other three tabs are informational: they assert nothing is wrong and need no triage.", camerata_api_types::RULED_OUT_SHEET)}
+            {format!("The Queue holds the findings: defects and deviations. Decide each one: confirm it, ignore it with a reason, save it as tech debt for now or for later, or mark it a false positive with a reason (the tool was wrong: it is left out of the problem lists, kept with the reason on the {} sheet and never baselined). A decision can be taken back at any time. The other buttons show what is not a finding: nothing there is wrong.", camerata_api_types::RULED_OUT_SHEET)}
             if super::queue_table::processes_buckets() {
-                " When nothing is Unresolved, Process the ignored + tech-debt buckets."
+                " When nothing is Unresolved, Process the ignored and the tech debt findings."
             }
         }
     }
 }
 
-/// Ask the server to record a ruling on the standard of one rule, then read the review and the
-/// rulings again (the Queue, the tree, the export line and the controls follow it). `Err` is the
-/// server's reason, for a toast.
-async fn rule_on(
-    folder: &AppFolder,
-    project_id: &str,
-    repo: &str,
-    rule_id: &str,
-    action: &super::queue_table::RulingAction,
+/// Ask the server to record a ruling on the standard of one rule (`(repo, rule)`), then read the
+/// review and the rulings again (the table, the export line and the controls follow it). `Err` is
+/// the server's reason, for a toast. An export waits for the ruling.
+fn rule_on(
+    folder: AppFolder,
+    project_id: String,
+    (repo, rule_id): (String, String),
+    action: super::queue_table::RulingAction,
     mut refresh: Signal<u32>,
-) -> Result<(), String> {
-    super::wire::post_ruling(folder, project_id, repo, rule_id, action).await?;
-    refresh += 1;
-    Ok(())
+    mut ruled: impl FnMut(Result<(), String>) + 'static,
+) {
+    let left = crate::cockpit::tree::LeftBehind::here();
+    let (project, rule) = (project_id.clone(), rule_id.clone());
+    crate::cockpit::tree::run_to_the_end_of(
+        &project,
+        async move { super::wire::post_ruling(&folder, &project_id, &repo, &rule_id, &action).await },
+        move |answer| {
+            if answer.is_ok() {
+                refresh += 1;
+            }
+            ruled(answer);
+        },
+        move |answer| left.hear(&rule, answer),
+    );
 }
 
 /// The project of the results: the one they were given, else the one the server has open. `None` when

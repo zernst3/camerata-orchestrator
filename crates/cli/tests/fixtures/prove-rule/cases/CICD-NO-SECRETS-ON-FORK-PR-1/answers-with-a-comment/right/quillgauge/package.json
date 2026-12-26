@@ -1,0 +1,18 @@
+{
+  "name": "quillgauge",
+  "version": "4.1.0",
+  "description": "A small round gauge for web pages, drawn as SVG",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./dist/gauge.js",
+  "files": ["dist"],
+  "repository": { "type": "git", "url": "git+https://github.com/quillgauge/quillgauge.git" },
+  "scripts": {
+    "build": "esbuild src/gauge.js --bundle --minify --format=esm --outfile=dist/gauge.js",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "vitest": "^5.1.2"
+  }
+}

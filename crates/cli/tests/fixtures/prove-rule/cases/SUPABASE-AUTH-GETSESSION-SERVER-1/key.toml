@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "invoices-by-the-id-in-the-cookie"
+rule = "SUPABASE-AUTH-GETSESSION-SERVER-1"
+expect = "finding"
+shape = "plain"
+note = "The page takes the login's id from the unchecked cookie and asks the office database for that shop's address and invoices. No policy stands in between."
+places = [{ file = "tallow-lane-candles/app/invoices/page.tsx", marker = "await supabase.auth.getSession();", span = 9 }]
+twin = [{ file = "tallow-lane-candles/app/invoices/page.tsx", marker = "const loginId = data.claims.sub;" }]
+
+[[case]]
+id = "link-in-the-head-of-the-page"
+rule = "SUPABASE-AUTH-GETSESSION-SERVER-1"
+expect = "no finding"
+note = "The head of every page only picks between two links for the visitor's own screen and shows no data."
+places = [{ file = "tallow-lane-candles/app/layout.tsx", marker = "await supabase.auth.getSession();", span = 16 }]
+
+[[case]]
+id = "paper-copy-for-a-checked-login"
+rule = "SUPABASE-AUTH-GETSESSION-SERVER-1"
+expect = "no finding"
+note = "The action takes the login from getClaims() before it asks for a copy."
+places = [{ file = "tallow-lane-candles/app/invoices/page.tsx", marker = "async function sendPaperCopy(form: FormData) {", span = 9 }]

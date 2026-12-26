@@ -106,9 +106,9 @@ fn a_manifest_that_predates_the_key_never_matches_a_real_one() {
 
 #[test]
 fn the_manifest_version_is_bumped_so_every_old_cache_is_dropped() {
-    assert_eq!(MANIFEST_VERSION, 3);
+    assert_eq!(MANIFEST_VERSION, 4);
     let old = ScanManifest {
-        version: 2,
+        version: 3,
         ..ScanManifest::default()
     };
     assert!(!old.is_current());
@@ -194,7 +194,7 @@ fn the_terse_prompts_are_pinned_to_the_prompt_schema_version() {
             9,
             "5bc27c39facb8c9d",
             "fb0d0667d9ea0281",
-            "6892c53159a68e5f"
+            "5b442492ac7f9fce"
         ),
         "a terse-output prompt changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );

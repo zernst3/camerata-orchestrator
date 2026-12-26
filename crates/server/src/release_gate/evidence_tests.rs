@@ -279,3 +279,34 @@ fn a_missing_file_finding_is_refused_on_a_client_export_then_passes_after_a_deci
     let released = release(package);
     assert!(released.is_ok(), "{:?}", released.err());
 }
+
+/// The gate reads the scan's mark, so it lets a quote with left-out parts pass when the check found
+/// every part, and refuses the same quote with one altered.
+#[test]
+fn a_quote_with_parts_left_out_is_released_only_when_every_part_is_in_the_file() {
+    let code = "export async function removeAll(sql: string) {\n  const db = await connect();\n  \
+                audit.log(sql);\n  return db.query(sql).execute();\n}\n";
+    let quote = "export async function removeAll(sql: string) {\n...\n  \
+                 return db.query(sql).execute();";
+    for (snippet, passes) in [
+        (quote.to_string(), true),
+        (quote.replace("execute", "explain"), false),
+    ] {
+        let mut row = unverified_row();
+        row.captures.clear();
+        row.line = 40;
+        row.snippet = snippet;
+        let files = vec![(row.path.clone(), code.to_string())];
+        let mut rows = vec![row];
+        crate::onboard::evidence_check::verify_evidence(&mut rows, &files, None);
+        assert_eq!(rows[0].line, if passes { 1 } else { 40 });
+        match release(package_with(report_with(rows.remove(0)), &HashMap::new())) {
+            Ok(_) => assert!(passes, "the altered quote must block the release"),
+            Err(ReleaseError::Blocked(failure)) => {
+                assert!(!passes, "{:?}", failure.report);
+                assert_eq!(evidence_problems(&failure).len(), 1);
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+}

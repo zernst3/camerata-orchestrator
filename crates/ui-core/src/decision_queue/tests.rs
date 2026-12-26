@@ -12,6 +12,8 @@ use super::*;
 use crate::decision_sync::{OpError, Stored};
 use crate::triage::{TechDebtBucket, TriageState};
 
+mod from_the_table;
+
 const NOW: &str = "2026-12-22T09:00:00Z";
 /// When Review or another window decides.
 const ELSEWHERE: &str = "2026-12-22T09:30:00Z";
@@ -38,6 +40,10 @@ struct Store {
     posts: RefCell<Vec<NewDecisionReq>>,
     next: Cell<Fate>,
     late: RefCell<Option<NewDecisionReq>>,
+    /// While set, every post is refused with these words.
+    refuses: Cell<Option<&'static str>>,
+    /// While set, there is no inspection to decide on.
+    no_rows: Cell<bool>,
 }
 
 impl Store {
@@ -137,6 +143,15 @@ impl DecisionTransport for Store {
             return Err(OpError::Unreachable("gone".into()));
         }
         self.posts.borrow_mut().push(req.clone());
+        if self.no_rows.get() {
+            return Err(OpError::NoRows("no inspection yet".into()));
+        }
+        if let Some(message) = self.refuses.get() {
+            return Err(OpError::Refused {
+                status: 422,
+                message: message.into(),
+            });
+        }
         poll_fn(|_| match self.holding.get() {
             true => Poll::Pending,
             false => Poll::Ready(()),

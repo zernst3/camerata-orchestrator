@@ -1,0 +1,2 @@
+# The importers put their price lists on our server in the evening.
+15 3 * * 1-6  cd /srv/prices && npm run --silent nightly >> /var/log/thistledown/prices.log 2>&1

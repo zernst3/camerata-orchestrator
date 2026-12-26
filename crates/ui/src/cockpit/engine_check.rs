@@ -325,6 +325,7 @@ fn EngineCardView(
                     span { class: "engine-answers",
                         button {
                             class: "btn-run engine-yes",
+                            "data-control": ENGINE_YES,
                             disabled: working,
                             title: "Press Y while the card has focus",
                             onclick: move |_| on_yes.call(()),
@@ -332,6 +333,7 @@ fn EngineCardView(
                         }
                         button {
                             class: "btn-edit-sm engine-no",
+                            "data-control": ENGINE_NO,
                             disabled: working,
                             title: "Press N while the card has focus",
                             onclick: move |_| on_no.call(()),
@@ -490,6 +492,7 @@ fn WrongList(
                     li { key: "{i}", class: if i == highlighted { "engine-wrong-item highlighted" } else { "engine-wrong-item" },
                         button {
                             class: "engine-wrong-btn",
+                            "data-control": "engine-wrong-{i + 1}",
                             onclick: move |_| on_pick.call(e),
                             span { class: "engine-wrong-digit", "{error_digit(e).unwrap_or(' ')}" }
                             "{error_label(e)}"
@@ -618,6 +621,7 @@ fn CorrectionForm(
             label { class: "rule-modal-label", "{reason_label}" }
             textarea {
                 class: "addressee-input queue-reason-input",
+                "data-control": ENGINE_REASON,
                 rows: "2",
                 placeholder: "why",
                 value: "{correction.reason}",
@@ -637,12 +641,14 @@ fn CorrectionForm(
             div { class: "queue-prompt-actions",
                 button {
                     class: "btn-run queue-prompt-commit",
+                    "data-control": ENGINE_COMMIT,
                     disabled: busy,
                     onclick: move |_| on_commit.call(()),
                     "Commit the correction \u{2192}"
                 }
                 button {
                     class: "btn-edit-sm queue-prompt-cancel",
+                    "data-control": ENGINE_LEAVE,
                     title: "Leave without correcting. The No is kept and the row stays held from export.",
                     onclick: move |_| on_cancel.call(()),
                     "Leave uncorrected"
@@ -651,6 +657,13 @@ fn CorrectionForm(
         }
     }
 }
+
+/// The `data-control` marks of a card's answers and of its correction.
+pub(crate) const ENGINE_YES: &str = "engine-yes";
+pub(crate) const ENGINE_NO: &str = "engine-no";
+pub(crate) const ENGINE_REASON: &str = "engine-reason";
+pub(crate) const ENGINE_COMMIT: &str = "engine-commit";
+pub(crate) const ENGINE_LEAVE: &str = "engine-leave";
 
 // ── The host ──────────────────────────────────────────────────────────────────────────────
 
@@ -715,6 +728,33 @@ pub(crate) async fn commit_correction(
         .map_err(|e| e.message)
 }
 
+/// Send an answer on `card`. It runs to its end when the cards leave the page meanwhile, an export
+/// waits for it, and a refusal is said wherever the reviewer is by then.
+fn write_card(
+    card: &EngineCheckCard,
+    write: impl std::future::Future<Output = Result<(), String>> + 'static,
+    here: impl FnOnce(Result<(), String>) + 'static,
+) {
+    let left = super::tree::LeftBehind::here();
+    let place = format!("Engine Check, {}", file_line(&card.site));
+    super::tree::run_to_the_end(write, here, move |answer| left.hear(&place, answer));
+}
+
+/// The answer was not stored: the card stays and says why, so the one the table asked for meanwhile
+/// is not coming.
+fn refused_on_card(
+    mut ls: Signal<LaneState>,
+    page: Option<super::one_table::ReviewPage>,
+    message: String,
+) {
+    if let Some(mut page) = page {
+        page.wanted_card.set(None);
+    }
+    let mut s = ls.write();
+    s.busy = false;
+    s.error = Some(message);
+}
+
 /// The rows of a card's sub-group as merge targets: `(site key, "path:line headline")`.
 pub(crate) async fn read_merge_options(
     reads: &dyn camerata_ui::review_source::ReviewSource,
@@ -746,6 +786,9 @@ pub(crate) fn EngineHost() -> Element {
     let refresh = try_use_context::<ShellRefresh>();
     let door = try_use_context::<DoorRequest>();
     let lanes = try_use_context::<super::review_shell::LaneControl>();
+    // On the Inspection page the cards are beside the one table, filtered to the sample (#1592).
+    let page = try_use_context::<super::one_table::ReviewPage>();
+    let control = try_use_context::<super::one_table::ViewControl>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     let mut lane = use_signal(|| Option::<EngineCheckLane>::None);
@@ -840,27 +883,84 @@ pub(crate) fn EngineHost() -> Element {
         let api = api.clone();
         move |then: Then| {
             let pending = ls.peek().pending_no();
-            let key = current_card().map(|c| c.site.site_key);
+            let card = current_card();
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
-            let api = api.clone();
-            ls.write().busy = true;
-            spawn(async move {
-                if let (Some(error_kind), Some(key)) = (pending, key) {
-                    if let Err(message) = store_pending_no(&*api.writes, &key, error_kind).await {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(message);
-                        return;
-                    }
-                    after_write.call(());
-                }
+            let writes = api.writes.clone();
+            let mut step = move || {
                 let mut s = ls.write();
                 s.busy = false;
                 let _ = s.cancel();
                 if let Then::Go(i) = then {
                     s.go(i, count);
                 }
-            });
+            };
+            ls.write().busy = true;
+            let (Some(error_kind), Some(card)) = (pending, card) else {
+                spawn(async move { step() });
+                return;
+            };
+            write_card(
+                &card,
+                {
+                    let key = card.site.site_key.clone();
+                    async move { store_pending_no(&*writes, &key, error_kind).await }
+                },
+                move |stored| match stored {
+                    Ok(()) => {
+                        after_write.call(());
+                        step();
+                    }
+                    Err(message) => refused_on_card(ls, page, message),
+                },
+            );
+        }
+    });
+
+    // The card on screen and the table's cursor are one row: say which card is on, and go to the
+    // card of the row the reviewer picked in the table. A No whose correction is half made is
+    // kept first, as on every other way off a card. The request ends when its card is on screen, not
+    // when the way there begins: in between, the card still on screen would take the table's cursor
+    // to its own row, and the reviewer's next key would decide that one.
+    use_effect(move || {
+        let at = ls.read().card;
+        let key = lane
+            .read()
+            .as_ref()
+            .and_then(|l| l.cards.get(at))
+            .map(|c| c.site.site_key.clone());
+        if let Some(mut page) = page {
+            if *page.card.peek() != key {
+                page.card.set(key);
+            }
+        }
+    });
+    use_effect(move || {
+        let Some(mut page) = page else { return };
+        let Some(wanted) = page.wanted_card.read().clone() else {
+            return;
+        };
+        let place = {
+            let read = lane.read();
+            let Some(l) = read.as_ref() else { return };
+            l.cards.iter().position(|c| c.site.site_key == wanted)
+        };
+        let (at, busy) = {
+            let s = ls.read();
+            (s.card, s.busy)
+        };
+        match place {
+            Some(place) if place != at => {
+                if !busy {
+                    leave.call(Then::Go(place));
+                }
+            }
+            Some(_) => {
+                if page.card.peek().as_ref() != Some(&wanted) {
+                    page.card.set(Some(wanted));
+                }
+                page.wanted_card.set(None);
+            }
+            None => page.wanted_card.set(None),
         }
     });
 
@@ -902,15 +1002,17 @@ pub(crate) fn EngineHost() -> Element {
                 return;
             }
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
-            let api = api.clone();
+            let writes = api.writes.clone();
+            let key = card.site.site_key.clone();
             ls.write().busy = true;
-            spawn(async move {
-                match api
-                    .writes
-                    .post_engine_verdict(&card.site.site_key, yes_request())
-                    .await
-                {
-                    Ok(_) => {
+            write_card(
+                &card,
+                async move {
+                    let stored = writes.post_engine_verdict(&key, yes_request()).await;
+                    stored.map(|_| ()).map_err(|e| e.message)
+                },
+                move |stored| match stored {
+                    Ok(()) => {
                         {
                             let mut s = ls.write();
                             s.busy = false;
@@ -923,13 +1025,9 @@ pub(crate) fn EngineHost() -> Element {
                         }
                         after_write.call(());
                     }
-                    Err(e) => {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(e.message);
-                    }
-                }
-            });
+                    Err(message) => refused_on_card(ls, page, message),
+                },
+            );
         }
     });
 
@@ -979,14 +1077,17 @@ pub(crate) fn EngineHost() -> Element {
                 return;
             };
             let run = run_id();
-            let api = api.clone();
+            let writes = api.writes.clone();
             {
                 let mut s = ls.write();
                 s.busy = true;
                 s.error = None;
             }
-            spawn(async move {
-                match commit_correction(&*api.writes, &correction, &card, &run).await {
+            let corrected = card.clone();
+            write_card(
+                &card,
+                async move { commit_correction(&*writes, &correction, &corrected, &run).await },
+                move |stored| match stored {
                     Ok(()) => {
                         {
                             let mut s = ls.write();
@@ -995,13 +1096,9 @@ pub(crate) fn EngineHost() -> Element {
                         }
                         after_write.call(());
                     }
-                    Err(message) => {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(message);
-                    }
-                }
-            });
+                    Err(message) => refused_on_card(ls, page, message),
+                },
+            );
         }
     });
 
@@ -1023,6 +1120,16 @@ pub(crate) fn EngineHost() -> Element {
         // `1` to `5` switch lanes while the region has focus and the list is not open to take them.
         let phase = KeyPhase::from(&ls.peek().phase);
         if *focus.peek() == PaneFocus::Cursor && phase == KeyPhase::Viewing {
+            if let Some(c) = control {
+                let counts = *c.counts.peek();
+                let claimed = mods.ctrl || mods.alt || mods.meta;
+                if let Some(next) =
+                    camerata_ui_core::inspection_views::view_for_key(&key, claimed, false, &counts)
+                {
+                    super::one_table::press_view_button(c, next);
+                    return;
+                }
+            }
             if let Some(mut lanes) = lanes {
                 let claimed = mods.ctrl || mods.alt || mods.meta;
                 if let Some(next) = lane_for_key(&key, claimed, false) {
@@ -1135,7 +1242,9 @@ pub(crate) fn EngineHost() -> Element {
             on_commit: commit,
             on_cancel: move |()| leave.call(Then::Stay),
             on_settings: move |()| {
-                if let Some(mut lanes) = lanes {
+                if let Some(mut page) = page {
+                    page.settings_open.set(true);
+                } else if let Some(mut lanes) = lanes {
                     lanes.0.set(Lane::Settings);
                 }
             },

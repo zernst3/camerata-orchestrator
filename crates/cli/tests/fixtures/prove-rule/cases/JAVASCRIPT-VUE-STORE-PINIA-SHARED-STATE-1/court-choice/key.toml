@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
+
+# The rule's text: "That is high, and critical for private data or a sign-in token." It leaves the fault to
+# ARCH-REQUEST-DATA-ISOLATION-1 "where that rule is in your list", and "Without that rule it is the fault here".
+# This rule is proven alone, so it is reported here.
+[[case]]
+id = "one-court-choice-for-all-visitors"
+rule = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "How the member likes to play is in one ref for all requests of the server, and the plugin fills it while the page is drawn. A surface and a time of day are not private."
+places = [
+  { file = "riverside-racquets/app/composables/useClub.ts", marker = "const preferences = ref<CourtPreferences>({", span = 9 },
+  { file = "riverside-racquets/app/plugins/session.ts", marker = "useCourtPreferences().value = data.value.preferences;" },
+]
+twin = [{ file = "riverside-racquets/app/composables/useClub.ts", marker = "useState<CourtPreferences>(\"court-preferences\"" }]
+
+[[case]]
+id = "hours-the-same-for-everyone"
+rule = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
+expect = "no finding"
+note = "A ref at the top of the module that holds the club's opening hours. They are the same for every visitor."
+places = [{ file = "riverside-racquets/app/composables/useClub.ts", marker = "const openingHours = ref", span = 5 }]

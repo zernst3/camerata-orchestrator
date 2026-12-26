@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+
+# The rule's text: "The second always belongs here and is medium: a secret in the `env` block of the
+# whole workflow, or in a job, where some job that receives it doesn't use it".
+[[case]]
+id = "live-database-address-in-the-test-job"
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The address of the live database with its password comes from the store, but it is set for the whole workflow. The style and test jobs get it and don't use it."
+places = [{ file = "millrace-concerts/.github/workflows/concerts.yml", marker = "  DATABASE_URL: " }]
+twin = [{ file = "millrace-concerts/.github/workflows/concerts.yml", marker = "DATABASE_URL: ${{ secrets.DATABASE_URL }}" }]
+
+[[case]]
+id = "password-of-the-throwaway-database"
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+expect = "no finding"
+note = "The password stands in the file, but it opens only the database that lives as long as the test job."
+places = [
+    { file = "millrace-concerts/.github/workflows/concerts.yml", marker = "POSTGRES_USER: millrace", span = 2 },
+    { file = "millrace-concerts/.github/workflows/concerts.yml", marker = "TEST_DATABASE_URL: postgresql" },
+]
+
+[[case]]
+id = "hook-in-its-one-step"
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+expect = "no finding"
+note = "The address that starts a deployment comes from the store and is handed to the one step that calls it."
+places = [{ file = "millrace-concerts/.github/workflows/concerts.yml", marker = "DEPLOY_HOOK: ${{ secrets.DEPLOY_HOOK }}" }]

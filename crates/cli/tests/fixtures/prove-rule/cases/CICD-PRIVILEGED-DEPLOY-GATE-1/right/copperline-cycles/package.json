@@ -1,0 +1,25 @@
+{
+  "name": "copperline-cycles",
+  "version": "2.3.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "prisma generate && tsc",
+    "start": "node dist/src/app.js",
+    "test": "prisma generate && vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "hono": "^5.0.5",
+    "prisma": "^7.10.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,13 @@
+[project]
+name = "seed-library"
+version = "1.6.0"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+# Tests that need the database go into tests/. Tests of plain functions may stand in the package.
+pythonpath = ["."]
+addopts = "--strict-markers"

@@ -471,16 +471,21 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
                 // the joints calls), then the finder's first piece. The first pause is the
                 // run's.
                 let first_repo = facts.first().map_or("", |f| f.repo.as_str());
-                if let Some(pause) = spend_check::first_pause(&controls, judge_selected, first_repo)
-                {
-                    let why = pause.0.map(|cp| cp.pause_message()).unwrap_or_default();
+                if spend_check::first_pause(&controls, judge_selected, first_repo).is_some() {
+                    // The limit that passes every check. A check's own pause advises only what
+                    // that check needs, so a limit typed from the first one was refused by the
+                    // next; and a run that has not started is not "paused" either.
+                    let lowest = minimum_limit
+                        .map(|usd| format!(" The lowest limit this run accepts is ${usd:.2}."))
+                        .unwrap_or_default();
+                    let enough = format!(" The limit is ${cap:.2}.{lowest}");
                     flags.push(format!(
                         "WARNING: the spend limit is under the projection ({BASIS}); a real run \
-                         would stop before its first piece. {why}"
+                         would not start.{enough}"
                     ));
                     refusal = Some(format!(
                         "a real run would refuse to go on: the spend limit is under the \
-                         projection ({BASIS}). {why}"
+                         projection ({BASIS}).{enough}"
                     ));
                 }
             } else if batch {

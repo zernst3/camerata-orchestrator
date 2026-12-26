@@ -1362,6 +1362,43 @@ fn a1_secret_shaped_rule_ids_in_a_test_file_keep_their_severity() {
     }
 }
 
+/// Owner decision (2026-12-25): a fault of a rule about tests is in a test file by nature, so it keeps
+/// its severity there and waits for nobody. A name the model made up is no such rule, and any other
+/// rule's row in the same file still goes to low.
+#[test]
+fn a_rule_about_tests_keeps_its_severity_in_a_test_file() {
+    let skipped = "The only test of the refund is switched off, and nothing says why.";
+    for rule in [
+        "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1",
+        "TESTING-MEANINGFUL-ASSERTION-1",
+    ] {
+        let mut f = finding_with_detail(rule, "medium", skipped);
+        f.path = "tests/refund.test.ts".to_string();
+        let out = apply_severity_ceiling_rule(f);
+        assert_eq!(out.severity, "medium", "{rule}");
+        assert!(!out.in_test && !out.needs_review, "{rule}");
+    }
+    for rule in ["AI-TESTING-GAP", "ARCH-UTC-TIMESTAMPS-1"] {
+        let mut f = finding_with_detail(rule, "medium", skipped);
+        f.path = "tests/refund.test.ts".to_string();
+        let out = apply_severity_ceiling_rule(f);
+        assert_eq!(out.severity, "low", "{rule}");
+        assert!(out.in_test && out.needs_review, "{rule}");
+    }
+}
+
+/// Such a row is still never critical, in a test file as anywhere else.
+#[test]
+fn a_rule_about_tests_in_a_test_file_is_still_never_critical() {
+    let mut f = finding_with_detail(
+        "TESTING-MEANINGFUL-ASSERTION-1",
+        "critical",
+        "The test checks nothing.",
+    );
+    f.path = "tests/refund.test.ts".to_string();
+    assert_eq!(apply_severity_ceiling_rule(f).severity, "high");
+}
+
 // ── Round 2: R-8 is the one wording floor an agent row still gets ─────────────────────────────
 
 fn agent_row(rule: &str, sev: &str, detail: &str) -> Finding {

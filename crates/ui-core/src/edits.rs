@@ -708,6 +708,17 @@ pub fn merge_done_message(label: &str) -> String {
     format!("Merged into {label}. The row stays in the tree.")
 }
 
+/// The decision the reviewer saw on the row, blank for none: the server refuses the new one when
+/// another is in force by now, so a row that is out of date never takes the place of a newer
+/// decision (#1713). A row with a stale decision waiting is checked by [`NewDecisionReq::replaces`].
+fn seen_on(row: &SiteRow) -> Option<String> {
+    match (&row.decision, &row.stale_decision) {
+        (Some(d), _) => Some(d.id.clone()),
+        (None, None) => Some(String::new()),
+        (None, Some(_)) => None,
+    }
+}
+
 fn decision_request(
     row: &SiteRow,
     state: DecisionState,
@@ -715,7 +726,7 @@ fn decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
-        seen_decision: None,
+        seen_decision: seen_on(row),
         seen_members: None,
         // The stale decision the reviewer saw on the row: the server records the link and
         // refuses the decision if the row no longer has that one waiting (#798).

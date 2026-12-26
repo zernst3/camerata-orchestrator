@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
+
+# The rule's text: "It is high when money, credit, a longer term or goods go out twice, or when a
+# customer never gets what they paid for."
+[[case]]
+id = "paid-pack-added-on-each-delivery"
+rule = "ARCH-WEBHOOK-EVENT-DEDUP-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "Each delivery of a paid checkout adds the firings again, and nothing remembers which checkout was handled. When the mail service is down, the handler even asks Stripe to send the event again."
+places = [
+    { file = "kiln-corner/studio/app.py", marker = "def add_firings(", span = 25 },
+    { file = "kiln-corner/studio/app.py", marker = "def stripe_events(", span = 12 },
+]
+twin = [{ file = "kiln-corner/studio/app.py", marker = "ON CONFLICT (checkout_session) DO NOTHING" }]
+
+[[case]]
+id = "kiln-run-saved-under-its-own-id"
+rule = "ARCH-WEBHOOK-EVENT-DEDUP-1"
+expect = "no finding"
+note = "The controller sends the same run many times and nothing remembers its events, but the row is found by the run and ends the same."
+places = [{ file = "kiln-corner/studio/app.py", marker = "def kiln_events(", span = 16 }]

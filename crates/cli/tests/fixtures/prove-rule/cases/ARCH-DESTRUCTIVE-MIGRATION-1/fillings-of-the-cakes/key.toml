@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-DESTRUCTIVE-MIGRATION-1"
+
+# The rule's text: "Severity is high when data is lost and the names point to payments, orders, users,
+# files or messages and medium otherwise." Here it is the filling of the cakes on
+# offer, which none of these names stands for.
+[[case]]
+id = "fillings-on-offer-gone"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The filling of each cake is dropped with the column. The new table stays empty, because nothing copies them."
+places = [{ file = "saltmarsh-cakes/migrations/20261109080000_layers_and_letterings.ts", marker = "createTable(\"cake_layers\"", span = 9 }]
+twin = [{ file = "saltmarsh-cakes/migrations/20261109080000_layers_and_letterings.ts", marker = "INSERT INTO cake_layers (cake_id", span = 2 }]
+
+[[case]]
+id = "words-copied-before-the-column-goes"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "no finding"
+note = "The words on the ordered cakes are copied into the new table before their column is dropped."
+places = [{ file = "saltmarsh-cakes/migrations/20261109080000_layers_and_letterings.ts", marker = "createTable(\"order_letterings\"", span = 13 }]

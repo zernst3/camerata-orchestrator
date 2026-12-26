@@ -1708,6 +1708,21 @@ async fn a_reason_outside_the_closed_lists_is_refused_and_a_second_refusal_is_a_
         .collect();
     assert_eq!(failed.len(), 1);
     assert!(failed[0].reason.contains(SQL), "{}", failed[0].reason);
+    // The part names the files of the sites. The finder read them, so the coverage stays.
+    assert_eq!(
+        (failed[0].files_not_reviewed, failed[0].files.len()),
+        (0, 3)
+    );
+    let not_reviewed = camerata_ui_core::run_figures::NotReviewed::of(failed.iter().map(|p| {
+        camerata_ui_core::run_figures::FailedPart {
+            repo: &p.repo,
+            part: &p.pass,
+            files_not_reviewed: p.files_not_reviewed,
+            files: &p.files,
+            scope_note: p.scope_note,
+        }
+    }));
+    assert_eq!(not_reviewed, None);
     // The sites of the failed rule keep the place the grouping gave them.
     assert_eq!(report.findings.len(), 6);
     assert_every_row_in_one_subgroup(&report);

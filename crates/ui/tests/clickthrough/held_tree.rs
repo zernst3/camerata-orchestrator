@@ -50,6 +50,16 @@ fn the_held_work_tree_opens_a_fix_in_the_real_tree_lane_and_folds_again() {
         "a Fix with an Open Fix button",
         "T.count('.held-tree-fix > .held-tree-open-fix') >= 1",
     );
+    // Each Fix says what it fixes, with its code beside it: never the code alone.
+    let unnamed = stack.js("Array.from(document.querySelectorAll('.held-tree-fix')) \
+         .filter(f => f.querySelector(':scope > .held-tree-open-fix')) \
+         .map(f => f.textContent) \
+         .filter(t => /Fix: Fix [0-9a-f]{12}/.test(t) || !/\\([0-9a-f]{12}\\)/.test(t)).length");
+    assert_eq!(
+        unnamed.as_u64(),
+        Some(0),
+        "a Fix is listed by its code alone"
+    );
     let title = stack.js_string(
         "document.querySelector('.held-tree-fix > .held-tree-open-fix').getAttribute('title')",
     );
@@ -86,7 +96,7 @@ fn an_engine_check_row_in_the_tree_opens_its_card_and_the_tree_goes_away_once_it
     );
     // Engine Check, card 1: press N, start a correction, then go Next without finishing it. The
     // No is stored uncorrected: one row is held.
-    stack.click(".triage-tab", "Engine Check");
+    stack.engine_check(true);
     stack.wait_for("the first card", "T.count('.engine-card') === 1");
     stack.click(".engine-card-pos", "");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");

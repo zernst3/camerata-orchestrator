@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-DJANGO-CSRF-AUTH-1"
+
+# The rule's text: "It is critical when private data can be read or changed without a login." It names
+# no other severity, so there is one case.
+[[case]]
+id = "applicants-page-without-a-gate"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "Anyone who knows the address reads the names, phone numbers and streets of all applicants. The other pages of the committee ask for a permission, and the settings close nothing."
+places = [
+    { file = "rookery-lane-plots/allotments/views.py", marker = "def waiting_list(request):", span = 5 },
+    { file = "rookery-lane-plots/allotments/urls.py", marker = "views.waiting_list, name=" },
+]
+twin = [{ file = "rookery-lane-plots/allotments/views.py", marker = "@permission_required(\"allotments.view_applicant\", raise_exception=True)" }]
+
+[[case]]
+id = "own-plot-asks-in-the-body"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "No decorator, but the view redirects a visitor who isn't signed in before it reads anything."
+places = [{ file = "rookery-lane-plots/allotments/views.py", marker = "def my_plot(request):", span = 12 }]
+
+[[case]]
+id = "text-message-hook-exempt-with-a-signature"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "The view is exempt from the forgery check and changes data, but it relies on the sender's signature and not on a cookie."
+places = [{ file = "rookery-lane-plots/allotments/views.py", marker = "@csrf_exempt", span = 11 }]
+
+[[case]]
+id = "free-plots-for-everyone"
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+expect = "no finding"
+note = "The public list of free plots. It loads no tenant."
+places = [{ file = "rookery-lane-plots/allotments/views.py", marker = "def vacant_plots(request):", span = 6 }]

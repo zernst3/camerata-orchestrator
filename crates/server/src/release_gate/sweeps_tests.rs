@@ -387,7 +387,7 @@ fn clean(internal: bool) -> ProductPackage {
 }
 
 /// `spoil` breaks a clean package, before the first pass or between the two: every pass finds what
-/// the judge finds and nothing is released.
+/// the judge finds, and nothing is released but a package whose only fault is a claim.
 fn refused_like_before(name: &str, spoil: &Spoil, internal: bool, between: bool) {
     let case = format!("{name}, internal {internal}, between {between}");
     let mut p = clean(internal);
@@ -406,14 +406,21 @@ fn refused_like_before(name: &str, spoil: &Spoil, internal: bool, between: bool)
     let words = name.starts_with("a long dash") || name.starts_with("a claim");
     let may_ship = words && (internal || name.contains("Dataset"));
     assert_eq!(found == 0, may_ship, "{case}");
-    if !may_ship {
-        let refused = release_checked(p, internal);
-        assert!(matches!(refused, Err(ReleaseError::Blocked(_))), "{case}");
+    if may_ship {
+        return;
+    }
+    let released = release_checked(p, internal);
+    // A claim is named and stops no package (Zach, 2026-12-25). Everything else does.
+    if name.starts_with("a claim") {
+        let zip = released.unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert_eq!(zip.report.warnings().count(), found, "{case}");
+    } else {
+        assert!(matches!(released, Err(ReleaseError::Blocked(_))), "{case}");
     }
 }
 
 #[test]
-fn a_bad_package_is_refused_as_the_gate_before_refused_it() {
+fn a_bad_package_is_refused_as_before_and_a_claim_is_only_named() {
     let cases = bad_packages();
     assert!(cases.len() >= 50, "{}", cases.len());
     let next = std::sync::atomic::AtomicUsize::new(0);

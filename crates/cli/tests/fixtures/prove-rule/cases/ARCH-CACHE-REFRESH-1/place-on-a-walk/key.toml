@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-CACHE-REFRESH-1"
+
+# The rule's text: "One save is one problem, medium when the person can't tell that a main action such
+# as an order, a booking or a delete worked and low otherwise."
+[[case]]
+id = "walk-booked-and-card-unchanged"
+rule = "ARCH-CACHE-REFRESH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "After a booking nothing refreshes the list. The card goes on offering the button and the old number of places, so the guest can't tell that it worked."
+places = [{ file = "lantern-night-walks/src/App.tsx", marker = "function WalkCard(", span = 26 }]
+twin = [{ file = "lantern-night-walks/src/App.tsx", marker = "queries.invalidateQueries({ queryKey: [\"walks\"] })" }]
+
+[[case]]
+id = "reminder-put-in-from-the-answer"
+rule = "ARCH-CACHE-REFRESH-1"
+expect = "no finding"
+note = "After this save the answer of the server is written into the entry that the page shows."
+places = [{ file = "lantern-night-walks/src/App.tsx", marker = "const change = useMutation({", span = 4 }]
+
+[[case]]
+id = "question-to-the-guides"
+rule = "ARCH-CACHE-REFRESH-1"
+expect = "no finding"
+note = "Nothing is loaded again after this save, and the page shows nothing that it changes. The person reads that it was sent."
+places = [{ file = "lantern-night-walks/src/App.tsx", marker = "const ask = useMutation({", span = 4 }]

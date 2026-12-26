@@ -91,6 +91,9 @@ pub fn CockpitShell() -> Element {
     // above the open project: whichever project is opened next, they can be stopped, and their
     // reports wait for their own.
     use_context_provider(AuditJobs::default);
+    // What was chosen for the next inspection of each project, so it survives a look at another
+    // screen.
+    use_context_provider(KeptRunChoices::default);
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
     // palette), and its popup host. The host draws nothing while the walkthrough is off.
     crate::features::provide();
@@ -417,6 +420,7 @@ pub fn CockpitApp() -> Element {
     let onboard_scan = use_signal(|| Option::<ScanReportView>::None);
     use_context_provider(|| onboard_scan);
     use_context_provider(DecisionDesks::default);
+    use_context_provider(crate::cockpit::tree::WritesOut::default);
     let picked_repos = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked_repos));
     // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets

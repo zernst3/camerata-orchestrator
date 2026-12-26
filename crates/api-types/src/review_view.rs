@@ -484,6 +484,8 @@ pub struct SiteRow {
     pub fix: String,
     /// `Tailored fix` or `Standard fix`.
     pub fix_type: String,
+    /// The code the row is about, as [`crate::snippet::code_shown`] gives it: never a linter's
+    /// message. Empty when no code is known.
     pub snippet: String,
     /// `[category node id, rule node id, sub-group node id]`.
     pub group_path: Vec<String>,
@@ -518,6 +520,11 @@ pub struct SiteRow {
     /// The row that carries this one, when another row at the same place does.
     #[serde(default)]
     pub carried_by: Option<CarriedByView>,
+    /// The package and version the carrying row is about (`lodash 4.17.20`), when it is a
+    /// dependency: its rule and its file are the same for every package, so only this says what is
+    /// decided along with it. Empty for any other carrier and for a row nothing carries.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub carried_by_package: String,
     pub stage1: Stage1View,
     pub stage2: Option<Stage2View>,
     /// Every marker the row has, in [`Marker::PRECEDENCE`] order.
@@ -546,11 +553,16 @@ pub struct SiteRow {
     pub decided_alone: bool,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
+    /// Who found the row, as a person reads it after "found by": `a fixed check`, `eslint`,
+    /// `the AI reviewer` or `the reviewer`. From the same producer as the workbook's Source column.
+    /// The review level says only how closely a person read the row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub found_by: String,
     /// The reviewer added this finding.
     pub added_by_reviewer: bool,
     /// Why the engine threw the row out, when it is a thrown-out row.
     pub thrown_out_reason: Option<String>,
-    /// Review flags on the row's wording (spec A8); internal.
+    /// Review flags on the row's wording (spec A8), in words ([`crate::flag_words`]); internal.
     pub review_flags: Vec<String>,
     /// The engine's own reasons to doubt the row, for the operator to look at first. `None` for a
     /// row with no reason. Operator only: no client export carries it.
@@ -850,7 +862,8 @@ pub struct TreeNodeView {
     /// Why the node matters technically, written for the client. The reviewer's edit replaces it.
     #[serde(default)]
     pub why_technical: Option<String>,
-    /// Review flags on the summary (a count the data contradicts, a differing member not named).
+    /// Review flags on the texts of the node (a count the data contradicts, a differing member not
+    /// named), in words ([`crate::flag_words`]).
     pub flags: Vec<String>,
     /// A node of rows the engine threw out (spec design A12).
     pub thrown_out: bool,
@@ -874,6 +887,10 @@ pub struct TreeView {
     pub group_reviewed: bool,
     /// Every level, parents before children.
     pub nodes: Vec<TreeNodeView>,
+    /// What each Fix (`fix:<id>`) is about, in words: the name of its first rule group in the
+    /// tree, the name the inspection data gives it. A screen shows it with the code beside it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fix_names: std::collections::BTreeMap<String, String>,
 }
 
 /// `GET /api/projects/:id/review/sites?node=&cursor=&limit=`: one node's sites, at most
@@ -1213,6 +1230,122 @@ pub struct ExportGateView {
     /// stays put as its rows are ruled (#613).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fix_homes: std::collections::BTreeMap<String, String>,
+}
+
+/// Which text a [`WordToChange`] is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordToChangeField {
+    #[default]
+    Headline,
+    Detail,
+    Fix,
+    /// Why one finding matters to the client's business.
+    Business,
+    /// Why a finding has the severity it has.
+    SeverityReason,
+    GroupName,
+    GroupCause,
+    /// Why a place differs from the rest of its rule group.
+    GroupDifference,
+    GroupSummary,
+    /// Why a rule group matters to the client's business.
+    WhyBusiness,
+    /// Why a rule group matters technically.
+    WhyTechnical,
+    /// The reason the reviewer gave for a decision.
+    DecisionReason,
+}
+
+impl WordToChangeField {
+    /// The text's name on the screen.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Headline => "Headline",
+            Self::Detail => "Detail",
+            Self::Fix => "Fix",
+            Self::Business | Self::WhyBusiness => "Why it matters to the business",
+            Self::SeverityReason => "Why this severity",
+            Self::GroupName => "Name of the rule group",
+            Self::GroupCause => "Cause of the rule group",
+            Self::GroupDifference => "Why this place differs from its rule group",
+            Self::GroupSummary => "Summary of the rule group",
+            Self::WhyTechnical => "Why it matters technically",
+            Self::DecisionReason => "Reason of a decision",
+        }
+    }
+}
+
+/// One text with a word that would make a client's file sound like a certificate. The same text in
+/// several places is one entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordToChange {
+    /// The site key of the row; empty when the text belongs to a rule group or a decision.
+    #[serde(default)]
+    pub key: String,
+    /// The rule group: the one the text belongs to, or the one the row is in.
+    #[serde(default)]
+    pub node_id: String,
+    #[serde(default)]
+    pub rule_id: String,
+    /// What a reader knows it by: `src/a.ts:12`, or the rule group's name.
+    pub place: String,
+    /// How many more places hold the same text.
+    #[serde(default)]
+    pub more_places: usize,
+    pub field: WordToChangeField,
+    /// The word as the text writes it.
+    pub word: String,
+    /// The whole text, as the client's files print it.
+    pub text: String,
+}
+
+/// `POST /api/projects/:id/client-texts`: what the reviewer decided about texts of
+/// [`ClientTextsRecorded::words_to_change`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTextsReq {
+    pub texts: Vec<ClientTextChoice>,
+    /// Who decided; blank is recorded as `reviewer`.
+    #[serde(default)]
+    pub by: String,
+}
+
+/// What the reviewer decided about one text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTextChoice {
+    /// The text as the list shows it ([`WordToChange::text`]).
+    pub shown: String,
+    /// The text to print in its place; `None` accepts it as it is.
+    #[serde(default)]
+    pub new: Option<String>,
+}
+
+/// The reply to `GET` and `POST /api/projects/:id/client-texts`: the texts still waiting. They never
+/// block an export: it warns, and the reviewer changes, accepts or leaves them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTextsRecorded {
+    pub words_to_change: Vec<WordToChange>,
+}
+
+/// One place of a finished package with such a word that nobody changed or accepted, as the export
+/// answers it beside the package ([`WORDS_LEFT_HEADER`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordLeft {
+    pub file: String,
+    pub location: String,
+    /// The words around it.
+    pub around: String,
+}
+
+/// The response header of an exported package that holds [`WordsLeft`], as JSON in plain ASCII.
+pub const WORDS_LEFT_HEADER: &str = "x-camerata-words-left";
+
+/// What [`WORDS_LEFT_HEADER`] says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordsLeft {
+    /// How many places there are; `first` names only the first few.
+    pub total: usize,
+    pub first: Vec<WordLeft>,
 }
 
 /// A rule the release gate holds because it is split with no decision.

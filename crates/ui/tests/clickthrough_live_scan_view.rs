@@ -8,10 +8,14 @@
 //! the real API transport and its scripted wire, the other passes behind the fake batch API), so
 //! no model is called. Then the test reads what was shown:
 //!
-//! * #198: no row ever shows the server's raw word `starting` (a tool not started reads queued);
+//! * #198: no row ever shows the server's raw word `starting` (a tool not started says so);
 //!   every row that reads "not checked" says why and shows no findings count; the count line
 //!   names the tools that checked nothing whenever a row does.
+//!   a check that waits for its turn says "not started yet", never "queued".
 //! * #195: the stall warning never came up over a run that was working.
+//! * the progress line names the local checks before the AI review's parts are known and counts
+//!   them from then on, never "0/0 passes"; Agent activity, open from the start, never tells the
+//!   person to start a run.
 //! * #197: the usage meter in the nav counts the finder's calls and the batch rows: before the fix
 //!   it read zero calls after an inspection whose report shows what it spent.
 //!
@@ -49,11 +53,17 @@ use support::{get_json, Seed, Stack, INSPECTION};
 /// The watcher: on every change to the page, it notes each deterministic row (name, state words,
 /// reason, `data-status`), the panel's count line and whether the stall warning shows.
 const WATCH: &str = r#"(() => {
-  window.__liveView = { rows: [], counts: [], stall: false };
+  window.__liveView = { rows: [], counts: [], stall: false, progress: [], noAgents: [] };
   const seen = new Set();
   const look = () => {
     const v = window.__liveView;
     if (document.querySelector('.scan-stall-warning')) { v.stall = true; }
+    const progress = document.querySelector('.job-progress-label');
+    if (progress && !v.progress.includes(progress.textContent)) { v.progress.push(progress.textContent); }
+    const noAgents = document.querySelector('.agent-drawer-empty');
+    if (noAgents && !v.noAgents.includes(noAgents.textContent)) { v.noAgents.push(noAgents.textContent); }
+    const drawer = document.querySelector('.agent-activity-toggle');
+    if (drawer && !v.opened) { v.opened = true; setTimeout(() => drawer.click(), 0); }
     const count = document.querySelector('.det-progress-count');
     if (count && !v.counts.includes(count.textContent)) { v.counts.push(count.textContent); }
     for (const row of document.querySelectorAll('.det-tool')) {
@@ -92,6 +102,12 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
         "the deterministic panel of the running inspection",
         "!!document.querySelector('.det-tool') && !!document.querySelector('.det-progress-count')",
     );
+    // The parts of the AI review are counted while they run.
+    stack.wait_for(
+        "the progress line to count the parts of the AI review",
+        "/^0\\/[1-9][0-9]* passes/.test((document.querySelector('.job-progress-label') || \
+         { textContent: '' }).textContent.trim())",
+    );
     drop(held);
 
     // The run ends on its results, with the actual cost the run's own meter recorded. The
@@ -123,8 +139,12 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
         let state = row["state"].as_str().unwrap_or_default();
         assert_ne!(
             state, "starting",
-            "a tool not started reads queued, never the server's raw word: {row}"
+            "a tool not started says so, never the server's raw word: {row}"
         );
+        assert_ne!(state, "queued", "{row}");
+        if row["status"] == "starting" {
+            assert_eq!(state, "not started yet", "{row}");
+        }
         if row["status"] == "not_checked" {
             assert_eq!(state, "not checked", "{row}");
             assert!(
@@ -145,6 +165,24 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
             counts.iter().any(|c| c.contains("not checked")),
             "the count line names the tools that checked nothing: {counts:?}"
         );
+    }
+
+    // The progress line and Agent activity said what went on.
+    let all_of = |list: &str| -> Vec<String> {
+        shown[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.as_str().map(str::to_string))
+            .collect()
+    };
+    let progress = all_of("progress");
+    assert!(
+        !progress.iter().any(|p| p.contains("0/0")),
+        "parts were running: {progress:?}"
+    );
+    for text in all_of("noAgents") {
+        assert!(!text.contains("start a run"), "a run was going: {text}");
     }
 
     // #195: the run worked the whole time, so the stall warning never came up.

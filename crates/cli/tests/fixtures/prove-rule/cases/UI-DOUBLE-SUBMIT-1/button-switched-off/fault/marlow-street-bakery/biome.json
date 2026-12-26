@@ -1,0 +1,9 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": { "includes": ["server/**", "web/**"] },
+  "formatter": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "domains": { "react": "recommended" }
+  }
+}

@@ -384,7 +384,7 @@ async fn a_call_asks_about_at_most_twenty_pairs() {
 }
 
 /// One call for each file that holds a candidate pair, even when the pairs are spread thin over
-/// many files: the run estimate prices one call per assumed problem for this reason.
+/// many files: calls follow the files, not the pairs.
 #[test]
 fn pairs_spread_over_many_files_make_one_call_per_file() {
     const FILES: usize = 12;

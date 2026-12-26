@@ -1,0 +1,12 @@
+[project]
+name = "bramley-tool-library"
+version = "1.2.0"
+requires-python = ">=3.13"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["library"]

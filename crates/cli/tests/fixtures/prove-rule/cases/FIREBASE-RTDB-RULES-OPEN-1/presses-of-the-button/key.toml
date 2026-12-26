@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "FIREBASE-RTDB-RULES-OPEN-1"
+
+# The rule's text: "An open write at the root is critical and on a named node high."
+[[case]]
+id = "anyone-writes-the-buzzer-node"
+rule = "FIREBASE-RTDB-RULES-OPEN-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "Anyone may press for another team or delete the presses of a whole night with no sign in. The other nodes have an owner or the quizmaster."
+places = [{ file = "lanternfish-quiz/database.rules.json", marker = "\"buzzes\": {", span = 9 }]
+twin = [{ file = "lanternfish-quiz/database.rules.json", marker = "&& !data.exists() && newData.exists()" }]
+
+[[case]]
+id = "scores-of-the-evening-readable-by-all"
+rule = "FIREBASE-RTDB-RULES-OPEN-1"
+expect = "no finding"
+note = "An always true read on the quiz nights, which the screen in the pub and the website show to every guest: titles, rounds and points."
+places = [{ file = "lanternfish-quiz/database.rules.json", marker = "\"nights\": {", span = 3 }]

@@ -1881,8 +1881,8 @@ mod tests {
     #[test]
     fn the_estimate_prices_the_rule_fit_judge_from_assumed_problems() {
         use camerata_ui_core::scan::{
-            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
-            RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL, RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
         };
         let repos = [repo(26_544, 20)];
         let pf_inputs = agent_inputs(&repos, None);
@@ -1897,9 +1897,9 @@ mod tests {
             &pf_inputs.rule_fit_model,
         );
         let dup = stage_cost(
-            problems,
-            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
-            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_FIT.calls(problems),
+            DUPLICATE_CHECK_FIT.input_tokens_per_call,
+            DUPLICATE_CHECK_FIT.output_tokens_per_call,
             &pf_inputs.duplicate_check_model,
         );
         let finder =
@@ -1970,18 +1970,18 @@ mod tests {
     #[test]
     fn the_estimate_prices_the_duplicate_check_from_assumed_problems() {
         use camerata_ui_core::scan::{
-            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
-            RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL, RULE_FIT_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_FIT, RULE_FIT_IDS_PER_CALL, RULE_FIT_INPUT_TOKENS_PER_CALL,
+            RULE_FIT_OUTPUT_TOKENS_PER_CALL,
         };
         let repos = [repo(26_544, 20)];
         let pf_inputs = agent_inputs(&repos, None);
         let p = build_agent_finder(&pf_inputs, None, FINDER);
         let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
-        let calls = problems;
+        let calls = DUPLICATE_CHECK_FIT.calls(problems);
         let want = stage_cost(
             calls,
-            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
-            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_FIT.input_tokens_per_call,
+            DUPLICATE_CHECK_FIT.output_tokens_per_call,
             &pf_inputs.duplicate_check_model,
         );
         let rule_fit = stage_cost(
@@ -2009,8 +2009,8 @@ mod tests {
         let dear_p = build_agent_finder(&dear, None, FINDER);
         let dear_want = stage_cost(
             calls,
-            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
-            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_FIT.input_tokens_per_call,
+            DUPLICATE_CHECK_FIT.output_tokens_per_call,
             "claude-opus-5-5",
         );
         assert!(dear_want > want);
@@ -2026,11 +2026,11 @@ mod tests {
         let bigger = [repo(53_088, 20)];
         let bigger_inputs = agent_inputs(&bigger, None);
         let (_, _, more_problems) = later_of(&bigger_inputs, &bigger[0]);
-        let more_calls = more_problems;
+        let more_calls = DUPLICATE_CHECK_FIT.calls(more_problems);
         let more_want = stage_cost(
             more_calls,
-            DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
-            DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL,
+            DUPLICATE_CHECK_FIT.input_tokens_per_call,
+            DUPLICATE_CHECK_FIT.output_tokens_per_call,
             &bigger_inputs.duplicate_check_model,
         );
         assert!(more_want > want);

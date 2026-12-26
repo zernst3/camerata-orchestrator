@@ -55,6 +55,7 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use camerata_ui::desktop_chrome::TYPING_GUARD_SCRIPT;
 use camerata_ui::platform::{Call, RecordingPlatform, Script};
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::viewer::ViewerCache;
@@ -229,7 +230,7 @@ async fn page(State(served): State<Served>, Query(q): Query<PageQuery>) -> Html<
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{title}</title></head>\
+         <title>{title}</title>{TYPING_GUARD_SCRIPT}</head>\
          <body><div id=\"main\"></div>{}</body></html>",
         interpreter_glue(&ws_path(q.inspection.as_deref()))
     ))

@@ -1449,7 +1449,9 @@ pub fn OverLimitNotice(
                 details { class: "not-read-groups",
                     summary { class: "not-read-summary",
                         span { class: "not-read-title", "Files not read" }
-                        span { class: "not-read-count", "{block.not_read_rows.len()}" }
+                        span { class: "not-read-count",
+                            "{camerata_ui_core::readiness::not_read_file_count(&block.not_read_rows)}"
+                        }
                     }
                     p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
                     div { class: "not-read-rows-body",

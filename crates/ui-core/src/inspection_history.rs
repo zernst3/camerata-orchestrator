@@ -21,7 +21,7 @@ pub const LEDE: &str = "Every inspection of this project, newest first. Open one
 pub const SEARCH_PLACEHOLDER: &str = "Search by repository, state or date";
 
 /// What the list says when the project has no inspection yet.
-pub const NONE_YET: &str = "No inspections yet. Run one from the Inspection screen.";
+pub const NONE_YET: &str = "No inspections yet. Each one you run is listed here.";
 
 /// What the list says when the search and filters match nothing.
 pub const NO_MATCH: &str = "No inspection matches. Clear the search or the filters.";
@@ -360,6 +360,8 @@ mod tests {
     fn an_empty_list_says_why_it_is_empty() {
         let none = HistoryPage::default();
         assert_eq!(none.empty_text(), Some(NONE_YET));
+        // The list stands on the Inspection screen, so it does not send a person there.
+        assert!(!NONE_YET.contains("Inspection screen"), "{NONE_YET}");
         let filtered = HistoryPage {
             total: 4,
             matching: 0,

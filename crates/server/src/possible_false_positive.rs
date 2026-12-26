@@ -71,9 +71,17 @@ fn spot(f: &Finding) -> Spot {
 
 /// Whether a deterministic producer wrote `f` (not the model).
 fn is_deterministic(f: &Finding) -> bool {
-    crate::ai_audit::finding_origin(f) == crate::ai_audit::Origin::Deterministic
-        && !is_reviewer_added(f)
-        && !is_agent_row(f)
+    is_outside_tool_row(f)
+        || (crate::ai_audit::finding_origin(f) == crate::ai_audit::Origin::Deterministic
+            && !is_reviewer_added(f)
+            && !is_agent_row(f))
+}
+
+/// Whether an outside tool (a linter) wrote `f`. One that waits for a reviewer because of its
+/// rule's text carries `needs-review` as that mark (`scan_tools::rule_text`): no model reported the
+/// row and calibration never rated it, so neither can doubt it.
+fn is_outside_tool_row(f: &Finding) -> bool {
+    f.preview && camerata_api_types::snippet::is_outside_tool(f.preview_tool.as_deref())
 }
 
 /// Whether the agent finder wrote `f`: a problem (it carries the finder's captures) or one of its
@@ -88,7 +96,7 @@ pub fn is_agent_row(f: &Finding) -> bool {
 }
 
 /// Whether the reviewer added `f` by hand: the engine has nothing to doubt about it.
-fn is_reviewer_added(f: &Finding) -> bool {
+pub(crate) fn is_reviewer_added(f: &Finding) -> bool {
     f.captures
         .get(crate::report_export::overlay::PROVENANCE_CAPTURE)
         .is_some_and(|v| v == crate::report_export::overlay::REVIEWER_PROVENANCE)
@@ -108,7 +116,7 @@ pub fn reasons_of(f: &Finding, deterministic_peer: bool) -> Vec<FpReason> {
             if agent {
                 low_confidence(f)
             } else {
-                calibration_doubts(f)
+                !is_outside_tool_row(f) && calibration_doubts(f)
             },
         ),
         (FpReason::TestCodeOnly, in_test_code_only(f)),
@@ -234,9 +242,12 @@ fn is_secret(f: &Finding) -> bool {
 }
 
 /// (c) The row is in test or fixture code, and it is not about a secret: a real secret committed
-/// in a test still counts.
+/// in a test still counts. Neither is it a row of a rule about tests, whose faults are in test code
+/// by nature.
 fn in_test_code_only(f: &Finding) -> bool {
-    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path)) && !is_secret(f)
+    (f.in_test || crate::onboard::is_test_or_fixture_path(&f.path))
+        && !is_secret(f)
+        && !crate::ai_audit::is_test_rule_row(f)
 }
 
 /// (d) The model judged the row a departure from a convention the codebase follows, and a corpus

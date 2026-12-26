@@ -1,0 +1,19 @@
+[project]
+name = "fernhill-physio"
+version = "3.2.0"
+description = "The patient portal of the Fernhill physiotherapy practice"
+requires-python = ">=3.13"
+dependencies = [
+    "argon2-cffi>=25.1",
+    "email-validator>=2.3",
+    "fastapi>=0.135",
+    "psycopg[binary,pool]>=3.3",
+    "pydantic-settings>=2.12",
+    "uvicorn>=0.40",
+]
+
+[dependency-groups]
+dev = ["mypy>=1.19", "ruff>=0.14"]
+
+[tool.ruff]
+line-length = 100

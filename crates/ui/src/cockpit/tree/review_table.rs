@@ -15,15 +15,18 @@
 //! write one [`CellAction`] to a global signal, and the table reads it back and calls its
 //! callbacks.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
+use camerata_ui_core::tree::facets::{facets, Facets};
+use camerata_ui_core::tree::loaded::Kept;
 use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
-use camerata_ui_core::tree::views::{area_choices, AreaChoice, Chip, StateTab, ViewState};
+use camerata_ui_core::tree::views::{area_choices_in, AreaChoice, Chip, StateTab, ViewState};
 use camerata_ui_core::tree::{
     count_terms, decision_cell, dom_token, file_line, is_fully_decided, is_outlier, kind_tag_of,
     marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands, CountTone,
@@ -33,8 +36,9 @@ use chorale_core::GroupKey;
 use chorale_dioxus::GroupHeaderContext;
 use dioxus::prelude::*;
 
+use super::super::one_table::{EngineChip, ENGINE_CHIP, HELD_SWITCH};
 use super::super::scan::kind_chip_parts;
-use super::super::table::CamerataTable;
+use super::super::table::{CamerataTable, NOTHING_HERE, NO_MATCH};
 use super::super::{CellValue, ColumnDef, ColumnId, RowCellRenderer, RowCellRenderers, RowClass};
 use super::super::{RowId, TableState};
 
@@ -51,6 +55,9 @@ pub(crate) const WIDTHS_KEY: &str = "review";
 const COL_CATEGORY: ColumnId = ColumnId("category");
 const COL_RULE: ColumnId = ColumnId("rule");
 const COL_GROUP: ColumnId = ColumnId("group");
+/// The rule a row breaks: a column of the orders with no group rows (#1624). Under group rows the
+/// rule is the group's name.
+const COL_RULE_ID: ColumnId = ColumnId("rule-id");
 const COL_TICK: ColumnId = ColumnId("tick");
 const COL_MARKERS: ColumnId = ColumnId("markers");
 const COL_SEVERITY: ColumnId = ColumnId("severity");
@@ -62,6 +69,25 @@ const COL_S2: ColumnId = ColumnId("s2");
 const COL_DECISION: ColumnId = ColumnId("decision");
 const COL_ASK: ColumnId = ColumnId("ask");
 
+/// The `data-control` mark of a row whose decision waits for the server.
+pub(crate) const NOT_STORED: &str = "decision-not-stored";
+/// What it means, on the row's hover and in the side pane: `refused` is the server's reason when it
+/// answered and said no. That one is not sent again by itself. `undo`: what waits is an undo, so
+/// the row reads as undecided while the store still has a decision on it.
+pub(crate) fn not_stored_line(refused: Option<&str>, undo: bool) -> String {
+    match refused {
+        Some(why) if undo => camerata_ui_core::decisions::undo_refused(why),
+        None => "Not stored yet. The server has not taken this yet. Camerata sends it again every \
+                 few seconds. Keep the app open."
+            .to_string(),
+        Some(why) => format!(
+            "Not stored. The server refused it: {}. It is not in an export until it is stored. \
+             Decide the row again to send it again.",
+            why.trim_end_matches('.')
+        ),
+    }
+}
+
 /// One row of the table: a site, the sub-group it was read under, and what the screen needs to
 /// know about it that is not on the site (is it ticked, is the cursor on it).
 #[derive(Clone, PartialEq, Debug)]
@@ -71,6 +97,8 @@ pub(crate) struct ReviewRow {
     pub row: Arc<SiteRow>,
     pub ticked: bool,
     pub focused: bool,
+    /// The server has not taken the row's last decision, or its undo, yet.
+    pub waiting: Option<Option<String>>,
 }
 
 /// The rows of the table, in tree order, from the tree's state.
@@ -85,6 +113,7 @@ pub(crate) fn review_rows(index: &TreeIndex, state: &TreeState) -> Vec<ReviewRow
             path: group_path(index, &node),
             focused: cursor == Some(row.site_key.as_str()),
             ticked: state.ticked.contains(&row.site_key),
+            waiting: state.waiting.get(&row.site_key).cloned(),
             node,
             row,
         })
@@ -172,6 +201,8 @@ const FIXED_WIDTHS: [(ColumnId, f64); 8] = [
     (COL_DECISION, 74.0),
     (COL_ASK, 56.0),
 ];
+/// The width of the rule column: a long id shows its start, and the whole id on hover.
+const RULE_ID_WIDTH: f64 = 128.0;
 /// The least File:line and Headline are ever drawn at: 67px each, which is what two columns with no
 /// width get from the 666px minimum (equal shares of 134px); Headline's header needs 64.
 const LOC_FLOOR: f64 = 67.0;
@@ -185,9 +216,13 @@ fn fixed_width(id: ColumnId) -> Option<f64> {
 /// default), File:line and Headline at their dragged width when it is above their floor, else at the
 /// floor. A box narrower than this scrolls the table sideways instead of squeezing a column that has
 /// no width of its own under its floor. Reset widths gives 666.
-pub(crate) fn review_min_width(dragged: &HashMap<ColumnId, f64>) -> f64 {
+///
+/// An order with no group rows has the rule column too, and its width counts.
+pub(crate) fn review_min_width(dragged: &HashMap<ColumnId, f64>, grouped: bool) -> f64 {
+    let rule = (!grouped).then_some((COL_RULE_ID, RULE_ID_WIDTH));
     let fixed: f64 = FIXED_WIDTHS
         .iter()
+        .chain(rule.iter())
         .map(|(id, w)| dragged.get(id).copied().unwrap_or(*w))
         .sum();
     let flexible = |id: ColumnId, floor: f64| dragged.get(&id).copied().unwrap_or(0.0).max(floor);
@@ -204,7 +239,10 @@ pub(crate) fn review_min_width(dragged: &HashMap<ColumnId, f64>) -> f64 {
 /// is never narrower than the sum of those (the `min-width` of `.review-table table` in the stylesheet): a narrower box scrolls the table
 /// sideways inside itself instead of clipping a column or painting under the pane. A width the
 /// reviewer drags still wins (it is saved by chorale under `WIDTHS_KEY`).
-pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
+///
+/// An order with no group rows (`grouped` is false) has one more: the rule, which no group row
+/// names there.
+pub(crate) fn review_columns(grouped: bool) -> Vec<ColumnDef<ReviewRow>> {
     let text = |id: ColumnId, label: &str, width: Option<f64>, f: fn(&ReviewRow) -> String| {
         let col = ColumnDef::new(id, label, move |r: &ReviewRow| CellValue::Text(f(r)));
         match width {
@@ -212,7 +250,7 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
             None => col,
         }
     };
-    vec![
+    let mut columns = vec![
         text(COL_CATEGORY, "Category", Some(10.0), |r| r.path[0].clone()),
         text(COL_RULE, "Rule", Some(10.0), |r| r.path[1].clone()),
         text(COL_GROUP, "Group", Some(10.0), |r| r.path[2].clone()),
@@ -240,7 +278,20 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
             decision_cell(&r.row).label
         }),
         text(COL_ASK, "Ask", fixed_width(COL_ASK), |_| String::new()),
-    ]
+    ];
+    if !grouped {
+        let before_place = columns
+            .iter()
+            .position(|c| c.id == COL_LOC)
+            .unwrap_or(columns.len());
+        columns.insert(
+            before_place,
+            text(COL_RULE_ID, "Rule", Some(RULE_ID_WIDTH), |r| {
+                r.row.rule_id.clone()
+            }),
+        );
+    }
+    columns
 }
 
 /// The full text of a cell, for its hover (a cell clips what does not fit its column).
@@ -255,6 +306,7 @@ fn cell_title(r: &ReviewRow, class: &str) -> String {
         }
         "col-loc" => format!("{} ({})", file_line(&r.row), r.row.repo),
         "col-headline" => r.row.headline.clone(),
+        "col-rule" => r.row.rule_id.clone(),
         "col-kind" => kind_chip_parts(kind_tag_of(&r.row)).2.to_string(),
         "col-s1" => format!("{} ({})", stage1_cell(&r.row), r.row.stage1.reason),
         "col-s2" => r
@@ -300,8 +352,9 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
     });
     put(COL_KIND, "col-kind", |r| {
         let (class, label, tip) = kind_chip_parts(kind_tag_of(&r.row));
-        rsx! { span { class: "{class}", title: "{tip}", "{label}" } }
+        rsx! { span { class: "{class}", title: "{label}: {tip}", "{label}" } }
     });
+    put(COL_RULE_ID, "col-rule", |r| rsx! { "{r.row.rule_id}" });
     put(COL_LOC, "col-loc", |r| {
         let token = dom_token(&r.row.site_key);
         let node = dom_token(&r.node);
@@ -362,13 +415,13 @@ fn markers_cell(r: &ReviewRow) -> Element {
     rsx! {
         span { class: "mark-cell",
             for chip in cell.shown.iter() {
-                span { key: "{chip.class}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
+                span { key: "{chip.class}", class: "{chip.class}", title: "{chip.hover()}", "{chip.label}" }
             }
             if let Some(fold) = fold {
                 span { class: "mark-fold", title: "{fold_tip}", "{fold}" }
             }
             if let Some(chip) = also {
-                span { class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
+                span { class: "{chip.class}", title: "{chip.hover()}", "{chip.label}" }
             }
         }
     }
@@ -433,6 +486,14 @@ fn decision_cell_view(r: &ReviewRow) -> Element {
                     DecisionTone::Unresolved => "dec-unresolved",
                 },
                 "{decision.label}"
+            }
+        }
+        if let Some(refused) = r.waiting.as_ref() {
+            span {
+                class: "dec-waiting",
+                "data-control": NOT_STORED,
+                title: "{not_stored_line(refused.as_deref(), r.row.decision.is_none())}",
+                if refused.is_some() { "not stored" } else { "not stored yet" }
             }
         }
         if decision.inherited {
@@ -606,6 +667,13 @@ fn GroupHeaderLine(
     }
 }
 
+/// Put the cursor on a row of the table a test has mounted, as a jump to it does.
+#[cfg(test)]
+pub(crate) fn go_to_row(dom: &VirtualDom, key: &str, rule: &str, node: &str) {
+    let to = CellAction::GoTo(key.to_string(), rule.to_string(), node.to_string());
+    dom.in_scope(ScopeId::APP, || *CELL_ACTION.write() = Some(to));
+}
+
 /// The review table. Props only: it draws `state` and reports what the reviewer does.
 #[component]
 pub(crate) fn ReviewTable(
@@ -627,6 +695,10 @@ pub(crate) fn ReviewTable(
     /// Export CSV of the rows shown (#1588).
     #[props(default)]
     on_export: Callback<()>,
+    /// The Engine Check filter (#1592); `None` where the table is mounted without its sample.
+    #[props(default)]
+    engine_check: Option<EngineChip>,
+    #[props(default)] on_engine_check: Callback<()>,
 ) -> Element {
     let rows = review_rows(&index, &state);
     // Laid out once, when the table mounts: the caller mounts another table for another order.
@@ -644,7 +716,8 @@ pub(crate) fn ReviewTable(
     let handle = super::super::use_table({
         let initial = initial.clone();
         move || {
-            let mut table = TableState::new(initial.as_ref().clone(), review_columns());
+            let mut table =
+                TableState::new(initial.as_ref().clone(), review_columns(order.grouped()));
             // Rows read before the table mounts are all in one view; later reads grow it (below).
             table.page_size = super::super::table::page_size_for(initial.len());
             // The three group columns hold the node ids the table groups by; they are not read.
@@ -669,7 +742,8 @@ pub(crate) fn ReviewTable(
     // The table's minimum follows the widths in use (a dragged column counts at its dragged width).
     // A memo: the body re-runs only when the minimum itself changes, not on every state write (a
     // scroll tick, a cursor move).
-    let min_width = use_memo(move || review_min_width(&handle.signal().read().column_widths));
+    let min_width =
+        use_memo(move || review_min_width(&handle.signal().read().column_widths, order.grouped()));
     #[cfg(test)]
     TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));
     let mut agreed = use_signal(|| Option::<BTreeSet<String>>::None);
@@ -845,7 +919,19 @@ pub(crate) fn ReviewTable(
             .map(|n| group_key_of(&index, n))
             .collect()
     };
-    let loaded_total: usize = state.loaded.values().map(|l| l.rows.len()).sum();
+    // Counted over every row read, and never changed by the cursor: a key press takes them as they
+    // are.
+    let counted = use_hook(|| Rc::new(RefCell::new(Kept::default())));
+    let (facets, areas) = counted.borrow_mut().get(
+        (state.loaded.stamp(), state.view.clone(), index.clone()),
+        || (Rc::new(facets(&state)), area_choices_in(&index, &state)),
+    );
+    // The filters take the rows out before the table holds them, so the table cannot tell.
+    let empty_text = if state.view.is_default() {
+        NOTHING_HERE
+    } else {
+        NO_MATCH
+    };
     rsx! {
         if status.progress_line().is_some() || status.failure_line().is_some() {
             div { class: "review-feed", role: "status",
@@ -867,10 +953,12 @@ pub(crate) fn ReviewTable(
             order,
             on_order,
             on_export,
-            areas: area_choices(&index),
+            areas,
             view: state.view.clone(),
             shown: rows.len(),
-            loaded: loaded_total,
+            facets,
+            engine_check,
+            on_engine_check,
             unread_line: status.unread_line(),
             on_view,
             on_read_rest,
@@ -888,6 +976,7 @@ pub(crate) fn ReviewTable(
                 on_row_click,
                 group_header_renderer: header,
                 widths_key: WIDTHS_KEY.to_string(),
+                empty_text,
             }
         }
     }
@@ -902,7 +991,10 @@ fn ReviewToolbar(
     areas: Vec<AreaChoice>,
     view: ViewState,
     shown: usize,
-    loaded: usize,
+    /// The number of rows each filter would show, given the others.
+    facets: Rc<Facets>,
+    engine_check: Option<EngineChip>,
+    on_engine_check: Callback<()>,
     unread_line: Option<String>,
     on_view: Callback<ViewState>,
     on_read_rest: Callback<()>,
@@ -912,6 +1004,8 @@ fn ReviewToolbar(
     rsx! {
         div {
             class: "review-toolbar",
+            // The walkthrough points here for the review queue.
+            "data-tour": camerata_ui_core::walkthrough::target::REVIEW_QUEUE,
             // The toolbar's own keydown does not rise to the lane's handler. The letters and
             // arrows still reach the cursor row on purpose (click a tab, then work down it with
             // the keys): the region's capture listener sends them there, and keeps only Enter and
@@ -929,8 +1023,22 @@ fn ReviewToolbar(
                             let view = view.clone();
                             move |_| on_view.call(ViewState { tab, ..view.clone() })
                         },
-                        "{tab.label()}"
+                        "{tab.label()} "
+                        span { class: "review-tab-count", "{thousands(facets.tab(tab))}" }
                     }
+                }
+                // Held is no status of its own: it stays on beside any of them.
+                button {
+                    class: if view.held { "review-tab review-held active" } else { "review-tab review-held" },
+                    "aria-pressed": "{view.held}",
+                    "data-control": HELD_SWITCH,
+                    title: "Only the rows that hold the export until they are decided, under the status that is on",
+                    onclick: {
+                        let view = view.clone();
+                        move |_| on_view.call(ViewState { held: !view.held, ..view.clone() })
+                    },
+                    "Held "
+                    span { class: "review-tab-count", "{thousands(facets.held)}" }
                 }
             }
             div { class: "review-areas", role: "group", "aria-label": "Area",
@@ -974,7 +1082,19 @@ fn ReviewToolbar(
                                 on_view.call(next);
                             }
                         },
-                        "{chip.label()}"
+                        "{chip.label()} "
+                        span { class: "review-tab-count", "{thousands(facets.chip(chip))}" }
+                    }
+                }
+                if let Some(chip) = engine_check {
+                    button {
+                        class: if chip.on { "review-chip active" } else { "review-chip" },
+                        "aria-pressed": "{chip.on}",
+                        "data-chip": ENGINE_CHIP,
+                        title: "The rows the engine drew for you to check. Each is a card beside the table: say Yes or No.",
+                        onclick: move |_| on_engine_check.call(()),
+                        "Engine Check "
+                        span { class: "review-tab-count", "{thousands(chip.count)}" }
                     }
                 }
             }
@@ -1011,6 +1131,28 @@ fn ReviewToolbar(
                     }
                 }
             }
+            FacetSelect {
+                control: "review-severity",
+                label: "Severity",
+                all: "Any",
+                picked: view.severity.clone(),
+                choices: facets.severities.iter().map(|(s, n)| (s.clone(), severity_label(s).to_string(), *n)).collect::<Vec<_>>(),
+                on_pick: {
+                    let view = view.clone();
+                    move |severity| on_view.call(ViewState { severity, ..view.clone() })
+                },
+            }
+            FacetSelect {
+                control: "review-kind",
+                label: "Kind",
+                all: "Any",
+                picked: view.kind.clone(),
+                choices: facets.kinds.iter().map(|(k, n)| (k.clone(), kind_chip_parts(k).1.to_string(), *n)).collect::<Vec<_>>(),
+                on_pick: {
+                    let view = view.clone();
+                    move |kind| on_view.call(ViewState { kind, ..view.clone() })
+                },
+            }
             button {
                 class: "btn-edit-sm review-export",
                 "data-control": "review-export-csv",
@@ -1019,7 +1161,7 @@ fn ReviewToolbar(
                 "Export CSV"
             }
             span { class: "review-shown", "data-control": "review-shown",
-                "{thousands(shown)} of {thousands(loaded)} rows shown"
+                "{thousands(shown)} of {thousands(facets.over)} rows shown"
             }
             if let Some(line) = unread_line {
                 span { class: "review-unread", "data-control": "review-unread", "{line}" }
@@ -1036,8 +1178,47 @@ fn ReviewToolbar(
                     class: "btn-edit-sm review-clear",
                     "data-control": "review-clear",
                     title: "Show every row again",
-                    onclick: move |_| on_view.call(ViewState::default()),
+                    onclick: {
+                        let view = view.clone();
+                        move |_| on_view.call(view.cleared())
+                    },
                     "Clear filters"
+                }
+            }
+        }
+    }
+}
+
+/// One filter with a choice of values, each with the number of rows it would show.
+#[component]
+fn FacetSelect(
+    control: &'static str,
+    label: &'static str,
+    /// The words of the choice that filters nothing.
+    all: &'static str,
+    picked: Option<String>,
+    /// The value, its words and its number of rows.
+    choices: Vec<(String, String, usize)>,
+    on_pick: Callback<Option<String>>,
+) -> Element {
+    rsx! {
+        label { class: "review-order",
+            "{label} "
+            select {
+                "data-control": control,
+                "aria-label": "{label} of the rows shown",
+                onchange: move |e| {
+                    let value = e.value();
+                    on_pick.call((!value.is_empty()).then_some(value));
+                },
+                option { value: "", selected: picked.is_none(), "{all}" }
+                for (value , words , n) in choices {
+                    option {
+                        key: "{value}",
+                        value: "{value}",
+                        selected: picked.as_ref() == Some(&value),
+                        "{words} ({thousands(n)})"
+                    }
                 }
             }
         }
@@ -1074,20 +1255,32 @@ mod min_width_tests {
     #[test]
     fn the_minimum_follows_the_widths_in_use_and_resets_to_666() {
         let none = HashMap::new();
-        assert_eq!(review_min_width(&none), 666.0, "the default minimum");
+        assert_eq!(review_min_width(&none, true), 666.0, "the default minimum");
         let kind = HashMap::from([(COL_KIND, 340.0)]);
         assert_eq!(
-            review_min_width(&kind),
+            review_min_width(&kind, true),
             666.0 + 250.0,
             "Kind +250 counts whole"
         );
         let loc = HashMap::from([(COL_LOC, 300.0)]);
-        assert_eq!(review_min_width(&loc), 666.0 - 67.0 + 300.0);
+        assert_eq!(review_min_width(&loc, true), 666.0 - 67.0 + 300.0);
         let small = HashMap::from([(COL_LOC, 40.0), (COL_HEADLINE, 40.0)]);
         assert_eq!(
-            review_min_width(&small),
+            review_min_width(&small, true),
             666.0,
             "a flexible column never counts below its floor"
         );
+        assert_eq!(
+            review_min_width(&none, false),
+            666.0 + RULE_ID_WIDTH,
+            "the rule column of an order with no group rows counts too"
+        );
+    }
+
+    #[test]
+    fn the_rule_is_a_column_only_where_no_group_row_names_it() {
+        let has_rule = |grouped: bool| review_columns(grouped).iter().any(|c| c.id == COL_RULE_ID);
+        assert!(!has_rule(true));
+        assert!(has_rule(false));
     }
 }

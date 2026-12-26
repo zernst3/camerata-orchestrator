@@ -1,0 +1,28 @@
+{
+  "name": "bramley-cargo-bikes",
+  "version": "0.21.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "db:generate": "drizzle-kit generate --config=drizzle.config.mjs",
+    "db:migrate": "drizzle-kit migrate --config=drizzle.config.mjs",
+    "fleet:import": "node dist/importFleet.js",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "1.19.20",
+    "csv-parse": "6.2.1",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.28",
+    "pg": "8.16.3",
+    "stripe": "19.3.0",
+    "zod": "4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.6",
+    "@types/pg": "8.15.5",
+    "drizzle-kit": "0.31.11",
+    "typescript": "5.9.3"
+  }
+}

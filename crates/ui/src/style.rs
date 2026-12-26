@@ -1069,7 +1069,10 @@ html, body {
 /* Onboard view. */
 /* Wide enough for the grouped rules + findings tables to breathe; prose blocks below
    cap their own line length for readability. */
-.onboard { max-width: 1180px; margin: 0 auto; padding: 28px 24px; }
+/* The 88px at the end of a page, here and on the other scrolling pages (`.page`, `.pg-inner`), is
+   the room of the two floating buttons (22px from the edge, 46px high): nothing at the very end of
+   a page stays under them. */
+.onboard { max-width: 1180px; margin: 0 auto; padding: 28px 24px 88px; }
 .onboard-sub, .scan-section-sub, .scan-domains-note { max-width: 90ch; }
 .onboard-head { margin-bottom: 18px; }
 .onboard-title { font-size: 19px; font-weight: 700; color: var(--ink); }
@@ -2047,6 +2050,8 @@ html, body {
 .onboard-leave-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 /* Drop btn-run's standalone bottom margin so the primary lines up with the secondary. */
 .onboard-leave-actions .btn-run { margin-bottom: 0; }
+/* The button that throws work away stands at the other end of the row. */
+.onboard-leave-actions .onboard-leave-apart { margin-right: auto; }
 /* Pre-audit cost estimate card: the price of the configured scan, before running it. */
 .audit-cost { margin: 12px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .audit-cost-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -2875,14 +2880,15 @@ html, body {
 .adopt-dialog-exits { display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap; margin-top: 16px; }
 .adopt-dialog-commit.shut { opacity: .5; }
 
-/* One-rule-one-surface invariant violation: a PIPELINE bug, surfaced rather than tolerated. */
+/* A rule on more than one tab: a note about the numbers, not an alarm (nothing to do here). */
 .kind-conflict-banner {
   margin: 10px 0 14px; padding: 11px 14px; border-radius: 9px;
-  background: rgba(212,51,43,0.10); border: 1px solid #d4332b;
+  background: var(--surface); border: 1px solid var(--line);
 }
-.kind-conflict-h { margin: 0 0 5px; font-size: 13px; font-weight: 800; color: #d4332b; }
+.kind-conflict-h { margin: 0 0 5px; font-size: 13px; font-weight: 800; color: var(--ink); }
 .kind-conflict-b { margin: 0 0 7px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.55; max-width: 95ch; }
 .kind-conflict-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.kind-conflict-actions { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 .kind-conflict-list li { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .triage-switch { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }
@@ -3151,6 +3157,12 @@ html, body {
 .rule-modal-overlay { position: fixed; inset: 0; z-index: 1100; background: rgba(27,26,24,.34); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .rule-modal { width: 100%; max-width: 640px; max-height: 84vh; overflow-y: auto; background: #16130f; color: var(--ink); border-radius: var(--r-md); box-shadow: var(--shadow-pop); padding: 22px 24px; }
 .rule-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* The heading and its close button stay in sight while the text under them scrolls: the heading
+   covers the padding of the box it sits in, on the same background. */
+.rule-modal > .rule-modal-head {
+  position: sticky; top: 0; z-index: 2; background: inherit;
+  margin: -22px -24px 0; padding: 22px 24px 8px;
+}
 .rule-modal-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: var(--accent-ink); }
 .rule-modal-close { border: none; background: transparent; font-size: 16px; color: var(--ink-soft); cursor: pointer; padding: 2px 6px; }
 .rule-modal-close:hover { color: var(--ink); }
@@ -3491,7 +3503,7 @@ html, body {
 .docs-body {
   flex: 1; overflow-y: auto; max-width: 860px;
   /* Inherit the chat markdown styling; add comfortable reading padding */
-  padding: 20px 24px !important;
+  padding: 20px 24px 88px !important;
   font-size: 14px !important;
   line-height: 1.6 !important;
   border-radius: var(--r-md) !important;
@@ -4663,7 +4675,7 @@ html, body {
 /* Transparent: this sits INSIDE .cockpit-scroll, which already carries the single
    --page-tint. Tinting here too would double-stack and make gov-dev read denser than
    every other page. Letting the .cockpit-scroll tint show through keeps it identical. */
-.govdev-main { padding: 18px 22px; overflow-y: auto; min-width: 0; background: transparent; }
+.govdev-main { padding: 18px 22px 88px; overflow-y: auto; min-width: 0; background: transparent; }
 .govdev-h { font-size: 17px; font-weight: 700; color: var(--ink); margin: 0 0 14px; }
 
 /* Gear-button row at the top of the govdev left nav. */
@@ -6470,6 +6482,11 @@ select:not([multiple]):not([size]):disabled {
   cursor: not-allowed;
 }
 
+/* ---- Saved inspections ---------------------------------------------------- */
+.history-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+/* Wide enough for its whole hint ("Search by repository, state or date"), whatever the window. */
+.history-search { flex: 1 1 320px; min-width: min(320px, 100%); max-width: 420px; box-sizing: border-box; }
+
 /* ---- Design canvas (2026-07-01) ------------------------------------------ */
 .cockpit-scroll-full { display: flex; flex-direction: column; overflow: hidden; flex: 1; }
 .design-canvas { display: flex; height: 100%; overflow: hidden; }
@@ -6492,7 +6509,7 @@ select:not([multiple]):not([size]):disabled {
 .design-add-child { padding: 8px 12px; border-top: 1px solid var(--line-soft); }
 .design-reset-btn { width: 100%; padding: 10px; background: none; border: none; border-top: 1px solid var(--line); cursor: pointer; font-size: 12.5px; color: var(--ink-soft); text-align: left; }
 .design-reset-btn:hover { background: var(--paper-raise); }
-.design-author-pane { flex: 1; overflow-y: auto; padding: 20px 24px; }
+.design-author-pane { flex: 1; overflow-y: auto; padding: 20px 24px 88px; }
 .design-author-empty { display: flex; align-items: center; justify-content: center; height: 100%; }
 .design-node-panel { display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
 .design-node-panel-head { display: flex; flex-direction: column; gap: 4px; }
@@ -7341,6 +7358,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .dec-unresolved { color: var(--ink-faint); }
 /* Wraps between words only (#1137); a word is broken only when it is wider than its whole column. */
 .site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
+.dec-waiting { display: block; font-size: 10px; font-weight: 700; color: var(--warning-color); }
 .dec-inherited { display: block; margin-left: 0; font-size: 10px; color: var(--ink-faint); }
 /* The review table's cells (#1137): chorale draws the cell, this is what sits in it. A cell wraps
    between words and shows its second line; a word is broken only when wider than its column. */
@@ -7366,8 +7384,27 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table .col-headline {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
 }
-/* A marker chip wraps between words inside its column rather than being cut ("Possible false positive"). */
-.review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
+/* A badge is one line high and stays inside its cell: one that is longer than its column ends in an
+   ellipsis, with the whole text on hover. The pane names a carried row's carrier in full. */
+.review-table .col-markers .mark-cell > span, .review-table .col-kind .kind-chip, .review-table .col-sev .tree-badge {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+/* The two questions a badge asks are read whole where the column has the room for their words
+   (#1624): up to three lines, broken between words. In a narrower column they are one line like
+   the rest. */
+.review-table .col-markers { container-type: inline-size; }
+.review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
+  padding: 1px 3px; letter-spacing: 0; line-height: 1.15;
+}
+@container (min-width: 74px) {
+  .review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
+    white-space: normal;
+  }
+}
+.review-table .col-sev, .review-table .col-kind { display: block; }
+.review-table .col-sev .tree-badge, .review-table .col-kind .kind-chip { display: inline-block; vertical-align: middle; }
+.review-table .col-markers .mark-cell > .mark-fold { flex: none; }
+.site-detail-head > [class^="mark-"] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .review-table thead th,
 .review-table tr:not(.chorale-group-header) > td { padding-left: 4px !important; padding-right: 4px !important; }
 /* Ten rows and more fit the table's own 500px box (#1714): 4px above and below a row, not chorale's 8. */
@@ -7402,10 +7439,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* Stage 2 is the one text cell that may end in an ellipsis (its full text is the hover): its own block
    draws it, since the cell no longer does, and it is as wide as its column (not the 150px of the old rule). */
 .review-table .col-s2 { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
-   observed") wraps between words rather than being cut. */
-.review-table .col-kind { white-space: normal; text-overflow: clip; }
-.review-table .col-kind .kind-chip { white-space: normal; padding: 1px 3px; letter-spacing: .02em; text-align: center; }
+/* The Kind column has the room of its longest kind of one word ("Unspecified"). */
+.review-table .col-kind { text-overflow: clip; }
+.review-table .col-kind .kind-chip { padding: 1px 3px; letter-spacing: .02em; text-align: center; }
 .review-table th {
   font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
   white-space: nowrap; overflow: visible; text-overflow: clip;
@@ -7420,7 +7456,27 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .review-tab:hover, .review-chip:hover, .review-area:hover { border-color: var(--accent); color: var(--ink); }
 .review-tab.active, .review-chip.active, .review-area.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-.review-area-open { font-weight: 700; margin-left: 2px; }
+.review-area-open, .review-tab-count { font-weight: 700; margin-left: 2px; }
+.batch-major { margin: 6px 0; font-size: 12.5px; color: var(--ink); }
+.batch-major-count { margin: 2px 0 4px; }
+/* The names under the offer lie over the table: the bar stays one line high (#799). */
+.tree-kept-offer { position: relative; }
+.tree-kept-names {
+  position: absolute; top: calc(100% + 2px); left: 0; right: 0; z-index: 6; padding: 6px 10px 8px;
+  border: 1px solid #4a90e2; border-radius: 3px; background: var(--paper);
+}
+.tree-kept-names-buttons { display: flex; gap: 8px; }
+.batch-major ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
+.batch-major li { margin: 0 0 2px; overflow-wrap: anywhere; }
+/* The gear at the end of the strip, and the settings it opens over the table. */
+.progress-strip .review-gear { margin-left: auto; }
+.review-gear.on { border-color: var(--accent); color: var(--ink); }
+.review-strip-empty { justify-content: flex-end; }
+.review-settings-panel {
+  margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--surface); outline: none;
+}
+.review-settings-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
 .node-outliers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 12px; }
 .node-outliers-label { color: var(--ink-soft); font-weight: 700; }
@@ -7664,6 +7720,30 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .export-incomplete-head { margin: 0 0 4px; }
 .export-incomplete-reasons { margin: 0; padding-left: 18px; font-weight: 500; }
 .export-incomplete-reason { margin: 2px 0; }
+/* The warning about texts that sound like a certificate, its window, and the answer of a refused
+   export: each can be long, so each scrolls inside its own box. */
+.export-words, .export-refusal {
+  margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px;
+  color: var(--ink); font-size: 13px;
+}
+.export-refusal { border-color: var(--danger-color); background: rgba(220, 38, 38, 0.08); }
+.export-words-head, .export-refusal-head { margin: 0 0 6px; font-weight: 600; }
+.export-words-window { max-width: 760px; }
+.export-words-list { margin: 0 0 12px; padding: 0; list-style: none; }
+.export-words .export-words-list { max-height: 320px; overflow-y: auto; }
+.export-words-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.export-words-place { margin: 0; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.export-words-where { font-weight: 400; color: var(--ink-soft); }
+.export-words-text {
+  margin: 4px 0 8px; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.export-words-input { margin: 4px 0 8px; box-sizing: border-box; }
+.export-words-error { color: var(--danger-color); font-size: 13px; }
+.export-refusal-text {
+  margin: 0; max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: inherit;
+}
 .held-work-unread { margin: 6px 0; color: var(--ink-soft); font-size: 12.5px; }
 .held-work-fold { font-weight: 600; }
 .held-tree-level { list-style: none; margin: 0; padding: 0 0 0 18px; }
@@ -7807,3 +7887,64 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .table-widths-reset[disabled] { opacity: .45; cursor: default; }
 .tree-jump-back { margin: 0 0 8px; align-self: flex-start; }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::GLOBAL_CSS;
+
+    /// The declarations of the rule that starts a line with `selector`.
+    fn rule(selector: &str) -> &'static str {
+        GLOBAL_CSS
+            .split_once(&format!("\n{selector} {{"))
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .map(|(rule, _)| rule)
+            .unwrap_or_else(|| panic!("no rule for {selector}"))
+    }
+
+    /// The pixels after `name:` in `rule`.
+    fn px(rule: &str, name: &str) -> u32 {
+        rule.split(';')
+            .find_map(|d| d.trim().strip_prefix(name)?.strip_prefix(':'))
+            .and_then(|v| v.trim().strip_suffix("px")?.parse().ok())
+            .unwrap_or_else(|| panic!("no {name} in {rule}"))
+    }
+
+    /// Every page that scrolls ends with more room than the two floating buttons take, so nothing
+    /// at its very end stays under them.
+    #[test]
+    fn a_page_ends_with_room_for_the_floating_buttons() {
+        for button in [".chat-fab", ".term-fab"] {
+            let button = rule(button);
+            let reach = px(button, "bottom") + px(button, "height");
+            for page in [
+                ".onboard",
+                ".govdev-main",
+                ".docs-body",
+                ".design-author-pane",
+            ] {
+                let padding = rule(page)
+                    .split_once("padding:")
+                    .and_then(|(_, rest)| rest.split_once(';'))
+                    .map(|(value, _)| value.trim())
+                    .unwrap_or_else(|| panic!("{page} has no padding"));
+                let end: u32 = padding
+                    .split_whitespace()
+                    .nth(2)
+                    .and_then(|v| v.strip_suffix("px")?.parse().ok())
+                    .unwrap_or_else(|| panic!("{page} names no room at its end: {padding}"));
+                assert!(
+                    end > reach,
+                    "{page} ends with {end}px, the button takes {reach}px"
+                );
+            }
+        }
+    }
+
+    /// The search over the saved inspections has a width of its own, wide enough for its hint.
+    #[test]
+    fn the_search_over_the_saved_inspections_has_a_width_of_its_own() {
+        let search = rule(".history-search");
+        assert!(search.contains("min-width: min(320px, 100%)"), "{search}");
+        assert!(rule(".history-controls").contains("flex-wrap: wrap"));
+    }
+}

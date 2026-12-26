@@ -76,9 +76,11 @@ pub enum CheckId {
     ClientTextStyle,
     /// The framework wording contract (#487, in the text style family): no file a client
     /// receives says a client is compliant or certified with a framework. A word of the
-    /// contract's first list anywhere, or of its second list in a sentence that names a framework,
-    /// refuses the package (`camerata_rules::framework_claim_hits`). The client's own names and
-    /// quoted code are not held to it.
+    /// contract's first list anywhere, or of its second list in a sentence that names a framework
+    /// (`camerata_rules::framework_claim_hits`), is reported and never refuses the package
+    /// ([`Self::only_warns`]): the fixed texts and the rules are held to the contract by the tests of
+    /// this repository, and what the AI or the reviewer wrote is the reviewer's to change or accept
+    /// (Zach, 2026-12-25). The client's own names and quoted code are not held to it.
     FrameworkClaimWords,
     /// No package, client or internal, carries the operator's rewrite advisory or one of its
     /// names (`camerata_api_types::rewrite_advisory`): owner ruling, fix or rewrite is the
@@ -133,6 +135,11 @@ impl CheckId {
                 | CheckId::CriticalOrUnsureWithoutDecision
                 | CheckId::SplitRuleWithoutDecision
         )
+    }
+
+    /// Whether a problem of this check is reported beside the package instead of refusing it.
+    pub fn only_warns(self) -> bool {
+        self == CheckId::FrameworkClaimWords
     }
 
     /// The name the operator reads (`[secrets]`, and the README's "Release checks" line).
@@ -232,18 +239,47 @@ impl GateReport {
         self
     }
 
-    /// Every problem, with the check that raised it.
+    /// Every problem that refuses the package, with the check that raised it.
     pub fn problems(&self) -> impl Iterator<Item = (CheckId, &Problem)> {
+        self.all_problems().filter(|(check, _)| !check.only_warns())
+    }
+
+    /// Every problem that is reported and refuses nothing ([`CheckId::only_warns`]).
+    pub fn warnings(&self) -> impl Iterator<Item = &Problem> {
+        self.all_problems()
+            .filter(|(check, _)| check.only_warns())
+            .map(|(_, p)| p)
+    }
+
+    /// The warnings as an operator reads them on a command line, or `None` when there are none.
+    pub fn warnings_text(&self) -> Option<String> {
+        let lines: Vec<String> = self
+            .warnings()
+            .map(|p| {
+                let around = p.evidence.as_deref().unwrap_or(&p.message);
+                format!("  {} \u{203a} {}: {around}", p.file, p.location)
+            })
+            .collect();
+        (!lines.is_empty()).then(|| {
+            format!(
+                "WARNING: the package holds words that sound like a certificate. Read these places \
+                 before you send it:\n{}",
+                lines.join("\n")
+            )
+        })
+    }
+
+    fn all_problems(&self) -> impl Iterator<Item = (CheckId, &Problem)> {
         self.checks
             .iter()
             .flat_map(|o| o.problems.iter().map(move |p| (o.check, p)))
     }
 
-    /// The checks that have at least one problem, in report order.
+    /// The checks that refuse the package, in report order.
     pub fn blocking_checks(&self) -> Vec<CheckId> {
         self.checks
             .iter()
-            .filter(|o| !o.problems.is_empty())
+            .filter(|o| !o.problems.is_empty() && !o.check.only_warns())
             .map(|o| o.check)
             .collect()
     }
@@ -267,7 +303,7 @@ impl GateReport {
     }
 
     pub fn problem_count(&self) -> usize {
-        self.checks.iter().map(|o| o.problems.len()).sum()
+        self.problems().count()
     }
 
     pub fn is_clean(&self) -> bool {
@@ -361,6 +397,33 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// Every other check still refuses: a word of the wording contract is the only warning.
+    #[test]
+    fn a_word_that_sounds_like_a_certificate_is_a_warning_and_nothing_else_is() {
+        for check in CheckId::ALL {
+            let report = block(&[(check, "a.rs line 1")]);
+            let warns = check == CheckId::FrameworkClaimWords;
+            assert_eq!(report.is_clean(), warns, "{check:?}");
+            assert_eq!(report.warnings().count(), usize::from(warns), "{check:?}");
+            assert_eq!(report.problems().count(), usize::from(!warns), "{check:?}");
+            assert_eq!(report.blocking_checks().is_empty(), warns, "{check:?}");
+        }
+        let both = block(&[
+            (CheckId::FrameworkClaimWords, "a.rs line 1"),
+            (CheckId::Secrets, "b.rs line 2"),
+        ]);
+        assert!(!both.is_clean());
+        let failure = GateFailure {
+            stem: "s".to_string(),
+            report: both,
+        };
+        let said = failure.to_string();
+        assert!(
+            said.contains("(1 problem)") && !said.contains("a.rs"),
+            "{said}"
+        );
     }
 
     #[test]

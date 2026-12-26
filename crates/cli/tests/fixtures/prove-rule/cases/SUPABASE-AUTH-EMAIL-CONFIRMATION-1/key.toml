@@ -1,0 +1,24 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-AUTH-EMAIL-CONFIRMATION-1"
+
+# The rule's text names no severity. "A value counts when the code shows that it reaches a live project:
+# a script or a workflow runs `supabase config push`": the release script does.
+[[case]]
+id = "address-of-somebody-else-accepted"
+rule = "SUPABASE-AUTH-EMAIL-CONFIRMATION-1"
+expect = "finding"
+shape = "split over files"
+note = "The settings that the release pushes to the live project let people in with an email address that nobody has checked."
+places = [{ file = "fieldfare-rides/supabase/config.toml", marker = "[auth.email]", span = 3 }]
+twin = [{ file = "fieldfare-rides/supabase/config.toml", marker = "enable_confirmations = true" }]
+
+[[case]]
+id = "phone-numbers-not-in-use"
+rule = "SUPABASE-AUTH-EMAIL-CONFIRMATION-1"
+expect = "no finding"
+note = "The same setting for text messages is off as well. The rule isn't about phone numbers, and nobody can sign up with one."
+places = [{ file = "fieldfare-rides/supabase/config.toml", marker = "[auth.sms]", span = 3 }]

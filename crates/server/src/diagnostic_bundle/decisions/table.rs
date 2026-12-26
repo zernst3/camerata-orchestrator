@@ -147,6 +147,10 @@ pub(super) fn build_standard() -> DecisionTable {
         ],
     );
     t.leaves(
+        "ledger.rules[].carried",
+        &[("from", Drop), ("open", Enum(e::CARRIED_OPEN))],
+    );
+    t.leaves(
         "ledger.rules[].scope_coverage",
         &[
             ("checked", Number),
@@ -451,6 +455,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("carried_findings", Number),
             ("prior_sha", Drop),
             ("importers_read", Number),
+            ("judgments_carried", Bool),
         ],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));

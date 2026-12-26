@@ -423,6 +423,7 @@ fn the_gate_refuses_a_package_when_the_home_folder_is_not_known() {
         false,
         true,
         &[],
+        &[],
         None,
         &sweeps::Sweeps::default(),
     );

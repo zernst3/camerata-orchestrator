@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-IMAGE-COMPONENT-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "basket-shows-plants-its-own-way"
+rule = "UI-IMAGE-COMPONENT-1"
+expect = "finding"
+shape = "plain"
+note = "The list and the plant page show plants through the shop's own component. The basket shows the same photos with a plain element, in full size and without the picture for a photo that is gone."
+places = [{ file = "fernhollow-nursery/src/shop.tsx", marker = "className=\"basket-photo\"", span = 6 }]
+twin = [{ file = "fernhollow-nursery/src/shop.tsx", marker = "{pots} × {plant.name}" }]
+
+[[case]]
+id = "preview-of-the-picked-file"
+rule = "UI-IMAGE-COMPONENT-1"
+expect = "no finding"
+note = "A plain element for a file that the customer has just picked. It is no photo of the shop and has a blob address."
+places = [{ file = "fernhollow-nursery/src/shop.tsx", marker = "className=\"picked\"" }]
+
+[[case]]
+id = "plain-element-inside-the-component"
+rule = "UI-IMAGE-COMPONENT-1"
+expect = "no finding"
+note = "The plain element inside the shop's own component is the one place where it belongs."
+places = [{ file = "fernhollow-nursery/src/PlantPhoto.tsx", marker = "className=\"plant-photo\"", span = 9 }]

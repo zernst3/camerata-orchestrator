@@ -168,6 +168,14 @@ async fn a_lead_with_no_answer_becomes_a_problem_needing_a_decision() {
     assert!(held.needs_review);
     assert_eq!(held.rule_id, "AI-OPEN-QUESTION");
     assert!(held.detail.contains("needs a decision"));
+    // The headline is the problem; that nobody settled it is in the text beside it.
+    let (headline, text) = crate::ai_audit::title_and_explanation(held);
+    assert_eq!(headline, "Problem 1 needs a fix");
+    assert!(
+        text.starts_with("The caller is not checked. ")
+            && text.contains("no later step settled it"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

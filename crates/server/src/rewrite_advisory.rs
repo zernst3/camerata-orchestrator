@@ -555,13 +555,16 @@ fn repeat_cause(fixes: &[&FixTally]) -> RepeatCause {
 }
 
 /// Files a failed part did not review. A disclosed scope limit is not a gap, and a part that did
-/// not run because the run stopped is the incomplete-run guard, not a gap.
+/// not run because the run stopped is the incomplete-run guard, not a gap. A part whose output could
+/// not be used read its files, which it names for the coverage of the run figures.
 fn files_not_reviewed(report: &ScanReport) -> usize {
     use crate::ai_audit::FailureClass;
     let mut files: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut unnamed = 0usize;
     for f in report.failed_passes.iter().filter(|f| {
-        !f.scope_note && !matches!(f.class, FailureClass::SpendLimit | FailureClass::OutageStop)
+        !f.scope_note
+            && !matches!(f.class, FailureClass::SpendLimit | FailureClass::OutageStop)
+            && !camerata_api_types::failed_part::is_output_not_usable(&f.pass)
     }) {
         if f.files.is_empty() {
             unnamed += f.files_not_reviewed;

@@ -330,7 +330,12 @@ impl DecisionStore {
         self.mutate(project_id, |pd| {
             if let Some(seen) = &req.seen_decision {
                 let live = latest_on_row(&pd.decisions, key);
-                if live.map_or("", |d| d.id.as_str()) != seen.trim() {
+                // A row put back after the engine threw it out is shown undecided, so its screen
+                // names no decision.
+                let undecided = live.is_none_or(|d| d.state == DecisionState::EngineRestored);
+                let as_seen = live.is_some_and(|d| d.id == seen.trim())
+                    || (undecided && seen.trim().is_empty());
+                if !as_seen {
                     // The answer to the first try was lost: this decision is the live one.
                     return live
                         .filter(|d| is_this_decision(d, req))

@@ -367,6 +367,8 @@ pub struct RunFit {
     /// Tokens a stage 2 call writes to the cache on the CLI backend before its site lines: the
     /// rule text and the CLI's own framing.
     pub group_review_cli_tokens_per_call: f64,
+    /// What the duplicate check does for a problem.
+    pub duplicate_check: DuplicateCheckFit,
 }
 
 /// The fit the estimate is made with, FITTED on 2026-11-08 to the ledgers of four complete cli runs
@@ -394,6 +396,7 @@ pub const RUN_FIT: RunFit = RunFit {
     // A stage 2 call wrote 1,176, 1,165, 1,174 and 1,157 tokens before its site lines (the old
     // 2,100, the rule text plus the 1,700 the CLI was thought to add, was 80 percent over).
     group_review_cli_tokens_per_call: 1_180.0,
+    duplicate_check: DUPLICATE_CHECK_FIT,
 };
 
 /// What stage 2 costs over a number of sites.
@@ -1057,8 +1060,7 @@ pub const RULE_FIT_INPUT_TOKENS_PER_CALL: f64 = 11_000.0;
 pub const RULE_FIT_OUTPUT_TOKENS_PER_CALL: f64 = 1_000.0;
 /// The possible-duplicate check asks about at most this many candidate pairs in one call
 /// (`camerata_server::possible_duplicate::check::MAX_PAIRS_PER_CALL`). Every assumed problem is
-/// priced as one call, the upper bound: `plan_calls` sends at least one call for every file that
-/// holds a candidate pair, and a file holding a pair holds at least two rows.
+/// priced by [`DUPLICATE_CHECK_FIT`].
 pub const DUPLICATE_CHECK_PAIRS_PER_CALL: usize = 20;
 /// The longest headline one row shows in a duplicate check call, in characters
 /// (`camerata_server::possible_duplicate::check::MAX_HEADLINE_CHARS`).
@@ -1069,18 +1071,44 @@ pub const DUPLICATE_CHECK_DETAIL_CHARS: usize = 700;
 /// The longest code quote one row shows in a duplicate check call, in characters
 /// (`camerata_server::possible_duplicate::check::MAX_SNIPPET_CHARS`).
 pub const DUPLICATE_CHECK_SNIPPET_CHARS: usize = 400;
-/// Input tokens one duplicate check call can send, sized from the clip limits: a full call shows
-/// `DUPLICATE_CHECK_PAIRS_PER_CALL` pairs, two rows a pair, and each row at most its clipped
-/// headline, explanation and code quote, at 4 characters a token (13,000 tokens for twenty pairs).
-pub const DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL: f64 = (DUPLICATE_CHECK_PAIRS_PER_CALL as f64
-    * 2.0
-    * (DUPLICATE_CHECK_HEADLINE_CHARS
-        + DUPLICATE_CHECK_DETAIL_CHARS
-        + DUPLICATE_CHECK_SNIPPET_CHARS) as f64)
-    / 4.0;
-/// Output tokens one duplicate check call writes: 80 tokens a pair for twenty pairs (the check's
-/// `OUTPUT_TOKENS_PER_PAIR`), rounded up with room for the model's thinking.
-pub const DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL: f64 = 2_000.0;
+/// What the duplicate check does for an assumed problem, FITTED on 2026-12-25 to 21 complete
+/// recorded runs. The estimate used to price one full call (20 pairs at every clip limit, 13,000
+/// input and 2,000 output tokens) for every problem, many times what any of these runs paid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DuplicateCheckFit {
+    /// Calls per problem. A call goes out for each file that holds a candidate pair.
+    pub calls_per_problem: f64,
+    /// Input tokens a call sends, the prompt of the CLI included.
+    pub input_tokens_per_call: f64,
+    /// Output tokens a call writes.
+    pub output_tokens_per_call: f64,
+}
+
+/// All runs together: 2.2 calls for each batch of up to 25 problems the fix stage wrote (so 0.09 a
+/// problem when every batch was full, and rounded up), 4,004 input and 246 output tokens a call.
+pub const DUPLICATE_CHECK_FIT: DuplicateCheckFit = DuplicateCheckFit {
+    calls_per_problem: 0.1,
+    input_tokens_per_call: 4_100.0,
+    output_tokens_per_call: 250.0,
+};
+
+/// The highest of each figure in any one run: 3.25 calls a batch, 6,517 and 436 tokens a call. The
+/// ceiling beside the estimate is quoted on it.
+pub const DUPLICATE_CHECK_FIT_HIGH: DuplicateCheckFit = DuplicateCheckFit {
+    calls_per_problem: 0.15,
+    input_tokens_per_call: 6_600.0,
+    output_tokens_per_call: 440.0,
+};
+
+impl DuplicateCheckFit {
+    /// The calls priced for `problems`: at least one, because one pair is enough for a call.
+    pub fn calls(&self, problems: usize) -> usize {
+        if problems == 0 {
+            return 0;
+        }
+        ((problems as f64 * self.calls_per_problem).ceil() as usize).max(1)
+    }
+}
 
 /// How much output a model writes against the text the estimate's constants describe, THINKING
 /// INCLUDED, measured from the stage telemetry of the two recorded runs of the fixture (actual
@@ -1167,6 +1195,7 @@ pub fn estimated_ceiling_sites(repo: &RunRepoInput, mode: &str, _backend: Projec
 fn ceiling_fit() -> RunFit {
     RunFit {
         sites_per_file: RUN_FIT.sites_per_file_high,
+        duplicate_check: DUPLICATE_CHECK_FIT_HIGH,
         ..RUN_FIT
     }
 }
@@ -1636,13 +1665,9 @@ fn estimate_run_stages_with_regeneration<'a>(
 
     // ── Rule fit judge and the possible-duplicate check: priced from the assumed problems. ──
     // Every assumed problem is priced as one invented id for the rule fit judge (at most
-    // RULE_FIT_IDS_PER_CALL a call) and as one call for the duplicate check. The duplicate
-    // check's `plan_calls` sends one call for every file that holds a candidate pair, at most
-    // DUPLICATE_CHECK_PAIRS_PER_CALL pairs a call, and a file holding a pair holds at least two
-    // rows, so one call per assumed problem never counts fewer calls than the stage can make.
-    // The stage has no cap on candidate pairs per run. Known gap: one file holding more than 41
-    // rows can make more calls than its share of the assumed problems prices (a file's pairs
-    // grow with the square of its rows), so the estimate can under-count that report.
+    // RULE_FIT_IDS_PER_CALL a call). The duplicate check is priced by what recorded runs needed for a
+    // problem. The stage has no cap on candidate pairs per run, so a report with many rows close
+    // together in many files can cost more than that.
     let assumed_problems = if selected > 0 {
         findings.ceil().max(0.0) as usize
     } else {
@@ -1671,16 +1696,14 @@ fn estimate_run_stages_with_regeneration<'a>(
     };
     let (dup_in, dup_out, dup_dollars, dup_calls) = match models.duplicate_check.map(billed_as) {
         Some(m) if assumed_problems > 0 => {
-            let calls = assumed_problems;
-            let tin = match flags.backend {
-                ProjectBackend::Cli => {
-                    calls as f64
-                        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL + CLI_CALL_OVERHEAD_TOKENS)
-                        * CLI_CACHE_WRITE_MULT
-                }
-                ProjectBackend::Api => calls as f64 * DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL,
+            let calls = fit.duplicate_check.calls(assumed_problems);
+            // The fit was read from runs on the CLI, so the prompt of the CLI is in it.
+            let written = match flags.backend {
+                ProjectBackend::Cli => CLI_CACHE_WRITE_MULT,
+                ProjectBackend::Api => 1.0,
             };
-            let tout = calls as f64 * DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL;
+            let tin = calls as f64 * fit.duplicate_check.input_tokens_per_call * written;
+            let tout = calls as f64 * fit.duplicate_check.output_tokens_per_call;
             (
                 tin,
                 tout,

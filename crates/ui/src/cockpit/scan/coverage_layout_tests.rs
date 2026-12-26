@@ -140,8 +140,8 @@ fn the_not_read_files_are_a_closed_scrolling_container_with_a_count() {
     );
     assert!(!html.contains("not-read-groups\" open"), "{html}");
     assert!(
-        html.contains(r#"<span class="not-read-count">40</span>"#),
-        "{html}"
+        html.contains(r#"<span class="not-read-count">80</span>"#),
+        "forty rows of two files are eighty files: {html}"
     );
     assert!(html.contains(r#"class="not-read-rows-body""#), "{html}");
     // Every row line is still there, whole, with the whole line as its tooltip.

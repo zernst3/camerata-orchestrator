@@ -13,6 +13,7 @@
 //! unit-tested) and hands both surfaces the same [`RuleOptionsCtx`] through context.
 
 use super::*;
+use crate::cockpit::tree::{run_to_the_end_of, LeftBehind};
 
 /// One multi-option rule as both surfaces show it: its control line and the convention record a
 /// pick rules on, when the rule has one.
@@ -23,6 +24,17 @@ pub(in crate::cockpit) struct RuleOptionEntry {
     /// The convention record of the rule: a pick on a rule with one is a ruling, not a staged
     /// override for a re-run.
     pub record: Option<camerata_api_types::audit::RuleConvention>,
+}
+
+/// The rules the inspection evaluated that have a choice: what the Rule options button counts and
+/// its view lists.
+pub(super) fn multi_option_rules<'a>(
+    proposed_rules: &'a [ProposedRuleView],
+    recommendations: &'a std::collections::HashMap<String, RuleRecommendationView>,
+) -> impl Iterator<Item = &'a ProposedRuleView> {
+    proposed_rules
+        .iter()
+        .filter(|r| recommendations.contains_key(&r.id) && r.options.len() >= 2)
 }
 
 /// Every multi-option rule the inspection evaluated, in rule id order, joined into the lines both
@@ -37,10 +49,8 @@ pub(in crate::cockpit) fn rule_option_entries(
     pending: &std::collections::HashMap<String, String>,
     accepted: &std::collections::HashSet<String>,
 ) -> Vec<RuleOptionEntry> {
-    let mut rules: Vec<&ProposedRuleView> = proposed_rules
-        .iter()
-        .filter(|r| recommendations.contains_key(&r.id) && r.options.len() >= 2)
-        .collect();
+    let mut rules: Vec<&ProposedRuleView> =
+        multi_option_rules(proposed_rules, recommendations).collect();
     rules.sort_by(|a, b| a.id.cmp(&b.id));
 
     // rule_id -> finding count (0 for a clean rule) + the option id its findings were actually
@@ -210,10 +220,16 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         };
         if let Some(c) = entry.record {
             let (folder, pid) = (folder.clone(), pid_for_pick.clone());
-            spawn(async move {
-                let action = super::queue_table::RulingAction::Accept(picked);
-                match super::wire::post_ruling(&folder, &pid, &c.repo, &c.rule_id, &action).await {
-                    Ok(_) => {
+            let action = super::queue_table::RulingAction::Accept(picked);
+            let (project, rule) = (pid.clone(), c.rule_id.clone());
+            let left = LeftBehind::here();
+            run_to_the_end_of(
+                &project,
+                async move {
+                    super::wire::post_ruling(&folder, &pid, &c.repo, &c.rule_id, &action).await
+                },
+                move |stored| match stored {
+                    Ok(()) => {
                         if let Some(mut r) = shell_refresh {
                             r.0 += 1;
                         }
@@ -221,8 +237,9 @@ pub(in crate::cockpit) fn RuleOptionsHost(
                     Err(msg) => {
                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg)
                     }
-                }
-            });
+                },
+                move |stored| left.hear(&rule, stored),
+            );
             return;
         }
         stage_or_clear_override(
@@ -247,11 +264,9 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         accepting.set(true);
         question.set(None);
         let saves = saves.clone();
-        spawn(async move {
-            if let Some(saves) = saves {
-                draft_is_saved(&saves, accept_waits).await;
-            }
-            match accept_alternatives(&app_folder(), &pid, None, &choices).await {
+        let left = LeftBehind::here();
+        let answered = move |resp: Option<AcceptAlternativesResp>| {
+            match resp {
                 Some(resp) if resp.ok => {
                     answers.write().clear();
                     // The option the server accepted for each rule on this screen.
@@ -308,6 +323,26 @@ pub(in crate::cockpit) fn RuleOptionsHost(
                 }
             }
             accepting.set(false);
+        };
+        spawn(async move {
+            if let Some(saves) = saves {
+                draft_is_saved(&saves, accept_waits).await;
+            }
+            let folder = app_folder();
+            let project = pid.clone();
+            run_to_the_end_of(
+                &project,
+                async move { accept_alternatives(&folder, &pid, None, &choices).await },
+                answered,
+                move |resp| {
+                    let stored = match resp {
+                        Some(resp) if resp.ok => Ok(()),
+                        Some(resp) => Err(resp.message.unwrap_or_else(|| "Accept failed.".into())),
+                        None => Err("Accept failed. Could not reach the server.".to_string()),
+                    };
+                    left.hear("Rule options", stored);
+                },
+            );
         });
     });
 

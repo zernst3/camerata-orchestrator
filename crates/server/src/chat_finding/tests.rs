@@ -521,3 +521,38 @@ mod route {
         );
     }
 }
+
+/// A linter's row holds the linter's message where other rows hold code. The assistant is told
+/// the line of code is what the finding cites.
+#[test]
+fn the_focused_context_of_a_linters_row_cites_the_line_of_code() {
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    report.gated = false;
+    report.findings = vec![Finding {
+        repo: "acme/app".to_string(),
+        path: "src/cart.ts".to_string(),
+        line: 2,
+        rule_id: "no-explicit-any".to_string(),
+        severity: "low".to_string(),
+        snippet: "Unexpected any. Specify a different type".to_string(),
+        detail: "The total has no type.".to_string(),
+        preview: true,
+        preview_tool: Some("eslint".to_string()),
+        kind: Some(FindingKind::Defect),
+        captures: [(
+            crate::scan_tools::code_line::CODE_LINE_CAPTURE.to_string(),
+            "const total: any = load(cart);".to_string(),
+        )]
+        .into(),
+        ..Finding::default()
+    }];
+    let sealed = report.seal();
+    let key = sealed.findings[0].site_key.clone();
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[], &[]);
+    let text = focused_context(&reviewed, &key, None, &[], None).expect("the row");
+    assert!(
+        text.contains("Evidence (the code the finding cites): const total: any = load(cart);"),
+        "{text}"
+    );
+    assert!(!text.contains("Unexpected any"), "{text}");
+}

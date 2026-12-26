@@ -219,6 +219,24 @@ fn a_decision_after_an_undo_is_made_over_the_merge_that_is_in_force_again() {
     assert_eq!(store.active("p"), [merge, next]);
 }
 
+/// A row the reviewer put back after the engine threw it out is shown undecided. The first ruling
+/// on it says that none was seen, and is stored; once there is one, it has to be named.
+#[test]
+fn a_row_that_was_put_back_is_decided_by_a_screen_that_saw_no_decision() {
+    let store = DecisionStore::new();
+    let seeing_none = |state| NewDecisionReq {
+        seen_decision: Some(String::new()),
+        ..site_req("row", state, "called by reflection")
+    };
+    let record = |state| store.record_site("p", &seeing_none(state), ctx("run-1"));
+    record(DecisionState::EngineRestored).unwrap();
+    record(DecisionState::Confirmed).expect("a put-back row has no decision on it");
+    assert!(matches!(
+        record(DecisionState::Ignored),
+        Err(DecisionStoreError::DecisionChanged)
+    ));
+}
+
 /// The server stored a decision and its answer was lost, so the screen sends it again: the record
 /// that is there is the answer, and there is one record.
 #[test]

@@ -321,7 +321,7 @@ fn subgroup_facts_with(
                 .copied()
                 .filter(|d| fix_repo.as_ref().is_none_or(|x| d.repo == *x))
                 .collect();
-            let label = client_text("label", &node.label);
+            let label = super::fix_lead::client_label(node);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
             let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
             let why_business = client_text(
@@ -332,11 +332,6 @@ fn subgroup_facts_with(
                 "why_technical",
                 node.why_technical.as_deref().unwrap_or_default(),
             );
-            let label = if label.flags.is_empty() {
-                label.text
-            } else {
-                vocabulary::H_FIX.to_string()
-            };
             if !dep_in_group.is_empty() {
                 // An advisory the reviewer, the baseline or a waiver accepted is shown in the Fix (it is
                 // still a row of the group) and is never a change to make: it drives no severity, no
@@ -382,7 +377,7 @@ fn subgroup_facts_with(
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     counted_rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                    rule_title: "Known vulnerable dependency".to_string(),
+                    rule_title: super::fix_lead::DEPENDENCY_TITLE.to_string(),
                     rule_known: true,
                     citation: String::new(),
                     also_rules: Vec::new(),
@@ -460,7 +455,7 @@ fn subgroup_facts_with(
                     why_business: why_business.text,
                     why_technical: why_technical.text,
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
-                    rule_title: "Known vulnerable dependency".to_string(),
+                    rule_title: super::fix_lead::DEPENDENCY_TITLE.to_string(),
                     citation: String::new(),
                     category: crate::report_export::category_for(
                         crate::dep_audit::DEP_AUDIT_RULE_ID,
@@ -619,7 +614,7 @@ fn subgroup_facts_with(
 /// A rule's own name and whether the corpus knows it. A rule the corpus lacks (a rule the model
 /// invented) is named by its id written as a plain name, never by the title of the rule that
 /// grounds its citation, so a Fix never says it closes a rule it does not.
-fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String, bool) {
+pub(crate) fn own_name(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> (String, bool) {
     match corpus.and_then(|c| c.get_by_id(rule_id)) {
         Some(rule) => (rule.title.clone(), true),
         None => (crate::client_text::plain_rule_name(rule_id), false),
@@ -869,6 +864,7 @@ pub(crate) fn fix_severity_rank<'a>(
 fn fold_fix(
     id: &str,
     mut members: Vec<SubgroupFacts>,
+    lead: Option<&str>,
     node: Option<&crate::review_tree::FixNode>,
     rows: &[&RowPlaces],
     multi_repo: bool,
@@ -880,9 +876,11 @@ fn fold_fix(
         places
     };
     let (found_places, to_do_places) = (list(Listed::Found), list(Listed::ToDo));
-    // The primary: the worst severity, then the earliest fix order, then the id.
+    // The primary: the group the Fix is called by (`fix_lead`), then the worst severity, then the
+    // earliest fix order, then the id.
     members.sort_by_key(|m| {
         (
+            lead != Some(m.id.as_str()),
             severity_rank(&m.severity.to_ascii_lowercase()),
             m.class,
             m.id.clone(),
@@ -1255,29 +1253,49 @@ pub(crate) fn fix_facts(
         };
         rows_of.entry(id).or_default().push(places);
     }
+    let leads = super::fix_lead::leading_groups(reviewed, fixes.fixes(), corpus);
     let mut all: Vec<FixFacts> = by_fix
         .into_iter()
         .map(|(id, members)| {
             let node = nodes.get(id.as_str()).copied();
             let rows = rows_of.get(id.as_str()).map_or(&[][..], Vec::as_slice);
-            let mut facts = fold_fix(&id, members, node, rows, multi_repo);
-            // The same change in another repository, each named by its Fix id and repository.
-            facts.siblings = node
-                .map(|n| {
-                    n.siblings
-                        .iter()
-                        .map(|sid| {
-                            let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
-                            vocabulary::same_change_in(sid, repo)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            facts
+            let lead = leads.get(id.as_str()).map(|l| l.group.id.as_str());
+            fold_fix(&id, members, lead, node, rows, multi_repo)
         })
         .collect();
-    // The tree says which Fixes share places. How many is read from their two lists, so a place
-    // that is accepted in one of them is none.
+    let named: HashMap<String, String> = all
+        .iter()
+        .map(|g| {
+            (
+                g.id.clone(),
+                vocabulary::fix_named(&vocabulary::name_of_fix(&g.label, &g.rule_title), &g.id),
+            )
+        })
+        .collect();
+    let name_of = |id: &str| {
+        named.get(id).cloned().unwrap_or_else(|| {
+            // A Fix the list leaves out, for nothing is left to do there, has its name too.
+            let name = leads.get(id).map(|lead| {
+                let label = super::fix_lead::client_label(lead.group);
+                vocabulary::name_of_fix(&label, &lead.rule_title)
+            });
+            vocabulary::fix_named(&name.unwrap_or_default(), id)
+        })
+    };
+    // The same change in another repository, each named by its repository and what it fixes.
+    for g in &mut all {
+        g.siblings = nodes
+            .get(g.id.as_str())
+            .map_or(&[][..], |n| &n.siblings)
+            .iter()
+            .map(|sid| {
+                let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
+                vocabulary::same_change_in(&name_of(sid), repo)
+            })
+            .collect();
+    }
+    // The tree says which Fixes share places. How many of its own a Fix shares is read from their
+    // two lists, so a place that is accepted in one of them is none.
     let shares: Vec<Vec<String>> = {
         let to_do: HashMap<&str, &[SitePlace]> = all
             .iter()
@@ -1285,7 +1303,7 @@ pub(crate) fn fix_facts(
             .collect();
         let shared_with = |g: &FixFacts, other: &str| {
             let n = shared_places(&g.to_do_places, to_do.get(other)?);
-            (n > 0).then(|| vocabulary::shares_places_with(other, n))
+            (n > 0).then(|| vocabulary::shares_places_with(&name_of(other), n))
         };
         all.iter()
             .map(|g| {
@@ -1303,21 +1321,30 @@ pub(crate) fn fix_facts(
     all
 }
 
-/// How many places two lists have in common. A problem about a whole file is at every line of it.
-pub(crate) fn shared_places(a: &[SitePlace], b: &[SitePlace]) -> usize {
-    type At<'a> = (&'a str, &'a str, usize);
-    fn ats(places: &[SitePlace]) -> HashSet<At<'_>> {
-        let at = places
-            .iter()
-            .map(|(repo, path, line, _)| (repo, path, line));
-        at.map(|(repo, path, line)| (repo.as_str(), path.as_str(), *line))
-            .collect()
-    }
-    let (a, b) = (ats(a), ats(b));
-    let holds = |of: &HashSet<At>, at: &At| of.contains(at) || of.contains(&(at.0, at.1, 0));
-    a.union(&b)
-        .filter(|at| holds(&a, at) && holds(&b, at))
-        .count()
+/// How many of the places `own` the other list holds too. A problem about a whole file is at every
+/// line of it, so it is held by a list with any line of the file, and a line by a list with the
+/// whole file.
+///
+/// The number is about the places of one Fix, so it is never above that Fix's own number of places
+/// (#1801). The two Fixes of a pair may therefore each say another number: one whole-file place
+/// stands against two lines of the file.
+pub(crate) fn shared_places(own: &[SitePlace], other: &[SitePlace]) -> usize {
+    let lines: HashSet<(&str, &str, usize)> = other
+        .iter()
+        .map(|(repo, path, line, _)| (repo.as_str(), path.as_str(), *line))
+        .collect();
+    let files: HashSet<(&str, &str)> = lines.iter().map(|(repo, path, _)| (*repo, *path)).collect();
+    own.iter()
+        .filter(|(repo, path, line, _)| {
+            let (repo, path) = (repo.as_str(), path.as_str());
+            if *line == 0 {
+                files.contains(&(repo, path))
+            } else {
+                lines.contains(&(repo, path, *line)) || lines.contains(&(repo, path, 0))
+            }
+        })
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The Fixes of the plan, in plan order: the Fixes with something to fix that are fixes (see

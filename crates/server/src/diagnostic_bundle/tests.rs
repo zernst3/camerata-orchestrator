@@ -865,6 +865,7 @@ fn every_enum_list_names_real_serde_variants() {
     check::<PartStatus>(enums::PART_STATUS);
     check::<crate::scan_ledger::RuleTier>(enums::RULE_TIER);
     check::<crate::scan_ledger::SkipReason>(enums::SKIP_REASON);
+    check::<crate::scan_ledger::CarriedOpen>(enums::CARRIED_OPEN);
     check::<crate::stage_telemetry::Stage>(enums::STAGE);
     check::<camerata_llm::failure::FailureClass>(enums::FAILURE_CLASS);
     check::<crate::possible_duplicate::check::Verdict>(enums::VERDICT);

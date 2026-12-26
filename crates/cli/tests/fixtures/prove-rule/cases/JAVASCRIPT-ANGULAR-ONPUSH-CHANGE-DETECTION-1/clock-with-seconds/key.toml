@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
+
+# The rule's text: "The screen then stays old until something else happens, for example a spinner that
+# never ends. It is medium when a user meets it and low otherwise." The clock is a signal of the same
+# template and moves four times a second, so the list appears at once and nobody meets the fault. The
+# clock is the only difference from the other case, and the fixed code is the same for both.
+[[case]]
+id = "list-arrives-and-the-clock-draws-it"
+rule = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "An OnPush component puts the answer of a request into a plain field that its template shows. Only the clock, which moves all the time, makes Angular draw it."
+places = [
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "this.service.passengers(sailing.id).subscribe({", span = 7 },
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "protected passengers: Passenger[] | null = null;" },
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "@if (passengers; as list) {" },
+]
+twin = [
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "protected readonly passengers = signal<Passenger[] | null>(null);" },
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "@if (passengers(); as list) {" },
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "this.passengers.set(passengers);" },
+]
+
+[[case]]
+id = "row-height-switched-by-a-click"
+rule = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
+expect = "no finding"
+note = "A plain field that only the click on the button in the same template changes. Angular checks the component after its own events."
+places = [
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "(click)=\"wide = !wide\"", span = 2 },
+    { file = "quayline-board/src/app/board/sailing-board.ts", marker = "protected wide = false;" },
+]

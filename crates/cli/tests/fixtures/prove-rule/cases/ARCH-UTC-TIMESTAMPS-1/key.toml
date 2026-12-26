@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-UTC-TIMESTAMPS-1"
+
+# The only severity in the rule's text is the low one of a fault that shows only on a server that
+# isn't set to UTC. This one shows on every server, so the key says none.
+[[case]]
+id = "end-of-the-hold-sent-without-a-zone"
+rule = "ARCH-UTC-TIMESTAMPS-1"
+expect = "finding"
+shape = "across parts"
+note = "The end of a hold is UTC without a zone, and the answer carries it without Z. The page reads it as the guest's local time, so in Vienna a new hold is over at once."
+places = [
+    { file = "velvet-row-tickets/api/main.py", marker = "held_until = datetime.utcnow() + HOLD_TIME" },
+    { file = "velvet-row-tickets/api/main.py", marker = "return HoldOut(id=hold[\"id\"]" },
+    { file = "velvet-row-tickets/web/SeatPage.tsx", marker = "const [left, setLeft] = useState(", span = 6 },
+]
+twin = [{ file = "velvet-row-tickets/api/main.py", marker = "held_until = datetime.now(UTC) + HOLD_TIME" }]
+
+[[case]]
+id = "curtain-time-with-the-zone-of-the-theatre"
+rule = "ARCH-UTC-TIMESTAMPS-1"
+expect = "no finding"
+note = "The start of a show is a local time without an offset. It is kept with the name of its zone, compared in that zone and shown as it stands."
+places = [
+    { file = "velvet-row-tickets/api/main.py", marker = "def is_on_sale(show: DictRow) -> bool:", span = 3 },
+    { file = "velvet-row-tickets/web/SeatPage.tsx", marker = "function posterTime(show: Show): string {", span = 4 },
+]

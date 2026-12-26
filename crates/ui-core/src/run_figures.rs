@@ -12,10 +12,11 @@
 //! model. A figure the run did not record is `None` and reads "not recorded", never zero.
 //! Nothing here is ever part of the client package.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use camerata_api_types::failed_part::is_over_files;
 pub use camerata_api_types::run_figures::{BatchStageStatus, RunRecordFigures};
 
 /// The words a figure the run did not record reads as.
@@ -41,6 +42,97 @@ pub struct ReportFigures {
     pub files_scanned: Option<u64>,
     #[serde(default)]
     pub ledger: Option<LedgerFigures>,
+    /// What the AI review was to cover and did not, when a part over files failed or never ran.
+    /// Counted by the caller with [`NotReviewed::of`], which keeps no path.
+    #[serde(skip)]
+    pub not_reviewed: Option<NotReviewed>,
+}
+
+/// One failed part of a report, as [`NotReviewed::of`] reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FailedPart<'a> {
+    pub repo: &'a str,
+    pub part: &'a str,
+    /// How many files the part did not read. Zero for a part that is not over files, and for one
+    /// that read its files and gave no usable answer.
+    pub files_not_reviewed: usize,
+    /// The files it left unfinished. Empty when it does not say which.
+    pub files: &'a [String],
+    /// A disclosed limit of the scope, not a failed part.
+    pub scope_note: bool,
+}
+
+/// The files the inspection read and the AI review did not cover in full, and the parts that left
+/// them out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotReviewed {
+    /// How many files, each counted once. `None` when a part did not name its files, so the number
+    /// is not known.
+    pub files: Option<u64>,
+    /// The parts, each with how many repositories it did not finish in. No repository is named: no
+    /// name of a client's enters the figures (the notice above them names it).
+    pub parts: Vec<(String, usize)>,
+}
+
+/// The most parts the Coverage line names before it only counts the rest.
+const PARTS_NAMED: usize = 3;
+
+impl NotReviewed {
+    /// What `parts` left out. `None` when none of them was to review a file: the coverage is then
+    /// what it would be without them.
+    ///
+    /// The number of a part says how many files were not read, so it is zero for one that read its
+    /// files and gave no usable answer, and for a repository that could not be read. A part over
+    /// files is told by its number or by its name, never because it names files: the group review
+    /// and the calibration name those of the results they did not get to, which the finder has read.
+    pub fn of<'a>(parts: impl IntoIterator<Item = FailedPart<'a>>) -> Option<Self> {
+        let mut files: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut names: Vec<(String, BTreeSet<&str>)> = Vec::new();
+        let mut all_named = true;
+        for p in parts {
+            let over_files = p.files_not_reviewed > 0 || is_over_files(p.part);
+            if p.scope_note || !over_files {
+                continue;
+            }
+            if p.files.is_empty() {
+                all_named = false;
+            }
+            files.extend(p.files.iter().map(|f| (p.repo, f.as_str())));
+            match names.iter_mut().find(|(name, _)| name == p.part) {
+                Some((_, repos)) => {
+                    repos.insert(p.repo);
+                }
+                None => names.push((p.part.to_string(), BTreeSet::from([p.repo]))),
+            }
+        }
+        (!names.is_empty()).then(|| Self {
+            files: all_named.then_some(files.len() as u64),
+            parts: names
+                .into_iter()
+                .map(|(name, repos)| (name, repos.len()))
+                .collect(),
+        })
+    }
+
+    /// "Not finished: agent finder, part 2 of 3".
+    fn missing(&self) -> String {
+        let named: Vec<String> = self
+            .parts
+            .iter()
+            .take(PARTS_NAMED)
+            .map(|(name, repos)| match repos {
+                1 => name.clone(),
+                n => format!("{name} (in {n} repositories)"),
+            })
+            .collect();
+        let rest = self.parts.len() - named.len();
+        let more = if rest > 0 {
+            format!("; and {rest} more")
+        } else {
+            String::new()
+        };
+        format!("Not finished: {}{more}", named.join("; "))
+    }
 }
 
 /// One language's line count. The language name is not deserialized.
@@ -470,9 +562,51 @@ impl RunFigures {
         Some(self.report.files_scanned? + self.files_not_read()?)
     }
 
-    fn coverage(&self) -> Option<f64> {
+    /// The files read, and how many of them the AI review did not cover in full.
+    fn files_read(&self) -> Option<String> {
+        let read = count(self.report.files_scanned?);
+        Some(match &self.report.not_reviewed {
+            None => read,
+            Some(NotReviewed { files: Some(n), .. }) => {
+                format!("{read} ({} not reviewed in full by the AI)", count(*n))
+            }
+            Some(NotReviewed { files: None, .. }) => {
+                format!("{read} (not all reviewed in full by the AI)")
+            }
+        })
+    }
+
+    /// The share of the files in scope the inspection covered. A file counts only when every part
+    /// that was to review it finished; when a part did not, the line names it, and with no list of
+    /// its files there is no share to state.
+    fn coverage(&self) -> Option<String> {
         let in_scope = self.files_in_scope()?;
-        (in_scope > 0).then(|| self.report.files_scanned.unwrap_or(0) as f64 / in_scope as f64)
+        let read = self.report.files_scanned?;
+        if in_scope == 0 {
+            return None;
+        }
+        let share = |n: u64| percent(n as f64 / in_scope as f64);
+        Some(match &self.report.not_reviewed {
+            None => format!(
+                "{} ({} of {} files read)",
+                share(read),
+                count(read),
+                count(in_scope)
+            ),
+            Some(missing) => match missing.files {
+                Some(n) => {
+                    let reviewed = read.saturating_sub(n);
+                    format!(
+                        "{} ({} of {} files reviewed in full). {}",
+                        share(reviewed),
+                        count(reviewed),
+                        count(in_scope),
+                        missing.missing()
+                    )
+                }
+                None => format!("not complete. {}", missing.missing()),
+            },
+        })
     }
 
     /// The Summary view's figures, as (figure, value) pairs.
@@ -503,21 +637,8 @@ impl RunFigures {
                         .map(|l| count(l.len() as u64)),
                 ),
             ),
-            (
-                "Files read",
-                or_not_recorded(self.report.files_scanned.map(count)),
-            ),
-            (
-                "Coverage",
-                or_not_recorded(self.coverage().map(|c| {
-                    format!(
-                        "{} ({} of {} files read)",
-                        percent(c),
-                        count(self.report.files_scanned.unwrap_or(0)),
-                        count(self.files_in_scope().unwrap_or(0))
-                    )
-                })),
-            ),
+            ("Files read", or_not_recorded(self.files_read())),
+            ("Coverage", or_not_recorded(self.coverage())),
             ("Wall clock", or_not_recorded(wall.map(duration))),
             (
                 "Sessions",

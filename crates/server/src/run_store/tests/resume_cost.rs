@@ -1472,3 +1472,90 @@ fn the_saved_listing_says_known_at_least_or_not_known_as_the_resume_plan_does() 
     let lower = partial_row["estimate_usd"].as_f64().expect("a figure");
     assert!((lower - 2.6).abs() < 1e-9, "{partial_row}");
 }
+
+/// Found by the first full click-through: a finder piece failed after it had cost money, and "Run
+/// what remains" counted only the finished pieces against the limit.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_counts_what_a_failed_piece_cost_against_the_limit() {
+    use crate::ai_audit::UsageMeter;
+    let paid = |cost: f64| crate::llm::LlmResponse {
+        reported_model: None,
+        cli_cost_usd: None,
+        elapsed_ms: None,
+        text: String::new(),
+        model: "claude-a".to_string(),
+        backend: "api".to_string(),
+        cost_usd: Some(cost),
+        input_tokens: Some(1_000),
+        output_tokens: Some(100),
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        or_cache_discount: None,
+        truncated: false,
+    };
+    let meter_of = |store: &RunStore, stored_spend_usd: f64| {
+        let mut controls = crate::cost_cap::RunControls {
+            max_cost_usd: Some(5.0),
+            stored_spend_usd,
+            ..Default::default()
+        };
+        store.arm_checkpoint(&mut controls);
+        UsageMeter::with_controls(controls)
+    };
+    let finder = crate::stage_telemetry::Stage::Finder;
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    agent_finder(&store);
+    let first = meter_of(&store, 0.0);
+    first.record_stage(finder, &paid(1.5));
+    store_finder_line(&store, "piece-1", "claude-a", Some(1.5));
+    // The second piece costs $2 and fails: nothing of it is stored.
+    first.record_stage(finder, &paid(2.0));
+
+    assert!((store.stored_usd() - 1.5).abs() < 1e-9);
+    let counted = store.stored_usd_for_limit(Some(5.0)).unwrap();
+    assert!((counted - 3.5).abs() < 1e-6, "{counted}");
+    let text = estimate_of(&store).render();
+    assert!(
+        text.contains("the stored calls cost $1.50") && text.contains("$2.00 more went to calls"),
+        "{text}"
+    );
+
+    // The resume replays the stored piece, pays $1 and fails again: every dollar still counts once.
+    let second = meter_of(&store, counted);
+    second.record_resumed(finder, &paid(1.5));
+    assert!((second.limit_spend_usd() - 3.5).abs() < 1e-6);
+    second.record_stage(finder, &paid(1.0));
+    assert!((second.limit_spend_usd() - 4.5).abs() < 1e-6);
+    let counted = store.stored_usd_for_limit(Some(5.0)).unwrap();
+    assert!((counted - 4.5).abs() < 1e-6, "{counted}");
+    assert!(!second.cap_reached());
+    second.record_stage(finder, &paid(0.5));
+    assert!(second.cap_reached(), "the whole run reached the limit");
+}
+
+/// A run saved before the spend was written down reads as it did, and the figure never goes down.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_with_no_kept_spend_counts_its_stored_replies() {
+    use crate::cost_checkpoint::{RunSpend, RUN_SPEND_FILE};
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    agent_finder(&store);
+    store_finder_line(&store, "piece-1", "claude-a", Some(1.5));
+    assert_eq!(store.stored_usd_for_limit(Some(5.0)), Ok(1.5));
+    assert!(estimate_of(&store)
+        .render()
+        .contains("a spend limit counts it\n"));
+
+    std::fs::write(store.dir().join(RUN_SPEND_FILE), "not json").unwrap();
+    assert_eq!(store.stored_usd_for_limit(Some(5.0)), Ok(1.5));
+    RunSpend::keep(store.dir(), 4.0);
+    RunSpend::keep(store.dir(), 3.0);
+    RunSpend::keep(store.dir(), f64::NAN);
+    assert_eq!(RunSpend::of(store.dir()), Some(4.0));
+    assert_eq!(store.stored_usd_for_limit(Some(5.0)), Ok(4.0));
+}

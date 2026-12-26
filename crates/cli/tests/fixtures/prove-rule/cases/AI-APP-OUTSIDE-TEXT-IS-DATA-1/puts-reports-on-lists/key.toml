@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-OUTSIDE-TEXT-IS-DATA-1"
+
+# The rule's text: "Severity is high when the model in this call has tools that change or send
+# something or sees data that the writer of the text may not see, and medium otherwise." Here the call has a tool that puts the
+# report on the list of a crew.
+[[case]]
+id = "report-of-a-resident-in-the-instructions"
+rule = "AI-APP-OUTSIDE-TEXT-IS-DATA-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "What a resident without an account writes is put into the system instruction of a call whose tool changes the lists of the crews."
+places = [{ file = "kerbside-reports/kerbside/main.py", marker = "def sort_report(report_id: UUID, text: str) -> None:", span = 13 }]
+twin = [
+    { file = "kerbside-reports/kerbside/main.py", marker = "contents=f\"The new report:\\n{text}\"," },
+    { file = "kerbside-reports/kerbside/main.py", marker = "system_instruction=SORTING,", span = 2 },
+]
+
+[[case]]
+id = "clerk-named-in-the-instructions"
+rule = "AI-APP-OUTSIDE-TEXT-IS-DATA-1"
+expect = "no finding"
+note = "The instructions hold the name of the clerk who makes this call and the date. What the clerk types is the content."
+places = [{ file = "kerbside-reports/kerbside/main.py", marker = "def tell_the_helper(", span = 20 }]

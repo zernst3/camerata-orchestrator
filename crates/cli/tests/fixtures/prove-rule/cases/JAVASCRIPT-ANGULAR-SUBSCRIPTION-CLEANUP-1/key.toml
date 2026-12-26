@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
+
+# The rule's text names no severity for this fault. It only says that a missing cleanup of a single
+# HttpClient request is at most low, and this one is a socket of a shared service.
+[[case]]
+id = "socket-heard-after-the-page-is-gone"
+rule = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
+expect = "finding"
+shape = "plain"
+note = "The page of one keg listens to the readings of a service that lives as long as the app, and nothing ends it. After three visits the bar gets the same notice three times."
+places = [{ file = "hopfield-taproom/src/app/kegs/keg-page.ts", marker = "this.kegs.readings$.subscribe((reading) => {", span = 10 }]
+twin = [{ file = "hopfield-taproom/src/app/kegs/keg-page.ts", marker = "this.kegs.readings$.pipe(takeUntilDestroyed())" }]
+
+[[case]]
+id = "changes-of-the-page-s-own-form"
+rule = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
+expect = "no finding"
+note = "The page listens to a field of its own form. The form goes away together with the page."
+places = [{ file = "hopfield-taproom/src/app/kegs/keg-page.ts", marker = "this.form.controls.warnBelow.valueChanges", span = 4 }]
+
+[[case]]
+id = "save-that-may-outlive-the-page"
+rule = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
+expect = "no finding"
+note = "The request saves a setting. Ending it with the page would abort the save."
+places = [{ file = "hopfield-taproom/src/app/kegs/keg-page.ts", marker = "this.kegs.setWarning(keg.id, warnBelow).subscribe({", span = 10 }]

@@ -545,6 +545,44 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let mut expected = vec![Value::from(crate::xlsx_export::vocabulary::H_AREA_STATUS)];
         expected.extend(rows.flatten().map(|r| r["status"].clone()));
         assert_eq!(words, expected, "{name}: the words of the areas");
+        // #1801: the Glossary says whose places "Shares places with" counts.
+        let glossary = after["workbook"].as_array_mut().into_iter().flatten();
+        let mut glossary = glossary.filter(|s| s["name"] == GLOSSARY);
+        let rows = glossary.next().and_then(|s| s["rows"].as_array_mut());
+        let cells = rows.into_iter().flatten().filter_map(Value::as_array_mut);
+        let mut reworded = 0;
+        for cell in cells.flatten() {
+            let text = cell[1].as_str().unwrap_or_default();
+            let new = "with how many of this fix's own places to do each of them lists too. A \
+                       whole file counts as one place.";
+            if text.ends_with(new) {
+                reworded += 1;
+                let old = "with how many of the places to do they share.";
+                cell[1] = text.replace(new, old).into();
+            }
+        }
+        assert_eq!(reworded, 1, "{name}: the reworded Glossary row");
+        // The Review level cells and their Glossary line say in words what they printed as the
+        // engine's own names.
+        let level_words = "How closely the problem was reviewed. The data files name the same \
+                           levels for programs.";
+        for sheet in after["workbook"].as_array_mut().expect("sheets") {
+            // Only the cells of the rows: Engine verified is a term and a column's header too.
+            let of_rows = ["All problems", "All source rows"]
+                .contains(&sheet["name"].as_str().unwrap_or_default());
+            let rows = sheet["rows"].as_array_mut().into_iter().flatten();
+            for cell in rows.filter_map(Value::as_array_mut).flatten() {
+                match cell[1].as_str() {
+                    Some("Engine verified") if of_rows => cell[1] = "engine_verified".into(),
+                    Some(text) if text == level_words => {
+                        cell[1] =
+                            "How closely the problem was reviewed, in the engine's own words."
+                                .into();
+                    }
+                    _ => {}
+                }
+            }
+        }
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

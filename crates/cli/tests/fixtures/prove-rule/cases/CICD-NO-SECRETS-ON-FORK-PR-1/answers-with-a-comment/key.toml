@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "CICD-NO-SECRETS-ON-FORK-PR-1"
+
+# The rule's text: "It is critical when the job holds secrets or a token that can write code or
+# releases, and high otherwise." The token of this job may write comments and nothing else, and no
+# secret is handed to it.
+[[case]]
+id = "stranger-builds-with-a-writing-token"
+rule = "CICD-NO-SECRETS-ON-FORK-PR-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "A comment by anybody fetches the pull request's code, installs and builds it while the job's token may write to pull requests."
+places = [{ file = "quillgauge/.github/workflows/contributions.yml", marker = "  size:", span = 19 }]
+twin = [
+    { file = "quillgauge/.github/workflows/contributions.yml", marker = "  size:", span = 14 },
+    { file = "quillgauge/README.md", marker = "The tests run by themselves" },
+]
+
+[[case]]
+id = "comment-that-assigns-an-issue"
+rule = "CICD-NO-SECRETS-ON-FORK-PR-1"
+expect = "no finding"
+note = "Anybody's comment starts the job and its token may write to issues, but it fetches no code. It runs two commands of the main branch."
+places = [{ file = "quillgauge/.github/workflows/contributions.yml", marker = "  claim:", span = 16 }]
+
+[[case]]
+id = "tests-of-a-fork-without-rights"
+rule = "CICD-NO-SECRETS-ON-FORK-PR-1"
+expect = "no finding"
+note = "The pull request's code is installed and tested on the event pull_request, where a run for a fork has no secrets and a token that only reads."
+places = [{ file = "quillgauge/.github/workflows/contributions.yml", marker = "  test:", span = 8 }]

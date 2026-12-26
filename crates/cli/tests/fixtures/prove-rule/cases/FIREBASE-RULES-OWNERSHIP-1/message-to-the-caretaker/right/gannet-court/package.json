@@ -1,0 +1,20 @@
+{
+  "name": "gannet-court",
+  "version": "3.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "deploy": "npm run build && firebase deploy --only hosting,firestore"
+  },
+  "dependencies": {
+    "firebase": "13.5.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "firebase-tools": "16.0.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}
