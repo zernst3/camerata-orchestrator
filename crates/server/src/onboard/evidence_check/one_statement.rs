@@ -40,19 +40,19 @@ pub(super) struct Line<'t> {
 /// a class and a method in it, the method. The gap may end inside it or at a line beside it, never
 /// inside another one that the quote doesn't show.
 pub(super) fn is_one_statement<'t>(lines: impl Iterator<Item = Line<'t>>) -> bool {
-    let mut lines = lines
+    let lines: Vec<Line<'t>> = lines
         .map(|line| Line {
             indent: depth(&line),
             ..line
         })
-        .peekable();
+        .collect();
     // The quoted statements that are open, each inside the one before it.
     let mut open: Vec<Statement<'t>> = Vec::new();
     // The gap went past the end of the innermost one and is still in the block that holds it.
     let mut beside = false;
     let mut last_quoted = 0;
     let mut least_in_gap = usize::MAX;
-    while let Some(line) = lines.next() {
+    for (i, line) in lines.iter().enumerate() {
         let part_starts = matches!(line.role, Role::PartStarts { .. });
         if !part_starts && is_comment(line.text) {
             continue;
@@ -65,10 +65,10 @@ pub(super) fn is_one_statement<'t>(lines: impl Iterator<Item = Line<'t>>) -> boo
             if begins_sql_definition(line.text) {
                 return false;
             }
-            if !beside && innermost.goes_on(&line) {
+            if !beside && innermost.goes_on(line) {
                 continue;
             }
-            beside = innermost.is_followed_by(&line) || (beside && line.indent > innermost.indent);
+            beside = innermost.is_followed_by(line) || (beside && line.indent > innermost.indent);
             if !beside {
                 return false;
             }
@@ -78,23 +78,27 @@ pub(super) fn is_one_statement<'t>(lines: impl Iterator<Item = Line<'t>>) -> boo
             let Some(innermost) = open.last_mut() else {
                 return false;
             };
-            let is_inside = !beside && innermost.goes_on(&line);
+            let is_inside = !beside && innermost.goes_on(line);
             // The quote hides how the line begins: it has to stand inside the last quoted line.
             let is_hidden =
                 !whole_line && !innermost.is_sql && least_in_gap.min(line.indent) <= last_quoted;
-            if is_hidden || !(is_inside || (whole_line && innermost.is_followed_by(&line))) {
+            if is_hidden || !(is_inside || (whole_line && innermost.is_followed_by(line))) {
                 return false;
             }
             if !is_inside {
                 open.pop();
-                open.push(Statement::begun_by(&line));
+                open.push(Statement::begun_by(line));
             }
         } else {
-            while open.last_mut().is_some_and(|s| !s.goes_on(&line)) {
+            while open.last_mut().is_some_and(|s| !s.goes_on(line)) {
                 open.pop();
             }
         }
-        let next_is_deeper = lines.peek().is_some_and(|next| next.indent > line.indent);
+        // A brace may stand on a line of its own, right under the head of what it opens.
+        let next_is_deeper = lines[i + 1..]
+            .iter()
+            .find(|next| !is_comment(next.text))
+            .is_some_and(|next| next.indent > line.indent || next.text == "{");
         let begins_another = open.last().is_none_or(|s| {
             begins_sql_definition(line.text) && line.text != s.first_line
                 || !s.is_sql
@@ -102,7 +106,7 @@ pub(super) fn is_one_statement<'t>(lines: impl Iterator<Item = Line<'t>>) -> boo
                     && (next_is_deeper || belongs_to_the_next(line.text))
         });
         if begins_another {
-            open.push(Statement::begun_by(&line));
+            open.push(Statement::begun_by(line));
         }
         beside = false;
         last_quoted = line.indent;

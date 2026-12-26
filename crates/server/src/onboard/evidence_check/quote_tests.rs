@@ -182,7 +182,7 @@ fn parts_too_far_apart_are_not_one_quote() {
 // ── A gap stays inside one statement ────────────────────────────────────────────────────────
 
 /// Two statements in one file, and a quote that starts in the first and ends in the second.
-const JOINED: [(&str, &str, &str); 32] = [
+const JOINED: [(&str, &str, &str); 34] = [
     (
         "two policies, each on one line",
         "create policy \"read own orders\" on public.orders for select to authenticated using (auth.uid() = user_id);\n\n\
@@ -339,6 +339,16 @@ const JOINED: [(&str, &str, &str); 32] = [
         "the annotation of one method and the next method in C#",
         "class Admin\n{\n  [AllowAnonymous]\n  public string Health() => \"ok\";\n\n  [Authorize]\n  public void DeleteAll() => Wipe();\n}\n",
         "  [AllowAnonymous]\n...\n  public void DeleteAll() => Wipe();",
+    ),
+    (
+        "two methods whose braces stand on their own lines, with the line of the class",
+        "public class Orders : Controller\n{\n    [Authorize]\n    public IActionResult Own()\n    {\n        return Ok(Mine());\n    }\n\n    [AllowAnonymous]\n    public IActionResult All()\n    {\n        return Ok(Every());\n    }\n}\n",
+        "public class Orders : Controller\n{\n    [Authorize]\n    public IActionResult Own()\n...\n        return Ok(Every());",
+    ),
+    (
+        "two methods, with a comment at the left edge under the head of the first",
+        "class Orders {\n  async readOwn(user) {\n// of this user only\n    return this.of(user);\n  }\n\n  async readAll() {\n    return this.everyOrder();\n  }\n}\n",
+        "class Orders {\n  async readOwn(user) {\n...\n    return this.everyOrder();",
     ),
     (
         "two lists whose dashes stand under their keys",
