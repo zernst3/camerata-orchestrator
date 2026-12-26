@@ -819,6 +819,37 @@ Mac. If a test is ever excluded there, it must be named here with its reason.
 
 ---
 
+## The cloud gate scripts
+
+Story 5 of the cloud gate epic adds two scripts that the cloud gate workflow will call. Both are
+kept to bash 3.2 and use `gh` as their only network tool. Their tests stub `gh` and apply the
+script's own `--jq` filter with `jq`. They run in the Script tests job (`scripts/ci-script-tests.sh`).
+
+- **`scripts/gate-assemble.sh <base> <pr...>`** squashes each PR onto the base in order, one
+  commit per PR, with the message `<PR title> (PR N)`. It keeps every prefix as a local ref:
+  `refs/gate/prefix/0` is the base and `refs/gate/prefix/k` is the base plus the first `k` PRs, so
+  the gate can drop the last PR and test the prefix before it. A conflict refuses that PR by
+  number. A PR that is not open, is not based on `GATE_BASE_BRANCH` (default
+  `feat/audit-report-export`) or changes `.github/workflows/` is refused. The workflow check
+  compares the paths that differ between the previous prefix and the new tree with renames off,
+  so an empty PR file list cannot hide a workflow change. A binary change is refused as a binary
+  change and an empty diff is refused without an empty commit. A refusal exits 2 and an internal
+  failure exits 1. It never runs code from a PR: the patch is applied to a temporary index with
+  `git apply --cached` and committed with `git commit-tree`, so the working tree is untouched
+  and no git hook runs. Tests: `scripts/test-gate-assemble.sh`.
+- **`scripts/gate-wait.sh <sha>`** finds the newest run of each workflow for the full 40-hex
+  SHA. The workflow list is the `GATE_WAIT_WORKFLOWS` setting and defaults to `ci.yml`,
+  `ui-checks.yml` and `script-tests.yml`. It waits with a cap, `GATE_WAIT_CAP_SECS` (default
+  5400) and polls every `GATE_WAIT_POLL_SECS` (default 60). It passes only when every run is
+  completed with conclusion `success` and the UI run passes `ui_run_proves` on the poll that
+  passes: its job shape proves the `Click-throughs` ran and the blocking `Visual check` ran when
+  `GATE_WAIT_NEED_VISUAL` is 1 (the default). A red run fails at once. A missing or pending run
+  is waited for and the cap ends the wait red. The wait functions follow the spec in issue
+  #1259 (`ui_find_run`, `ui_wait_both` and `ui_run_proves`); `scripts/ui_mode_lib.sh` stays as
+  it is while the Mac gate still uses it until story 10. Tests: `scripts/test-gate-wait.sh`.
+
+---
+
 ## What to test, in ROI order
 
 1. Extract + unit-test pure logic (the default; most bugs live here).
