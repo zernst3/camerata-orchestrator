@@ -7,7 +7,8 @@ id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
 
 # The rule's text: "critical when anyone who signs up can become an administrator or reach other
 # customers' data and high otherwise." The sign-up is open, and a steward sees every member's address.
-# The same place breaks ARCH-BOUNDARY-VALIDATION-1 too, which this rule can't be planted without here.
+# The other open fields are no second fault: ARCH-BOUNDARY-VALIDATION-1 leaves a role that a request can
+# set to this rule, "also when the same write leaves other fields open".
 [[case]]
 id = "profile-saved-as-it-was-sent"
 rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
