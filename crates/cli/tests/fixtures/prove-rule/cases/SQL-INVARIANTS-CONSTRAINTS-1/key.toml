@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-INVARIANTS-CONSTRAINTS-1"
+
+# The rule's text names no severity. The fault is its fourth kind: "a column that holds the id of
+# another record in the same database with no foreign key, when code reads that record as always there
+# and a real write can leave the id leading to nothing, such as deleting the other record".
+[[case]]
+id = "booking-of-a-press-that-is-gone"
+rule = "SQL-INVARIANTS-CONSTRAINTS-1"
+expect = "finding"
+shape = "plain"
+note = "Nothing in the schema ties a booking to its press. When the staff sell a press that has bookings, the plan of each of those days stops with a KeyError."
+places = [
+    { file = "quillfeather-print-studio/db/schema.sql", marker = "CREATE TABLE bookings (", span = 5 },
+    { file = "quillfeather-print-studio/studio/main.py", marker = "def sell_press(", span = 8 },
+    { file = "quillfeather-print-studio/studio/main.py", marker = "def plan_of_the_day(", span = 24 },
+]
+twin = [
+    { file = "quillfeather-print-studio/db/schema.sql", marker = "press_id uuid NOT NULL REFERENCES presses (id)," },
+    { file = "quillfeather-print-studio/studio/main.py", marker = "except psycopg.errors.ForeignKeyViolation:", span = 2 },
+]
+
+[[case]]
+id = "logbook-outlives-its-press"
+rule = "SQL-INVARIANTS-CONSTRAINTS-1"
+expect = "no finding"
+note = "The logbook has the id of a press without a foreign key too. It is a history that keeps the id of a sold press on purpose, with its name beside it."
+places = [{ file = "quillfeather-print-studio/db/schema.sql", marker = "CREATE TABLE press_log (", span = 8 }]
