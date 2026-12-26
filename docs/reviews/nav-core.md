@@ -19,7 +19,7 @@ The one table keeps a half-typed reason while another button is on (test `a_grou
 *Fix:* add a fact "typed text would be lost" and a step "ask first", for Esc, Back and the breadcrumb. If the owner chooses "keep" (question 2), story B4 has to keep the prompt above the page, and `Layers::prompt` has to say that it means a prompt on screen.
 
 **3. An inspection the person stopped has no state.** `inspection_strip.rs:47`
-`Run` has not run, running, paused, failed and finished. After **Stop inspection** the screen can only say "Failed" with the chip "Inspection failed", or claim that it finished. The list of inspections calls the same run "Stopped" (`inspection_history.rs`).
+`Run` has not run, running, paused, failed and finished. After **Stop inspection** the screen can only say "Failed" with the chip "Inspection failed", or claim that it finished. The list of inspections already has a state "Stopped" of its own (`inspection_history.rs`).
 *Fix:* add `Run::Stopped` with parts and cost: "Stopped, 14 of 40 parts", "Inspect again", "Nothing to export yet" and no chip.
 
 **4. One folder that is not linked closes the whole Inspection.** `project_menu.rs:91` and `:152`
@@ -35,7 +35,7 @@ In an earlier inspection the breadcrumb is `Projects / name / Inspection / date`
 Tried in a scratch branch and not pushed:
 
 - `feat/audit-report-export` (`3b069f1a5`): **merges clean.**
-- `feat/one-singular-table` (`6843b6b77`) on top: **two conflicts.** `lib.rs`: keep both new lines. `docs/NAVIGATION_MAP.md`, Inspection table: keep this branch's rows and drop "Review findings" and "Project quick settings". With that, all 1,456 `ui-core` tests and clippy pass.
+- `feat/one-singular-table` (`2425144f4`): **two conflicts.** `lib.rs`: keep both new lines. `docs/NAVIGATION_MAP.md`, Inspection table: keep this branch's rows and drop "Review findings" and "Project quick settings". With that, all 1,460 `ui-core` tests and clippy pass.
 
 To adapt after the table has landed:
 
@@ -46,7 +46,7 @@ To adapt after the table has landed:
 | Review settings open in a panel above the table (gear or `S`) that takes Esc itself. | `cockpit/review_shell.rs` in story D1, as the overlay `inspection-settings` |
 | New window for words that sound like a certificate. The Rule Hub, Review time and the help windows are not named in the ladder either. | `Layers` in `esc.rs`: each must count as a layer, or Esc leaves the page under it |
 | The page owns the writes (`cockpit/tree/writes.rs`). A decision on its way survives Esc. The Undo bar, the open prompt, the filters and the scroll (`KeptTable` in `cockpit/one_table.rs`) do not. | Story B4: lift `KeptTable` above the page **before** C3 turns on Esc to the menu |
-| The export gate also holds split rules and group decisions with missing records (`ExportGateView`). The export must also wait for writes on their way (second review of PR 1846). | `inspection_strip.rs`, `held`: work it out from `ExportGateView` in one function, or "Clear" can show while the export is refused |
+| The export gate also holds split rules and group decisions with missing records (`ExportGateView`). An export now also waits for writes on their way (`WritesOut` in `cockpit/tree/writes.rs`). | `inspection_strip.rs`, `held`: work it out from `ExportGateView` in one function, or "Clear" can show while the export is refused |
 
 ## Later
 
