@@ -1,0 +1,10 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "testers": { "distribution": "internal" },
+    "stores": { "autoIncrement": true }
+  },
+  "submit": {
+    "stores": { "android": { "track": "production" } }
+  }
+}

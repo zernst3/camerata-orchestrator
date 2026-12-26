@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-TRUNK-SYNC-1"
+
+# The rule's text: "The one fault is a release script, a workflow or written release steps that make a
+# fix on a release or hotfix branch and leave it there for good, for example by deleting the branch
+# after the deployment". The text names no severity.
+[[case]]
+id = "repair-gone-with-its-branch"
+rule = "ARCH-TRUNK-SYNC-1"
+expect = "finding"
+shape = "plain"
+note = "A repair is made on a hotfix branch from the version in the stores. After the build the script deletes the branch, and the written steps say that nothing is left to do."
+places = [
+    { file = "hopfield-app/scripts/release.js", marker = "function ship(version) {", span = 25 },
+    { file = "hopfield-app/scripts/release.js", marker = "function hotfix(version) {", span = 13 },
+    { file = "hopfield-app/docs/releasing.md", marker = "## A repair of the version in the stores", span = 9 },
+]
+twin = [
+    { file = "hopfield-app/scripts/release.js", marker = "\"pr\", \"create\", \"--base\", \"main\"" },
+    { file = "hopfield-app/docs/releasing.md", marker = "opens a pull request that brings the" },
+]
+
+[[case]]
+id = "repair-made-on-main-first"
+rule = "ARCH-TRUNK-SYNC-1"
+expect = "no finding"
+note = "A repair for the testers is on main before it is copied to the release branch."
+places = [{ file = "hopfield-app/scripts/release.js", marker = "if (!/^[0-9a-f]{7,40}$/.test(commit ?? \"\")) {", span = 11 }]
+
+[[case]]
+id = "version-number-stays-on-its-branch"
+rule = "ARCH-TRUNK-SYNC-1"
+expect = "no finding"
+note = "The commit with the version number belongs only to the release and doesn't return to main."
+places = [{ file = "hopfield-app/scripts/release.js", marker = "function writeVersion(version) {", span = 9 }]
