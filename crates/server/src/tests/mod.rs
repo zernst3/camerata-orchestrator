@@ -25,6 +25,7 @@ async fn body_json(resp: Response) -> serde_json::Value {
 
 mod chat_ask_finding;
 mod chat_router_lock;
+pub(crate) mod client_package;
 mod credentials_engagement;
 mod exports_context;
 mod governance_write;
@@ -37,6 +38,7 @@ mod other_check_row_text_repos;
 mod outage_tool_rows;
 mod pass_not_run_reason;
 mod pass_not_run_reason_repos;
+mod place_words_in_package;
 mod provisioning_stop_tool_rows;
 mod rule_snapshot_export;
 mod runs_feedback;

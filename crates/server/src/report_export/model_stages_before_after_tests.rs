@@ -545,6 +545,23 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let mut expected = vec![Value::from(crate::xlsx_export::vocabulary::H_AREA_STATUS)];
         expected.extend(rows.flatten().map(|r| r["status"].clone()));
         assert_eq!(words, expected, "{name}: the words of the areas");
+        // #1801: the Glossary says whose places "Shares places with" counts.
+        let glossary = after["workbook"].as_array_mut().into_iter().flatten();
+        let mut glossary = glossary.filter(|s| s["name"] == GLOSSARY);
+        let rows = glossary.next().and_then(|s| s["rows"].as_array_mut());
+        let cells = rows.into_iter().flatten().filter_map(Value::as_array_mut);
+        let mut reworded = 0;
+        for cell in cells.flatten() {
+            let text = cell[1].as_str().unwrap_or_default();
+            let new = "with how many of this fix's own places to do each of them lists too. A \
+                       whole file counts as one place.";
+            if text.ends_with(new) {
+                reworded += 1;
+                let old = "with how many of the places to do they share.";
+                cell[1] = text.replace(new, old).into();
+            }
+        }
+        assert_eq!(reworded, 1, "{name}: the reworded Glossary row");
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

@@ -3410,6 +3410,15 @@ machine**. Findings, the review screen and every export stay; only the code goes
   inspected again. When only other rules changed (the checks that always run report under rules
   nobody selected), the AI reviewer reads only the files of this rescan and its findings in the
   other files stay as they are: run a full inspection to have every file read again.
+  What the inspection said of each rule stays true for the files that are not read again. A rule
+  that did not apply, that was not checked in full or that the AI reviewer saw broken without
+  calling it a problem says the same after the rescan, in the app and in the client package. When an
+  older inspection did not record that, the rule is not shown as clean and the reason is given: run
+  a full inspection to have it checked.
+  A problem goes when its file was deleted, and the rule stops counting it. When the deleted file was
+  the example of the way your code follows, the rule is neither a problem nor clean until a full
+  inspection. When your repository does something in more than one way, that stays as it was: the
+  few files of this rescan can add a problem, but they never decide for the whole repository.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or

@@ -28,6 +28,7 @@
       "coverage_note": null,
       "not_applicable": false,
       "judged_not_a_problem": true,
+      "carried": {"from": "0a1b2c3d4e5f", "open": "not_recorded"},
       "partial_reason": null,
       "repos_not_run": [],
       "not_run_reason": null,
@@ -340,7 +341,7 @@
     "client_tooling_opt_in": false,
     "client_tooling_allowed": false
   },
-  "incremental": {"changed": 3, "carried_files": 100, "carried_findings": 7, "prior_sha": "0a1b2c3d4e5f", "importers_read": 2},
+  "incremental": {"changed": 3, "carried_files": 100, "carried_findings": 7, "prior_sha": "0a1b2c3d4e5f", "importers_read": 2, "judgments_carried": true},
   "client_suppressions_found": 2,
   "client_suppression_totals": [{"repo": "acme-web", "kind": "ruff", "entries": 1, "places": 1}],
   "client_suppression_places": [{"repo": "acme-web", "path": "src/billing/invoice.py", "line": 7, "kind": "ruff", "entries": 1}],

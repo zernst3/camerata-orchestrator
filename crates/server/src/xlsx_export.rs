@@ -1813,13 +1813,25 @@ fn site_locations(row: &FindingRow) -> Vec<String> {
 }
 
 /// `places` of `rows` as a cell prints them; a row with no file has none to print.
+///
+/// "(also affected)" is for a place that is only a consequence of another one: where a row names
+/// the place itself, the label would say too little (#1801).
 fn place_labels(rows: &[&FindingRow], places: &[crate::onboard::SitePlace]) -> Vec<String> {
-    let affected: std::collections::HashSet<_> = rows
-        .iter()
-        .flat_map(|r| r.also_locations.iter().map(|l| (l, &r.places.at[0])))
-        .filter(|(l, _)| l.consequence)
-        .map(|(l, row)| l.place(row))
-        .collect();
+    let mut affected = std::collections::HashSet::new();
+    let mut named = std::collections::HashSet::new();
+    for row in rows {
+        let own = &row.places.at[0];
+        let (consequences, sites): (Vec<_>, Vec<_>) =
+            row.also_locations.iter().partition(|l| l.consequence);
+        let consequences: std::collections::HashSet<_> =
+            consequences.into_iter().map(|l| l.place(own)).collect();
+        // The row's own place and those of the sources folded into it, and its merged sites.
+        let beside = row.places.at.iter().filter(|at| !consequences.contains(at));
+        named.extend(beside.cloned());
+        named.extend(sites.into_iter().map(|l| l.place(own)));
+        affected.extend(consequences);
+    }
+    affected.retain(|at| !named.contains(at));
     let multi_repo = rows.iter().any(|r| r.multi_repo);
     places
         .iter()

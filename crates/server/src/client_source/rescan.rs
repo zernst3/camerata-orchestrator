@@ -10,7 +10,8 @@
 //!   is uncommitted), read through gitoxide with no system git (#587), so the answer is correct
 //!   even though the server's own cache was purged when the source was deleted. A diff that
 //!   cannot be made rescans that repository in full and says so (the PO's ruling), never in part;
-//! - what the unchanged files' findings were comes from the persisted inspection entry.
+//! - what the unchanged files' findings were, and what was made of each rule there (#1798), comes
+//!   from the persisted inspection entry.
 //!
 //! Every repo of the inspection is re-run together, because the result REPLACES the project's
 //! current inspection: a delta that covered one repo of two would drop the other repo's findings
@@ -34,9 +35,10 @@ use super::resolution::source_deleted_refusal;
 use super::status::{deleted_record, project_and_repo, resolve_dir, source_status};
 use super::{rescan_rules, Refusal};
 use crate::inspections::InspectionEntry;
+use crate::onboard::earlier_rules::judgments_of;
 use crate::onboard::{Finding, ScanReport};
 use crate::reinspection::importers::{self, ImporterSearch};
-use crate::scan_cache::{content_fingerprint, ScanManifest, MANIFEST_VERSION};
+use crate::scan_cache::{content_fingerprint, RuleJudgments, ScanManifest, MANIFEST_VERSION};
 use crate::scan_ledger::RuleTier;
 use crate::AppState;
 
@@ -216,6 +218,21 @@ pub(super) fn repo_delta(
         changed: changed_count,
         carried,
     }
+}
+
+/// What the inspection's AI review made of each rule in `repo` (#1798). Empty for an inspection
+/// that was itself made of an earlier one before the judgments came along: what it says of a rule
+/// is not known to be true of the files it did not read.
+fn earlier_judgments(repo: &str, report: &ScanReport) -> RuleJudgments {
+    let ledger = &report.ledger;
+    if ledger.incremental().is_some_and(|c| !c.judgments_carried) {
+        return RuleJudgments::new();
+    }
+    let rules = report.provenance.audited_rule_ids.iter();
+    let rules = rules.map(String::as_str);
+    judgments_of(ledger, repo, rules, &report.findings, |f| {
+        is_ai_advisory(f, report)
+    })
 }
 
 /// Every path that differs between the commit `from` and the working tree at `to`: what `git
@@ -601,6 +618,9 @@ pub async fn rescan_changes_with(
             searches.insert(name.clone(), search);
         }
         prior.files.insert(name.clone(), delta.unchanged);
+        prior
+            .judgments
+            .insert(name.clone(), earlier_judgments(&name, &entry.report));
         prior.findings.extend(delta.carried);
         // H11: the carried findings come from this inspection, so the incremental run can say
         // which commit they were last found at. Not when the inspection ran on a dirty tree:
