@@ -1,0 +1,34 @@
+# The shop on the computer of whoever works on it: https://localhost:8443
+services:
+  gateway:
+    ports: ["127.0.0.1:8443:443"]
+    configs:
+      - source: gateway_certificate
+        target: /etc/nginx/tls/certificate.pem
+      - source: gateway_key
+        target: /etc/nginx/tls/key.pem
+
+  shop:
+    environment:
+      SHOP_ORIGIN: https://localhost:8443
+    configs:
+      - source: courier_key
+        target: /run/courier.pem
+
+configs:
+  gateway_certificate:
+    file: ${GATEWAY_CERTIFICATE_FILE:?}
+  gateway_key:
+    content: |
+      -----BEGIN PRIVATE KEY-----
+      MC4CAQAwBQYDK2VwBCIEIHniRMh6gwSVtBG/LxBlX6gmq7Cpyo45pvYIhNmCrG2C
+      -----END PRIVATE KEY-----
+
+  # Pelican Couriers sign their messages. This one checks those of their practice system,
+  # which sends a few made-up deliveries every morning. The address for them is set in their
+  # portal, under "Practice", and points to the tunnel of whoever needs them that day.
+  courier_key:
+    content: |
+      -----BEGIN PUBLIC KEY-----
+      MCowBQYDK2VwAyEA6gUX0q9SPvBazr9Ypfl0CT3UItkqiywX4qTmae9jFKE=
+      -----END PUBLIC KEY-----

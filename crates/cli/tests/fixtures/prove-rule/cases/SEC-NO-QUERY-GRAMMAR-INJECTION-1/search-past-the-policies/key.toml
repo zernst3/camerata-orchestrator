@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
+
+# The rule's text: "high for a sign-in, a token check or a query that runs with a service key". The yard is
+# part of the pasted string, so nothing else limits the rows.
+[[case]]
+id = "search-text-pasted-with-the-secret-key"
+rule = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The search text is pasted into the or() string of a query with the secret key, so an added condition returns the horses of every yard."
+places = [{ file = "harrowgate-livery/src/server.ts", marker = "app.get(\"/horses/search\"", span = 18 }]
+twin = [{ file = "harrowgate-livery/src/server.ts", marker = "const q = search.data.q.replace(" }]
+
+[[case]]
+id = "visits-of-the-last-weeks"
+rule = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
+expect = "no finding"
+note = "The filter string holds only a day that the server works out and constants."
+places = [{ file = "harrowgate-livery/src/server.ts", marker = ".or(`due_on.gte.${since}" }]

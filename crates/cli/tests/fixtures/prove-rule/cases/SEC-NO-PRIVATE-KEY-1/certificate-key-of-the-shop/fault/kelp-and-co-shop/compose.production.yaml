@@ -1,0 +1,38 @@
+# The shop that customers see: https://shop.kelpandco.example
+services:
+  gateway:
+    ports: ["443:443"]
+    configs:
+      - source: gateway_certificate
+        target: /etc/nginx/tls/certificate.pem
+      - source: gateway_key
+        target: /etc/nginx/tls/key.pem
+
+  shop:
+    environment:
+      SHOP_ORIGIN: https://shop.kelpandco.example
+    configs:
+      - source: courier_key
+        target: /run/courier.pem
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+configs:
+  gateway_certificate:
+    file: ${GATEWAY_CERTIFICATE_FILE:?}
+  gateway_key:
+    content: |
+      -----BEGIN PRIVATE KEY-----
+      MC4CAQAwBQYDK2VwBCIEIPBwAHFKY4X6eVucT5AARaImcA0DA96qOYQOXrEiAsu/
+      -----END PRIVATE KEY-----
+
+  # Pelican Couriers sign their messages about our parcels. They print this one in their portal
+  # under "Webhooks" and announce a new one four weeks ahead. The shop refuses every message
+  # that doesn't fit it, so change it here on the day they name, and not before.
+  courier_key:
+    content: |
+      -----BEGIN PUBLIC KEY-----
+      MCowBQYDK2VwAyEAXZkkeOSD2C38aj6TntWpa7jaVu4mpPyLH4wHkZaUIhg=
+      -----END PUBLIC KEY-----

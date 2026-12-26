@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-VENDOR-TOKEN-1"
+
+# The rule's text: "Low at most: a Stripe test secret key (sk_test_) and an AWS access key id without its
+# secret, which can't sign in alone."
+[[case]]
+id = "aws-key-id-in-the-backup-secret"
+rule = "SEC-NO-VENDOR-TOKEN-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The id of the AWS access key stands in the file. The secret that belongs to it comes from a variable."
+places = [{ file = "hollin-press-infra/main.tf", marker = "AWS_ACCESS_KEY_ID     = \"AKIA" }]
+twin = [{ file = "hollin-press-infra/main.tf", marker = "var.backup[\"access_key_id\"]" }]
+
+[[case]]
+id = "publishable-key-for-the-page"
+rule = "SEC-NO-VENDOR-TOKEN-1"
+expect = "no finding"
+note = "The publishable key of Supabase is made for the browser."
+places = [{ file = "hollin-press-infra/main.tf", marker = "SUPABASE_PUBLISHABLE_KEY = \"sb_publishable_" }]
