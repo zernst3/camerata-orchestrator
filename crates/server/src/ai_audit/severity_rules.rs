@@ -342,7 +342,16 @@ pub(crate) fn is_agent_finder_row(f: &Finding) -> bool {
         .contains_key(super::agent_finder::reply::FINDER_PROBLEM_CAPTURE)
 }
 
-/// R-8, the only floor an agent finder row still gets: unauthenticated access is at least High,
+/// Whether `f` is an agent finder row in a test file. Such a row stays low: a rule's minimum never
+/// raises it. Decided by the path and not by `in_test`, which the test file cap sets only on a row
+/// it lowered. The secret class keeps its rating and its minimum: a secret in a test is a secret.
+pub(crate) fn is_agent_row_in_test_code(f: &Finding) -> bool {
+    is_agent_finder_row(f)
+        && (f.in_test || camerata_gateway::is_test_or_fixture_path(&f.path))
+        && !is_secret_class_row(f)
+}
+
+/// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
 /// Critical when the wording hits sensitive data, a write or a full compromise.
 fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static str, String)> {
     if !mentions_unauthenticated_or_full_compromise(text) {
@@ -378,8 +387,8 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
         return None;
     }
     let text = calibration_floor_scan_text(f);
-    // Owner ruling (2026-11-17): for an agent finder row the model's rating stands. The ONE
-    // raise kept is R-8, the unauthenticated-access floor.
+    // Owner ruling (2026-11-17): no wording floor raises an agent finder row, except R-8, the
+    // unauthenticated access floor. The rule's own minimum is applied with the severity bounds.
     if is_agent_finder_row(f) {
         return agent_row_unauthenticated_floor(f, &text);
     }

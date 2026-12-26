@@ -161,7 +161,7 @@ fn with_the_setting_on_checklist_md_has_one_index_line_per_routed_rule() {
     for moved in [
         "Store money as integer minor units",
         "Reach stored data through one layer",
-        "Suggested severity",
+        "Severity: at",
         "Repository layer",
         "Directive:",
     ] {
@@ -214,14 +214,14 @@ fn each_rule_file_holds_exactly_the_fields_moved_out_of_the_checklist() {
             .trim_end_matches(".md");
         assert_eq!(text, &golden_block(id), "{path}");
     }
-    // The directive keeps its severity turned into guidance, as the whole checklist does.
+    // The directive keeps its own words on severity, as the whole checklist does.
     let money = &files[2].1;
     assert!(
-        money.contains("Usually high when a float holds money."),
+        money.contains("Report at high severity when a float holds money."),
         "{money}"
     );
     assert!(
-        money.contains("Suggested severity: medium, at most high"),
+        money.contains("Severity: at least medium, at most high"),
         "{money}"
     );
     let layer = &files[0].1;

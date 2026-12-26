@@ -2111,10 +2111,10 @@ server refuses a blank reason either way.
    `capped from high: a consistency deviation is at most medium` (a deviation caps at medium unless
    its rule says otherwise) or `set to info: the row has no file and line`. Steps that both applied
    are joined in order with ", then ". When no bound moved the severity but the rule has bounds, the
-   line quietly states them: `rule: at least high, at most critical`. On a row the agent finder
-   reported, the model's own rating stands against a rule's minimum, which is guidance only; the one
-   raise kept is for unauthenticated access (at least High, and Critical when the wording shows sensitive data, a
-   write or a full compromise). The wording caps and a rule's ceiling still apply to agent rows.
+   line quietly states them: `rule: at least high, at most critical`. The bounds also
+   apply to a row the agent finder reported: it is never below its rule's minimum, except in a test file,
+   where it stays at low unless it is about a secret. Unauthenticated access is at least High there, and Critical when the wording
+   shows sensitive data, a write or a full compromise.
 6. **Where** (repo, file and line) and the stored code snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
    reach, rank 12 · why "..." · outlier: different object "..."`) lines.
@@ -2544,7 +2544,7 @@ turns it on for that run (and for a resume of it).
 - **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
 - **On**, the checklist is a short index instead, one entry per rule with its id, title, its stacks,
   the file that holds its text and when it applies (shown only when the rule has its own line saying
-  so). A long entry goes on over indented lines. Each rule's full text (its directive, suggested severity and options) is a
+  so). A long entry goes on over indented lines. Each rule's full text (its directive, severity and options) is a
   file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
   rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
   **not a problem here** answer counts only when the tool trace shows the agent read that rule's
