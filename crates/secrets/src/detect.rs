@@ -9,7 +9,9 @@ use regex::Regex;
 
 use crate::firebase::{TwinContext, LINE_PREFIX_CAP, WINDOW};
 use crate::key_material;
-use crate::own_name::{belongs_to_another_name, language::Language};
+use crate::own_name::{
+    belongs_to_another_name, has_long_random_run, is_host_name, language::Language, names_a_host,
+};
 use crate::shapes::{self, is_supabase_dsn, shapes_for_rule, SecretShape};
 use crate::twins::{classify, is_sealed_ciphertext, names_a_secret, Twin};
 
@@ -472,6 +474,13 @@ fn is_dotted_reference(value: &str) -> bool {
     segments >= 2
 }
 
+/// A quoted value of dotted parts that is no name of something, `before` being what the pattern
+/// read in front of it (`auth_domain = "`).
+fn is_random_text(before: &str, value: &str) -> bool {
+    let name = before.trim_end_matches(['"', '\'', ' ', '\t', '=', ':']);
+    has_long_random_run(value) && !(names_a_host(name) && is_host_name(value))
+}
+
 /// What a search is for. Masking may hide too much and never too little; a finding tells a client
 /// that a text is a credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -564,12 +573,7 @@ fn collect(
                     out.retain(|m| {
                         index += 1;
                         index <= from
-                            || !belongs_to_another_name(
-                                text,
-                                m.start,
-                                m.value.clone(),
-                                &mut language,
-                            )
+                            || !belongs_to_another_name(text, m.value.clone(), &mut language)
                     });
                 }
                 let from = out.len();
@@ -577,13 +581,15 @@ fn collect(
                 if is_expression_language(path) {
                     // Unquoted is an expression there, but a heredoc body is plain text: only a
                     // dotted reference (`var.x`, `random_password.x.result`) is cleared. Quoted,
-                    // it is a text: cleared as well, unless it looks like a key.
+                    // it is a text: cleared as well, unless it holds a long random run and is no
+                    // host name under a host's name.
                     let mut index = 0;
                     out.retain(|m| {
                         let value = &text[m.value.clone()];
                         let is_reference = index >= quoted
                             && is_dotted_reference(value)
-                            && (index >= from || !crate::own_name::looks_like_a_key(value));
+                            && (index >= from
+                                || !is_random_text(&text[m.start..m.value.start], value));
                         index += 1;
                         !is_reference
                     });

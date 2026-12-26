@@ -1,10 +1,12 @@
-//! A named literal is a finding only when the text can be the credential's own value. Masking does
-//! not ask. Every value is made up and built at run time, so no line here holds one.
+//! A named literal is left out of the findings only when its line shows whose text it is. The old
+//! rule reported every match; [`LINES`] compares the two, line by line, and every row that is gone
+//! has its reason there. Masking does not ask. Every value is made up and built at run time, so no
+//! line here holds one.
 
 use crate::fixtures::body;
 use crate::{
-    detect_client_secrets, detect_for_rule, detect_secrets, match_lines_for_rule,
-    match_lines_for_rule_in_file,
+    detect_client_secrets, detect_for_rule, detect_for_rule_in_file, detect_secrets,
+    match_lines_for_rule, match_lines_for_rule_in_file,
 };
 
 const RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
@@ -16,7 +18,8 @@ fn host() -> String {
     ["api-2024", "eu-west-1", "weathervendor", "io"].join(".")
 }
 
-/// `HOST`, `SECRET`, `RUN` (a shorter one) and `UUID` in `code` filled in.
+/// The words in capitals filled in: `HOST`, `MODEL`, a made-up `SECRET`, a shorter `RUN`, a `UUID`,
+/// a `TABLE`, a `PHRASE` of words and a `RANDOM_NAME` of a machine.
 fn filled(code: &str) -> String {
     let hex = body(32, "0123456789abcdef", 43);
     let uuid = [
@@ -27,239 +30,366 @@ fn filled(code: &str) -> String {
         &hex[20..],
     ]
     .join("-");
-    code.replace("HOST", &host())
+    let label = body(20, "abcdefghijkmnpqrstuvwxyz23456789", 51);
+    code.replace("RANDOM_NAME", &format!("{label}.internal"))
+        .replace("HOST", &host())
+        .replace("MODEL", &["forecast-3-5-", "large-20241022"].concat())
+        .replace(
+            "PHRASE",
+            &["correct", "horse", "battery", "staple"].join("-"),
+        )
+        .replace("TABLE", &["weather_events_", "2024_01_daily"].concat())
         .replace("UUID", &uuid)
         .replace("RUN", &body(20, ALNUM, 42))
         .replace("SECRET", &body(32, ALNUM, 41))
 }
 
-fn is_reported_in(path: &str, code: &str) -> bool {
+/// The old rule: every match is a row.
+fn was_a_row(path: &str, code: &str) -> bool {
+    let text = filled(code);
+    detect_for_rule_in_file(&text, RULE, path)
+        .iter()
+        .any(|m| m.counts_as_finding_in(&text))
+}
+
+fn is_a_row(path: &str, code: &str) -> bool {
     !match_lines_for_rule_in_file(&filled(code), RULE, path, true).is_empty()
 }
 
-fn is_reported(code: &str) -> bool {
-    is_reported_in("src/forecast.ts", code)
+/// What became of a row of the old rule.
+#[derive(Debug)]
+enum Now {
+    Row,
+    /// It is gone, and why that is right.
+    Gone(&'static str),
+}
+use Now::{Gone, Row};
+
+/// Every line is a row under the old rule. The file is `src/a.ts` where no other one is named.
+const LINES: &[(&str, &str, Now)] = &[
+    // The lines this was made for: the credential's own value is written nowhere.
+    ("", "headers: {'x-api-key': FORECAST_KEY, 'x-api-host': 'HOST'}", Gone("a variable; a host under x-api-host")),
+    ("", "const k = Deno.env.get('FORECAST_KEY')\nfetch(url, {\n  headers: {'x-api-key': k, 'x-api-host': 'HOST'}\n})", Gone("a variable; a host under x-api-host")),
+    ("a.js", "headers: {'x-api-key': FORECAST_KEY, 'x-api-host': 'HOST'}", Gone("a variable; a host under x-api-host")),
+    ("a.go", "h := map[string]string{\"x-api-key\": apiKey, \"x-api-host\": \"HOST\"}", Gone("a variable; a host under x-api-host")),
+    ("a.py", "client(api_key=API_KEY, host='HOST')", Gone("a variable; a host under host")),
+    ("a.py", "h = {'Authorization': f'Bearer {token}', 'Host': 'HOST'}", Gone("filled in at run time; a host under Host")),
+    ("", "headers: {'x-api-key': Deno.env.get('API_KEY'), 'x-api-host': 'HOST'}", Gone("a lookup; a host under x-api-host")),
+    ("", "headers: {'x-api-key': Deno.env.get('API_KEY') ?? '', 'x-api-host': 'HOST'}", Gone("a lookup with an empty default; a host")),
+    ("", "headers: {'x-api-key': process.env['KEY'], 'x-api-host': 'HOST'}", Gone("a lookup; a host under x-api-host")),
+    ("a.vue", "headers: {'x-api-key': process.env.API_KEY!, 'x-api-host': 'HOST'}", Gone("a lookup; a host under x-api-host")),
+    ("a.py", "headers = {'x-api-key': os.environ['API_KEY'], 'x-api-host': 'HOST'}", Gone("a lookup; a host under x-api-host")),
+    ("a.php", "['password' => env('DB_PASSWORD'), 'host' => 'HOST']", Gone("a lookup; a host under host")),
+    ("", "headers: {'x-api-key': key, retries: 3, 'x-api-host': 'HOST'}", Gone("a variable; a host under x-api-host")),
+    ("", "headers: { Authorization: `Bearer ${token}`, Host: 'HOST' }", Gone("filled in at run time; a host under Host")),
+    ("", "client({ apiKey, host: 'HOST' })", Gone("the variable apiKey; a host under host")),
+    ("", "{ headers: { 'x-api-key': apiKey }, host: 'HOST' }", Gone("a variable; a host under host")),
+    ("", "const apiKey = env.API_KEY; const apiHost = 'HOST';", Gone("a variable; a host under apiHost")),
+    ("", "{ apiKey: KEY, authDomain: 'HOST' }", Gone("a variable; a host under authDomain")),
+    ("", "{ apiKey: KEY, dbhost: 'HOST' }", Gone("a variable; a host under dbhost")),
+    ("", "{ max_tokens: 1024, model: 'MODEL' }", Gone("a count; a model under model")),
+    ("", "{ tokenCount: 128000, model: 'MODEL' }", Gone("a count; a model under model")),
+    ("a.yaml", "{\"api_key\": \"${API_KEY}\", \"host\": \"HOST\"}", Gone("a placeholder; a host under host")),
+    ("a.yaml", "{api_key: ${{ secrets.API_KEY }}, host: 'HOST'}", Gone("a placeholder; a host under host")),
+    ("a.yaml", "{authorization: 'Bearer ${TOKEN}', host: 'HOST'}", Gone("a placeholder; a host under host")),
+    ("notes", "{api_key: '', host: 'HOST'}", Gone("empty; a host under host")),
+    ("notes", "{api_key: , host: 'HOST'}", Gone("empty; a host under host")),
+    ("notes", "{api_key: null, host: 'HOST'}", Gone("null; a host under host")),
+    // Code is read well around patterns, divisions and templates.
+    ("", "const re = /['\"`]/g;\n{ apiKey: KEY, host: 'HOST' }", Gone("a variable; a host under host")),
+    ("", "const half = (a + b) / 2;\n{ apiKey: KEY, host: 'HOST' }", Gone("a variable; a host under host")),
+    ("", "const s = `a ${b ? `c` : '}'} d`;\n{ apiKey: KEY, host: 'HOST' }", Gone("a variable; a host under host")),
+    ("a.tsx", "const c = { apiKey: KEY, host: 'HOST' };\nconst a = <p>it's</p>;", Gone("a variable in front of the markup; a host")),
+    ("", "/* old */ // it's\n{ apiKey: KEY, host: 'HOST' }", Gone("a variable; a host under host")),
+    // The text is the credential's value.
+    ("", "{'x-api-key': 'SECRET', 'x-api-host': 'HOST'}", Row),
+    ("", "{'x-api-host': hostName, 'x-api-key': 'SECRET'}", Row),
+    ("", "{'x-api-key': FORECAST_KEY, region: 'eu', 'x-other-key': 'SECRET'}", Row),
+    ("", "{name: 'API_KEY', value: 'SECRET'}", Row),
+    ("", "{name: API_KEY, value: 'SECRET'}", Row),
+    ("", "{key: STRIPE, contents_of_it: 'SECRET'}", Row),
+    ("", "const k = env.API_KEY || 'SECRET'", Row),
+    ("", "const k = env.API_KEY ?? 'SECRET'", Row),
+    ("", "{apiKey: env.API_KEY || 'SECRET', host: h}", Row),
+    ("a.py", "key = os.environ.get(\"API_KEY\", \"SECRET\")", Row),
+    ("a.py", "key = getenv(\"API_KEY\") or \"SECRET\"", Row),
+    ("", "const API_KEY: string = 'SECRET'", Row),
+    ("a.py", "API_KEY: Final[str] = \"SECRET\"", Row),
+    ("a.rs", "let apiKey: Option<&str> = Some(\"SECRET\");", Row),
+    ("", "setKey('SECRET')", Row),
+    ("", "headers.set('x-api-key', 'SECRET')", Row),
+    ("", "headers['x-api-key'] = 'SECRET'", Row),
+    ("a.php", "'api_key' => 'SECRET',", Row),
+    ("", "const s = '{\"x-api-key\": \"SECRET\"}'", Row),
+    ("", "let s = \"{\\\"x-api-key\\\": \\\"SECRET\\\"}\";", Row),
+    ("", "let s = \"{\\\"api_key\\\": KEY, \\\"host\\\": \\\"HOST\\\"}\";", Row),
+    ("a.yaml", "  - {region: eu, api_key: \"SECRET\"}", Row),
+    ("a.yaml", "  api_key: SECRET", Row),
+    ("a.py", "dict(region='eu', api_key='SECRET')", Row),
+    ("", "const apiKey = pick(env, {host: 'HOST'})", Row),
+    ("", "{apiKeys: {main: KEY, host: 'HOST'}}", Row),
+    ("", "const apiKey = live ? env.KEY : 'SECRET'", Row),
+    ("", "sign(apiKey, 'SECRET')", Row),
+    ("", "[apiKey, 'SECRET']", Row),
+    // A name nobody can vouch for.
+    ("", "{apiKey: KEY, clientSecret: 'SECRET'}", Row),
+    ("", "{apiKey: KEY, signature: 'SECRET'}", Row),
+    ("", "{ token: ACCESS, refresh: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, dbpass: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, oauth: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, webhookUrl: 'SECRET' }", Row),
+    ("", "{ clientSecret: S, clientId: 'SECRET' }", Row),
+    ("", "{ publicKey: PUB, sendgrid: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, fallback: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, v: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, partner: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, userpass: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, passcode: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, creds: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, encryption: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, sessid: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, inviteCode: 'SECRET' }", Row),
+    ("", "{apiKeys: {main: KEY, partner: 'SECRET'}}", Row),
+    ("", "{primaryKeyName: NAME, partner: 'SECRET'}", Row),
+    // A name that is known, and a text that is not what it says.
+    ("", "{ apiKey: KEY, server: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, path: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, name: 'SECRET' }", Row),
+    ("", "{ apiKey: KEY, name: 'UUID' }", Row),
+    ("", "{ apiKey: KEY, host: 'UUID' }", Row),
+    ("", "{ apiKey: KEY, server: 'RANDOM_NAME' }", Row),
+    ("", "{ apiKey: KEY, name: 'PHRASE-2024' }", Row),
+    ("", "{ apiKey: KEY, host: 'PHRASE-2024' }", Row),
+    ("", "{ apiKey: KEY, model: 'PHRASE-Nr2024' }", Row),
+    ("", "{ apiKey: KEY, model: 'SECRET' }", Row),
+    // Harmless, but nothing shows it: these false alarms are the price.
+    ("", "{ apiKey: KEY, baseUrl: 'HOST' }", Row),
+    ("", "{ apiKey: KEY, table: 'TABLE' }", Row),
+    ("", "{ apiKey: KEY, auth_domain: 'HOST' }", Row),
+    ("", "{ apiKey: String(KEY), host: 'HOST' }", Row),
+    ("", "{ apiKey: KEY, host: 'HOST' } // the old password", Row),
+    ("a.java", "of(\"x-api-key\", key, \"x-api-host\", \"HOST\")", Row),
+    ("a.rs", "Config { api_key: key, host: \"HOST\" }", Row),
+    ("a.vue", "headers: {'x-api-key': FORECAST_KEY, 'x-api-host': 'HOST'}", Row),
+    ("a.yaml", "{api_key: ~, host: 'HOST'}", Row),
+    ("a.sh", "export API_KEY=$API_KEY; export DB_SERVER=\"HOST\"", Row),
+    // A name that is written like a key, a number, a text next to the name.
+    ("", "{api_key: RUN, host: 'HOST'}", Row),
+    ("", "{ tokens: 48151623, host: 'HOST' }", Row),
+    ("", "connect(password=os.getenv('DB_PASSWORD', 'WINTER24'), host='HOST')", Row),
+    ("", "{ passwords: ['HUNTER', 'WINTER'], host: 'HOST' }", Row),
+    ("", "{ API_KEY_PROD: 4815162342, host: 'HOST' }", Row),
+    ("", "{ token: 0x1F2E3D4C5B, host: 'HOST' }", Row),
+    ("a.yaml", "- {user: app, password: Tr0ub4dor3, host: 'HOST'}", Row),
+    ("a.yaml", "{token: basic, host: 'HOST'}", Row),
+    ("a.yaml", "{password: '${PW}-hunter2', host: 'HOST'}", Row),
+    ("a.yaml", "{password: ${PW:-hunter2}, host: 'HOST'}", Row),
+    ("a.sh", "export API_KEY=hunter2hunter; export DB_SERVER=\"HOST\"", Row),
+    ("a.rb", "password 'hunter2', token: ENV['TOKEN'], host: 'HOST'", Row),
+    ("", "{ password: 'hunter2', retries: 3, apiKey: KEY, host: 'HOST' }", Row),
+    ("", "{ apiKey: KEY, host: 'HOST', password: 'hunter2' }", Row),
+];
+
+#[test]
+fn every_row_that_is_gone_has_its_reason() {
+    let mut wrong = Vec::new();
+    for (path, code, now) in LINES {
+        let path = if path.is_empty() { "src/a.ts" } else { path };
+        let is_right = match now {
+            Row => is_a_row(path, code),
+            Gone(reason) => !reason.is_empty() && !is_a_row(path, code),
+        };
+        if !was_a_row(path, code) || !is_right {
+            wrong.push((path, code, now));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// The text is another name's whole value and the credential's own value is something else, in a
-/// language with variables.
-const OTHER_NAMES_VALUE: &[&str] = &[
-    "headers: {'x-api-key': FORECAST_KEY, 'x-api-host': 'HOST'}",
-    "headers: {'x-api-key': WEATHER_FORECAST_SERVICE_KEY, 'x-api-host': 'HOST'}",
-    "headers: {'x-api-key': Deno.env.get('API_KEY'), 'x-api-host': 'HOST'}",
-    "headers: {'x-api-key': process.env['KEY'], 'x-api-host': 'HOST'}",
-    "headers: {'x-api-key': key, retries: 3, 'x-api-host': 'HOST'}",
-    "headers: { Authorization: `Bearer ${token}`, Host: 'HOST' }",
-    "headers = {'x-api-key': os.environ['API_KEY'], 'x-api-host': 'HOST'}",
-    "client({ apiKey, host: 'HOST' })",
-    "client(api_key=API_KEY, host='HOST')",
-    "{ headers: { 'x-api-key': apiKey }, host: 'HOST' }",
-    "const apiKey = env.API_KEY; const apiHost = 'HOST';",
-    "{\"api_key\": \"${API_KEY}\", \"host\": \"HOST\"}",
-    "{ max_tokens: 1024, model: 'HOST' }",
-    "{ apiKey: KEY, authDomain: 'HOST' }",
-    "{ apiKey: KEY, dbhost: 'HOST' }",
-    "{ apiKey: KEY, baseUrl: 'HOST' }",
-    "{ tokenCount: 128000, model: 'HOST' }",
+/// Values in which the credential, or a part of it, is written out in any language.
+const WRITTEN_OUT: &[&str] = &[
+    "'hunter2'",
+    "'HUNTER'",
+    "atob('HUNTER')",
+    "hash('WINTER24')",
+    "b64decode('HUNTER')",
+    "base64.b64decode('HUNTER')",
+    "myenv('HUNTER')",
+    "config.env('HUNTER')",
+    "secrets['HUNTER']",
+    "env('PW', 'HUNTER')",
+    "env('PW') || 'hunter2'",
+    "process.env.PW ?? 'hunter2'",
+    "process.env.PW + 'hunter2'",
+    "['HUNTER']",
+    "('HUNTER')",
+    "48151623",
+    "0x1F2E3D4C5B",
+    "`hunter2`",
+    "`${PW}hunter2`",
+    "`${PW || 'hunter2'}`",
+    "\"${PW:-hunter2}\"",
+    "'{hunter}'",
+    "'Bearer hunter2'",
+    "Tr0ub4dor3",
+    "live ? KEY : 'hunter2'",
+    "/* hunter2 */ KEY",
 ];
 
-/// The text is the credential's value, or the line does not prove that it is not.
-const STAYS: &[&str] = &[
-    "{'x-api-key': 'SECRET', 'x-api-host': 'HOST'}",
-    "{'x-api-host': hostName, 'x-api-key': 'SECRET'}",
-    "{'x-api-key': FORECAST_KEY, region: 'eu', 'x-other-key': 'SECRET'}",
-    "{name: 'API_KEY', value: 'SECRET'}",
-    "{name: API_KEY, value: 'SECRET'}",
-    "{key: 'API_KEY', value: 'SECRET'}",
-    "{key: STRIPE, contents_of_it: 'SECRET'}",
-    "const k = env.API_KEY || 'SECRET'",
-    "const k = env.API_KEY ?? 'SECRET'",
-    "{apiKey: env.API_KEY || 'SECRET', host: h}",
-    "key = os.environ.get(\"API_KEY\", \"SECRET\")",
-    "key = getenv(\"API_KEY\") or \"SECRET\"",
-    "const API_KEY: string = 'SECRET'",
-    "API_KEY: Final[str] = \"SECRET\"",
-    "let apiKey: Option<&str> = Some(\"SECRET\");",
-    "setKey('SECRET')",
-    "headers.set('x-api-key', 'SECRET')",
-    "headers['x-api-key'] = 'SECRET'",
-    "'api_key' => 'SECRET',",
-    "const s = '{\"x-api-key\": \"SECRET\"}'",
-    "let s = \"{\\\"x-api-key\\\": \\\"SECRET\\\"}\";",
-    "let s = \"{\\\"api_key\\\": KEY, \\\"host\\\": \\\"SECRET\\\"}\";",
-    "  api_key: \"SECRET\"",
-    "  - {region: eu, api_key: \"SECRET\"}",
-    "  api_key: SECRET",
-    "{\"region\": \"eu\", \"api_key\": \"SECRET\"}",
-    "dict(region='eu', api_key='SECRET')",
-    // The name that closes in front of the text is another one than the text belongs to.
-    "{apiKey: KEY, clientSecret: 'SECRET'}",
-    "{apiKey: KEY, signature: 'SECRET'}",
-    "{apiKey: KEY, fallback: 'SECRET'}",
-    "{apiKey: KEY, v: 'SECRET'}",
-    "{apiKeys: {main: KEY, partner: 'SECRET'}}",
-    "{primaryKeyName: NAME, partner: 'SECRET'}",
-    // The credential's own value is a text of its own, or an unquoted one.
-    "{'x-api-key': 'k-short-1', 'x-api-host': 'HOST'}",
-    "{api_key: RUN, host: 'HOST'}",
-    // Inside the credential's value, or with nothing that names the text.
-    "const apiKey = pick(env, {host: 'SECRET'})",
-    "const apiKey = live ? env.KEY : 'SECRET'",
-    "sign(apiKey, 'SECRET')",
-    "[apiKey, 'SECRET']",
-    // A name that can be secret itself, or that nobody knows.
-    "{ token: ACCESS, refresh: 'SECRET' }",
-    "{ apiKey: KEY, dbpass: 'SECRET' }",
-    "{ apiKey: KEY, userpass: 'SECRET' }",
-    "{ apiKey: KEY, passcode: 'SECRET' }",
-    "{ apiKey: KEY, oauth: 'SECRET' }",
-    "{ apiKey: KEY, creds: 'SECRET' }",
-    "{ apiKey: KEY, encryption: 'SECRET' }",
-    "{ apiKey: KEY, sessid: 'SECRET' }",
-    "{ apiKey: KEY, webhookUrl: 'SECRET' }",
-    "{ apiKey: KEY, inviteCode: 'SECRET' }",
-    "{ clientSecret: S, clientId: 'SECRET' }",
-    "{ publicKey: PUB, sendgrid: 'SECRET' }",
-    "{ apiKey: KEY, partner: 'SECRET' }",
-    // A password written as a number, a text in a comment, a default in a placeholder.
-    "{ password: 48151623, host: 'HOST' }",
-    "// {password: Tr0ub4dor3, host: 'HOST'}",
-    "connect(); // password: Tr0ub4dor3, host: 'HOST'",
-    "{ apiKey: `${env.KEY || \"hunter2\"}`, host: 'HOST' }",
-    // A default or an item of a list, written in capitals.
-    "connect(password=os.getenv('DB_PASSWORD', 'WINTER24'), host='HOST')",
-    "{ password: env('DB_PASSWORD', 'POSTGRES'), host: 'HOST' }",
-    "{ passwords: ['HUNTER', 'WINTER'], host: 'HOST' }",
-    "{ passwords: ['HUNTER'], host: 'HOST' }",
-    "{ password: ('HUNTER'), host: 'HOST' }",
-    // A number can be the credential.
-    "{ apiKey: 4815162342, host: 'HOST' }",
-    "{ apiKey: env.KEY || 4815162342, host: 'HOST' }",
-    "{ API_KEY_PROD: 4815162342, host: 'HOST' }",
-    // A key under a name that sounds harmless.
-    "{ apiKey: KEY, server: 'SECRET' }",
-    "{ apiKey: KEY, path: 'SECRET' }",
-    "{ apiKey: KEY, name: 'SECRET' }",
-    "{ apiKey: KEY, name: 'UUID' }",
-    "{ apiKey: KEY, host: 'UUID' }",
+/// Words that are the value itself wherever they are no variable.
+const BARE_WORDS: &[&str] = &[
+    "letmein",
+    "HUNTER",
+    "Tr0ub4dor3",
+    "$ECRET",
+    "$ecret1",
+    "48151623",
+    "none",
+    "summer.winter",
+    "hunter()",
+    "f'{hunter}'",
 ];
 
-/// Files where a bare word is the value itself, and a file nobody knows.
-const WITHOUT_VARIABLES: &[&str] = &[
-    "deploy/values.yaml",
-    "deploy/values.yml",
-    "scripts/start.sh",
+const FIELDS: &[&str] = &[
+    "{ password: VALUE, host: 'HOST' }",
+    "{ apiKey: KEY, password: VALUE, host: 'HOST' }",
+    "connect(password=VALUE, host='HOST')",
+    "{ 'password' => VALUE, 'host' => 'HOST' }",
+    "password = VALUE; host = 'HOST';",
+];
+
+const FILES: &[&str] = &[
+    "a.ts",
+    "a.js",
+    "a.jsx",
+    "a.tsx",
+    "a.py",
+    "a.go",
+    "a.rs",
+    "a.php",
+    "a.rb",
+    "a.java",
+    "a.vue",
+    "a.html",
+    "a.yaml",
+    "a.sh",
     ".env",
-    ".env.production",
-    "config/app.ini",
-    "config/app.properties",
-    "config/app.json",
-    "README.md",
+    "a.ini",
+    "a.json",
+    "a.md",
     "Dockerfile",
     "notes",
 ];
 
-/// The credential's own value is written out without quotes.
-const BARE_VALUES: &[&str] = &[
-    "- {user: app, password: Tr0ub4dor3, host: 'HOST'}",
-    "export API_KEY=hunter2hunter; export DB_SERVER=\"HOST\"",
-    "{password: letmein, host: 'HOST'}",
-    "{password: 48151623, host: 'HOST'}",
-    "{password: ${PW:-hunter2}, host: 'HOST'}",
-    "{password: '${PW}-hunter2', host: 'HOST'}",
-    "{password: \"hunter2\", host: 'HOST'}",
-    "{token: basic, host: 'HOST'}",
-    "{password: $ecret1, host: 'HOST'}",
+/// What stands in front of and behind a line that is no code, or that nobody can place.
+const NO_CODE: &[(&str, &str, &str)] = &[
+    ("a.ts", "// ", ""),
+    ("a.ts", "run(); // ", ""),
+    ("a.ts", "run(); /*\n", "\n*/"),
+    ("a.ts", "/**\n * ", "\n */"),
+    ("a.ts", "const s = `\n", "\n`;"),
+    ("a.ts", "const s = `${a}\n", "\n`;"),
+    ("a.ts", "const s = `it's ${a ? `b` : c}\n", "\n`;"),
+    (
+        "a.ts",
+        "const re = a++ / 2 + '/'.length; f(/`/);\nconst s = `\n",
+        "\n`;",
+    ),
+    ("a.ts", "if (a) /`/.test(b);\nconst s = `\n", "\n`;"),
+    ("a.jsx", "const a = <p>{/* ", " */}</p>;"),
+    ("a.tsx", "const a = (\n  <p>{/*\n", "\n*/}</p>);"),
+    ("a.tsx", "const a = <p>", "</p>;"),
+    ("a.js", "const a = <p>it is</p>;\n", ""),
+    ("a.js", "<!--", "-->"),
+    ("a.js", "f(<%= a %>);\n", ""),
+    ("a.js", "f({\n", ""),
+    ("a.js", "f(']);\n", ""),
+    ("a.py", "# ", ""),
+    ("a.py", "S = \"\"\"\n", "\n\"\"\""),
+    ("a.py", "S = r'''it's\n", "\n'''"),
+    ("a.py", "S = f\"{a[\"b\"]}\" + f\"{\"'\"}\"\n", ""),
+    ("a.go", "run() /*\n", "\n*/"),
+    ("a.go", "s := `\n", "\n`"),
+    ("a.rs", "let s = \"\n", "\n\";"),
+    ("a.rs", "let s = r##\"\n", "\n\"##;"),
+    ("a.rs", "/* /* */ ", " */"),
+    ("a.php", "$s = '\n", "\n';"),
+    ("a.php", "<!-- ", " -->"),
+    ("a.php", "<!--", "-->"),
+    ("a.rb", "s = <<~yaml\n", "\nyaml"),
+    ("a.rb", "=begin\n", "\n=end"),
+    ("a.vue", "<!--", "-->"),
+    ("a.vue", "<!-- ", " -->"),
+    ("a.html", "<!--", "-->"),
+    ("a.java", "String s = \"\"\"\n", "\n\"\"\";"),
+    ("a.cs", "var s = @\"\n", "\n\";"),
+    ("a.lua", "--[[\n", "\n]]"),
+    ("a.sql", "-- ", ""),
+    ("a.yaml", "", ""),
+    ("a.yml", "- ", ""),
+    ("a.sh", "", ""),
+    (".env", "", ""),
+    ("a.ini", "", ""),
+    ("a.properties", "", ""),
+    ("a.json", "", ""),
+    ("a.md", "", ""),
+    ("Dockerfile", "ENV ", ""),
+    ("notes", "", ""),
 ];
 
-/// Nothing is written out for the credential.
-const NO_VALUES: &[&str] = &[
-    "{\"api_key\": \"${API_KEY}\", \"host\": \"HOST\"}",
-    "{api_key: ${API_KEY}, host: 'HOST'}",
-    "{api_key: '', host: 'HOST'}",
-    "{api_key: , host: 'HOST'}",
-    "{api_key: null, host: 'HOST'}",
-    "{api_key: ~, host: 'HOST'}",
-    "{api_key: ${{ secrets.API_KEY }}, host: 'HOST'}",
-    "{authorization: 'Bearer ${TOKEN}', host: 'HOST'}",
-    "export API_KEY=$API_KEY; export DB_SERVER=\"HOST\"",
-    "export API_KEY=; export DB_SERVER=\"HOST\"",
-];
-
+/// Every value, in every field, in every file, against the old rule: not one row is lost.
 #[test]
-fn a_text_that_is_another_names_value_is_no_finding() {
-    let reported: Vec<_> = OTHER_NAMES_VALUE
-        .iter()
-        .filter(|code| is_reported(code))
-        .collect();
-    assert!(reported.is_empty(), "{reported:#?}");
-}
-
-#[test]
-fn a_text_that_can_be_the_credential_stays_a_finding() {
-    let lost: Vec<_> = STAYS.iter().filter(|code| !is_reported(code)).collect();
-    assert!(lost.is_empty(), "{lost:#?}");
-}
-
-#[test]
-fn a_bare_word_is_the_value_itself_where_a_file_has_no_variables() {
-    let mut wrong = Vec::new();
-    for path in WITHOUT_VARIABLES {
-        let lost = BARE_VALUES.iter().filter(|c| !is_reported_in(path, c));
-        let kept = NO_VALUES.iter().filter(|c| is_reported_in(path, c));
-        wrong.extend(lost.chain(kept).map(|code| (path, code)));
+fn a_value_that_is_written_out_never_loses_its_row() {
+    let mut lost = Vec::new();
+    let (mut rows, mut all) = (0, 0);
+    let mut compare = |path: &str, code: String| {
+        all += 1;
+        if was_a_row(path, &code) {
+            rows += 1;
+            if !is_a_row(path, &code) {
+                lost.push((path.to_string(), code));
+            }
+        }
+    };
+    for field in FIELDS {
+        for value in WRITTEN_OUT {
+            for path in FILES {
+                compare(path, field.replace("VALUE", value));
+            }
+        }
+        for value in BARE_WORDS {
+            for (path, before, after) in NO_CODE {
+                let line = field.replace("VALUE", value);
+                compare(path, format!("{before}{line}{after}"));
+            }
+        }
     }
-    let unknown = |code: &str| !match_lines_for_rule(&filled(code), RULE, true).is_empty();
-    wrong.extend(
-        BARE_VALUES
-            .iter()
-            .filter(|c| !unknown(c))
-            .chain(NO_VALUES.iter().filter(|c| unknown(c)))
-            .map(|code| (&"no path", code)),
-    );
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(lost.is_empty(), "{} lost: {lost:#?}", lost.len());
+    assert!(rows * 10 > all * 9, "only {rows} of {all} were rows before");
 }
 
-/// A compose file in a template literal or a start script in a heredoc is no code of its file.
+/// Without a path no place is certain.
 #[test]
-fn a_bare_word_in_a_text_of_several_lines_is_the_value_itself() {
-    // Terraform clears a text of words and dots, so the host here is one without dots.
-    let host = ["api-2024", "eu-west-1", "weathervendor"].join("-");
-    let line = format!("  {{password: Tr0ub4dor3, host: '{host}'}}\n");
+fn a_file_nobody_knows_has_no_variables() {
+    let is_a_row = |code| !match_lines_for_rule(&filled(code), RULE, true).is_empty();
+    assert!(is_a_row("{ apiKey: KEY, host: 'HOST' }"));
+    assert!(!is_a_row("{ apiKey: '${API_KEY}', host: 'HOST' }"));
+}
+
+/// The code behind a comment or a text of several lines is code again.
+#[test]
+fn a_bare_word_behind_a_text_of_several_lines_is_a_variable() {
+    let line = "{password: letmein, host: 'HOST'}";
     for (path, before, after) in [
         ("src/a.ts", "const compose = `\n", "`;\n"),
+        ("src/a.ts", "run(); /*\n", "*/\n"),
         ("app/a.py", "COMPOSE = \"\"\"\n", "\"\"\"\n"),
-        ("infra/a.tf", "user_data = <<-EOT\n", "EOT\n"),
-        ("app/a.rb", "text = <<~YML\n", "YML\n"),
-        ("src/a.rs", "let s = r#\"\n", "\"#;\n"),
         ("src/a.go", "/*\n", "*/\n"),
-        ("src/a.vue", "<div /> <!--\n", "-->\n"),
-        ("src/a.vue", "<!-- not in use\n", "-->\n"),
     ] {
-        let inside = format!("{before}{line}{after}");
-        assert!(is_reported_in(path, &inside), "{path}: {inside}");
-        let behind = format!("{before}{after}{line}");
-        assert!(!is_reported_in(path, &behind), "{path}: {behind}");
-    }
-}
-
-#[test]
-fn a_bare_word_in_a_comment_of_a_page_is_the_value_itself() {
-    let code = "<!-- {password: Tr0ub4dor3, host: 'HOST'} -->";
-    assert!(is_reported_in("src/a.vue", code));
-}
-
-/// Only digits between the letters of a long run look random.
-#[test]
-fn a_text_with_a_number_in_it_does_not_look_like_a_key() {
-    for (name, parts) in [
-        ("name", ["WeatherForecast", "Report2024"]),
-        ("table", ["weather_events_", "2024_01_daily"]),
-        ("model", ["forecast-3-5-", "large-20241022"]),
-        ("server", ["a1b2c3d4e5f6a7b8c9", ".cloud.example"]),
-    ] {
-        let code = format!("{{ apiKey: KEY, {name}: '{}' }}", parts.concat());
-        assert!(!is_reported(&code), "{code}");
+        let inside = format!("{before}{line}\n{after}");
+        assert!(is_a_row(path, &inside), "{path}: {inside}");
+        let behind = format!("{before}{after}{line}\n");
+        assert!(!is_a_row(path, &behind), "{path}: {behind}");
     }
 }
 
@@ -267,7 +397,8 @@ fn a_text_with_a_number_in_it_does_not_look_like_a_key() {
 /// before.
 #[test]
 fn masking_and_the_write_gate_do_not_ask_whose_value_a_text_is() {
-    for code in OTHER_NAMES_VALUE.iter().filter(|c| c.contains("KEY, 'x-")) {
+    let gone = LINES.iter().filter(|(_, _, now)| matches!(now, Gone(_)));
+    for (_, code, _) in gone.filter(|(_, code, _)| code.contains("KEY, 'x-")) {
         let text = filled(code);
         assert_eq!(detect_secrets(&text).len(), 1, "{code}");
         assert_eq!(detect_client_secrets(&text).len(), 1, "{code}");

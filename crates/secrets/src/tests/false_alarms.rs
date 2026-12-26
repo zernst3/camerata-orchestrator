@@ -234,6 +234,10 @@ const ORDINARY_TERRAFORM: &[&str] = &[
     r#"auth_domain = "login~accounts~example-weather~com""#,
     r#"auth_server = "sso-01~eu-west-1~weathervendor~io""#,
     r#"credentials_provider = "com~amazonaws~auth~profile~ProfileCredentialsProvider""#,
+    r#"credentials_provider = "org~apache~iceberg~aws~s3~S3FileIO""#,
+    r#"token_provider = "com~acme~auth~OAuth2Client""#,
+    r#"token_decoder = "com~acme~security~Base64Codec""#,
+    r#"auth_domain = "dev-x7k2m9q4r8t1v5w3~us~auth0~com""#,
 ];
 
 #[test]
@@ -248,6 +252,25 @@ fn ordinary_names_with_dots_stay_clear_in_terraform() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Only a real host name, and only under a host's name.
+#[test]
+fn a_random_host_name_stays_clear_in_terraform_only_under_its_own_name() {
+    let label = body(20, "abcdefghijkmnpqrstuvwxyz23456789", 51);
+    for (name, value, is_a_row) in [
+        ("auth_domain", format!("m{label}.auth0.com"), false),
+        ("auth_token", format!("m{label}.auth0.com"), true),
+        ("auth_domain", dotted(), true),
+    ] {
+        let text = format!("{name} = \"{value}\"\n");
+        assert_eq!(
+            !in_file("infra/main.tf", &text).is_empty(),
+            is_a_row,
+            "{name}"
+        );
+        assert_eq!(is_refused("infra/main.tf", &text), is_a_row, "{name}");
+    }
 }
 
 #[test]

@@ -402,37 +402,42 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 **Whose value a long literal is (`crates/secrets/src/own_name.rs`).** The named-literal shape matches a
 credential name with a quoted text of 24 or more characters within 40 characters after it. Masking (for a
 model and for a client), the export's release gate and the write gate use every match. An inspection's rows
-(`match_lines_for_rule`, `match_lines_for_rule_in_file`) leave out a match that its own line shows to be
-another name's value: in `{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to
-`x-api-host`. The line is read up to the text as names, values, brackets and separators, and a row is left
-out only when all of this holds:
+(`match_lines_for_rule`, `match_lines_for_rule_in_file`) start from every match too, and leave one out only
+when its own line proves that the text is another field's value: in
+`{'x-api-key': FORECAST_KEY, 'x-api-host': '<long host>'}` the long text belongs to `x-api-host`. There is no
+list of what stays; what can't be shown stays. The proof has two parts:
 
-- The text is the whole value of its own name, and that name is on a list of harmless ones: a host or a
-  domain (`apiHost`, `authDomain`), or an address, a path, a region, a model and the like with no risky part
-  such as `pass`, `auth`, `cred`, `crypt` or `hook` anywhere in it. Any other name keeps the row, also one
-  nobody knows (`refresh`, `dbpass`, `sendgrid`, `clientId`).
-- The text does not look like a key itself (`looks_like_a_key`): a run of 16 or more letters and digits with
-  digits between the letters, a shorter one that mixes upper and lower case too, or a UUID. Under a host's
-  name a real host name is allowed to look random (`server`, `host`).
-- Every credential name the match read has a value that ended before the text and holds no secret of its own.
-  In a programming language or Terraform (known by the file's extension) that is a variable, an environment
-  lookup or a count. A quoted name in capitals is a lookup only as the one argument of it (`env('API_KEY')`);
-  a second argument is a default and an item of a list a value. A number is a count only under a name that
-  says so (`max_tokens`, `keyLength`). In every other file, in a comment, in a text of several lines inside
-  code (a template literal, a heredoc) and where the path is unknown, a bare word is the value itself, so only
-  an empty value, `null` or a placeholder such as `${API_KEY}` or `$API_KEY` counts.
+- **The text is what its own name says.** It is the whole value of a field, quoted, and it is a host name
+  under `host`, `hostname`, `domain` or `server` (with anything in front, as in `authDomain`), or the name of
+  a model under `model`. A text that looks like a key (`looks_like_a_key`: digits between the letters of a
+  long run, or a UUID) is neither, whatever its name.
+- **Nothing is written out for any credential name on the whole line.** Its value is one of these: empty or
+  `null`; a placeholder (`${API_KEY}`, `{{ token }}`, `Bearer ${token}`); a known lookup of a setting
+  (`LOOKUPS`: `process.env`, `Deno.env.get`, `os.environ`, `getenv`, `env` and the like, with the setting's
+  name in capitals and no default other than an empty one); a number under a name that counts (`max_tokens`);
+  or a variable, that is, plain names joined by dots with at most two digits.
 
-A fallback, an argument, a type between name and value, code inside a string, a short text as the
-credential's own value, a bare `key` and a line that can't be read this way all keep their row.
+A bare word is a variable only where the file is certainly code (`own_name/language.rs`). That module reads
+JavaScript, TypeScript, Python and Go from the top of the file and knows their comments, texts, templates and
+patterns. No other kind of file has a certain place, and neither has a file that reads strangely (a text that
+is not closed, brackets that don't pair). In JavaScript and `.tsx` files reading stops at the first markup
+(JSX), so what stands behind it is not certain either.
+
+The price is that some harmless texts stay rows: a host in a Rust, Java, PHP, Ruby or Vue file whose key is a
+bare variable, one behind markup, one under `baseUrl`, a long table or bucket name, and one whose key goes
+through a call (`String(KEY)`). `tests/own_name.rs` compares the old rule with this one, line by line: a row
+that is gone needs its reason in the table, and a sweep of written out values over kinds of files, comments and
+texts checks that none is lost.
 
 **Values with dots in Terraform (`.tf`, `.hcl`, `.tfvars`).** For an inspection's rows and the write gate a
 value of words joined by dots is taken for a reference there (`var.db_password`, `random_password.x.result`)
-and left out. A quoted one is a text, so it is left out only when it does not look like a key
-(`looks_like_a_key`, above): that keeps lists of services, `depends_on`, an ARN reference and a login domain
-quiet. What stays unseen there is a quoted secret with dots that is made of words only
-(`"correct.horse.battery.staple"`), or whose random part has small letters and is shorter than 16 characters,
-holds fewer than three digits or has them only at its start or end. Masking does not go by the file and
-hides all of these.
+and left out. A quoted one is a text, so it is left out only when it holds no long random run
+(`has_long_random_run`: 16 or more letters and digits with at least three digits, some between the letters), or
+when it is a host name under a name that ends in `domain`, `host` or `server`. That keeps lists of services,
+`depends_on`, an ARN reference, a class name (`com.acme.auth.OAuth2Client`) and a login domain quiet. What
+stays unseen there is a quoted secret with dots that is made of words only (`"correct.horse.battery.staple"`),
+or whose random part is shorter than 16 characters, holds fewer than three digits or has them only at its start
+or end. Masking does not go by the file and hides all of these.
 
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
 `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-RAW-SQL-CONCAT-1`, `ARCH-NO-SECRETS-IN-URL-1`,
