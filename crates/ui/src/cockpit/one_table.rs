@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use camerata_api_types::review_view::ReviewShellView;
 use camerata_api_types::review_view::{QueueRow, QueueView, TreeView};
 use camerata_ui::review_io::WaitingDecisions;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
@@ -76,6 +77,9 @@ pub(crate) struct KeptTable {
     pub epoch: std::time::Instant,
     /// How far down the table's own box and the page around it were scrolled.
     pub scroll: Signal<(f64, f64)>,
+    /// The numbers of the strip as they were last read, and whose they are. A table that comes back
+    /// while the server is away still says them.
+    shell: Signal<Option<(String, ReviewShellView)>>,
     /// The project and inspection the state is of.
     of: Signal<Option<String>>,
 }
@@ -97,8 +101,22 @@ impl KeptTable {
             reads: Signal::new(0),
             epoch: std::time::Instant::now(),
             scroll: Signal::new((0.0, 0.0)),
+            shell: Signal::new(None),
             of: Signal::new(None),
         }
+    }
+
+    /// The strip's numbers as `of` last read them.
+    pub fn shell_of(&self, of: &str) -> Option<ReviewShellView> {
+        let read = self.shell.peek();
+        read.as_ref()
+            .filter(|(whose, _)| whose == of)
+            .map(|(_, view)| view.clone())
+    }
+
+    /// Keep the strip's numbers `of` has just read.
+    pub fn keep_shell(mut self, of: &str, view: &ReviewShellView) {
+        self.shell.set(Some((of.to_string(), view.clone())));
     }
 
     /// A table of `of` mounts: take up what was kept of the same inspection, and start afresh for

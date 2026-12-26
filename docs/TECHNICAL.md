@@ -9070,8 +9070,9 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
 | `ViewState` | `crates/ui-core/src/tree/views.rs` | The filters of the table: status, held, chips, severity, kind, Engine Check sample, area and search. `surface` says which button's rows the table is over; it is not a filter the reviewer set. `filters_against` names what hides a row. |
 | `facets` | `crates/ui-core/src/tree/facets.rs` | The numbers beside the filters: what a press would show with the others as they are. `index_over` takes the rows of other buttons out of the group counts. |
 | `unshown` | `crates/ui-core/src/tree/unshown.rs` | The guard of a group decision: the critical, high and unsure rows it would write that are not on the table. With one, the press opens them and decides nothing. An order without groups shows no group, so there the press switches to Area first and opens it. `kept_major` names the rows **Apply to them too** would replace. |
-| `PageWrites` | `crates/ui/src/cockpit/tree/writes.rs` | Every write of the table. It runs in the root scope, so it ends whatever is on the page, and its answer goes into `KeptTable`: the Undo bar, the prompt, what is being saved. `changed()` has the table and its open groups read again, now or when the table is back. A write that got no answer ends only when the table was read again after it. |
-| `WritesOut` | the same | How many writes of the table and its side pane are out, by project. The export (`scan/exports.rs`) waits up to five seconds for none and is refused with `STILL_SAVING` while one is: it reads what the server holds, and the decision queue has a decision only once it got no answer. |
+| `PageWrites` | `crates/ui/src/cockpit/tree/writes.rs` | Every write of the table. It runs in the root scope, so it ends whatever is on the page, and its answer goes into `KeptTable`: the Undo bar, the prompt, what is being saved. `changed()` has the table and its open groups read again, now or when the table is back. A write that got no answer ends only when the table was read again after it, or when that read has no answer within a minute. |
+| `run_to_the_end`, `LeftBehind` | the same | The same for a write whose answer belongs to a component: the side pane, a card of the Engine Check, the settings. The answer goes to the component while it is there and to a message when it is not. `run_to_the_end_of` names the project, for writes outside the review (a ruling, the rule options, adopted rules, the client name). **No write that an export reads goes through a plain `spawn`**: that ends with its component, and the export does not know of it. |
+| `WritesOut` | the same | How many of these writes are out, by project. The export (`scan/exports.rs`) waits up to five seconds for none and is refused with `STILL_SAVING` while one is: it reads what the server holds, and the decision queue has a decision only once it got no answer. |
 | `Saving` | `crates/ui-core/src/tree/after_decision.rs` | What was sent for each row and group. The same again is dropped; anything else for it is told that the first one is still being saved. |
 | `WaitingDecisions` | `crates/ui/src/review_io/waiting.rs` | Decisions on one row that the server did not answer. `HttpReviewSource` hands them to the project's `decision_queue` through `TableDesk` (`scan/decision_desk.rs`) and puts them on the rows it reads, so every way to decide a row is covered. Only the queue of the table's own project takes any (`is_of`). A waiting decision has a made-up id; once the queue has stored it, a press or an Undo on it goes to the record in force only if the queue stored that one itself (`stored_on`), else it is refused and the row is read again. One the server refuses keeps its reason (`Waits::refused`) and is sent again only when it is pressed again. |
 | `LoadedGroups`, `Kept` | `crates/ui-core/src/tree/loaded.rs` | The rows read so far with a stamp that changes with every write to them. The group counts and the numbers beside the filters are worked out once for a stamp and a view, not at every move of the cursor. |
@@ -9092,9 +9093,18 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
   with the record that is there. A refusal is said and nothing is kept. A row decision names the
   record the row showed (`seen_decision`), so the store refuses one that would replace a newer
   decision. A group decision with no answer is not queued: its plan may be out of date by then. Its
-  prompt stays open and the table is read again when the server answers. The same goes for its Undo,
-  **Take the group decision back** and **Apply to them too**, which have no prompt and say it in a
-  message.
+  prompt stays open and the table is read again when the server answers. The same goes for a text of
+  a group, and for its Undo, **Take the group decision back** and **Apply to them too**, which have
+  no prompt and say it in a message. Every write of `HttpReviewSource` gives up after `ANSWER_LIMIT`
+  (60 seconds), so a server that hangs cannot hold every export back. A refused Undo has its own
+  words (`decisions::undo_refused`): there is a decision in the store, and it counts.
+* **Keys after a click on a row.** chorale's element has the keyboard then and stops every key. A
+  capture listener hands the page's keys to the region first (`keys::heard_keys`: the table's
+  commands, and every letter and digit for the buttons, `S` and the letter after `E`).
+* **The strip of numbers** is kept with the table (`KeptTable::keep_shell`), so it still has its
+  numbers when the table comes back while the server is away.
+* **The two question badges** of the markers column break between their words where the cell has at
+  least 74px and are one line with an ellipsis below that (a container query in the stylesheet).
 * **The old screens** (`crates/ui/src/cockpit/old_screens.rs`): the old findings table and the lane
   tabs are on no screen of the product. Their code and tests stay until the rest of the lists are
   rows of the table. A component test asks for them with `old_screens::for_this_test()`; a

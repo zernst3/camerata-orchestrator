@@ -922,11 +922,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                 }
                             } else {
                                 {
-                                    // Key by the SCAN's identity (repo set + proposed-rule count) so a
+                                    // Key by the project and the SCAN's identity (repo set + proposed-rule count) so a
                                     // RE-SCAN remounts ScanResults/ProposedRulesTable with fresh rows and
                                     // a fresh "recommended -> selected" pass.
                                     let scan_key = format!(
-                                        "{}|{}",
+                                        "{}|{}|{}",
+                                        project().unwrap_or_default(),
                                         report.repos.join(","),
                                         report.shown_proposal_count()
                                     );

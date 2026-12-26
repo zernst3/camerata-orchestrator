@@ -237,6 +237,15 @@ pub struct DraftQueue {
     pub unanswered: HashMap<String, Vec<Unanswered>>,
 }
 
+/// What the reviewer reads when the server says no to an undo: unlike a decision, there is one in
+/// the store, and it counts.
+pub fn undo_refused(why: &str) -> String {
+    format!(
+        "The undo was refused: {}. The earlier decision still stands, also in an export.",
+        why.trim_end_matches('.')
+    )
+}
+
 /// A queued change the store refused. Never dropped: it stays pending and is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -251,9 +260,11 @@ pub struct Refusal {
 impl Refusal {
     /// The error the reviewer reads, naming the site and the reason.
     pub fn text(&self) -> String {
-        let what = if self.undo { "undo" } else { "decision" };
+        if self.undo {
+            return format!("{}: {}", self.site, undo_refused(&self.reason));
+        }
         format!(
-            "Your {what} on {} was not stored: {}. It stays in your saved review and is not \
+            "Your decision on {} was not stored: {}. It stays in your saved review and is not \
              included in an export until it is stored.",
             self.site, self.reason
         )

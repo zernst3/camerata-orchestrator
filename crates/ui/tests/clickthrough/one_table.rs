@@ -329,6 +329,37 @@ fn the_digits_press_the_buttons_and_s_opens_the_settings() {
     stack.assert_no_model_calls();
 }
 
+/// After a click on a row the table's own element has the keyboard, and it kept every key that is
+/// not a command of the table: the digits, `S` and the letter after `E` did nothing.
+#[test]
+fn the_keys_of_the_page_work_after_a_click_on_a_row() {
+    let stack = open();
+    reach(&stack);
+    pick_order(&stack, "flat");
+    wait_flat(&stack);
+    stack.click(".site-row .col-loc", "");
+    stack.wait_for("the row", "T.count('.site-row.focused') === 1");
+    stack.key("e");
+    stack.key("h");
+    stack.wait_for("the headline's form", "T.count('#site-detail-form') === 1");
+    stack.key("Escape");
+    stack.wait_for("no form", "T.count('#site-detail-form') === 0");
+    stack.click(".site-row.focused .col-loc", "");
+    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+    stack.key("s");
+    stack.wait_for("the settings", "T.count('#rs-rate') === 1");
+    stack.key("Escape");
+    stack.wait_for("the settings closed", "T.count('#rs-rate') === 0");
+    stack.click(".site-row.focused .col-loc", "");
+    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+    stack.key("5");
+    stack.wait_for(
+        "Rule options",
+        "T.count('.kind-switch [data-kind=\"Rule options\"][aria-pressed=\"true\"]') === 1",
+    );
+    stack.assert_no_model_calls();
+}
+
 #[test]
 fn another_button_and_back_keeps_the_search_the_filters_and_the_place() {
     let stack = open();

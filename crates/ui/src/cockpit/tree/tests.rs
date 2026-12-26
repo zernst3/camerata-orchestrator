@@ -244,7 +244,7 @@ async fn editing_a_summary_posts_to_the_edits_route_keyed_by_the_node() {
     let err = commit_summary(&writes, &node, "Another.", "", "insp-1")
         .await
         .unwrap_err();
-    assert!(err.contains("needs a reason"), "{err}");
+    assert!(err.message.contains("needs a reason"), "{err}");
     assert_eq!(writes.log.borrow().len(), 1, "the refusal wrote nothing");
 }
 
@@ -965,7 +965,8 @@ mod kept_own {
         let ids = ids_of(&vdom.rebuild_to_vec());
         let html = dioxus_ssr::render(&vdom);
         assert!(html.contains("1 row kept its own decision."), "{html}");
-        assert!(html.contains("SEC-1 at src/a.rs:3"), "it is named: {html}");
+        // The bar is one line high whatever it is about: the names come with the reviewer's press.
+        assert!(!html.contains("SEC-1 at src/a.rs:3"), "{html}");
         click(&vdom, *ids.get(OFFER_DISMISS_KEPT_ID).expect("dismiss"));
         assert_eq!(DISMISSED.with(|d| *d.borrow()), 1);
         assert!(
@@ -973,6 +974,14 @@ mod kept_own {
             "dismissing changes nothing"
         );
         click(&vdom, *ids.get(OFFER_APPLY_KEPT_ID).expect("apply"));
+        assert!(
+            APPLIED.with(|a| a.borrow().is_empty()),
+            "a critical row is named before its decision is replaced"
+        );
+        let named = ids_of(&vdom.render_immediate_to_vec());
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("SEC-1 at src/a.rs:3"), "it is named: {html}");
+        click(&vdom, *named.get(OFFER_APPLY_NAMED_ID).expect("replace"));
         assert_eq!(
             APPLIED.with(|a| a.borrow().clone()),
             vec!["dec-000009".to_string()]
@@ -1121,6 +1130,29 @@ mod held_head_commit {
         );
         assert!(err.contains("Press Confirmed again"), "{err}");
         assert!(err.contains("The place was refused."), "{err}");
+    }
+
+    /// The same without an answer: nobody knows whether the place record is stored, so the message
+    /// does not say that it is not.
+    #[tokio::test]
+    async fn a_place_record_without_an_answer_is_not_known() {
+        let writes = RecordingWrites::default();
+        *writes.refuse_after.borrow_mut() = Some(1);
+        writes.away_after.set(true);
+        let failure = commit_batch_partial(&writes, &plan(), "real", "insp-1")
+            .await
+            .unwrap_err();
+        assert!(failure.unanswered && failure.head_written.is_some());
+        let said = &failure.message;
+        assert!(
+            said.starts_with("The ruling on SEC-HEAD was written."),
+            "{said}"
+        );
+        assert!(
+            said.contains("It is not known whether that was stored."),
+            "{said}"
+        );
+        assert!(!said.contains("was not"), "{said}");
     }
 
     /// The place record is refused after the head was written: the failure carries the head's

@@ -44,8 +44,10 @@ pub trait WaitingDecisions {
     fn read_soon(&self);
 }
 
-/// How long a decision may go without an answer before the server counts as away.
-const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a write may go without an answer before the server counts as away. An export waits for
+/// every write, so none may hang.
+pub(super) const ANSWER_LIMIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 5 } else { 60 });
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -75,7 +77,7 @@ impl HttpReviewSource {
             let stored = self.kept().and_then(|w| w.stored_on(key));
             req.seen_decision = Some(stored.ok_or_else(gave_way)?);
         }
-        let answer = self.post_json_within("decisions", &req, ANSWER_LIMIT).await;
+        let answer = self.post_json("decisions", &req).await;
         match answer {
             Err(e) if e.unanswered && waiting.is_some_and(|w| w.keep(&req, true)) => {
                 Ok(recorded(&req))
@@ -98,7 +100,7 @@ impl HttpReviewSource {
         }
         let body = camerata_api_types::decisions::RevokeReq::default();
         let answer = self
-            .post_json_within(&format!("decisions/{id}/revoke"), &body, ANSWER_LIMIT)
+            .post_json(&format!("decisions/{id}/revoke"), &body)
             .await;
         match answer {
             Err(e) if e.unanswered && self.kept().is_some_and(|w| w.keep_undo(&id)) => {

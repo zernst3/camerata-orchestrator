@@ -322,12 +322,19 @@ pub(super) fn ClientNameField(
                 onchange: move |_| {
                     let pid = project_id.clone();
                     let value = name();
-                    spawn(async move {
-                        match super::set_client_name(&app_folder(), &pid, &value).await {
+                    // The package carries the name: an export pressed right after it waits.
+                    let project = pid.clone();
+                    let folder = app_folder();
+                    let left = crate::cockpit::tree::LeftBehind::here();
+                    crate::cockpit::tree::run_to_the_end_of(
+                        &project,
+                        async move { super::set_client_name(&folder, &pid, &value).await },
+                        move |saved| match saved {
                             Ok(()) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Client name saved."),
                             Err(msg) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg),
-                        }
-                    });
+                        },
+                        move |saved| left.hear("Client name", saved),
+                    );
                 },
             }
             if blank {

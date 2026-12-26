@@ -341,7 +341,16 @@ fn ShellOnInspection(
     // What the Settings lane last applied, for the queue's "Budget is now ..." banner.
     let mut applied = use_signal(|| Option::<EscalationBudgetOutcome>::None);
     use_context_provider(|| AppliedBudget(applied));
-    let mut shell = use_signal(|| ViewStatus::<ReviewShellView>::Loading);
+    let of = format!(
+        "{project_id}\0{}",
+        inspection.as_deref().unwrap_or("latest")
+    );
+    // Another button and back draws the numbers as they were last read, until they are read again.
+    let kept = try_use_context::<super::one_table::KeptTable>();
+    let mut shell = use_signal(|| match kept.and_then(|k| k.shell_of(&of)) {
+        Some(view) => ViewStatus::Ready(view),
+        None => ViewStatus::Loading,
+    });
     // The banner describes the run that was current when the rate changed. A different run read
     // later is a new queue: drop it (Dismiss is not the only way out).
     let mut seen_run = use_signal(|| Option::<String>::None);
@@ -358,8 +367,10 @@ fn ShellOnInspection(
     let reads = use_hook(SharedReads::default);
     let load = use_callback({
         let api = api;
+        let of = of.clone();
         move |()| {
             let api = api.clone();
+            let of = of.clone();
             let reads = reads.clone();
             let ticket = reads.borrow_mut().ask("shell");
             spawn(async move {
@@ -368,7 +379,12 @@ fn ShellOnInspection(
                     return;
                 }
                 match answer {
-                    Ok(v) => shell.set(ViewStatus::Ready(v)),
+                    Ok(v) => {
+                        if let Some(kept) = kept {
+                            kept.keep_shell(&of, &v);
+                        }
+                        shell.set(ViewStatus::Ready(v));
+                    }
                     // A refresh that fails keeps the counts already on screen.
                     Err(e) if shell.peek().ready().is_none() => {
                         shell.set(ViewStatus::Failed(e.message));
@@ -391,10 +407,6 @@ fn ShellOnInspection(
         let counts = &read.ready()?.lanes;
         (!counts.engine_check_off).then_some(counts.engine_check)
     });
-    let of = format!(
-        "{project_id}\0{}",
-        inspection.as_deref().unwrap_or("latest")
-    );
     use_hook(|| {
         if !lanes {
             provide_context(ReviewPage {

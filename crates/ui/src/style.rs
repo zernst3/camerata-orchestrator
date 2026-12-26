@@ -7372,9 +7372,17 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table .col-markers .mark-cell > span, .review-table .col-kind .kind-chip, .review-table .col-sev .tree-badge {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
-/* The two questions a badge asks are read whole (#1624): they wrap between their words. A carried row's badge names a rule id of any length and stays on one. */
+/* The two questions a badge asks are read whole where the column has the room for their words
+   (#1624): up to three lines, broken between words. In a narrower column they are one line like
+   the rest. */
+.review-table .col-markers { container-type: inline-size; }
 .review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
-  white-space: normal; padding: 1px 3px; letter-spacing: 0; line-height: 1.15;
+  padding: 1px 3px; letter-spacing: 0; line-height: 1.15;
+}
+@container (min-width: 74px) {
+  .review-table .col-markers .mark-cell > .mark-dup, .review-table .col-markers .mark-cell > .mark-fp {
+    white-space: normal;
+  }
 }
 .review-table .col-sev, .review-table .col-kind { display: block; }
 .review-table .col-sev .tree-badge, .review-table .col-kind .kind-chip { display: inline-block; vertical-align: middle; }
@@ -7433,8 +7441,14 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-tab.active, .review-chip.active, .review-area.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .review-area-open, .review-tab-count { font-weight: 700; margin-left: 2px; }
 .batch-major { margin: 6px 0; font-size: 12.5px; color: var(--ink); }
-.tree-kept-offer { flex-wrap: wrap; }
-.tree-kept-offer .batch-major { flex: 1 1 100%; }
+.batch-major-count { margin: 2px 0 4px; }
+/* The names under the offer lie over the table: the bar stays one line high (#799). */
+.tree-kept-offer { position: relative; }
+.tree-kept-names {
+  position: absolute; top: calc(100% + 2px); left: 0; right: 0; z-index: 6; padding: 6px 10px 8px;
+  border: 1px solid #4a90e2; border-radius: 3px; background: var(--paper);
+}
+.tree-kept-names-buttons { display: flex; gap: 8px; }
 .batch-major ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
 .batch-major li { margin: 0 0 2px; overflow-wrap: anywhere; }
 /* The gear at the end of the strip, and the settings it opens over the table. */

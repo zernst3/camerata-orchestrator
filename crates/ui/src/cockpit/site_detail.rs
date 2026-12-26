@@ -38,10 +38,16 @@ use camerata_ui_core::triage::TriageState;
 use dioxus::prelude::*;
 
 use super::scan::kind_chip_parts;
+use super::tree::{run_to_the_end, LeftBehind};
 use camerata_ui::review_io::{ReviewApi, ReviewWrites};
 
 /// The DOM id of the open form, for a test or a screen reader to find it.
 pub(crate) const DETAIL_FORM_ID: &str = "site-detail-form";
+
+/// The `data-control` marks of a form's text of several lines, its reason and its Commit.
+pub(crate) const EDIT_TEXT: &str = "site-detail-text";
+pub(crate) const EDIT_REASON: &str = "site-detail-reason";
+pub(crate) const EDIT_COMMIT: &str = "site-detail-commit";
 
 // ── What the view reports ─────────────────────────────────────────────────────────────────
 
@@ -834,6 +840,7 @@ fn FieldRow(
             if editable {
                 button {
                     class: "btn-edit-sm site-detail-edit",
+                    "data-control": "edit-{field_label(field).to_lowercase()}",
                     title: "Edit {state.label.to_lowercase()}{letter}",
                     onclick: move |_| on_event.call(DetailEvent::Form(DetailAction::BeginEdit(field))),
                     "edit"
@@ -936,6 +943,7 @@ fn ValueControl(
         Control::Multi => rsx! {
             textarea {
                 class: "addressee-input site-detail-input",
+                "data-control": EDIT_TEXT,
                 rows: "4",
                 value: "{value}",
                 onmounted: move |e| {
@@ -1021,6 +1029,7 @@ fn ReasonInput(
     rsx! {
         textarea {
             class: "addressee-input queue-reason-input",
+            "data-control": EDIT_REASON,
             rows: "2",
             placeholder: "{placeholder}",
             value: "{value}",
@@ -1063,6 +1072,7 @@ fn FormFooter(
         div { class: "queue-prompt-actions",
             button {
                 class: "btn-run queue-prompt-commit",
+                "data-control": EDIT_COMMIT,
                 disabled: commit_disabled,
                 onclick: move |_| on_event.call(DetailEvent::Commit),
                 "{commit_label} \u{2192}"
@@ -1409,52 +1419,6 @@ pub(crate) struct DetailCtl {
     timed_undo: Signal<Option<(u64, String)>>,
 }
 
-/// Hears of a write whose answer came when the pane was not on the page any more: another button
-/// was pressed, or another inspection opened. Without it the write would end with the pane.
-#[derive(Clone, Copy)]
-struct LeftBehind {
-    refresh: Option<super::tree::ShellRefresh>,
-    toasts: Option<Signal<Vec<crate::toast::Toast>>>,
-}
-
-impl LeftBehind {
-    /// The answer to a write about `place`: the page reads again, or says what was not written.
-    fn hear(self, place: &str, answer: Result<(), String>) {
-        match (answer, self.refresh, self.toasts) {
-            (Ok(()), Some(mut refresh), _) if refresh.0.try_peek().is_ok() => refresh.0 += 1,
-            (Err(why), _, Some(toasts)) => crate::toast::push_toast(
-                toasts,
-                crate::toast::ToastKind::Error,
-                format!("{place}: {why}"),
-            ),
-            _ => {}
-        }
-    }
-}
-
-/// Run `write` to its end whatever is on the page. `here` takes the answer while the pane that
-/// asked is there, `gone` when it is not.
-fn run_to_the_end<T: 'static>(
-    write: impl std::future::Future<Output = T> + 'static,
-    here: impl FnOnce(T) + 'static,
-    gone: impl FnOnce(T) + 'static,
-) {
-    let (answered, answer) = tokio::sync::oneshot::channel();
-    let out = super::tree::write_begins();
-    dioxus::core::spawn_forever(async move {
-        let done = write.await;
-        drop(out);
-        if let Err(unheard) = answered.send(done) {
-            gone(unheard);
-        }
-    });
-    spawn(async move {
-        if let Ok(answer) = answer.await {
-            here(answer);
-        }
-    });
-}
-
 /// What a write the detail posted tells the review timer: the row, when the write is a decision
 /// the timer records (`timing::times_decision`); nothing for an edit, an added finding, an
 /// acknowledgement or a put-back.
@@ -1489,10 +1453,7 @@ pub(crate) enum DetailTimed {
 /// a form closes, so the lane can focus its region again.
 pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> DetailCtl {
     let from_context = use_context::<ReviewApi>();
-    let left = LeftBehind {
-        refresh: try_use_context(),
-        toasts: try_use_context(),
-    };
+    let left = use_hook(LeftBehind::here);
     let api = use_signal(|| from_context.clone());
     let epoch = use_hook(std::time::Instant::now);
     let mode = use_signal(DetailMode::default);
@@ -1805,11 +1766,19 @@ impl DetailCtl {
         let this = *self;
         let writes = self.api.peek().writes.clone();
         let write = async move {
-            let done = match entry.action {
-                UndoAction::DiscardEdit(id) => writes.discard_edit(&id).await.map(|_| ()),
-                UndoAction::RevokeDecision(id) => writes.revoke_decision(&id).await.map(|_| ()),
-            };
-            done.map_err(|e| e.message)
+            match entry.action {
+                UndoAction::DiscardEdit(id) => {
+                    let done = writes.discard_edit(&id).await;
+                    done.map(|_| ()).map_err(|e| e.message)
+                }
+                UndoAction::RevokeDecision(id) => {
+                    let done = writes.revoke_decision(&id).await;
+                    done.map(|_| ()).map_err(|e| match e.unanswered {
+                        true => e.message,
+                        false => camerata_ui_core::decisions::undo_refused(&e.message),
+                    })
+                }
+            }
         };
         let here = move |result: Result<(), String>| {
             match result {

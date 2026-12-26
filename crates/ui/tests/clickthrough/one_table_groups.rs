@@ -54,9 +54,17 @@ fn a_finished_inspection_opens_on_the_table_with_one_line_for_each_rule() {
         stack.click(closed, "");
         stack.wait_for("its rules", &format!("T.count('.tree-node') > {before}"));
     }
+    // How many lines the parts of each rule's head take: parts beside each other overlap in height.
     let lines = stack.js_string(
         "JSON.stringify([...document.querySelectorAll('tr.chorale-group-header[aria-level=\"2\"]')]\
-         .map(e => [e.querySelector('.tree-node').dataset.node, Math.round(e.getBoundingClientRect().height)]))",
+         .map(e => { const n = e.querySelector('.tree-node'); \
+           const r = document.createRange(); r.selectNodeContents(n); \
+           const parts = [...r.getClientRects()].filter(b => b.width > 0).sort((a, b) => a.top - b.top); \
+           let count = 0, end = -Infinity; \
+           for (const b of parts) { \
+             if ((b.top + b.bottom) / 2 > end) { count++; end = b.bottom; } \
+             else end = Math.max(end, b.bottom); } \
+           return [n.dataset.node, count]; }))",
     );
     let lines: Vec<(String, i64)> = serde_json::from_str(&lines).expect("the rules' lines");
     assert!(!lines.is_empty(), "{}", stack.page_text());
@@ -66,7 +74,7 @@ fn a_finished_inspection_opens_on_the_table_with_one_line_for_each_rule() {
         lines.len(),
         "one line for each rule: {lines:?}"
     );
-    assert!(lines.iter().all(|(_, high)| *high < 48), "{lines:?}");
+    assert!(lines.iter().all(|(_, count)| *count == 1), "{lines:?}");
     stack.assert_no_model_calls();
 }
 
@@ -120,6 +128,13 @@ fn confirm_the_group(stack: &Stack) {
     to_the_group(stack);
     stack.click(".node-actions .pane-dispose", "Confirm all");
     stack.wait_for("the plan", "T.has('.batch-sentence', 'This writes')");
+    let said = stack.js_string("document.querySelector('.batch-sentence').innerText");
+    let named: usize = said
+        .trim_start_matches("This writes ")
+        .split(' ')
+        .next()
+        .and_then(|n| n.replace(',', "").parse().ok())
+        .unwrap_or_else(|| panic!("the prompt names a number: {said}"));
     stack.type_into(".queue-reason-input", "", "one fix for every one of them");
     stack.click(".queue-prompt-commit", "");
     stack.wait_for(
@@ -130,14 +145,22 @@ fn confirm_the_group(stack: &Stack) {
         "the page to count the group's rows as confirmed",
         || {
             let now = stack.strip();
-            now.confirmed > before.confirmed && now.unresolved < before.unresolved
+            now.confirmed == before.confirmed + named && now.unresolved + named == before.unresolved
         },
-        || format!("{:?}, before {before:?}", stack.strip()),
+        || format!("{:?}, before {before:?}: {said}", stack.strip()),
     );
     let held = stack.store("decisions");
     let fresh = &held["decisions"].as_array().expect("decisions")[stored..];
-    let groups = fresh.iter().filter(|d| d["scope"] == "node").count();
-    assert_eq!(groups, 1, "the group is decided once: {fresh:?}");
+    let groups: Vec<_> = fresh
+        .iter()
+        .filter(|d| d["scope"]["node"].is_string())
+        .collect();
+    assert_eq!(groups.len(), 1, "the group is decided once: {fresh:?}");
+    assert_eq!(
+        groups[0]["applies_to"].as_array().map(Vec::len),
+        Some(named),
+        "as many rows as the prompt named: {said}"
+    );
     stack.assert_no_model_calls();
 }
 

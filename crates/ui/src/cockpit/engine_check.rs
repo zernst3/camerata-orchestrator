@@ -325,6 +325,7 @@ fn EngineCardView(
                     span { class: "engine-answers",
                         button {
                             class: "btn-run engine-yes",
+                            "data-control": ENGINE_YES,
                             disabled: working,
                             title: "Press Y while the card has focus",
                             onclick: move |_| on_yes.call(()),
@@ -332,6 +333,7 @@ fn EngineCardView(
                         }
                         button {
                             class: "btn-edit-sm engine-no",
+                            "data-control": ENGINE_NO,
                             disabled: working,
                             title: "Press N while the card has focus",
                             onclick: move |_| on_no.call(()),
@@ -490,6 +492,7 @@ fn WrongList(
                     li { key: "{i}", class: if i == highlighted { "engine-wrong-item highlighted" } else { "engine-wrong-item" },
                         button {
                             class: "engine-wrong-btn",
+                            "data-control": "engine-wrong-{i + 1}",
                             onclick: move |_| on_pick.call(e),
                             span { class: "engine-wrong-digit", "{error_digit(e).unwrap_or(' ')}" }
                             "{error_label(e)}"
@@ -618,6 +621,7 @@ fn CorrectionForm(
             label { class: "rule-modal-label", "{reason_label}" }
             textarea {
                 class: "addressee-input queue-reason-input",
+                "data-control": ENGINE_REASON,
                 rows: "2",
                 placeholder: "why",
                 value: "{correction.reason}",
@@ -637,12 +641,14 @@ fn CorrectionForm(
             div { class: "queue-prompt-actions",
                 button {
                     class: "btn-run queue-prompt-commit",
+                    "data-control": ENGINE_COMMIT,
                     disabled: busy,
                     onclick: move |_| on_commit.call(()),
                     "Commit the correction \u{2192}"
                 }
                 button {
                     class: "btn-edit-sm queue-prompt-cancel",
+                    "data-control": ENGINE_LEAVE,
                     title: "Leave without correcting. The No is kept and the row stays held from export.",
                     onclick: move |_| on_cancel.call(()),
                     "Leave uncorrected"
@@ -651,6 +657,13 @@ fn CorrectionForm(
         }
     }
 }
+
+/// The `data-control` marks of a card's answers and of its correction.
+pub(crate) const ENGINE_YES: &str = "engine-yes";
+pub(crate) const ENGINE_NO: &str = "engine-no";
+pub(crate) const ENGINE_REASON: &str = "engine-reason";
+pub(crate) const ENGINE_COMMIT: &str = "engine-commit";
+pub(crate) const ENGINE_LEAVE: &str = "engine-leave";
 
 // ── The host ──────────────────────────────────────────────────────────────────────────────
 
@@ -713,6 +726,25 @@ pub(crate) async fn commit_correction(
         .await
         .map(|_| ())
         .map_err(|e| e.message)
+}
+
+/// Send an answer on `card`. It runs to its end when the cards leave the page meanwhile, an export
+/// waits for it, and a refusal is said wherever the reviewer is by then.
+fn write_card(
+    card: &EngineCheckCard,
+    write: impl std::future::Future<Output = Result<(), String>> + 'static,
+    here: impl FnOnce(Result<(), String>) + 'static,
+) {
+    let left = super::tree::LeftBehind::here();
+    let place = format!("Engine Check, {}", file_line(&card.site));
+    super::tree::run_to_the_end(write, here, move |answer| left.hear(&place, answer));
+}
+
+/// The answer was not stored: the card says why.
+fn refused_on_card(mut ls: Signal<LaneState>, message: String) {
+    let mut s = ls.write();
+    s.busy = false;
+    s.error = Some(message);
 }
 
 /// The rows of a card's sub-group as merge targets: `(site key, "path:line headline")`.
@@ -843,27 +875,36 @@ pub(crate) fn EngineHost() -> Element {
         let api = api.clone();
         move |then: Then| {
             let pending = ls.peek().pending_no();
-            let key = current_card().map(|c| c.site.site_key);
+            let card = current_card();
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
-            let api = api.clone();
-            ls.write().busy = true;
-            spawn(async move {
-                if let (Some(error_kind), Some(key)) = (pending, key) {
-                    if let Err(message) = store_pending_no(&*api.writes, &key, error_kind).await {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(message);
-                        return;
-                    }
-                    after_write.call(());
-                }
+            let writes = api.writes.clone();
+            let mut step = move || {
                 let mut s = ls.write();
                 s.busy = false;
                 let _ = s.cancel();
                 if let Then::Go(i) = then {
                     s.go(i, count);
                 }
-            });
+            };
+            ls.write().busy = true;
+            let (Some(error_kind), Some(card)) = (pending, card) else {
+                spawn(async move { step() });
+                return;
+            };
+            write_card(
+                &card,
+                {
+                    let key = card.site.site_key.clone();
+                    async move { store_pending_no(&*writes, &key, error_kind).await }
+                },
+                move |stored| match stored {
+                    Ok(()) => {
+                        after_write.call(());
+                        step();
+                    }
+                    Err(message) => refused_on_card(ls, message),
+                },
+            );
         }
     });
 
@@ -937,15 +978,17 @@ pub(crate) fn EngineHost() -> Element {
                 return;
             }
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
-            let api = api.clone();
+            let writes = api.writes.clone();
+            let key = card.site.site_key.clone();
             ls.write().busy = true;
-            spawn(async move {
-                match api
-                    .writes
-                    .post_engine_verdict(&card.site.site_key, yes_request())
-                    .await
-                {
-                    Ok(_) => {
+            write_card(
+                &card,
+                async move {
+                    let stored = writes.post_engine_verdict(&key, yes_request()).await;
+                    stored.map(|_| ()).map_err(|e| e.message)
+                },
+                move |stored| match stored {
+                    Ok(()) => {
                         {
                             let mut s = ls.write();
                             s.busy = false;
@@ -958,13 +1001,9 @@ pub(crate) fn EngineHost() -> Element {
                         }
                         after_write.call(());
                     }
-                    Err(e) => {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(e.message);
-                    }
-                }
-            });
+                    Err(message) => refused_on_card(ls, message),
+                },
+            );
         }
     });
 
@@ -1014,14 +1053,17 @@ pub(crate) fn EngineHost() -> Element {
                 return;
             };
             let run = run_id();
-            let api = api.clone();
+            let writes = api.writes.clone();
             {
                 let mut s = ls.write();
                 s.busy = true;
                 s.error = None;
             }
-            spawn(async move {
-                match commit_correction(&*api.writes, &correction, &card, &run).await {
+            let corrected = card.clone();
+            write_card(
+                &card,
+                async move { commit_correction(&*writes, &correction, &corrected, &run).await },
+                move |stored| match stored {
                     Ok(()) => {
                         {
                             let mut s = ls.write();
@@ -1030,13 +1072,9 @@ pub(crate) fn EngineHost() -> Element {
                         }
                         after_write.call(());
                     }
-                    Err(message) => {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(message);
-                    }
-                }
-            });
+                    Err(message) => refused_on_card(ls, message),
+                },
+            );
         }
     });
 

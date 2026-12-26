@@ -74,6 +74,88 @@ pub(in crate::cockpit) fn write_begins() -> Option<WriteOut> {
     Some(out.begin(&project.0))
 }
 
+/// The same for a write of `project_id` from outside its review: the row of buttons, the panels.
+fn write_begins_of(project_id: &str) -> Option<WriteOut> {
+    Some(try_consume_context::<WritesOut>()?.begin(project_id))
+}
+
+/// Hears of a write whose answer came when what asked for it was not on the page any more: another
+/// button was pressed, or another inspection opened. Without it the write would end with that.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct LeftBehind {
+    refresh: Option<ShellRefresh>,
+    toasts: Option<Signal<Vec<Toast>>>,
+}
+
+impl LeftBehind {
+    /// For a component or an event of the page.
+    pub fn here() -> Self {
+        Self {
+            refresh: try_consume_context(),
+            toasts: try_consume_context(),
+        }
+    }
+
+    /// The answer to a write about `place`: the page reads again, or says what was not written.
+    pub fn hear(self, place: &str, answer: Result<(), String>) {
+        match (answer, self.refresh, self.toasts) {
+            (Ok(()), Some(mut refresh), _) if refresh.0.try_peek().is_ok() => refresh.0 += 1,
+            (Err(why), _, Some(toasts)) => {
+                push_toast(toasts, ToastKind::Error, format!("{place}: {why}"));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Run `write` to its end whatever is on the page, and count it for an export until then. `here`
+/// takes the answer while the component that asked is there, `gone` when it is not.
+///
+/// Every write of the review goes through this or [`PageWrites::run`], never through `spawn`: a
+/// task ends with its component, and an export would not know of the write.
+pub(in crate::cockpit) fn run_to_the_end<T: 'static>(
+    write: impl Future<Output = T> + 'static,
+    here: impl FnOnce(T) + 'static,
+    gone: impl FnOnce(T) + 'static,
+) {
+    run(write_begins(), write, here, gone);
+}
+
+/// [`run_to_the_end`] for a write of `project_id` from outside its review.
+pub(in crate::cockpit) fn run_to_the_end_of<T: 'static>(
+    project_id: &str,
+    write: impl Future<Output = T> + 'static,
+    here: impl FnOnce(T) + 'static,
+    gone: impl FnOnce(T) + 'static,
+) {
+    run(write_begins_of(project_id), write, here, gone);
+}
+
+fn run<T: 'static>(
+    out: Option<WriteOut>,
+    write: impl Future<Output = T> + 'static,
+    here: impl FnOnce(T) + 'static,
+    gone: impl FnOnce(T) + 'static,
+) {
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    dioxus::core::spawn_forever(async move {
+        let done = write.await;
+        drop(out);
+        if let Err(unheard) = answered.send(done) {
+            gone(unheard);
+        }
+    });
+    spawn(async move {
+        if let Ok(answer) = answer.await {
+            here(answer);
+        }
+    });
+}
+
+/// How long the page waits for the read that shows what became of a write without an answer. A
+/// server that takes the question and never answers would hold every export back.
+const READ_LIMIT: Duration = Duration::from_secs(60);
+
 /// What the reviewer reads after a write of a group that nobody can say the outcome of.
 pub(super) const OUTCOME_UNKNOWN: &str = "It is not known whether that was stored. The table is \
      read again as soon as the server answers.";
@@ -209,8 +291,16 @@ impl PageWrites {
         }
     }
 
-    /// A text of a group was sent from its prompt.
-    pub fn text_saved(&self, node: &str, place: &str, saved: Result<(), String>, done: &str) {
+    /// A text of a group was sent from its prompt. One without an answer may be stored: that is
+    /// said, and the table is read again as soon as there is one.
+    pub async fn text_saved(
+        &self,
+        node: &str,
+        place: &str,
+        saved: Result<(), ReviewSourceError>,
+        done: &str,
+        reads: &dyn ReviewSource,
+    ) {
         if self.here() {
             let mut saving = self.kept.saving;
             saving.write().done(node);
@@ -223,7 +313,11 @@ impl PageWrites {
                 self.toast(ToastKind::Info, done);
                 self.changed();
             }
-            Err(message) => self.prompt_failed(node, place, &message),
+            Err(e) if e.outcome_unknown() => {
+                self.prompt_failed(node, place, &format!("{} {OUTCOME_UNKNOWN}", e.message));
+                self.read_when_answered(reads).await;
+            }
+            Err(e) => self.prompt_failed(node, place, &e.message),
         }
     }
 
@@ -232,14 +326,17 @@ impl PageWrites {
     pub async fn read_when_answered(&self, reads: &dyn ReviewSource) {
         while self.here() {
             tokio::time::sleep(DECISION_RETRY).await;
-            match reads.shell().await {
-                Err(e) if e.unanswered => {}
-                _ => break,
+            match tokio::time::timeout(READ_LIMIT, reads.shell()).await {
+                Ok(Err(e)) if e.unanswered => {}
+                // An answer, or a server that takes the question and says nothing.
+                Err(_) | Ok(_) => break,
             }
         }
         let read_before = self.here().then(|| *self.kept.reads.peek());
         self.changed();
+        let asked = std::time::Instant::now();
         while self.here()
+            && asked.elapsed() < READ_LIMIT
             && (Some(*self.kept.reads.peek()) == read_before || self.kept.state.peek().rereading())
         {
             tokio::time::sleep(Duration::from_millis(100)).await;

@@ -276,24 +276,13 @@ impl HttpReviewSource {
         path: &str,
         body: &B,
     ) -> Result<T, ReviewSourceError> {
-        self.ask(self.post(path, body)).await
-    }
-
-    fn post<B: Serialize>(&self, path: &str, body: &B) -> reqwest::RequestBuilder {
-        self.client
+        let request = self
+            .client
             .post(self.url(path))
+            .timeout(waiting::ANSWER_LIMIT)
             .query(&self.inspection_query())
-            .json(body)
-    }
-
-    /// [`Self::post_json`], giving up on an answer after `limit`.
-    async fn post_json_within<B: Serialize, T: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &B,
-        limit: std::time::Duration,
-    ) -> Result<T, ReviewSourceError> {
-        self.ask(self.post(path, body).timeout(limit)).await
+            .json(body);
+        self.ask(request).await
     }
 
     /// Send `request` for the window's data folder: what is read here is decided on and edited, so a
@@ -702,10 +691,13 @@ pub struct RecordingWrites {
     /// How many rows a group decision it records says replaced a stale decision (#798). A site
     /// decision answers with the link its request named, as the server does.
     pub replaced: RefCell<usize>,
-    /// The answers to a decision and to an undo wait for as long as this is set.
+    /// The answers to a decision, an undo, an edit and an Engine Check answer wait for as long as
+    /// this is set.
     pub held_back: Cell<bool>,
-    /// No decision and no undo is answered.
+    /// No write is answered.
     pub away: Cell<bool>,
+    /// The write that `refuse_after` stops gets no answer, instead of a refusal.
+    pub away_after: Cell<bool>,
 }
 
 impl RecordingWrites {
@@ -733,6 +725,9 @@ impl RecordingWrites {
             .borrow()
             .filter(|n| self.log.borrow().len() >= *n)
             .map(|_| {
+                if self.away_after.get() {
+                    return ReviewSourceError::unanswered("The server is away.");
+                }
                 ReviewSourceError::refused(
                     self.refuse_after_message
                         .borrow()
@@ -826,7 +821,7 @@ impl ReviewWrites for RecordingWrites {
                 })
             }
         };
-        Box::pin(std::future::ready(result))
+        self.in_time(result)
     }
 
     fn revoke_decision<'a>(&'a self, decision_id: &'a str) -> SourceFuture<'a, RevokeResp> {
@@ -868,7 +863,7 @@ impl ReviewWrites for RecordingWrites {
                 Ok(EditRecorded { edit })
             }
         };
-        Box::pin(std::future::ready(result))
+        self.in_time(result)
     }
 
     fn discard_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
@@ -1028,7 +1023,7 @@ impl ReviewWrites for RecordingWrites {
         key: &'a str,
         req: EngineCheckVerdictReq,
     ) -> SourceFuture<'a, EngineCheckVerdict> {
-        Box::pin(std::future::ready(self.engine_verdict(key, req)))
+        self.in_time(self.engine_verdict(key, req))
     }
 
     fn set_needed_me<'a>(

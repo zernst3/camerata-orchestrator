@@ -109,6 +109,29 @@ async fn a_server_that_is_not_there_is_named() {
     );
 }
 
+/// A server that takes a write and never answers: every write gives up in time, or it would hold
+/// back every export (third look at PR 1846). What became of it is not known.
+#[tokio::test]
+async fn a_text_and_apply_to_them_too_do_not_wait_for_ever() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(120)))
+        .mount(&server)
+        .await;
+    let api = http(&server);
+    let edit = NewEditReq {
+        key: "sub:R-A/1".to_string(),
+        field: EditField::Summary,
+        new: "The versions are in the address.".to_string(),
+        reason: "it named another rule".to_string(),
+        by: String::new(),
+        run_id: "insp-1".to_string(),
+    };
+    let (text, applied) = tokio::join!(api.post_edit(edit), api.apply_to_kept("dec-1"));
+    assert!(text.expect_err("no answer").outcome_unknown());
+    assert!(applied.expect_err("no answer").outcome_unknown());
+}
+
 #[tokio::test]
 async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
     let server = MockServer::start().await;

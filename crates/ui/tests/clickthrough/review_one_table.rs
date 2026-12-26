@@ -1017,7 +1017,7 @@ fn open_the_tree_table() -> Stack {
 }
 
 /// Every badge of the table with the longest text it can have, as JSON of what is wrong: one that
-/// is more than one line high (three for the two that wrap), reaches over its cell, or is cut without "\u{2026}". Each text is put
+/// is more than one line high (three, one for each word, for the two questions in a column with the room for a word), reaches over its cell, or is cut without "\u{2026}". Each text is put
 /// into the first row for one script call and taken out again.
 fn badge_problems_js() -> String {
     r#"(() => {
@@ -1042,12 +1042,12 @@ fn badge_problems_js() -> String {
     const cs = getComputedStyle(el), b = el.getBoundingClientRect(), c = td.getBoundingClientRect();
     const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
     const extra = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + parseFloat(cs[k]), 0);
-    // The two questions wrap between their words, so they are a few lines high.
-    const question = el.matches('.mark-dup, .mark-fp');
+    // The two questions wrap between their words where the column has the room for a word.
+    const question = el.matches('.mark-dup, .mark-fp') && cell.clientWidth >= 74;
     if (b.height > line * (question ? 3 : 1) + extra + 2) bad.push(badge + ' is ' + Math.round(b.height) + 'px high');
     if (b.left < c.left - 0.5 || b.right > c.right + 0.5) bad.push(badge + ' reaches over its cell');
     if (el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') bad.push(badge + ' is cut without an ellipsis');
-    if (badge.startsWith('.mark-') && !question && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
+    if (badge.startsWith('.mark-') && !el.matches('.mark-dup, .mark-fp') && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
     cell.replaceChildren(...own);
   }
   return JSON.stringify(bad);
@@ -1264,6 +1264,10 @@ fn the_decision_sits_in_its_row_like_the_other_cells() {
   const bad = [];
   if (d !== v) bad.push('Decision aligns ' + d + ', Severity ' + v);
   if (off > 3) bad.push('the Decision text is ' + Math.round(off) + 'px off the Severity beside it');
+  for (const row of [...document.querySelectorAll('.review-table tr.site-row')].slice(0, 8)) {
+    const from = Math.abs(mid(row.querySelector('.col-dec')) - mid(row));
+    if (from > 3) bad.push('the Decision text is ' + Math.round(from) + 'px off the middle of its row');
+  }
   return JSON.stringify(bad);
 })()"#
         ),

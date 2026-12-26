@@ -174,6 +174,24 @@ pub(crate) fn shell(rows: &[SiteRow]) -> ReviewShellView {
     shell
 }
 
+/// The Engine Check with every row of `rows` in its sample, not answered yet.
+pub(crate) fn engine_check(rows: &[SiteRow]) -> Value {
+    let mut lane = made_up().engine.clone();
+    let mut plain = lane.cards[0].clone();
+    plain.verdict = None;
+    lane.run_id = RUN.to_string();
+    lane.off = false;
+    lane.drawn = rows.len();
+    lane.cards = rows
+        .iter()
+        .map(|row| camerata_api_types::review_view::EngineCheckCard {
+            site: row.clone(),
+            ..plain.clone()
+        })
+        .collect();
+    json!(lane)
+}
+
 /// The answer to `GET .../review<path>` over `rows`: the shell for a blank path, `/tree` and
 /// `/sites?node=`. Anything else is not there.
 pub(crate) fn answer(

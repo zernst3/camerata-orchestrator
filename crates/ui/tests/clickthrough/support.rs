@@ -2118,10 +2118,13 @@ impl Stack {
     /// read, and may hold no row.
     #[allow(dead_code)]
     pub fn open_review_even_empty(&self) {
-        // The page opens on the Queue, so its table may be read already: a press on the button
-        // that is on reads nothing again.
+        // The page opens on the Queue, so its table may be read already, or be on its way: a press
+        // on the button that is on reads nothing again. `settle` waits out the table's own
+        // "Loading the tree".
+        self.wait_text(REVIEW_OPEN, "");
+        let on = format!("T.count(\"{REVIEW_OPEN}[aria-pressed='true']\") > 0");
         let shown = format!("T.count({}) > 0", js_str(REVIEW_SHOWS));
-        let reads: &[&str] = if self.js_bool(&shown) {
+        let reads: &[&str] = if self.js_bool(&format!("({on}) || ({shown})")) {
             &[]
         } else {
             &["/review/tree"]

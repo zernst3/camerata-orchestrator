@@ -169,6 +169,21 @@ pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
         .collect()
 }
 
+/// What the page takes from the table's own keyboard handling: [`claimed_keys`], and every letter and
+/// digit. The digits press the page's buttons, `S` opens the settings and the letter after `E`
+/// names a field, and none of them is a command of the table. After a click on a row the table has
+/// the keyboard and kept them all for itself.
+pub fn heard_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
+    let mut keys = claimed_keys(focus, at);
+    if tree_keys_armed(focus) {
+        let rest = ('0'..='9').chain('a'..='z').chain('A'..='Z');
+        keys.extend(rest.map(String::from));
+        keys.sort_unstable();
+        keys.dedup();
+    }
+    keys
+}
+
 /// Whether the lane's keys will fire under this focus, for the armed or off indicator. Defined as
 /// "would `Down` produce a command", so what the reviewer is told and what the handler does
 /// cannot drift apart.
@@ -200,6 +215,26 @@ pub fn keys_hint_texts() -> Vec<(bool, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    /// The digits of the buttons, `S` and the letters after `E` worked until a row was clicked.
+    #[test]
+    fn the_page_hears_every_letter_and_digit_the_table_would_keep() {
+        use super::*;
+        assert!(heard_keys(PaneFocus::Elsewhere, CursorKind::Site).is_empty());
+        for at in [CursorKind::Node, CursorKind::Site, CursorKind::LeftSite] {
+            let heard = heard_keys(PaneFocus::Cursor, at);
+            for view in crate::inspection_views::InspectionView::ALL {
+                assert!(heard.contains(&view.digit().to_string()), "{view:?}");
+            }
+            for key in ["s", "S", "h", "d", "x", "r", "k", "g", "ArrowDown"] {
+                assert!(heard.iter().any(|k| k == key), "{key}");
+            }
+            for key in claimed_keys(PaneFocus::Cursor, at) {
+                assert!(heard.contains(&key), "{key}");
+            }
+            assert!(!heard.iter().any(|k| k == "Tab" || k == "Escape"));
+        }
+    }
+
     #[test]
     fn the_claimed_keys_are_exactly_the_keys_the_key_map_acts_on() {
         use super::*;

@@ -83,6 +83,11 @@ struct Held {
     /// Every record taken back, and the refusal the next decisions get.
     revoked: Vec<String>,
     refuses: Option<String>,
+    /// Every row is in the Engine Check's sample.
+    sampled: bool,
+    /// The edits and the Engine Check answers that are stored.
+    edits: Vec<Value>,
+    verdicts: Vec<Value>,
 }
 
 /// The server. `answers` is false while it holds back the answer to a decision.
@@ -132,6 +137,15 @@ impl Server {
             .route("/api/projects/active", get(active))
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
             .route("/api/projects/:id/decisions/:of/revoke", post(revoke))
+            .route(
+                "/api/projects/:id/decisions/:of/apply-to-kept",
+                post(apply_to_kept),
+            )
+            .route("/api/projects/:id/edits", post(edit))
+            .route(
+                "/api/projects/:id/review/engine-check/:key",
+                post(engine_answer),
+            )
             .route("/api/projects/:id/review/export-gate", get(export_gate))
             .route("/api/projects/:id/product-export", post(export))
             .route("/api/projects/:id/review", get(review_shell))
@@ -235,6 +249,8 @@ impl Held {
                 let of_group = self.records.last_mut().expect("just recorded");
                 of_group.inherited_from = Some(group.id.clone());
                 group.applies_to.push(row.site_key);
+            } else if row.decision.is_some() && row.group_path.iter().any(|n| n == node) {
+                group.kept_own.push(row.site_key);
             }
         }
         if let Some(stored) = self.records.iter_mut().find(|d| d.id == group.id) {
@@ -289,7 +305,83 @@ async fn review_part(
         let report = held.resumed_report.as_ref().unwrap_or(&held.draft["audit"]);
         let findings = report["findings"].as_array().cloned().unwrap_or_default();
         let rows = review_stub::rows(&findings, &held.records);
-        review_stub::answer(&part, asked, &rows)
+        if held.sampled && part == "engine-check" {
+            return (StatusCode::OK, Json(review_stub::engine_check(&rows)));
+        }
+        let mut answer = review_stub::answer(&part, asked, &rows);
+        if held.sampled && part.is_empty() {
+            answer.1["lanes"]["engine_check"] = json!(rows.len());
+            answer.1["lanes"]["engine_check_off"] = json!(false);
+        }
+        answer
+    })
+}
+
+/// Once the answers are not held back: whether there is a server at all.
+async fn answers(server: &Server) -> Result<(), StatusCode> {
+    let mut answers = server.answers.subscribe();
+    let _ = answers.wait_for(|answers| *answers).await;
+    match server.with(|held| held.gone) {
+        true => Err(StatusCode::BAD_GATEWAY),
+        false => Ok(()),
+    }
+}
+
+/// **Apply to them too**: the group's decision on every row that had kept its own.
+async fn apply_to_kept(
+    State(server): State<Server>,
+    Path((_, id)): Path<(String, String)>,
+) -> Answer {
+    server.with(|held| held.arrived.push(format!("apply {id}")));
+    answers(&server).await?;
+    server.with(|held| {
+        let group = held.records.iter().find(|d| d.id == id).cloned();
+        let mut group = group.ok_or(StatusCode::NOT_FOUND)?;
+        for key in std::mem::take(&mut group.kept_own) {
+            let at = "2026-12-22T11:30:00Z";
+            held.record(&key, group.state.clone(), &group.reason, at);
+            held.records
+                .last_mut()
+                .expect("just recorded")
+                .inherited_from = Some(id.clone());
+            group.applies_to.push(key);
+        }
+        Ok(Json(json!(DecisionRecorded {
+            inherited_count: group.applies_to.len(),
+            decision: group,
+            replaced: 0,
+        })))
+    })
+}
+
+/// An edit of a text, on a row or on a group.
+async fn edit(State(server): State<Server>, Json(req): Json<Value>) -> Answer {
+    server.with(|held| held.arrived.push(format!("edit {}", req["key"])));
+    answers(&server).await?;
+    server.with(|held| {
+        held.edits.push(req.clone());
+        Ok(Json(json!({ "edit": {
+            "id": format!("edit-{}", held.edits.len()), "key": req["key"], "field": req["field"],
+            "old": "", "new": req["new"], "reason": req["reason"], "by": "reviewer",
+            "at": "2026-12-22T11:00:00Z", "run_id": "insp-1", "fingerprint_at_edit": "",
+        } })))
+    })
+}
+
+/// A Yes or a No on a card of the Engine Check.
+async fn engine_answer(
+    State(server): State<Server>,
+    Path((_, key)): Path<(String, String)>,
+    Json(req): Json<Value>,
+) -> Answer {
+    server.with(|held| held.arrived.push(format!("answer {key}")));
+    answers(&server).await?;
+    server.with(|held| {
+        held.verdicts.push(req.clone());
+        Ok(Json(json!({
+            "key": key, "run_id": "insp-1", "right": req["right"], "wrong": req["wrong"],
+            "correction": req["correction"], "by": "reviewer", "at": "2026-12-22T11:00:00Z",
+        })))
     })
 }
 
@@ -1258,6 +1350,137 @@ async fn an_export_does_not_go_out_while_an_undo_is_on_its_way() {
     assert!(exports(&server).is_empty());
     server.answers.send_replace(true);
     table_reads(&mut screen, 2, 2).await;
+}
+
+/// With one write on its way: an export is refused until it is stored, and goes out after that.
+/// `stored` tells when it is.
+async fn no_export_until_stored(
+    screen: &mut Mounted,
+    server: &Server,
+    before: usize,
+    stored: impl Fn(&Held) -> bool,
+) {
+    until_server(screen, "the write", || server.arrived() > before).await;
+    screen.click(EXPORT_CONTROL);
+    screen
+        .until("the refusal", |html| html.contains(STILL_SAVING))
+        .await;
+    assert!(exports(server).is_empty());
+    assert!(!server.with(|held| stored(held)), "it is still on its way");
+
+    server.answers.send_replace(true);
+    until_server(screen, "the write", || server.with(|held| stored(held))).await;
+    screen.pump(200).await;
+    screen.click(EXPORT_CONTROL);
+    until_server(screen, "the export", || !exports(server).is_empty()).await;
+}
+
+/// The summary of a group is in the package.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_does_not_go_out_while_a_text_is_on_its_way() {
+    use crate::cockpit::tree::{PROMPT_COMMIT, PROMPT_REASON, PROMPT_TEXT};
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    open_row(&mut screen, FIRST).await;
+    let head = format!("node:{}", camerata_ui_core::tree::dom_token(&group()));
+    screen.click(&head);
+    screen.pump(200).await;
+    for region in screen.keyed_regions() {
+        screen.press_key(region, Key::Character("e".to_string()));
+        screen.pump(100).await;
+        if dioxus_ssr::render(&screen.vdom).contains(PROMPT_TEXT) {
+            break;
+        }
+    }
+    screen
+        .until("the prompt", |html| html.contains(PROMPT_TEXT))
+        .await;
+    screen.type_text(PROMPT_TEXT, "The versions are in the address.");
+    screen.type_text(PROMPT_REASON, "it named another rule");
+    screen.pump(50).await;
+    let before = server.arrived();
+    server.answers.send_replace(false);
+    screen.click(PROMPT_COMMIT);
+    no_export_until_stored(&mut screen, &server, before, |held| held.edits.len() == 1).await;
+}
+
+/// A finding's fix, edited in the side pane.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_does_not_go_out_while_an_edit_of_the_side_pane_is_on_its_way() {
+    use crate::cockpit::site_detail::{EDIT_COMMIT, EDIT_REASON, EDIT_TEXT};
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    open_row(&mut screen, FIRST).await;
+    screen.click("edit-fix");
+    screen
+        .until("the form", |html| html.contains(EDIT_TEXT))
+        .await;
+    screen.type_text(EDIT_TEXT, "Put the version in the address.");
+    screen.type_text(EDIT_REASON, "the fix was for another rule");
+    screen.pump(50).await;
+    let before = server.arrived();
+    server.answers.send_replace(false);
+    screen.click(EDIT_COMMIT);
+    no_export_until_stored(&mut screen, &server, before, |held| held.edits.len() == 1).await;
+}
+
+/// **Apply to them too** replaces the decision a row had of its own.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_does_not_go_out_while_apply_to_them_too_is_on_its_way() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    confirm(&mut screen, FIRST).await;
+    table_reads(&mut screen, 1, 2).await;
+    group_prompt(&mut screen, SECOND).await;
+    screen.click(crate::cockpit::tree::PROMPT_COMMIT);
+    screen
+        .until("the offer", |html| html.contains("tree-kept-offer"))
+        .await;
+    let before = server.arrived();
+    server.answers.send_replace(false);
+    screen.click(crate::cockpit::tree::OFFER_APPLY_KEPT_ID);
+    no_export_until_stored(&mut screen, &server, before, |held| {
+        let mut on_it = held.records.iter().filter(|d| d.key == key_of(FIRST));
+        on_it.any(|d| d.inherited_from.is_some() && d.state == DecisionState::TechDebtNow)
+    })
+    .await;
+}
+
+/// Third look at PR 1846, the must-fix. A No on an Engine Check card holds its row from the
+/// client. The card sent it by itself, so an export pressed meanwhile gave the client a row that
+/// had just been called wrong.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_export_does_not_go_out_while_an_engine_check_no_is_on_its_way() {
+    use crate::cockpit::engine_check::{ENGINE_LEAVE, ENGINE_NO};
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.with(|held| held.sampled = true);
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    screen.pump(300).await;
+    screen.click(&format!("chip:{}", crate::cockpit::one_table::ENGINE_CHIP));
+    screen
+        .until("the card", |html| html.contains(ENGINE_NO))
+        .await;
+    screen.click(ENGINE_NO);
+    screen.pump(100).await;
+    screen.click("engine-wrong-1");
+    screen
+        .until("the correction", |html| html.contains(ENGINE_LEAVE))
+        .await;
+    let before = server.arrived();
+    server.answers.send_replace(false);
+    screen.click(ENGINE_LEAVE);
+    no_export_until_stored(&mut screen, &server, before, |held| {
+        held.verdicts.len() == 1 && held.verdicts[0]["right"] == json!(false)
+    })
+    .await;
 }
 
 /// A decision on `FIRST` that waits for the server, which takes everything else.

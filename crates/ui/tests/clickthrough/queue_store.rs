@@ -377,7 +377,10 @@ const ELSEWHERE: &str = "decided again elsewhere";
 fn a_merged_row_is_decided_again_after_an_undo() {
     let stack = open_table(MERGED);
     let before = stack.strip();
-    assert_eq!(before.merged, 1, "{before:?}");
+    // The seed has a merged row of its own.
+    assert_eq!(before.merged, 2, "{before:?}");
+    let merged = in_force(&stack.store("decisions")).expect("the row's record");
+    assert!(merged["state"]["merged_into"].is_string(), "{merged}");
     go_to_the_row(&stack);
     decide(&stack, "Confirmed");
     stack.wait_for_store("the first decision", "decisions", |held| {

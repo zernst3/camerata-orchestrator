@@ -20,7 +20,7 @@ use dioxus::prelude::*;
 use super::super::one_table::{KeptTable, ReviewPage, ViewControl, ENGINE_CHIP, HELD_SWITCH};
 use super::super::review_shell::ShownInspection;
 use super::{
-    DoorRequest, ShellRefresh, TreeHost, BATCH_DEBT_NOW, GROUP_UNRESOLVED, PROMPT_ABOUT,
+    DoorRequest, ShellRefresh, TreeHost, WritesOut, BATCH_DEBT_NOW, GROUP_UNRESOLVED, PROMPT_ABOUT,
     PROMPT_COMMIT, PROMPT_REASON,
 };
 use crate::click_harness::Mounted;
@@ -36,7 +36,11 @@ thread_local! {
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static DATA: RefCell<Option<ReviewDataSet>> = const { RefCell::new(None) };
     static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
+    static WRITES_OUT: RefCell<Option<WritesOut>> = const { RefCell::new(None) };
 }
+
+/// The project of the page.
+const PROJECT: &str = "p1";
 
 /// The page around the table, as `ScanResults` and the shell provide it. `table-on` stands for
 /// the page's buttons: the table is gone while another one is on.
@@ -72,7 +76,10 @@ fn app() -> Element {
         card,
         wanted_card,
     });
-    use_context_provider(|| ShownInspection("p1\0latest".to_string()));
+    use_context_provider(|| ShownInspection(format!("{PROJECT}\0latest")));
+    use_context_provider(|| camerata_ui::review_io::ReviewProject(PROJECT.to_string()));
+    let out = use_context_provider(WritesOut::default);
+    WRITES_OUT.with(|w| *w.borrow_mut() = Some(out));
     let mut on = use_signal(|| true);
     PAGE.with(|p| *p.borrow_mut() = Some((control, kept, toasts, settings_open)));
     let switch = "table-on";
@@ -680,9 +687,13 @@ async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered
     on.page.pump(50).await;
     *on.writes.kept_own.borrow_mut() = vec![rows[0].site_key.clone()];
     on.page.click(PROMPT_COMMIT);
+    on.page
+        .until("the offer", |h| h.contains("tree-kept-offer"))
+        .await;
+    on.page.click(super::OFFER_APPLY_KEPT_ID);
     let html = on
         .page
-        .until("the offer", |h| h.contains("tree-kept-offer"))
+        .until("the names", |h| h.contains("tree-kept-names"))
         .await;
     let offer = &html[html.find("tree-kept-offer").expect("the offer")..];
     let offer = &offer[..offer.find("review-lane-body").unwrap_or(offer.len())];
@@ -691,7 +702,7 @@ async fn apply_to_them_too_names_the_critical_rows_and_says_when_nobody_answered
 
     let read = on.kept(|k| *k.reads.peek());
     on.writes.away.set(true);
-    on.page.click(super::OFFER_APPLY_KEPT_ID);
+    on.page.click(super::OFFER_APPLY_NAMED_ID);
     on.said_unknown_and_read_again(read).await;
 }
 
@@ -801,14 +812,155 @@ async fn the_fix_beside_the_table_is_the_one_of_the_row_in_focus() {
         let row = data.rows.iter_mut().find(|r| r.site_key == *key);
         row.expect("the row").fix = fix.to_string();
     }
+    let mut on = Page::over(data, Some(door_to(&first))).await;
     for (row, own, other) in [
         (&first, "Bind the first value.", "Quote the second name."),
         (&second, "Quote the second name.", "Bind the first value."),
+        (&first, "Bind the first value.", "Quote the second name."),
     ] {
-        let on = Page::over(data.clone(), Some(door_to(row))).await;
-        let html = on.html();
-        assert!(html.contains(own) && !html.contains(other), "{html}");
+        super::go_to_row(
+            &on.page.vdom,
+            &row.site_key,
+            &row.rule_id,
+            &row.group_path[2],
+        );
+        let html = on
+            .page
+            .until("the fix of the row", |h| h.contains(own))
+            .await;
+        assert!(!html.contains(other), "{html}");
     }
+}
+
+/// A card of the Engine Check beside the table.
+async fn with_an_engine_card() -> Page {
+    use crate::cockpit::engine_check::ENGINE_NO;
+    let mut data = dataset_base();
+    for card in &mut data.engine.cards {
+        card.verdict = None;
+    }
+    let mut on = Page::over(data, None).await;
+    on.page.click(&format!("chip:{ENGINE_CHIP}"));
+    on.page.until("the card", |h| h.contains(ENGINE_NO)).await;
+    on
+}
+
+impl Page {
+    /// Whether a write is out that an export has to wait for.
+    fn is_writing(&self) -> bool {
+        WRITES_OUT.with(|w| w.borrow().as_ref().expect("the page").any(PROJECT))
+    }
+}
+
+/// Third look at PR 1846, the must-fix: a digit pressed right after Commit took the cards off the
+/// page and ended their task, so the correction was stored without the No it belongs to.
+#[tokio::test(flavor = "current_thread")]
+async fn a_correction_that_is_out_outlives_the_card_and_stores_its_no() {
+    use crate::cockpit::engine_check::{ENGINE_COMMIT, ENGINE_NO, ENGINE_REASON};
+    let mut on = with_an_engine_card().await;
+    on.page.click(ENGINE_NO);
+    on.page.pump(100).await;
+    on.page.click("engine-wrong-1");
+    on.page.pump(100).await;
+    on.page.type_text(ENGINE_REASON, "the policy is on a view");
+    on.page.pump(50).await;
+    on.writes.held_back.set(true);
+    on.page.click(ENGINE_COMMIT);
+    on.page.pump(50).await;
+    assert!(on.is_writing(), "an export waits for it");
+    on.press_another_button().await;
+    assert_eq!(on.written().len(), 1, "the No has not been sent yet");
+    assert!(on.is_writing(), "also without the card");
+    on.writes.held_back.set(false);
+    on.page.pump(200).await;
+    let written = on.written();
+    let [Written::Decision(req), Written::EngineVerdict(key, answer)] = written.as_slice() else {
+        panic!("the correction and its No: {written:?}");
+    };
+    assert_eq!(&req.key, key);
+    assert!(!answer.right && answer.correction.is_some(), "{answer:?}");
+    assert!(!on.is_writing());
+}
+
+/// A Yes and a No that are refused after the card has gone: the reviewer is told, with the place.
+#[tokio::test(flavor = "current_thread")]
+async fn an_engine_check_answer_refused_after_the_card_has_gone_is_said() {
+    use crate::cockpit::engine_check::{ENGINE_LEAVE, ENGINE_NO, ENGINE_YES};
+    for yes in [true, false] {
+        let mut on = with_an_engine_card().await;
+        *on.writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+        on.writes.held_back.set(true);
+        if yes {
+            on.page.click(ENGINE_YES);
+        } else {
+            on.page.click(ENGINE_NO);
+            on.page.pump(100).await;
+            on.page.click("engine-wrong-1");
+            on.page.pump(100).await;
+            on.page.click(ENGINE_LEAVE);
+        }
+        on.page.pump(50).await;
+        assert!(on.is_writing());
+        on.press_another_button().await;
+        on.writes.held_back.set(false);
+        on.page.pump(200).await;
+        let said = on.toasts();
+        assert!(
+            said.contains("Engine Check, ") && said.contains(": The project is locked."),
+            "yes {yes}: {said}"
+        );
+        assert!(!on.is_writing());
+    }
+}
+
+/// The text of a group got no answer. It may be stored: the prompt says that it is not known, keeps
+/// what was typed, and an export waits until the table was read again.
+#[tokio::test(flavor = "current_thread")]
+async fn a_text_without_an_answer_says_so_and_has_the_table_read_again() {
+    use super::PROMPT_TEXT;
+    let (_, node, _) = group_with_major_rows();
+    let mut on = Page::on(Some(Door::Node { id: node })).await;
+    for region in on.page.keyed_regions() {
+        on.page.press_key(region, Key::Character("e".to_string()));
+        on.page.pump(100).await;
+        if on.html().contains(PROMPT_TEXT) {
+            break;
+        }
+    }
+    on.page.type_text(PROMPT_TEXT, "Both read the same table.");
+    on.page.type_text(PROMPT_REASON, "it named another rule");
+    on.page.pump(50).await;
+    let read = on.kept(|k| *k.reads.peek());
+    on.writes.away.set(true);
+    on.page.click(PROMPT_COMMIT);
+    let html = on
+        .page
+        .until("not known", |h| h.contains("It is not known whether"))
+        .await;
+    assert!(html.contains("Both read the same table."), "{html}");
+    assert!(on.is_writing(), "an export waits");
+    for _ in 0..100 {
+        if on.kept(|k| *k.reads.peek()) > read && !on.is_writing() {
+            return;
+        }
+        on.page.pump(50).await;
+    }
+    panic!("the table was not read again");
+}
+
+/// The server says no to an Undo. "Not stored, not in an export" is what it says of a decision:
+/// here there is one, and it counts.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_undo_says_that_the_earlier_decision_stands() {
+    let row = open_row(&dataset_base());
+    let mut on = Page::on(Some(door_to(&row))).await;
+    on.page.click(CONFIRM);
+    on.page.pump(200).await;
+    *on.writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+    on.page.click(super::UNDO_CONTROL);
+    on.page.pump(200).await;
+    let said = "The undo was refused: The project is locked. The earlier decision still stands";
+    assert!(on.toasts().contains(said), "{}", on.toasts());
 }
 
 /// Review of PR 1846, must-fix 2: with the Engine Check cards in the side pane a key opened a

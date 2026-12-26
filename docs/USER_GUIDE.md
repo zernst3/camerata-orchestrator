@@ -1777,14 +1777,19 @@ decision back or change it. If the row was decided in another window meanwhile, 
 stands and a message names the row. A decision on a group is not kept this way: its prompt stays
 open with your reason and says that it is not known whether it was stored. The table is read again
 as soon as the server answers, so look at the group before you press Commit again. The same is said
-when nobody answered an Undo of a group, **Take the group decision back** or **Apply to them too**.
+when nobody answered a text of a group, an Undo of a group, **Take the group decision back** or
+**Apply to them too**. Camerata gives the server a minute to answer before it says so.
 When the server refuses a decision that waited, the row says "not stored" with the reason. Camerata
-does not send that one again by itself: decide the row again to send it again.
+does not send that one again by itself: decide the row again to send it again. When the server
+refuses an **Undo**, the message says that the earlier decision still stands. It does, also in an
+export.
 
-**An export waits for your decisions.** If you press an export while a decision, an Undo or a text is
-still being saved, the export waits up to five seconds for it. If it is not saved by then nothing is
-exported and the page says "A decision is still being saved." A group decision without an answer
-counts as being saved until the table was read again.
+**An export waits for your decisions.** If you press an export while a decision, an Undo, a text, an
+Engine Check answer, a rule option or a review setting is still being saved, the export waits up to
+five seconds for it. If it is not saved by then nothing is exported and the page says "A decision is
+still being saved." A group decision or a text without an answer counts as being saved until the
+table was read again. What you sent is saved to the end, also when you press another button right
+after it. If the server refuses it then, a message names the place.
 
 **An earlier inspection is read only.** When a project has several inspections, the review screen
 can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
@@ -2166,7 +2171,9 @@ buttons, not above the fields. A line that leaves on the reload after your decis
 buttons, a chip of the head) keeps its room, empty, until you open another site. The bar above the
 table keeps its place the same way, and the offer a group decision leaves
 (**Apply to them too**, **Keep their own**) appears beside its undo bar, not under it, so neither
-moves the columns. While the page reloads after a write, the open sites table and the pane keep
+moves the columns. When a critical, high or unsure row is among them, **Apply to them too** first
+opens a list over the table that names each of these rows, and decides nothing. **Replace its
+decision** (or **Replace all N decisions**) in that list does it, and **Cancel** closes it. While the page reloads after a write, the open sites table and the pane keep
 what they show until the new page is in; no "Loading sites" line takes their place.
 
 **A fresh decision on a row with a stale decision.** A row whose code moved shows its earlier
@@ -6153,7 +6160,7 @@ Rules that hold everywhere:
 | Table, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
 | Table, node | `E` | Edit the node's summary (reason required) |
 | Table, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
-| Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
+| Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision, after a list that names the critical, high and unsure ones; **Keep their own** dismisses the offer |
 | Table, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Table, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
 | Table, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` rule group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
@@ -6419,6 +6426,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
 | "A decision is still being saved. Nothing was exported..." | You pressed an export while a decision of yours was on its way to the server. | Look in the Queue that the decision is there, then export again. |
 | "not stored" on a row, with "The server refused it" beside the table | The server took no decision on this row, for the reason it gives. It is in no export. | Solve the reason, then decide the row again. |
+| "The undo was refused: ... The earlier decision still stands, also in an export." | The server did not take your decision back, for the reason it gives. | Solve the reason, then use **Move to Unresolved** or **Take the group decision back**. |
 | "This group is still being saved as..." | You made another decision or changed a text on a group before its last one was saved. The second one was not sent. | Wait a moment and do it again. |
 | "This inspection has no findings to review." | The inspection is there and found nothing. | Nothing to do. |
 | "src/app.rs:12 was decided again elsewhere and is Confirmed now. Your earlier decision on it was not stored." | The decision had to wait and the row was decided in Review or in another window meanwhile. The newer decision stands. | Open the row and decide it again if you do not agree. |

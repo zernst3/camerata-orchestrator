@@ -1242,8 +1242,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     let (folder, project_id) = (folder.clone(), project_id.clone());
                     Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
                         let (folder, project_id) = (folder.clone(), project_id.clone());
-                        spawn(async move {
-                            if let Err(msg) = rule_on(&folder, &project_id, &repo, &rule, &action, review_refresh).await {
+                        rule_on(folder, project_id, (repo, rule), action, review_refresh, move |ruled| {
+                            if let Err(msg) = ruled {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
                             }
                         });
@@ -1408,17 +1408,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             return;
                         };
                         let (folder, project_id) = (folder.clone(), project_id.clone());
-                        spawn(async move {
-                            match rule_on(&folder, &project_id, &req.repo, &req.rule_id, &action, review_refresh).await {
-                                Ok(()) => {
-                                    hub_open.set(None);
-                                }
-                                Err(msg) => crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    msg,
-                                ),
-                            }
+                        let standard = (req.repo, req.rule_id);
+                        rule_on(folder, project_id, standard, action, review_refresh, move |ruled| match ruled {
+                            Ok(()) => hub_open.set(None),
+                            Err(msg) => crate::toast::push_toast(
+                                toasts,
+                                crate::toast::ToastKind::Error,
+                                msg,
+                            ),
                         });
                     }))
                 },
@@ -1526,17 +1523,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 .map(|d| (d.answers.clone(), d.asked_repos.clone()))
                                 .unwrap_or_default();
                             committing.set(true);
-                            spawn(async move {
-                                let done = commit_adoptions(
-                                    &app_folder(),
-                                    &project_id,
-                                    &destination,
-                                    &adopted,
-                                    &answers,
-                                    &rules,
-                                    write_files,
-                                )
-                                .await;
+                            let left = crate::cockpit::tree::LeftBehind::here();
+                            let (folder, project) = (app_folder(), project_id.clone());
+                            let write = {
+                                let (destination, adopted) = (destination.clone(), adopted.clone());
+                                let answers = answers.clone();
+                                async move {
+                                    commit_adoptions(
+                                        &folder,
+                                        &project_id,
+                                        &destination,
+                                        &adopted,
+                                        &answers,
+                                        &rules,
+                                        write_files,
+                                    )
+                                    .await
+                                }
+                            };
+                            let written = move |done: Result<String, CompleteRefusal>| {
                                 committing.set(false);
                                 let (ok, msg) = match done {
                                     Ok(msg) => (true, msg),
@@ -1585,6 +1590,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                     },
                                     msg,
                                 );
+                            };
+                            crate::cockpit::tree::run_to_the_end_of(&project, write, written, move |done| {
+                                left.hear("Adopted rules", done.map(|_| ()).map_err(|r| r.message));
                             });
                         }),
                     }
@@ -2817,20 +2825,30 @@ pub(super) fn QueueIntro() -> Element {
     }
 }
 
-/// Ask the server to record a ruling on the standard of one rule, then read the review and the
-/// rulings again (the Queue, the tree, the export line and the controls follow it). `Err` is the
-/// server's reason, for a toast.
-async fn rule_on(
-    folder: &AppFolder,
-    project_id: &str,
-    repo: &str,
-    rule_id: &str,
-    action: &super::queue_table::RulingAction,
+/// Ask the server to record a ruling on the standard of one rule (`(repo, rule)`), then read the
+/// review and the rulings again (the table, the export line and the controls follow it). `Err` is
+/// the server's reason, for a toast. An export waits for the ruling.
+fn rule_on(
+    folder: AppFolder,
+    project_id: String,
+    (repo, rule_id): (String, String),
+    action: super::queue_table::RulingAction,
     mut refresh: Signal<u32>,
-) -> Result<(), String> {
-    super::wire::post_ruling(folder, project_id, repo, rule_id, action).await?;
-    refresh += 1;
-    Ok(())
+    mut ruled: impl FnMut(Result<(), String>) + 'static,
+) {
+    let left = crate::cockpit::tree::LeftBehind::here();
+    let (project, rule) = (project_id.clone(), rule_id.clone());
+    crate::cockpit::tree::run_to_the_end_of(
+        &project,
+        async move { super::wire::post_ruling(&folder, &project_id, &repo, &rule_id, &action).await },
+        move |answer| {
+            if answer.is_ok() {
+                refresh += 1;
+            }
+            ruled(answer);
+        },
+        move |answer| left.hear(&rule, answer),
+    );
 }
 
 /// The project of the results: the one they were given, else the one the server has open. `None` when

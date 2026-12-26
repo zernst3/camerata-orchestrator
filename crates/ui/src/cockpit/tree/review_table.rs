@@ -72,9 +72,11 @@ const COL_ASK: ColumnId = ColumnId("ask");
 /// The `data-control` mark of a row whose decision waits for the server.
 pub(crate) const NOT_STORED: &str = "decision-not-stored";
 /// What it means, on the row's hover and in the side pane: `refused` is the server's reason when it
-/// answered and said no. That one is not sent again by itself.
-pub(crate) fn not_stored_line(refused: Option<&str>) -> String {
+/// answered and said no. That one is not sent again by itself. `undo`: what waits is an undo, so
+/// the row reads as undecided while the store still has a decision on it.
+pub(crate) fn not_stored_line(refused: Option<&str>, undo: bool) -> String {
     match refused {
+        Some(why) if undo => camerata_ui_core::decisions::undo_refused(why),
         None => "Not stored yet. The server has not taken this yet. Camerata sends it again every \
                  few seconds. Keep the app open."
             .to_string(),
@@ -490,7 +492,7 @@ fn decision_cell_view(r: &ReviewRow) -> Element {
             span {
                 class: "dec-waiting",
                 "data-control": NOT_STORED,
-                title: "{not_stored_line(refused.as_deref())}",
+                title: "{not_stored_line(refused.as_deref(), r.row.decision.is_none())}",
                 if refused.is_some() { "not stored" } else { "not stored yet" }
             }
         }

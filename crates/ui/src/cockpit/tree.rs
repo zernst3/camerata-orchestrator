@@ -41,7 +41,7 @@ use camerata_ui_core::tree::batch::{
 };
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::keys::{
-    claimed_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
+    heard_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
 };
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION, NO_ROWS};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
@@ -54,6 +54,7 @@ use dioxus::prelude::*;
 use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
+use camerata_ui::review_source::ReviewSourceError;
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
@@ -284,9 +285,9 @@ pub(crate) fn TreeScreen(
     let cursor_kind = state.cursor_kind();
     // The table's own keyboard handling stops a key it acts on from rising to the region, so the
     // lane's keys would never be heard. A capture listener on the region hands each key the lane
-    // claims (`claimed_keys`, derived from `tree_command`) to the region as a copy and stops the
+    // or the page acts on (`heard_keys`) to the region as a copy and stops the
     // original; typing in a field and every other key are left alone.
-    let claimed = serde_json::to_string(&claimed_keys(focus, cursor_kind)).unwrap_or_default();
+    let claimed = serde_json::to_string(&heard_keys(focus, cursor_kind)).unwrap_or_default();
     use_effect(use_reactive!(|claimed| {
         let script = format!(
             "window.__camerataClaimed = {claimed};
@@ -500,7 +501,7 @@ pub(crate) fn TreeScreen(
                                 {top}
                             }
                             if let Some(refused) = state.waiting.get(&row.site_key) {
-                                p { class: "batch-error", role: "status", {review_table::not_stored_line(refused.as_deref())} }
+                                p { class: "batch-error", role: "status", {review_table::not_stored_line(refused.as_deref(), row.decision.is_none())} }
                             }
                             SiteDetailView {
                                 position: site_position(&state, &node, &row),
@@ -785,7 +786,8 @@ fn NodeSide(
 pub(crate) const BATCH_DEBT_NOW: &str = "node-debt-now";
 pub(crate) const GROUP_UNRESOLVED: &str = "node-unresolved";
 
-/// The `data-control` marks of a group prompt's reason and of its Commit.
+/// The `data-control` marks of a group prompt's text, its reason and its Commit.
+pub(crate) const PROMPT_TEXT: &str = "prompt-text";
 pub(crate) const PROMPT_REASON: &str = "prompt-reason";
 pub(crate) const PROMPT_COMMIT: &str = "prompt-commit";
 
@@ -793,6 +795,8 @@ pub(crate) const PROMPT_COMMIT: &str = "prompt-commit";
 pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
 pub(crate) const OFFER_APPLY_KEPT_ID: &str = "tree-apply-kept";
 pub(crate) const OFFER_DISMISS_KEPT_ID: &str = "tree-dismiss-kept";
+/// The second press of "Apply to them too", under the names of the rows that need one.
+pub(crate) const OFFER_APPLY_NAMED_ID: &str = "tree-apply-kept-named";
 
 /// What the toast says after the explicit apply. Nothing changes for a row the reviewer decided
 /// again, merged or held since the group decision, and the message says so rather than "0 rows".
@@ -844,14 +848,27 @@ pub(super) fn UndoDock(
 fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
     let sentence = kept_own_sentence(offer.count);
     let id = offer.decision_id.clone();
+    let named_id = offer.decision_id.clone();
+    let named = !offer.major.is_empty();
+    // Which decision's critical, high and unsure rows are listed under the bar.
+    let mut listed = use_signal(|| Option::<String>::None);
+    let open = named && listed.read().as_deref() == Some(offer.decision_id.as_str());
     rsx! {
         div { class: "pane-undo tree-kept-offer", role: "status",
             span { class: "pane-undo-msg", title: "{sentence} The group decision did not change them.", "{sentence} The group decision did not change them." }
             button {
                 class: "btn-edit-sm",
                 id: "{OFFER_APPLY_KEPT_ID}",
-                        "data-control": OFFER_APPLY_KEPT_ID,
-                onclick: move |_| on_apply.call(id.clone()),
+                "data-control": OFFER_APPLY_KEPT_ID,
+                "aria-expanded": named.then(|| open.to_string()),
+                onclick: move |_| {
+                    // A critical, high or unsure row is named before its decision is replaced.
+                    if named {
+                        listed.set((!open).then(|| id.clone()));
+                    } else {
+                        on_apply.call(id.clone());
+                    }
+                },
                 "Apply to them too"
             }
             button {
@@ -860,8 +877,25 @@ fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callba
                 onclick: move |_| on_dismiss.call(()),
                 "Keep their own"
             }
-            if !offer.major.is_empty() {
-                MajorRows { rows: offer.major }
+            // Over the table, not above it: the bar stays one line high, so nothing moves.
+            if open {
+                div { class: "tree-kept-names",
+                    MajorRows { rows: offer.major }
+                    div { class: "tree-kept-names-buttons",
+                        button {
+                            class: "btn-edit-sm",
+                            id: "{OFFER_APPLY_NAMED_ID}",
+                            "data-control": OFFER_APPLY_NAMED_ID,
+                            onclick: move |_| on_apply.call(named_id.clone()),
+                            if offer.count == 1 { "Replace its decision" } else { "Replace all {thousands(offer.count)} decisions" }
+                        }
+                        button {
+                            class: "btn-edit-sm",
+                            onclick: move |_| listed.set(None),
+                            "Cancel"
+                        }
+                    }
+                }
             }
         }
     }
@@ -979,6 +1013,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Edit the summary of this node" }
                 textarea {
                     class: "addressee-input summary-input",
+                    "data-control": PROMPT_TEXT,
                     rows: "6",
                     autofocus: true,
                     value: "{text}",
@@ -1052,7 +1087,7 @@ fn MajorRows(rows: Vec<camerata_ui_core::tree::unshown::MajorRow>) -> Element {
     let n = rows.len();
     rsx! {
         div { class: "batch-major", "data-control": "batch-major",
-            p { class: "batch-sentence",
+            p { class: "batch-major-count",
                 if n == 1 { "1 of them is critical, high or unsure:" } else { "{thousands(n)} of them are critical, high or unsure:" }
             }
             ul {
@@ -2208,7 +2243,9 @@ pub(crate) fn TreeHost(
                             &view.label,
                             saved,
                             "Summary saved. It replaces the model's summary in the review and the exports.",
-                        );
+                            &*api.reads,
+                        )
+                        .await;
                     });
                 }
                 Some(TreePrompt::Why {
@@ -2232,20 +2269,18 @@ pub(crate) fn TreeHost(
                         let sent = match camerata_ui_core::tree::batch::why_edit_request(
                             &view, field, &text, &reason, &run,
                         ) {
-                            Ok(req) => api
-                                .writes
-                                .post_edit(req)
-                                .await
-                                .map(|_| ())
-                                .map_err(|e| e.message),
-                            Err(e) => Err(e.message().to_string()),
+                            Ok(req) => api.writes.post_edit(req).await.map(|_| ()),
+                            Err(e) => Err(ReviewSourceError::refused(e.message())),
                         };
-                        writes.text_saved(
-                            &node,
-                            &view.label,
-                            sent,
-                            "Saved. The client workbook reads your text.",
-                        );
+                        writes
+                            .text_saved(
+                                &node,
+                                &view.label,
+                                sent,
+                                "Saved. The client workbook reads your text.",
+                                &*api.reads,
+                            )
+                            .await;
                     });
                 }
                 Some(TreePrompt::Site {
@@ -2773,6 +2808,12 @@ pub(crate) fn TreeHost(
                         writes.changed();
                     }
                     Err(e) => {
+                        let e = match e.unanswered {
+                            true => e,
+                            false => ReviewSourceError::refused(
+                                camerata_ui_core::decisions::undo_refused(&e.message),
+                            ),
+                        };
                         writes
                             .failed_or_unknown("The group decision", &e, &*api.reads)
                             .await
@@ -3252,7 +3293,7 @@ pub(crate) async fn commit_batch_partial(
         head_written: None,
         unanswered: false,
     };
-    let refused = |e: camerata_ui::review_source::ReviewSourceError| CommitFailure {
+    let refused = |e: ReviewSourceError| CommitFailure {
         unanswered: e.outcome_unknown(),
         message: e.message,
         head_written: None,
@@ -3272,11 +3313,19 @@ pub(crate) async fn commit_batch_partial(
         Err(e) if !also.is_empty() => {
             let rule = camerata_ui_core::tree::batch::head_rule_name(plan);
             Err(CommitFailure {
-                message: format!(
-                    "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press {} again to write the place record.",
-                    e.message.trim_end_matches('.'),
-                    camerata_ui_core::tree::batch::decision_button_label(&plan.state)
-                ),
+                message: if e.outcome_unknown() {
+                    format!(
+                        "The ruling on {rule} was written. {} {}",
+                        e.message,
+                        writes::OUTCOME_UNKNOWN
+                    )
+                } else {
+                    format!(
+                        "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press {} again to write the place record.",
+                        e.message.trim_end_matches('.'),
+                        camerata_ui_core::tree::batch::decision_button_label(&plan.state)
+                    )
+                },
                 head_written: also.pop(),
                 unanswered: e.outcome_unknown(),
             })
@@ -3307,7 +3356,11 @@ pub(crate) async fn revoke_undo(
         .await
         .map_err(|e| UndoFailure {
             unanswered: e.outcome_unknown(),
-            message: e.message,
+            message: if e.unanswered {
+                e.message
+            } else {
+                camerata_ui_core::decisions::undo_refused(&e.message)
+            },
             left: Vec::new(),
         })?;
     for (at, id) in entry.also_revoke.iter().enumerate() {
@@ -3333,11 +3386,10 @@ pub(crate) async fn commit_summary(
     text: &str,
     reason: &str,
     run_id: &str,
-) -> Result<(), String> {
-    let req =
-        summary_edit_request(node, text, reason, run_id).map_err(|e| e.message().to_string())?;
-    writes.post_edit(req).await.map_err(|e| e.message)?;
-    Ok(())
+) -> Result<(), ReviewSourceError> {
+    let req = summary_edit_request(node, text, reason, run_id)
+        .map_err(|e| ReviewSourceError::refused(e.message()))?;
+    writes.post_edit(req).await.map(|_| ())
 }
 
 /// The sub-group a site sits in, found by reading the pages of its node (the sites route reads one
@@ -3454,7 +3506,7 @@ pub(crate) use review_table::{go_to_row, NOT_STORED};
 mod table_extras;
 mod writes;
 pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
-pub(in crate::cockpit) use writes::{write_begins, WritesOut};
+pub(in crate::cockpit) use writes::{run_to_the_end, run_to_the_end_of, LeftBehind, WritesOut};
 
 #[cfg(test)]
 mod one_table_tests;
