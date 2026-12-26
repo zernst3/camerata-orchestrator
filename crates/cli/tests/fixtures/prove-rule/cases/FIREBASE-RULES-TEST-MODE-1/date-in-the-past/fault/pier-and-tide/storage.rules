@@ -1,0 +1,15 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Everybody with an account sends pictures into a folder of their own until the book about the
+    // harbour goes to print. The website gets its small copies from the museum's server.
+    match /sent/{userId}/{file} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null && request.auth.uid == userId
+        && request.time < timestamp.date(2031, 3, 1)
+        && request.resource.size < 25 * 1024 * 1024
+        && request.resource.contentType in ['image/jpeg', 'image/png', 'image/tiff'];
+    }
+  }
+}
