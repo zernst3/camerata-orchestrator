@@ -1078,11 +1078,10 @@ fn req_pass2_4_one_rule_one_surface_invariant_is_asserted_not_tolerated() {
     );
 
     // What a person copies for a report: the rule with its tabs, once, and no repository.
-    let mut two_repos = violations.clone();
-    two_repos.push((
-        ("other/repo".to_string(), "API-VERSIONING-1".to_string()),
-        violations[0].1.clone(),
-    ));
+    let two_repos = ["acme/api", "acme/web"].map(|repo| {
+        let of_repo = (repo.to_string(), "API-VERSIONING-1".to_string());
+        (of_repo, violations[0].1.clone())
+    });
     let report = surface_conflict_report(&two_repos);
     assert_eq!(
         report,
