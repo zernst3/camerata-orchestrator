@@ -1,7 +1,7 @@
 FROM node:22-slim AS build
 WORKDIR /srv
-COPY package.json package-lock.json tsconfig.json ./
-RUN npm ci
+COPY package.json tsconfig.json ./
+RUN npm install
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
