@@ -22,6 +22,7 @@ pub mod audit;
 pub mod clone_advisory;
 pub mod count;
 pub mod credential_cross_ref;
+pub(crate) mod earlier_rules;
 pub mod evidence_check;
 pub mod files;
 pub mod finding_context;
@@ -3961,6 +3962,15 @@ pub async fn audit_repos_with_llm_controlled(
                         prior_commit,
                     );
                     ai_for_repo = carried.clone();
+                    // #1798: the rows that name no file, and what was made of each rule.
+                    let mut about_the_repo = part.about_the_repo.clone();
+                    crate::scan_cache::mark_carried(
+                        &mut about_the_repo,
+                        effective_prior
+                            .and_then(|m| m.commits.get(spec))
+                            .map(String::as_str),
+                    );
+                    let earlier = earlier_rules::EarlierRules::of(effective_prior, spec, &part);
                     if let Some((jstore, jid)) = job {
                         // Carried findings are real results for this run — surface them in the
                         // live preview alongside the floor.
@@ -3976,20 +3986,26 @@ pub async fn audit_repos_with_llm_controlled(
                             ));
                         }
                         // W1: nothing fresh ran this turn, but a carried-forward result IS
-                        // real evidence from a prior scan of the SAME files — record `ran`
-                        // true (0 files freshly evaluated) rather than leaving these rules to
-                        // default-"clean" via mere selection.
-                        for (rid, _) in &semantic {
-                            let emitted = part.carried.iter().filter(|f| &f.rule_id == rid).count();
-                            pipeline_ledger.record_rule(
-                                spec,
-                                rid.clone(),
-                                crate::scan_ledger::RuleTier::Semantic,
-                                true,
-                                None,
-                                0,
-                                emitted,
-                            );
+                        // real evidence from a prior scan of the SAME files: each rule is
+                        // recorded as that scan left it (0 files freshly evaluated), rather than
+                        // left to default-"clean" via mere selection. #1798: a rule that was not
+                        // clean, did not apply or was checked on part of the code stays that.
+                        if let Some(earlier) = &earlier {
+                            ai_for_repo.extend(about_the_repo);
+                            earlier.keep(&mut pipeline_ledger, &semantic, &ai_for_repo);
+                        } else {
+                            // No file at all in the repository.
+                            for (rid, _) in &semantic {
+                                pipeline_ledger.record_rule(
+                                    spec,
+                                    rid.clone(),
+                                    crate::scan_ledger::RuleTier::Semantic,
+                                    true,
+                                    None,
+                                    0,
+                                    0,
+                                );
+                            }
                         }
                     } else {
                         // The rules with the `applies_to` scope the corpus declares for
@@ -4270,6 +4286,15 @@ pub async fn audit_repos_with_llm_controlled(
                                         );
                                     }
                                 }
+                                if let Some(earlier) = &earlier {
+                                    earlier.join(
+                                        &mut pipeline_ledger,
+                                        &semantic,
+                                        &mut ai_findings,
+                                        &mut ai_for_repo,
+                                        about_the_repo,
+                                    );
+                                }
                                 ai_for_repo.extend(ai_findings);
                                 for mut rec in repo_recs {
                                     rec.repo = spec.to_string();
@@ -4385,6 +4410,16 @@ pub async fn audit_repos_with_llm_controlled(
                         .unwrap_or_default()
                 };
                 manifest_builder.record_repo_except(spec, &files, &ai_for_repo, &unreviewed);
+                manifest_builder.record_judgments(
+                    spec,
+                    earlier_rules::judgments_of(
+                        &pipeline_ledger,
+                        spec,
+                        semantic.iter().map(|(rid, _)| rid.as_str()),
+                        &ai_for_repo,
+                        |_| true,
+                    ),
+                );
                 // A dirty tree is not the commit: recording HEAD would name a state that was not audited.
                 let commit = audited_refs
                     .last()

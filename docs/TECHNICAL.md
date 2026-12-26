@@ -3294,7 +3294,7 @@ not call it before they are there.
 | Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
 | Screens | The Next.js app and pages routers, also of several apps below one package file |
 | Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas with their `@@schema` |
-| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Buckets | `insert into storage.buckets` and the Supabase settings: `config.toml`, `config.jsonc` or `config.json` (#1638), from the one file the Supabase command line reads |
 | Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) with each environment, the `schedule` of a GitHub workflow and `cron.schedule` in SQL |
 | Outside services | The libraries a file imports and the addresses in its requests, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
 
@@ -6562,7 +6562,7 @@ the dependency audit, the clone advisory, and every AI-tier row. `ScanReport::se
 producer missed and warns when it had to; `report_export::sanitize_finding_text` now also covers
 `fix_specific`, `also_locations` and `calibration_rationale` (the gap the sweep exports leaked
 through). Fingerprints and finding keys therefore hash the redacted snippet, and
-`scan_cache::MANIFEST_VERSION` is 2 so every raw cache is purged on first load.
+`scan_cache::MANIFEST_VERSION` went to 2 so every raw cache is purged on first load.
 
 **Model prompts.** `files_for_model` (flag `model_prompt_redaction`, default ON, operator-only,
 read from the environment variable `CAMERATA_FEATURE_MODEL_PROMPT_REDACTION` only, never from
@@ -8156,10 +8156,10 @@ and every repository read, each difference gets a second look, and a confirmed o
   some from the repository, the line says that the code does not show where the component comes from.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
   these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
-  framework's prefix), one on the developer's machine, and a host that is the `project_id` of a
-  `supabase/config.toml`. Every other address "may be another project", and the queries of its client are
+  framework's prefix), one on the developer's machine, and a host that is a `project_id` in the Supabase
+  settings (`config.toml`, `config.jsonc` or `config.json`, also below `remotes`). Every other address "may be another project", and the queries of its client are
   not compared. A fixed address beside edge functions alone is such an address.
-* **Two projects in one repository.** Each host belongs to the folder of the `config.toml` that names it, and
+* **Two projects in one repository.** Each host belongs to the folder of the settings file that names it, and
   a client without a host of its own to the project it stands beside. `Query::database` holds that folder. A
   name that is only in the files of another project is no difference: it stays open and says where it is.
 * **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
@@ -12272,7 +12272,7 @@ the glossary says which list a column uses.
 | Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
 | Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
 | "src (2)" under Folders in the Fix plan | to do, or found when nothing is to do | of the fix, by folder |
-| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
+| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of the fix on the row, those the other fix has too (`shared_places`): never more than its own Places. One whole-file place against two lines of the file reads 1 on its row and 2 on the other |
 | Places on How problems were grouped | to do | under the area, rule, rule group or fix |
 
 `RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at
@@ -13642,6 +13642,39 @@ are not compared: a full inspection uses them.
 
 Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs`, the
 `rescan-rules/*` gallery states and the click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
+
+### What a rescan says of a rule it did not read again (#1798)
+
+A rescan reads the changed files only. Findings of the other files are carried over, but a rule can
+have an outcome without a finding: it did not apply, the model saw it broken and called that no
+problem, or it was not checked in full. That outcome used to be lost, and a rule with no findings
+read as clean.
+
+- **What is kept.** `scan_ledger/carried.rs` has `RuleJudgment`, the outcome of one rule in one
+  repository. `ScanManifest.judgments` holds it for the ordinary incremental inspection, and
+  `client_source/rescan.rs` (`earlier_judgments`) reads it from the saved inspection for "Rescan
+  changes".
+- **How it is joined** (`onboard/earlier_rules.rs`). A repository with no change keeps each judgment.
+  In a changed one the judgment of the files read now is joined with the earlier one, and the less
+  clean of the two counts: "did not apply" holds only when both say it.
+- **Rows about the repository.** A row without a file, such as "no single way", was made from every
+  file. The review of a few files takes none away: a note that a rule had no file to read is no
+  answer, and a way seen in the changed files does not replace the row. It stands until a full
+  inspection. A problem found in the changed files is always added.
+- **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
+  file, and the rule is clean when nothing else was found, since the other files were looked at. A
+  rule that an inspection counted a problem for without a row to show it (`judgments_of`) stays
+  open, because nobody knows whether that problem is gone.
+- **A way without its example.** When the row that showed the way the repository follows is gone,
+  the rule is neither a problem nor clean, also when no file was read again for it
+  (`RuleJudgment::with_convention`).
+- **What was not recorded.** `RuleLedgerEntry.carried` says that the earlier part is open, either
+  "not clean before" or "not recorded". Such a rule is never clean, in no screen and no file of the
+  package, and says why. `IncrementalCarry.judgments_carried` marks a saved inspection whose carried
+  outcomes are complete. A rescan of an incremental inspection from before this change reads "not
+  recorded".
+- **Old files.** `MANIFEST_VERSION` is 4: an older cache is dropped and the next inspection reads
+  every file once. Saved inspections open as before.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 

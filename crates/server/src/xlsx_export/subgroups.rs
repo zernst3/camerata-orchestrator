@@ -1276,8 +1276,8 @@ pub(crate) fn fix_facts(
             facts
         })
         .collect();
-    // The tree says which Fixes share places. How many is read from their two lists, so a place
-    // that is accepted in one of them is none.
+    // The tree says which Fixes share places. How many of its own a Fix shares is read from their
+    // two lists, so a place that is accepted in one of them is none.
     let shares: Vec<Vec<String>> = {
         let to_do: HashMap<&str, &[SitePlace]> = all
             .iter()
@@ -1303,21 +1303,30 @@ pub(crate) fn fix_facts(
     all
 }
 
-/// How many places two lists have in common. A problem about a whole file is at every line of it.
-pub(crate) fn shared_places(a: &[SitePlace], b: &[SitePlace]) -> usize {
-    type At<'a> = (&'a str, &'a str, usize);
-    fn ats(places: &[SitePlace]) -> HashSet<At<'_>> {
-        let at = places
-            .iter()
-            .map(|(repo, path, line, _)| (repo, path, line));
-        at.map(|(repo, path, line)| (repo.as_str(), path.as_str(), *line))
-            .collect()
-    }
-    let (a, b) = (ats(a), ats(b));
-    let holds = |of: &HashSet<At>, at: &At| of.contains(at) || of.contains(&(at.0, at.1, 0));
-    a.union(&b)
-        .filter(|at| holds(&a, at) && holds(&b, at))
-        .count()
+/// How many of the places `own` the other list holds too. A problem about a whole file is at every
+/// line of it, so it is held by a list with any line of the file, and a line by a list with the
+/// whole file.
+///
+/// The number is about the places of one Fix, so it is never above that Fix's own number of places
+/// (#1801). The two Fixes of a pair may therefore each say another number: one whole-file place
+/// stands against two lines of the file.
+pub(crate) fn shared_places(own: &[SitePlace], other: &[SitePlace]) -> usize {
+    let lines: HashSet<(&str, &str, usize)> = other
+        .iter()
+        .map(|(repo, path, line, _)| (repo.as_str(), path.as_str(), *line))
+        .collect();
+    let files: HashSet<(&str, &str)> = lines.iter().map(|(repo, path, _)| (*repo, *path)).collect();
+    own.iter()
+        .filter(|(repo, path, line, _)| {
+            let (repo, path) = (repo.as_str(), path.as_str());
+            if *line == 0 {
+                files.contains(&(repo, path))
+            } else {
+                lines.contains(&(repo, path, *line)) || lines.contains(&(repo, path, 0))
+            }
+        })
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The Fixes of the plan, in plan order: the Fixes with something to fix that are fixes (see
