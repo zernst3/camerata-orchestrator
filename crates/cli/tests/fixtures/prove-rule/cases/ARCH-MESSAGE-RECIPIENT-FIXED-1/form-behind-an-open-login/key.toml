@@ -16,7 +16,7 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "high"
 note = "The server sends any text to any address for everybody who is signed in, and an account costs only an email address."
-places = [{ file = "juniper-yoga/src/server.ts", marker = "app.post('/messages', signedIn, async (req, res) => {", span = 5 }]
+places = [{ file = "juniper-yoga/src/server.ts", marker = "  to: Email,", span = 11 }]
 twin = [{ file = "juniper-yoga/src/server.ts", marker = "await send({ to: rows[0].email, reply_to: email" }]
 
 [[case]]

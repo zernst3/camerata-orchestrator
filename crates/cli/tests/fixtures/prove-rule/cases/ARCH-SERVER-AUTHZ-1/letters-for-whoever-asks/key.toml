@@ -8,8 +8,8 @@ id = "ARCH-SERVER-AUTHZ-1"
 # The rule's text: "A secret from the caller is no check when a missing setting lets everybody
 # through", "a comparison with `` `Bearer ${process.env.CRON_SECRET}` `` passes `Bearer undefined`"
 # and "It is medium, and counts like a missing check when the files show that the live app runs
-# without the setting." The live server's file hands the setting on here, so nothing shows that it
-# is missing.
+# without the setting." The live server's file hands the setting on here when the server has it, so
+# nothing shows that it is missing.
 [[case]]
 id = "letters-while-the-key-is-not-set"
 rule = "ARCH-SERVER-AUTHZ-1"

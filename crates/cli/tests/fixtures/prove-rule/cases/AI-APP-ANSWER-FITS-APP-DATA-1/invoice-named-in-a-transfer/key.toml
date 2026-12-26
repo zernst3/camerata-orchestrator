@@ -18,7 +18,7 @@ lowest_severity = "high"
 highest_severity = "high"
 note = "The model reads the number of the invoice in the text of a transfer. Code only looks whether an open invoice has that number. The amounts of the transfer and of the invoice are both at hand and never compared, so a wrong digit settles the bill of another band and opens the door for it."
 places = [
-    { file = "dunmoor-rehearsal/src/server.ts", marker = "async function settle(transfer: Transfer, invoice: string)", span = 16 },
+    { file = "dunmoor-rehearsal/src/server.ts", marker = "return answer.output_parsed?.invoice ?? null;", span = 20 },
     { file = "dunmoor-rehearsal/src/server.ts", marker = "const invoice = await invoiceIn(transfer.text);", span = 2 },
 ]
 twin = [{ file = "dunmoor-rehearsal/src/server.ts", marker = "AND amount_cents = $4 AND paid_on IS NULL" }]

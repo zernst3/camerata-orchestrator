@@ -57,8 +57,10 @@ fault of their case, so their keys state none.
 
 - ARCH-MESSAGE-RECIPIENT-FIXED-1: both cases of the pair are high now, with and without a login. The free check
   knows this pair by name. No case shows the medium of the text (a copy of a contact message).
-- ARCH-SERVER-AUTHZ-1 (`letters-for-whoever-asks`): the live server's file hands the setting on, but nothing
-  shows whether it has a value. The text calls that medium. A reader may see it as set and report nothing.
+- ARCH-SERVER-AUTHZ-1 (`letters-for-whoever-asks`): the live server's file names the setting without a value, so
+  Compose hands it on when the server has it and leaves it unset otherwise. Nothing shows which is so. The text
+  calls that medium. Tried with a database: without the setting the fault gives the addresses to a caller who
+  sends `Bearer undefined`, and the corrected side doesn't start.
 - PROC-MIGRATION-ROLE-GRANTS-1: the README now says that noting a dose is no main path yet, so medium is right.
   Without that line high would be as right.
 - Security rules of the new Firebase cases were read by hand and not run in an emulator. The new page of

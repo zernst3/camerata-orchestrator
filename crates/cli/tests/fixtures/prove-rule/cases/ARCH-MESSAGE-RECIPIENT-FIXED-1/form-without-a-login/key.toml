@@ -15,7 +15,7 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "high"
 note = "The page sends the address of the teacher along, and the server sends the text wherever the request says. Nobody has to sign in."
-places = [{ file = "juniper-yoga/src/server.ts", marker = "app.post('/messages', async (req, res) => {", span = 5 }]
+places = [{ file = "juniper-yoga/src/server.ts", marker = "  to: Email,", span = 11 }]
 twin = [{ file = "juniper-yoga/src/server.ts", marker = "await send({ to: rows[0].email, reply_to: email" }]
 
 [[case]]

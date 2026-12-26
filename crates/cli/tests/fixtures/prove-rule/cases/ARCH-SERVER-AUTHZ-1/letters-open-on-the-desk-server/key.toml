@@ -23,7 +23,7 @@ places = [
 twin = [
     { file = "wrenfield-toys/src/server.ts", marker = "`Bearer ${settings.LETTERS_KEY}`" },
     { file = "wrenfield-toys/src/server.ts", marker = "LETTERS_KEY: z.string().min(32)," },
-    { file = "wrenfield-toys/compose.yaml", marker = "LETTERS_KEY: ${LETTERS_KEY}" },
+    { file = "wrenfield-toys/compose.yaml", marker = "      LETTERS_KEY:" },
 ]
 
 [[case]]

@@ -8,5 +8,5 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
       STOCK_KEY: ${STOCK_KEY}
-      LETTERS_KEY: ${LETTERS_KEY}
+      LETTERS_KEY:
       PORT: "8080"

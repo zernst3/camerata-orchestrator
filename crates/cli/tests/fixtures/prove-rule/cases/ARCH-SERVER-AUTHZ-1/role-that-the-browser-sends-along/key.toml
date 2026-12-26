@@ -19,7 +19,7 @@ lowest_severity = "high"
 highest_severity = "high"
 note = "The browser sends the role somebody has chosen, and the server believes it. Every gardener with a login can read the open rents with names and email addresses and tick off their own."
 places = [
-    { file = "fernhill-allotments/src/server/session.ts", marker = "const role = z.enum([\"gardener\", \"treasurer\"])", span = 4 },
+    { file = "fernhill-allotments/src/server/session.ts", marker = "export const asTreasurer = createMiddleware(", span = 12 },
     { file = "fernhill-allotments/src/server/plots.functions.ts", marker = "export const openDues = createServerFn(", span = 10 },
     { file = "fernhill-allotments/src/server/plots.functions.ts", marker = "export const markPaid = createServerFn(", span = 12 },
 ]
