@@ -9,8 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::programs::{is_compose, is_dockerfile, is_host, joined, Programs, VERCEL_PACKAGES};
 use crate::client_server::server::packages::Packages;
 use crate::client_server::syntax::is_ecma;
+use crate::ends_shared::holds_word;
 use crate::extract::resolver::directory_of;
 use crate::model_calls::skipped;
+
+/// What a name of a script may hold beside letters and digits.
+const OF_SCRIPT_NAME: &[char] = &['-', '_'];
 
 /// <https://nextjs.org/docs/app/guides/environment-variables> and
 /// <https://nextjs.org/docs/app/guides/instrumentation>, 2026-12-24. Vite sets the first one too.
@@ -140,9 +144,13 @@ impl Tools {
             run.contains(name)
                 && scripts.get(name).is_some_and(|all| all.len() == 1)
                 && !starts_by_itself(name)
-                && !others.iter().any(|(_, text)| holds_word(text, name))
+                && !others
+                    .iter()
+                    .any(|(_, text)| holds_word(text, name, OF_SCRIPT_NAME))
                 && !code.iter().any(|(_, text)| quoted(text, name))
-                && !every().any(|(other, (_, script))| other != name && holds_word(script, name))
+                && !every().any(|(other, (_, script))| {
+                    other != name && holds_word(script, name, OF_SCRIPT_NAME)
+                })
         };
         let (mut started, mut in_build) = (BTreeSet::new(), BTreeSet::new());
         for (name, (folder, script)) in every() {
@@ -224,14 +232,6 @@ fn starts_by_itself(name: &str) -> bool {
     matches!(name, "dev" | "install" | "serve" | "start")
         || name.starts_with("pre")
         || name.starts_with("post")
-}
-
-/// Whether `word` stands in `text` by itself.
-fn holds_word(text: &str, word: &str) -> bool {
-    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
-    text.match_indices(word).any(|(at, _)| {
-        !text[..at].ends_with(is_part) && !text[at + word.len()..].starts_with(is_part)
-    })
 }
 
 /// The scripts of all packages by their names, each with the folder of its package.

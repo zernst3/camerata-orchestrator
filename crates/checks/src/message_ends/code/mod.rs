@@ -5,7 +5,7 @@ mod makers;
 mod names;
 mod uses;
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -20,6 +20,7 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef, Piece as TextPiece, Reader, Text};
 use crate::client_server::Place;
+use crate::ends_shared::{called, CallsByFunction};
 use crate::model_calls::normalize_specifier;
 
 /// Helper functions followed from a call of the library to the code that writes the name.
@@ -178,8 +179,7 @@ pub(super) struct Code<'p, 's> {
     own: &'p HashSet<String>,
     pub(super) elsewhere: Elsewhere<'s>,
     callers: RefCell<HashMap<At, Rc<Callers>>>,
-    /// Every call by the function of the repository it runs. Built on first use.
-    calls_of: OnceCell<HashMap<At, Vec<At>>>,
+    calls_of: CallsByFunction,
     /// The texts, keys and expressions that an end or a channel was read from.
     read: RefCell<HashSet<At>>,
     packages: &'p [Package],
@@ -199,7 +199,7 @@ impl<'p, 's> Code<'p, 's> {
             own,
             elsewhere,
             callers: RefCell::default(),
-            calls_of: OnceCell::new(),
+            calls_of: CallsByFunction::default(),
             read: RefCell::default(),
             packages,
         }
@@ -479,18 +479,6 @@ fn called_node(module: &Module<'_>, call: NodeId) -> Option<NodeId> {
     let tree = &module.tree;
     tree.child(call, "function")
         .or_else(|| tree.child(call, "constructor"))
-}
-
-/// The expression a call calls.
-fn called(program: &Program<'_>, call: At) -> Option<At> {
-    let node = program
-        .module(call.file)?
-        .tree
-        .child(call.node, "function")?;
-    Some(At {
-        file: call.file,
-        node,
-    })
 }
 
 fn shown(text: &Text<'_>) -> Pattern {

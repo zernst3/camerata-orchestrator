@@ -5,6 +5,7 @@ use super::without::is_value;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::ends_shared::called;
 
 /// A field of a schema.
 #[derive(Debug, Clone)]
@@ -210,14 +211,7 @@ fn chain<'s>(program: &Program<'s>, at: At) -> Option<(Step<'s>, Vec<Step<'s>>)>
 }
 
 fn callee_value<'s>(program: &Program<'s>, call: At) -> Option<Value<'s>> {
-    let node = program
-        .module(call.file)?
-        .tree
-        .child(call.node, "function")?;
-    Some(program.value(At {
-        file: call.file,
-        node,
-    }))
+    called(program, call).map(|called| program.value(called))
 }
 
 fn first_argument(program: &Program<'_>, call: At) -> Option<At> {

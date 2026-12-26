@@ -213,16 +213,7 @@ impl<'p, 's> Code<'p, 's> {
     }
 
     pub(super) fn calls_of(&self, function: At) -> &[At] {
-        let calls = self.calls_of.get_or_init(|| {
-            let mut calls: HashMap<At, Vec<At>> = HashMap::new();
-            for call in self.calls() {
-                if let Some(function) = self.program.callee(call) {
-                    calls.entry(function).or_default().push(call);
-                }
-            }
-            calls
-        });
-        calls.get(&function).map_or(&[], Vec::as_slice)
+        self.calls_of.of(self.program, function)
     }
 
     /// The function of the repository that a call runs, also when React keeps it:

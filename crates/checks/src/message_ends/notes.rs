@@ -1,12 +1,11 @@
 //! What nobody can tell, by cause: one line for each cause, with the number of messages behind it
 //! and its places. It is never a row, because no person can decide it from the code.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use super::compare::{Comparison, Outcome, Reason};
 use super::form::Lists;
 use super::readers::is_compared;
 use crate::client_server::Place;
+use crate::ends_notes::by_cause;
 
 /// One cause.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,25 +19,21 @@ pub struct Note {
 
 const BUILT: &str = "a name that is put together at run time could fit";
 
-#[derive(Default)]
-struct Found {
-    messages: BTreeSet<String>,
-    places: BTreeSet<(String, String, u32)>,
-}
+/// A cause with its file, the number of its messages, and its places: repository, file and line.
+type Counted = ((String, String, String), usize, Vec<(String, String, u32)>);
 
 pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
-    // The cause, and the file it stands in when that is what a person looks at.
-    let mut causes: BTreeMap<(String, String, String), Found> = BTreeMap::new();
+    // The cause, with the file it stands in when that is what a person looks at; the message; and
+    // the place.
+    let mut items = Vec::new();
     let mut add = |cause: String, file: Option<()>, at: (&str, &Place), message: Option<String>| {
         let (repo, place) = at;
         let (in_repo, in_file) = match file {
             Some(()) => (repo.to_string(), place.file.clone()),
             None => (String::new(), String::new()),
         };
-        let known = causes.entry((cause, in_repo, in_file)).or_default();
-        known.messages.extend(message);
         let place = (repo.to_string(), place.file.clone(), place.line);
-        known.places.insert(place);
+        items.push(((cause, in_repo, in_file), message, place));
     };
     for (end, outcome) in lists.ends.iter().zip(&found.outcomes) {
         let Outcome::NotCompared(reason) = outcome else {
@@ -75,24 +70,24 @@ pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
             );
         }
     }
-    let note = |((cause, _, _), found): ((String, String, String), Found)| Note {
-        cause,
-        messages: found.messages.len(),
-        places: found
-            .places
-            .into_iter()
-            .map(|(repo, file, line)| {
-                let place = Place {
+    let note = |((cause, _, _), messages, mut places): Counted| {
+        places.sort();
+        let places = places.into_iter().map(|(repo, file, line)| {
+            let end_line = line;
+            (
+                repo,
+                Place {
                     file,
                     line,
-                    end_line: line,
-                };
-                (repo, place)
-            })
-            .collect(),
+                    end_line,
+                },
+            )
+        });
+        Note {
+            cause,
+            messages,
+            places: places.collect(),
+        }
     };
-    let mut notes: Vec<Note> = causes.into_iter().map(note).collect();
-    // The cause that hides most first.
-    notes.sort_by_key(|note| std::cmp::Reverse(note.messages));
-    notes
+    by_cause(items).into_iter().map(note).collect()
 }

@@ -2,20 +2,16 @@
 //! nothing about either. It must show both keys of a fault that lies in the keys.
 
 use super::counted;
+use crate::ends_shared::made_up_apps;
 use crate::stored_ends::count::{Alike, Count};
 
 const APPS: &str = include_str!("apps.txt");
 
 fn app(title: &str) -> Count {
-    let start = APPS.find(&format!("=== STORED {title}")).unwrap();
-    let app = &APPS[start..];
-    let app = app[4..].split("\n=== ").next().unwrap();
-    let files: Vec<(&str, &str)> = app
-        .split("\n--- ")
-        .skip(1)
-        .map(|file| file.split_once('\n').unwrap())
-        .collect();
-    counted(&files)
+    let title = format!("STORED {title}");
+    let mut apps = made_up_apps(APPS).into_iter();
+    let app = apps.find(|(name, _)| name.starts_with(&title));
+    counted(&app.expect("an app with the title").1)
 }
 
 /// Each pair as `written/read` with how alike the two are.

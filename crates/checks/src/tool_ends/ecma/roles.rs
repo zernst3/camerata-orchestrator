@@ -5,7 +5,7 @@
 //! arguments are followed through names, patterns and the parameters of the repository's own
 //! functions. An expression that is not reached from such a place has no role.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use super::objects::{members, object};
@@ -13,6 +13,7 @@ use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
+use crate::ends_shared::CallsByFunction;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
@@ -56,7 +57,7 @@ pub(super) struct Roles<'p, 's> {
     known: RefCell<HashMap<At, Option<Role<'s>>>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
-    callers: OnceCell<HashMap<At, Vec<At>>>,
+    callers: CallsByFunction,
     depth: Cell<usize>,
 }
 
@@ -66,7 +67,7 @@ impl<'p, 's> Roles<'p, 's> {
             program,
             known: RefCell::default(),
             handed: RefCell::default(),
-            callers: OnceCell::new(),
+            callers: CallsByFunction::default(),
             depth: Cell::new(0),
         }
     }
@@ -569,19 +570,7 @@ impl<'p, 's> Roles<'p, 's> {
 
     /// Every call of a function of the repository.
     pub(super) fn callers_of(&self, function: At) -> &[At] {
-        let callers = self.callers.get_or_init(|| {
-            let mut callers: HashMap<At, Vec<At>> = HashMap::new();
-            for (file, module) in self.program.files() {
-                for node in &module.calls {
-                    let call = At { file, node: *node };
-                    if let Some(function) = self.program.callee(call) {
-                        callers.entry(function).or_default().push(call);
-                    }
-                }
-            }
-            callers
-        });
-        callers.get(&function).map_or(&[], Vec::as_slice)
+        self.callers.of(self.program, function)
     }
 
     fn has_type_of_call(&self, module: &Module<'s>, param: &Param<'s>) -> bool {

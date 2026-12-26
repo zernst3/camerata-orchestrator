@@ -361,8 +361,7 @@ fn starts(code: &Code<'_, '_>, call: At, is_started_directly: bool, lists: &mut 
         [_, triggers, _, ..] => events_of(code, &code.program.value(*triggers), call, lists),
         _ => events_of(code, &member("triggers"), call, lists),
     };
-    let handler = code.place(call);
-    let handler = format!("{}:{}", handler.file, handler.line);
+    let handler = crate::ends_shared::spot(&code.place(call));
     for end in &mut lists.ends[from..] {
         end.handler = Some(handler.clone());
         if end.other_end == OtherEnd::InTheCode {

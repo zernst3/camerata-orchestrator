@@ -4,9 +4,6 @@
 //! browser's own: <https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API> and
 //! <https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie>.
 
-use std::cell::OnceCell;
-use std::collections::HashMap;
-
 use super::form::{Act, NotCounted, Store, StoredEnds, StoredUse};
 use super::packages::{not_read, reason};
 use crate::client_server::syntax::module::Module;
@@ -14,6 +11,7 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{ParamRef, Piece, Reader, Text};
 use crate::client_server::Place;
+use crate::ends_shared::CallsByFunction;
 use crate::model_calls::skipped;
 
 /// Functions that hand a key on to one another.
@@ -30,7 +28,7 @@ pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
     for (file, module) in program.files() {
         let mut finder = Finder {
             program: &program,
-            callers: OnceCell::new(),
+            callers: CallsByFunction::default(),
             module,
             file,
             ends: &mut ends,
@@ -49,7 +47,7 @@ pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
 
 struct Finder<'a, 'p, 's> {
     program: &'p Program<'s>,
-    callers: OnceCell<HashMap<At, Vec<At>>>,
+    callers: CallsByFunction,
     module: &'p Module<'s>,
     file: FileId,
     ends: &'a mut StoredEnds,
@@ -183,8 +181,7 @@ impl<'s> Finder<'_, '_, 's> {
         };
         let program = self.program;
         let texts = Reader::new(program).read(self.here(key));
-        let calls = self.callers().get(&param.function).cloned();
-        for call in calls.unwrap_or_default() {
+        for call in self.callers(param.function).to_vec() {
             let given = arguments(program, call);
             let store = given.get(param.index).and_then(|at| store(program, *at));
             if let Some(store) = store {
@@ -458,8 +455,8 @@ impl<'s> Finder<'_, '_, 's> {
                     Piece::Param(param) => Some(param.function),
                     _ => None,
                 });
-                let calls = function.and_then(|f| self.callers().get(&f));
-                let (Some(function), Some(calls)) = (function, calls) else {
+                let calls = function.map_or(&[][..], |f| self.callers(f));
+                let Some(function) = function.filter(|_| !calls.is_empty()) else {
                     next.push(text);
                     continue;
                 };
@@ -480,19 +477,8 @@ impl<'s> Finder<'_, '_, 's> {
         texts
     }
 
-    fn callers(&self) -> &HashMap<At, Vec<At>> {
-        self.callers.get_or_init(|| {
-            let mut callers: HashMap<At, Vec<At>> = HashMap::new();
-            for (file, module) in self.program.files() {
-                for node in &module.calls {
-                    let call = At { file, node: *node };
-                    if let Some(function) = self.program.callee(call) {
-                        callers.entry(function).or_default().push(call);
-                    }
-                }
-            }
-            callers
-        })
+    fn callers(&self, function: At) -> &[At] {
+        self.callers.of(self.program, function)
     }
 }
 

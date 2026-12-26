@@ -85,6 +85,9 @@ pub mod message_ends;
 /// What the comparisons of two ends (#1808) could not say, grouped by cause.
 pub mod ends_notes;
 
+/// What more than one of the comparisons of two ends (#1808) needs.
+mod ends_shared;
+
 /// The addresses that schedules call and the routes that answer them (#1808), read from the code
 /// alone, and the comparison of the two. See
 /// `docs/design/2026-12-23_compare-settings-and-schedules.md`.

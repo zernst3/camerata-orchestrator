@@ -13,6 +13,7 @@ use super::form::{Again, Comparison, Kind};
 use super::in_repo;
 use crate::arch_checker::RepoView;
 use crate::client_server::Place;
+use crate::ends_shared::spot;
 
 pub(super) const NEXT: (&str, &str) = ("package.json", r#"{"dependencies":{"next":"16"}}"#);
 pub(super) const GET: &str = "export async function GET() { return Response.json({}); }";
@@ -45,10 +46,6 @@ pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparis
         "every call is counted once: {found:#?}"
     );
     found
-}
-
-fn spot(place: &Place) -> String {
-    format!("{}:{}", place.file, place.line)
 }
 
 /// The result in short lines.

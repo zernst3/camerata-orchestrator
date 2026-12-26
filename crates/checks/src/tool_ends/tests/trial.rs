@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::apps::{CORRECT, FAULT, HARD, ORDINARY};
 use super::ends;
+use crate::ends_shared::made_up_apps;
 use crate::tool_ends::ask::answer::{parse, Answer};
 use crate::tool_ends::ask::apply::{apply, Reviewed};
 use crate::tool_ends::ask::{questions, Question};
@@ -129,16 +130,9 @@ fn tried((all, answers): (&[&'static str], &'static str)) -> Vec<App> {
         .skip(1)
         .map(|one| one.split_once('\n').unwrap())
         .collect();
-    let apps = all.iter().flat_map(|text| text.split("\n=== "));
-    apps.map(|app| {
-        let (title, body) = app.split_once('\n').unwrap();
-        let title = title.trim_start_matches("=== ");
+    let apps = all.iter().flat_map(|text| made_up_apps(text));
+    apps.map(|(title, files)| {
         let key = title.split(' ').take(2).collect::<Vec<_>>().join(" ");
-        let files: Vec<(&str, &str)> = body
-            .split("--- ")
-            .skip(1)
-            .map(|file| file.split_once('\n').unwrap())
-            .collect();
         let ends = ends(&files);
         let first = compare(&ends);
         let asked = questions(&ends, &first);

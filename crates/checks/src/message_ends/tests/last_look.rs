@@ -2,6 +2,7 @@
 //! ones have a fault. Each has its counts, so that a change that opens or closes one is seen.
 
 use super::{repo, Seen};
+use crate::ends_shared::made_up_apps;
 use crate::message_ends::notes;
 
 const APPS: [&str; 4] = [
@@ -18,18 +19,13 @@ struct App<'t> {
 }
 
 fn apps() -> Vec<App<'static>> {
-    let all = APPS.iter().flat_map(|text| text.split("\n=== ").skip(1));
-    all.map(|app| {
-        let (title, files) = app.split_once('\n').expect("a title");
+    let all = APPS.iter().flat_map(|text| made_up_apps(text));
+    all.map(|(title, files)| {
         let mut words = title.split(' ');
-        let files = files.strip_prefix("--- ").expect("a first file");
         App {
             is_good: words.next() == Some("GOOD"),
             id: words.next().expect("a number"),
-            files: files
-                .split("\n--- ")
-                .map(|file| file.split_once('\n').expect("a path"))
-                .collect(),
+            files,
         }
     })
     .collect()

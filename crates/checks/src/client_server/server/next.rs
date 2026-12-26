@@ -375,7 +375,7 @@ fn settings(program: &Program<'_>, folder: &str) -> NextApp {
 
 /// The settings object itself, out of `withPlugin(config)` and `() => config`. A plugin that is
 /// not known may change any of the settings, so what it gives back is not shown.
-fn object_of(program: &Program<'_>, value: Value<'_>, left: usize) -> Option<At> {
+pub(crate) fn object_of(program: &Program<'_>, value: Value<'_>, left: usize) -> Option<At> {
     let left = left.checked_sub(1)?;
     let Value::Code(at) = value else {
         return None;

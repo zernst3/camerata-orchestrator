@@ -9,6 +9,7 @@ mod way;
 
 use super::answer::{Field, Line};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::ends_shared::holds_word;
 use crate::extract::{ecma_walk, python};
 use crate::tool_ends::compare::words;
 use pick::{pick, Held, Pick};
@@ -410,9 +411,5 @@ fn keys_of<'s>(tree: &Syntax<'s>, callee: NodeId) -> Option<Vec<&'s str>> {
 
 /// Whether `name` stands in a line as a word of its own.
 fn has_name(line: &str, name: &str) -> bool {
-    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
-    !name.is_empty()
-        && line.match_indices(name).any(|(at, _)| {
-            !line[..at].ends_with(is_part) && !line[at + name.len()..].starts_with(is_part)
-        })
+    holds_word(line, name, &['_', '$'])
 }

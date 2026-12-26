@@ -10,6 +10,7 @@ use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
+use crate::ends_shared::CallsByFunction;
 use crate::tool_ends::form::{Described, Unsure};
 use crate::tool_ends::parts::{open, Level, Part, SCHEMAS, TOOLS};
 
@@ -53,7 +54,7 @@ struct Parts<'p, 's> {
     known: RefCell<HashMap<At, Option<Part>>>,
     /// Functions that a list is handed to: `tools.map(convert)`.
     callbacks: HashMap<At, Part>,
-    callers: HashMap<At, Vec<At>>,
+    callers: CallsByFunction,
     depth: Cell<usize>,
 }
 
@@ -72,19 +73,11 @@ pub(super) fn read(
         written: HashMap::new(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
-        callers: HashMap::new(),
+        callers: CallsByFunction::default(),
         depth: Cell::new(0),
     };
     for (at, tool) in written {
         parts.add(*at, Part::one(Level::Tool, *tool));
-    }
-    for (file, module) in program.files() {
-        for node in &module.calls {
-            let call = At { file, node: *node };
-            if let Some(function) = program.callee(call) {
-                parts.callers.entry(function).or_default().push(call);
-            }
-        }
     }
     parts.callbacks();
     for (file, module) in program.files() {
@@ -348,7 +341,7 @@ impl<'s> Parts<'_, 's> {
             let on = on.filter(|part| part.level == Level::List && param.index == index);
             found = Part::join(found, on.map(|part| part.at(Level::Tool)));
         }
-        for call in self.callers.get(&function).into_iter().flatten() {
+        for call in self.callers.of(self.program, function) {
             let given = self.program.module(call.file)?.arguments(call.node);
             let part = given.get(param.index).and_then(|node| {
                 self.of(At {

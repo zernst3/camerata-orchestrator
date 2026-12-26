@@ -7,8 +7,7 @@
 use super::form::{Does, Ending};
 use crate::client_server::app::slot::{slot, Slot};
 use crate::client_server::limits::MAX_FOLLOW;
-use crate::client_server::server::middleware::known::{is_quiet_plugin, package_behind};
-use crate::client_server::server::next::is_named;
+use crate::client_server::server::next::{is_named, object_of};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
@@ -96,33 +95,5 @@ fn ending(program: &Program<'_>, config: At) -> Ending {
         (Some((false, _)), Some((true, at))) => Ending::WithSlash(at),
         (Some((false, _)), Some((false, at))) => Ending::WithoutSlash(at),
         _ => Ending::NotShown,
-    }
-}
-
-/// The settings object itself, out of a known plugin and out of a function that gives it back.
-fn object_of(program: &Program<'_>, value: Value<'_>, left: usize) -> Option<At> {
-    let left = left.checked_sub(1)?;
-    let Value::Code(at) = value else {
-        return None;
-    };
-    let here = |node| At {
-        file: at.file,
-        node,
-    };
-    match program.kind(at) {
-        "object" => Some(at),
-        "call_expression" => {
-            package_behind(program, at).filter(|o| is_quiet_plugin(o.specifier))?;
-            program
-                .module(at.file)?
-                .arguments(at.node)
-                .into_iter()
-                .find_map(|node| object_of(program, program.value(here(node)), left))
-        }
-        kind if is_function(kind) => match program.returns(at).as_slice() {
-            [only] => object_of(program, program.value(*only), left),
-            _ => None,
-        },
-        _ => None,
     }
 }

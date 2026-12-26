@@ -2,24 +2,13 @@
 //! app, `BAD` one with a fault, `UNSURE` one that may be either.
 
 use super::{compared, lines};
+use crate::ends_shared::made_up_apps;
 use crate::schedule_ends::tests as schedules;
 
 fn apps(text: &str) -> Vec<(String, Vec<(String, String)>)> {
-    format!("\n{text}")
-        .split("\n=== ")
-        .skip(1)
-        .map(|app| {
-            let (name, body) = app.split_once('\n').unwrap();
-            let files = format!("\n{body}")
-                .split("\n--- ")
-                .skip(1)
-                .map(|f| {
-                    let (path, code) = f.split_once('\n').unwrap();
-                    (path.to_string(), code.to_string())
-                })
-                .collect();
-            (name.to_string(), files)
-        })
+    let owned = |(a, b): (&str, &str)| (a.to_string(), b.to_string());
+    let all = made_up_apps(text).into_iter();
+    all.map(|(name, files)| (name.to_string(), files.into_iter().map(owned).collect()))
         .collect()
 }
 

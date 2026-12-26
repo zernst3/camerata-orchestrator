@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::form::{Act, NotCounted, Store, StoredEnds};
 use crate::client_server::Place;
+use crate::ends_shared::spot;
 
 /// What is missing at the other end of a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,10 +190,6 @@ fn alike(one: &str, other: &str) -> Alike {
     }
 }
 
-fn at(place: &Place) -> String {
-    format!("{}:{}", place.file, place.line)
-}
-
 impl Count {
     /// The lines for the operator: the numbers, each loose end, each pair, and what may hide more.
     pub fn lines(&self) -> Vec<String> {
@@ -210,7 +207,7 @@ impl Count {
                 Store::Local => "local storage",
                 Store::Session => "session storage",
             };
-            let (key, place) = (&end.key, at(&end.place));
+            let (key, place) = (&end.key, spot(&end.place));
             lines.push(match end.side {
                 Side::Written => {
                     format!(
@@ -240,16 +237,16 @@ impl Count {
             lines.push(format!(
                 "Pair{alike}: `{}` written in {}, `{}` {done} in {}.",
                 pair.written.key,
-                at(&pair.written.place),
+                spot(&pair.written.place),
                 pair.other.key,
-                at(&pair.other.place)
+                spot(&pair.other.place)
             ));
         }
         for one in &self.not_counted {
             lines.push(format!(
                 "Not counted: {}, in {}.",
                 one.reason,
-                at(&one.place)
+                spot(&one.place)
             ));
         }
         lines

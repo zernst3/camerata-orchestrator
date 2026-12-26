@@ -20,6 +20,7 @@ use std::fmt::Write;
 use super::compare::Compared;
 use super::form::ToolEnds;
 use crate::client_server::Place;
+use crate::ends_shared::spot;
 
 /// The places named in one question.
 const MAX_PLACES: usize = 5;
@@ -85,7 +86,7 @@ impl Question {
     pub fn text(&self, ends: &ToolEnds) -> String {
         let mut text = String::from(INTRO);
         let places = self.places.iter().take(MAX_PLACES);
-        let places: Vec<String> = places.map(|p| format!("{}:{}", p.file, p.line)).collect();
+        let places: Vec<String> = places.map(spot).collect();
         let _ = writeln!(text, "Stuck on: {}", self.reason);
         let _ = writeln!(text, "At: {}", places.join(", "));
         let tools: Vec<String> = self.tools.iter().map(|name| named(ends, name)).collect();

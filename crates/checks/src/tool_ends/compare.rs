@@ -12,6 +12,7 @@ use super::reasons::{
 };
 use super::services::Services;
 use crate::client_server::Place;
+use crate::ends_shared::spot;
 
 /// What does not agree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,7 +310,7 @@ impl<'a> Comparison<'a> {
         let place = mentioned?.clone();
         let reason = format!(
             "the name also stands in {}, where nothing is seen to run it",
-            at(&place)
+            spot(&place)
         );
         let unsure = Unsure {
             place,
@@ -356,7 +357,7 @@ impl<'a> Comparison<'a> {
                 if with == same_name.len() || !told.insert(field) {
                     continue;
                 }
-                let place = at(&read.place);
+                let place = spot(&read.place);
                 let instead_of = read.instead_of.as_ref();
                 let is_old = instead_of.is_some_and(|key| {
                     let mut described = same_name.iter();
@@ -423,7 +424,7 @@ impl<'a> Comparison<'a> {
                 .all(|d| d.fields.needed.get(field) == Some(&true));
             if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
                 is_silent = false;
-                let run = at(&runs[0].place);
+                let run = spot(&runs[0].place);
                 self.leave(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"), reads_any, None);
             }
         }
@@ -444,7 +445,7 @@ fn stuck(tool: &Described, reason: &str) -> Unsure {
 }
 
 fn said(unsure: &Unsure) -> String {
-    format!("{} in {}", unsure.reason, at(&unsure.place))
+    format!("{} in {}", unsure.reason, spot(&unsure.place))
 }
 
 /// The described field that `field` may have been: one that no code reads. It is the closest name,
@@ -509,14 +510,10 @@ fn closest<'a>(name: &str, others: impl Iterator<Item = &'a str>) -> Option<&'a 
         .map(|(_, other)| other)
 }
 
-fn at(place: &Place) -> String {
-    format!("{}:{}", place.file, place.line)
-}
-
 /// One difference in a sentence for the reader.
 fn sentence(difference: &Difference) -> String {
-    let (tool, described) = (&difference.tool, at(&difference.described));
-    let run = at(&difference.run);
+    let (tool, described) = (&difference.tool, spot(&difference.described));
+    let run = spot(&difference.run);
     match &difference.kind {
         Kind::NothingRuns {
             run_instead,
@@ -558,7 +555,7 @@ impl Compared {
             format!(
                 "Likely a fault, for a person to check: `{}` ({}): {}.",
                 n.tool,
-                at(&n.place),
+                spot(&n.place),
                 n.reason
             )
         });
@@ -566,14 +563,14 @@ impl Compared {
             format!(
                 "Can't tell whether both ends of `{}` ({}) say the same: {}.",
                 n.tool,
-                at(&n.place),
+                spot(&n.place),
                 n.reason
             )
         });
         let not_read = self
             .not_read
             .iter()
-            .map(|u| format!("Not read: {}, in {}.", u.reason, at(&u.place)));
+            .map(|u| format!("Not read: {}, in {}.", u.reason, spot(&u.place)));
         self.differences
             .iter()
             .map(sentence)

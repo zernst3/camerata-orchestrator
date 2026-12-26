@@ -17,7 +17,7 @@ mod unsure_ecma;
 mod unsure_python;
 
 use crate::arch_checker::RepoView;
-use crate::client_server::Place;
+use crate::ends_shared::spot as at;
 use crate::tool_ends::form::{Need, Run, RunBy, ToolEnds};
 use crate::tool_ends::tool_ends;
 
@@ -31,10 +31,6 @@ pub(super) fn ends(files: &[(&str, &str)]) -> ToolEnds {
         files: &files,
         highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
-}
-
-fn at(place: &Place) -> String {
-    format!("{}:{}", place.file, place.line)
 }
 
 /// The fields a run reads: `id!` is needed, `id~` handed on, `id?` one it can do without.

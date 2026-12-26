@@ -5,6 +5,7 @@
 //! with a fault.
 
 use super::ends;
+use crate::ends_shared::made_up_apps;
 use crate::tool_ends::compare::{compare, Compared};
 
 pub(super) const CORRECT: &str = include_str!("apps/correct.txt");
@@ -13,18 +14,11 @@ pub(super) const ORDINARY: &str = include_str!("apps/ordinary.txt");
 pub(super) const HARD: &str = include_str!("apps/hard.txt");
 const SENTENCES: &str = include_str!("apps/sentences.txt");
 
-/// The apps of one file: `=== TITLE`, then `--- path` before each of its files.
+/// The apps of one file, compared.
 pub(super) fn apps(text: &'static str) -> Vec<(&'static str, Compared)> {
-    let app = |app: &'static str| {
-        let (title, body) = app.split_once('\n').unwrap();
-        let files: Vec<(&str, &str)> = body
-            .split("--- ")
-            .skip(1)
-            .map(|file| file.split_once('\n').unwrap())
-            .collect();
-        (title.trim_start_matches("=== "), compare(&ends(&files)))
-    };
-    text.split("\n=== ").map(app).collect()
+    let all = made_up_apps(text).into_iter();
+    all.map(|(title, files)| (title, compare(&ends(&files))))
+        .collect()
 }
 
 /// The ordinary apps that are correct, or those with a fault.

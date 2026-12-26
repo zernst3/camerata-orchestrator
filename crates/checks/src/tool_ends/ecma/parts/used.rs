@@ -264,7 +264,7 @@ impl<'s> Parts<'_, 's> {
         let Some(function) = module.function_of(at.node).map(|node| At { node, ..at }) else {
             return true;
         };
-        !self.callers.contains_key(&function)
+        self.callers.of(self.program, function).is_empty()
             && !self.callbacks.contains_key(&function)
             && handed_to(module, function).is_none()
     }

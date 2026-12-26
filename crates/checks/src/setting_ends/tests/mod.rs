@@ -53,7 +53,7 @@ pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparis
 
 /// The result in short lines.
 pub(super) fn lines(found: &Comparison) -> Vec<String> {
-    let spot = |p: &crate::client_server::Place| format!("{}:{}", p.file, p.line);
+    use crate::ends_shared::spot;
     let other = found.other_names.iter().map(|o| {
         format!(
             "other name: {} @ {} and {} @ {}",
