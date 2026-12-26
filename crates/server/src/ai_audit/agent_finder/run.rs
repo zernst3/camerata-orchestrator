@@ -35,6 +35,7 @@ use super::{Piece, PieceAgent};
 use crate::ai_audit::{FailedPass, FailureClass, RuleRecommendation, UsageMeter};
 use crate::checkpoint::AbsorbedLine;
 use crate::cost_cap::RunControls;
+use crate::onboard::left_out_names::LeftOutNames;
 use crate::onboard::{Finding, ProposedRule};
 use crate::scan_ledger::{ScanLedger, StageAccounting, StageSample};
 use crate::scan_routing::AuditRule;
@@ -68,6 +69,8 @@ pub struct FinderOptions {
     pub rule_index: bool,
     /// Whether the agents also list the calls and the addresses of their part (#1776).
     pub app_server_lists: bool,
+    /// The files the repository holds that no room shows, by name.
+    pub left_out: LeftOutNames,
 }
 
 impl FinderOptions {
@@ -82,6 +85,7 @@ impl FinderOptions {
             backend: "api".to_string(),
             rule_index: false,
             app_server_lists: false,
+            left_out: LeftOutNames::default(),
         }
     }
 }
@@ -427,6 +431,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
         shared.options.applies_to_routing,
     )
     .with_rule_index(shared.options.rule_index);
+    let left_out = &shared.options.left_out;
     let built = Room::build(&piece, shared.files, &list.render());
     let not_served = built.not_served;
     // With the rule index on, each rule's text is its own file. The paths come from the
@@ -436,7 +441,11 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
     // instead: the whole checklist in the room (wrapped the same way, so no line of it is cut)
     // and the check without the read rule, both from the same list, so the piece is neither
     // left partial nor checked against files or lines it was never given.
-    let (list, room) = match built.room.with_rule_files(&list.rule_files()) {
+    let (list, room) = match built
+        .room
+        .with_left_out(left_out)
+        .with_rule_files(&list.rule_files())
+    {
         Ok(room) => (list, room),
         Err(e) => {
             let note = format!(
@@ -450,7 +459,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
             }
             let list = list.with_rule_index(false);
             let room = Room::build(&piece, shared.files, &list.render()).room;
-            (list, room)
+            (list, room.with_left_out(left_out))
         }
     };
     match work {
@@ -1840,6 +1849,7 @@ pub async fn find_repo_for_run(
     llm: &dyn crate::llm::LlmPort,
     repo: &str,
     files: &[(String, String)],
+    left_out: &LeftOutNames,
     selected: &[AuditRule],
     corpus: Option<&camerata_rules::RuleSet>,
     controls: &RunControls,
@@ -1851,6 +1861,7 @@ pub async fn find_repo_for_run(
         llm,
         repo,
         files,
+        left_out,
         selected,
         corpus,
         controls,
@@ -1890,6 +1901,7 @@ pub(crate) async fn find_repo_for_run_with(
     llm: &dyn crate::llm::LlmPort,
     repo: &str,
     files: &[(String, String)],
+    left_out: &LeftOutNames,
     selected: &[AuditRule],
     corpus: Option<&camerata_rules::RuleSet>,
     controls: &RunControls,
@@ -1899,7 +1911,10 @@ pub(crate) async fn find_repo_for_run_with(
     factory: &AgentFactory<'_>,
 ) -> anyhow::Result<FinderResult> {
     let backend = backend_of(backend_resolution);
-    let options = options_for(controls, chosen_options, backend);
+    let options = FinderOptions {
+        left_out: left_out.clone(),
+        ..options_for(controls, chosen_options, backend)
+    };
     let empty = camerata_rules::RuleSet::default();
     let agent = agent_for_run(llm, controls, backend, meter, factory)?;
     find_repo(
@@ -1924,7 +1939,7 @@ fn backend_of(resolution: &crate::llm::BackendResolution) -> crate::llm::Backend
     }
 }
 
-/// The finder's settings in a run.
+/// The finder's settings in a run, but for the names of the files no room shows.
 fn options_for(
     controls: &RunControls,
     chosen_options: &HashMap<String, String>,
@@ -1942,6 +1957,7 @@ fn options_for(
         },
         rule_index: controls.review.finder_rule_index,
         app_server_lists: controls.compares_app_and_server(),
+        left_out: LeftOutNames::default(),
     }
 }
 

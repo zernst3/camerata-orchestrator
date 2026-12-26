@@ -45,6 +45,7 @@ mod settings_tests;
 #[cfg(test)]
 mod types_tests;
 
+pub(crate) use room::is_room_path;
 pub use room::{BuiltRoom, NotServed, Room};
 
 /// Which finder a run uses. `Agent` is this module (the default for a new project and a bare

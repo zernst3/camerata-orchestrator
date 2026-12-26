@@ -28,6 +28,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+pub mod left_out_names;
 mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
@@ -3002,7 +3003,8 @@ pub async fn audit_repos_with_llm_controlled(
                 } else {
                     Default::default()
                 };
-                (extracted, noise_lines, ai_manifests, left_out)
+                let names = left_out_names::LeftOutNames::of(&extracted);
+                (extracted, noise_lines, ai_manifests, left_out, names)
             })
         })
         .await
@@ -3032,6 +3034,8 @@ pub async fn audit_repos_with_llm_controlled(
                     file_cap,
                     excluded_noise,
                     excluded_noise_paths: _,
+                    // Named for the finder in `names_left_out`.
+                    lockfiles: _,
                     excluded_by_agreement,
                     // The key-value check's too: Coverage lists them with the files.
                     excluded_submodules: _,
@@ -3053,6 +3057,7 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
                 left_out,
+                names_left_out,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -4031,6 +4036,8 @@ pub async fn audit_repos_with_llm_controlled(
                         let mut finder_extras: Option<
                             crate::ai_audit::agent_finder::run::FinderExtras,
                         > = None;
+                        // On a rescan the unchanged files are not shown either.
+                        let names_left_out = names_left_out.and_unchanged(&files, &part.changed);
                         let audited = if controls.finder
                             == crate::ai_audit::agent_finder::FinderChoice::Agent
                         {
@@ -4047,6 +4054,7 @@ pub async fn audit_repos_with_llm_controlled(
                                         llm,
                                         spec,
                                         &part.changed,
+                                        &names_left_out,
                                         &audit_rules,
                                         corpus,
                                         &controls,

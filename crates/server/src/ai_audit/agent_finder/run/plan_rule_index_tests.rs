@@ -204,6 +204,7 @@ async fn measured() -> Vec<RuleIndexFigures> {
             let plan_only = super::piece_figures(
                 &fact.repo,
                 &fact.files,
+                &fact.left_out,
                 &rules,
                 &corpus,
                 None,

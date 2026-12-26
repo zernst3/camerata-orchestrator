@@ -7717,6 +7717,7 @@ redacted. A path that is not in the room does not exist.
 | the piece's files | the files the agent owes a full read |
 | context files | files outside the piece that the piece imports, nearest folder first, within 30 percent of the piece's bytes, read only |
 | `_camerata/context/tree.txt` | every file of the whole repository, grouped by folder (below the table) |
+| `_camerata/context/not-shown.txt` | only when there are any: the names of the files the repository holds and the room does not show (below) |
 | `_camerata/context/neighbours.md` | an outline of what the piece imports and what imports it (at most 400 lines each side) |
 | `_camerata/context/context-files.txt` | the context files that were included |
 | `_camerata/checklist.md` | the rules checklist (below), or the rule index when that setting is on |
@@ -7729,6 +7730,18 @@ folder that holds a file, written with its whole path from the root and a closin
 folder's path is written once, and a path is the folder line joined to a file name. The line says
 too that a search of the file shows only a file name, whose folder is the nearest line above that
 ends with `/`.
+
+The tree lists only files that were admitted to the inspection. `not-shown.txt`
+(`onboard/left_out_names.rs`) names the rest by kind: every lockfile, folders of packages and build
+output (one line for a folder), generated files, files over a limit, links, submodules that were not
+fetched and types the review does not read. On a rescan it also names the files that did not change.
+It starts with a sentence that they are in the repository, that none may be reported as missing and
+that nothing may be stated about their content, and the briefs of a piece and of the joints call say
+where it is. It holds names only, cleaned like the text of a file, at most 200 lockfiles, 300
+unchanged files and 40 of every other kind, with a count of the rest. A file excluded by agreement,
+or in a folder `CAMERATA_SCAN_EXCLUDE_DIRS` names, is not in it: such a file appears nowhere. When
+nothing was left out, the room has no such file and the briefs do not change. The room of the
+comparison of an app with its server or its database does not have it.
 
 A repository file whose path is under `_camerata/` in any case is left out of the room and, if it is
 a piece file, is reported as not served. So a client file can never shadow a room file.

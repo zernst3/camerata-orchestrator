@@ -990,6 +990,7 @@ mod tests {
             not_inspected_paths: Vec::new(),
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
+            left_out: Default::default(),
             matched_patterns: Vec::new(),
         }
     }
@@ -1428,6 +1429,7 @@ mod tests {
             not_inspected_paths: Vec::new(),
             unrecognized_paths: Vec::new(),
             general_rules_only: Vec::new(),
+            left_out: Default::default(),
             matched_patterns: Vec::new(),
         }
     }
@@ -1514,6 +1516,7 @@ mod tests {
         let figures = crate::ai_audit::agent_finder::run::piece_figures(
             &repo.repo,
             &repo.files,
+            &repo.left_out,
             &selected,
             &corpus,
             None,
