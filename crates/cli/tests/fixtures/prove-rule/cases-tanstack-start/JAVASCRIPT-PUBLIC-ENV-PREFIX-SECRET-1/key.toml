@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+
+# The rule's text: "A confirmed secret that reaches the browser is high at least, and critical when it
+# opens all data or moves money." A loader runs in the browser too, so the build writes the value of the
+# variable into the page's script.
+[[case]]
+id = "payment-key-in-a-loader"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The loader of the payouts page reads the payment provider's secret key from a variable with the prefix VITE_. A loader is also code for the browser, so the key stands in the script that every visitor can load."
+places = [{ file = "osprey-ferries/src/routes/desk.payouts.tsx", marker = "  loader: ({ deps }) => readPayouts(" }]
+twin = [
+    { file = "osprey-ferries/src/routes/desk.payouts.tsx", marker = "  loader: ({ deps }) => payoutList(" },
+    { file = "osprey-ferries/src/server/desk.functions.ts", marker = "  .handler(({ data }) => readPayouts(process.env.STRIPE_SECRET_KEY" },
+]
+
+[[case]]
+id = "card-form-with-the-publishable-key"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "no finding"
+note = "Stripe's publishable key is made for the browser."
+places = [{ file = "osprey-ferries/src/lib/stripe.ts", marker = "export function cardForm() {", span = 3 }]
+
+[[case]]
+id = "refund-with-the-key-of-the-server"
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+expect = "no finding"
+note = "The secret key has no public prefix here and is read inside the handler of a server function."
+places = [{ file = "osprey-ferries/src/server/desk.functions.ts", marker = "    const answer = await fetch(\"https://api.stripe.com/v1/refunds\"", span = 9 }]
