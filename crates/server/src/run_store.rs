@@ -1616,6 +1616,13 @@ impl RunStore {
         Self::open_with(run_id, None)
     }
 
+    /// [`Self::open`] for a rerun that answers from the store alone, without the checks of
+    /// [`open_for_rerun`] on the build and the sources.
+    #[cfg(test)]
+    pub(crate) fn open_store_only(run_id: &str) -> Result<Arc<Self>, RunStoreError> {
+        Self::open_with(run_id, Some(store_only::StoreOnlyMisses::new()))
+    }
+
     fn open_with(
         run_id: &str,
         rerun_misses: Option<store_only::StoreOnlyMisses>,
@@ -3310,7 +3317,8 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
             f.files.clone()
         },
         scope_note: f.scope_note,
-        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME,
+        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME
+            || crate::rule_fit::judge::is_failed_pass(f),
     }
 }
 
