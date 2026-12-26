@@ -8,7 +8,7 @@ fn facts(parts_on: &[Feature]) -> MenuFacts<'_> {
     MenuFacts {
         parts_on,
         repos: 2,
-        readiness: ProjectReadiness::Ready,
+        readiness: Some(ProjectReadiness::Ready),
         repo_step: RepoStep::RepositoryWorkspace,
     }
 }
@@ -99,7 +99,7 @@ fn a_project_without_a_repository_says_why() {
     );
     // Whatever the gate reads for a project with nothing in it, the reason is the same.
     let unlinked = MenuFacts {
-        readiness: ProjectReadiness::Unlinked,
+        readiness: Some(ProjectReadiness::Unlinked),
         ..none
     };
     assert_eq!(closed(&unlinked), closed(&none));
@@ -119,6 +119,11 @@ fn a_repository_that_is_not_on_this_machine_says_why() {
             "Link the repositories in Repository Workspace first.",
         ),
         (
+            1,
+            ProjectReadiness::Partial,
+            "Link the repository in Repository Workspace first.",
+        ),
+        (
             3,
             ProjectReadiness::Partial,
             "Link every repository in Repository Workspace first.",
@@ -126,11 +131,26 @@ fn a_repository_that_is_not_on_this_machine_says_why() {
     ] {
         let menu = MenuFacts {
             repos,
-            readiness,
+            readiness: Some(readiness),
             ..facts(&Feature::ALL)
         };
         assert_eq!(closed(&menu), FOUR.map(|title| (title, why)));
     }
+}
+
+#[test]
+fn nothing_is_closed_while_the_folders_are_still_being_checked() {
+    let unknown = MenuFacts {
+        readiness: None,
+        ..facts(&Feature::ALL)
+    };
+    assert_eq!(closed(&unknown), []);
+    // That there is no repository is known without looking at any folder.
+    let none = MenuFacts {
+        repos: 0,
+        ..unknown
+    };
+    assert_eq!(closed(&none).len(), FOUR.len());
 }
 
 /// #1253 leaves the entries open until #1180: today the Inspection is where the first repository
@@ -144,7 +164,7 @@ fn nothing_is_closed_while_the_inspection_adds_the_repositories() {
     ] {
         let menu = MenuFacts {
             repos,
-            readiness,
+            readiness: Some(readiness),
             repo_step: RepoStep::Inspection,
             ..facts(&Feature::ALL)
         };

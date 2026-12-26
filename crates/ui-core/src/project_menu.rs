@@ -110,8 +110,9 @@ pub struct MenuFacts<'a> {
     pub parts_on: &'a [Feature],
     /// How many repositories the project has.
     pub repos: usize,
-    /// Whether they are on this machine.
-    pub readiness: ProjectReadiness,
+    /// Whether they are on this machine. `None` while that is still being checked: no entry is
+    /// closed on a guess.
+    pub readiness: Option<ProjectReadiness>,
     pub repo_step: RepoStep,
 }
 
@@ -144,12 +145,12 @@ fn why_no_repositories(facts: &MenuFacts) -> Option<&'static str> {
     }
     match (facts.repos, facts.readiness) {
         (0, _) => Some("Add a repository in Repository Workspace first."),
-        (_, ProjectReadiness::Ready) => None,
+        (_, None | Some(ProjectReadiness::Ready)) => None,
         (1, _) => Some("Link the repository in Repository Workspace first."),
-        (_, ProjectReadiness::Unlinked) => {
+        (_, Some(ProjectReadiness::Unlinked)) => {
             Some("Link the repositories in Repository Workspace first.")
         }
-        (_, ProjectReadiness::Partial) => {
+        (_, Some(ProjectReadiness::Partial)) => {
             Some("Link every repository in Repository Workspace first.")
         }
     }

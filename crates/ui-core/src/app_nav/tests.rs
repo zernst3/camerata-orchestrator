@@ -19,7 +19,9 @@ fn menu_of_harbor() -> AppNav {
 }
 
 fn console(entry: MenuEntry) -> AppNav {
-    menu_of_harbor().open_entry(entry).nav
+    menu_of_harbor()
+        .open_entry(entry, &menu(&Feature::ALL, 2))
+        .nav
 }
 
 /// Every entry that opens a console.
@@ -47,7 +49,7 @@ fn menu(parts_on: &[Feature], repos: usize) -> Vec<MenuLine> {
     lines(&MenuFacts {
         parts_on,
         repos,
-        readiness: ProjectReadiness::Ready,
+        readiness: Some(ProjectReadiness::Ready),
         repo_step: RepoStep::RepositoryWorkspace,
     })
 }
@@ -59,11 +61,14 @@ fn the_app_opens_on_projects_and_goes_down_one_level_at_a_time() {
     let start = AppNav::default();
     assert_eq!(start.place(), &Place::Projects);
     assert_eq!(start.level(), Level::Projects);
-    let menu = start.open_project(harbor());
-    assert_eq!(menu.nav.place(), &Place::Menu(harbor()));
-    assert_eq!(menu.focus, None);
+    let on_menu = start.open_project(harbor());
+    assert_eq!(on_menu.nav.place(), &Place::Menu(harbor()));
+    assert_eq!(on_menu.focus, None);
     for entry in consoles() {
-        let opened = menu.nav.clone().open_entry(entry);
+        let opened = on_menu
+            .nav
+            .clone()
+            .open_entry(entry, &menu(&Feature::ALL, 2));
         assert_eq!(opened.nav.place(), &Place::Console(harbor(), entry));
         assert_eq!(opened.nav.level(), Level::Console);
         assert_eq!(opened.focus, None, "the console takes the focus");
@@ -72,11 +77,30 @@ fn the_app_opens_on_projects_and_goes_down_one_level_at_a_time() {
 
 #[test]
 fn an_entry_opens_from_another_console_and_never_outside_a_project() {
-    let rules = console(MenuEntry::Inspection).open_entry(MenuEntry::Rules);
+    let all = menu(&Feature::ALL, 2);
+    let rules = console(MenuEntry::Inspection).open_entry(MenuEntry::Rules, &all);
     assert_eq!(rules.nav, console(MenuEntry::Rules));
     for outside in [AppNav::new(), AppNav::new().open_home(HomeScreen::Docs).nav] {
         for entry in MenuEntry::ALL {
-            assert_eq!(outside.clone().open_entry(*entry).nav, outside);
+            assert_eq!(outside.clone().open_entry(*entry, &all).nav, outside);
+        }
+    }
+}
+
+/// The palette and the run chip ask here too, so a closed entry is refused in this one place.
+#[test]
+fn a_closed_or_switched_off_entry_never_opens() {
+    let without_parts = menu(&[], 2);
+    let without_repositories = menu(&Feature::ALL, 0);
+    for (entry, menu) in [
+        (MenuEntry::GovernedDevelopment, &without_parts),
+        (MenuEntry::DesignCanvas, &without_parts),
+        (MenuEntry::Rules, &without_repositories),
+        (MenuEntry::DesignCanvas, &without_repositories),
+    ] {
+        for from in [menu_of_harbor(), console(MenuEntry::Settings)] {
+            let refused = from.clone().open_entry(entry, menu);
+            assert_eq!((refused.nav, refused.focus), (from, None), "{entry:?}");
         }
     }
 }
@@ -84,7 +108,7 @@ fn an_entry_opens_from_another_console_and_never_outside_a_project() {
 #[test]
 fn back_to_projects_is_a_way_up_and_never_a_console() {
     for nav in [menu_of_harbor(), console(MenuEntry::Rules)] {
-        let up = nav.open_entry(MenuEntry::BackToProjects);
+        let up = nav.open_entry(MenuEntry::BackToProjects, &menu(&[], 0));
         assert_eq!(up.nav, AppNav::new());
         assert_eq!(up.focus, Some(Landing::ProjectCard(harbor())));
     }
@@ -361,6 +385,19 @@ fn after_a_crash_a_place_that_is_gone_opens_the_nearest_one_above() {
     for menu in [menu(&[], 2), menu(&Feature::ALL, 0)] {
         assert_eq!(restart(&saved, &[harbor()], &menu), menu_of_harbor());
     }
+}
+
+/// The app reads the folders after it opens, so a restart must not wait for them or give up.
+#[test]
+fn after_a_crash_the_place_opens_before_the_folders_are_checked() {
+    let unknown = lines(&MenuFacts {
+        parts_on: &[],
+        repos: 2,
+        readiness: None,
+        repo_step: RepoStep::RepositoryWorkspace,
+    });
+    let nav = console(MenuEntry::Inspection);
+    assert_eq!(restart(&nav.saved(), &[harbor()], &unknown), nav);
 }
 
 #[test]

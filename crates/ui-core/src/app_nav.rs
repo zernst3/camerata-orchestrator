@@ -161,16 +161,19 @@ impl AppNav {
         Self::enter(Place::Menu(project))
     }
 
-    /// Open an entry of the project menu, from the menu or from another console of the project.
-    /// "Back to Projects" goes up to them. Outside a project nothing happens.
-    pub fn open_entry(self, entry: MenuEntry) -> Stepped {
+    /// Open an entry of the project menu, from the menu, another console of the project, the palette
+    /// or the run chip. `menu` is the menu of the project ([`lines`](crate::project_menu::lines)):
+    /// an entry that is not listed there or is closed does not open, whoever asks. "Back to
+    /// Projects" goes up to them. Outside a project nothing happens.
+    pub fn open_entry(self, entry: MenuEntry, menu: &[MenuLine]) -> Stepped {
         let project = match &self.place {
             Place::Menu(project) | Place::Console(project, _) => project.clone(),
             Place::Projects | Place::Home(_) => return self.stay(),
         };
         match entry {
             MenuEntry::BackToProjects => self.up_to(Level::Projects),
-            console => Self::enter(Place::Console(project, console)),
+            console if opens(console, menu) => Self::enter(Place::Console(project, console)),
+            _ => self.stay(),
         }
     }
 
@@ -264,16 +267,9 @@ impl AppNav {
             return Self::new();
         }
         let on_menu = Self::new().open_project(project.clone()).nav;
-        let console = screen
-            .and_then(MenuEntry::from_slug)
-            .filter(|entry| *entry != MenuEntry::BackToProjects)
-            .filter(|entry| {
-                menu.iter()
-                    .any(|line| line.entry == *entry && line.closed_because.is_none())
-            });
-        match console {
-            Some(entry) => on_menu.open_entry(entry).nav,
-            None => on_menu,
+        match screen.and_then(MenuEntry::from_slug) {
+            None | Some(MenuEntry::BackToProjects) => on_menu,
+            Some(console) => on_menu.open_entry(console, menu).nav,
         }
     }
 
@@ -290,6 +286,12 @@ impl AppNav {
             focus: None,
         }
     }
+}
+
+/// Whether `entry` is listed in `menu` and can be opened.
+fn opens(entry: MenuEntry, menu: &[MenuLine]) -> bool {
+    menu.iter()
+        .any(|line| line.entry == entry && line.closed_because.is_none())
 }
 
 /// The place as it is written down. Places are named by their slugs, and one this version does not

@@ -138,7 +138,9 @@ impl Hold {
 #[derive(Clone, Copy, Debug)]
 pub struct StartFacts {
     pub repos: usize,
-    pub readiness: ProjectReadiness,
+    /// Whether the repositories are on this machine. `None` while that is still being checked: it
+    /// holds nothing on a guess.
+    pub readiness: Option<ProjectReadiness>,
     /// A repository to inspect has no source on this machine any more
     /// ([`scan_block_for`](crate::readiness::scan_block_for)).
     pub source_deleted: bool,
@@ -152,9 +154,10 @@ pub struct StartFacts {
 /// Everything that holds the start, in the order a person would put it right.
 pub fn holds(facts: &StartFacts) -> Vec<Hold> {
     let has_repos = facts.repos > 0;
+    let not_linked = facts.readiness.is_some_and(ProjectReadiness::is_paused);
     [
         (!has_repos, Hold::NoRepository),
-        (has_repos && facts.readiness.is_paused(), Hold::NotLinked),
+        (has_repos && not_linked, Hold::NotLinked),
         (has_repos && facts.source_deleted, Hold::SourceDeleted),
         (has_repos && facts.exclusions_hold, Hold::Exclusions),
         (facts.rules == 0, Hold::NoRules),

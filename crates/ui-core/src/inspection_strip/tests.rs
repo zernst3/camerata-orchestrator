@@ -288,7 +288,7 @@ fn the_start_slot_names_this_run() {
 
 const READY: StartFacts = StartFacts {
     repos: 2,
-    readiness: ProjectReadiness::Ready,
+    readiness: Some(ProjectReadiness::Ready),
     source_deleted: false,
     exclusions_hold: false,
     rules: 12,
@@ -299,13 +299,33 @@ fn a_project_that_is_ready_has_no_hold() {
     assert_eq!(holds(&READY), []);
 }
 
+/// Planted break 1 of the review: a project with no folder linked at all is held like one with
+/// some folders missing.
+#[test]
+fn a_repository_that_is_not_linked_holds_the_start() {
+    let with = |repos, readiness| {
+        holds(&StartFacts {
+            repos,
+            readiness,
+            ..READY
+        })
+    };
+    for repos in [1, 3] {
+        for readiness in [ProjectReadiness::Unlinked, ProjectReadiness::Partial] {
+            assert_eq!(with(repos, Some(readiness)), [Hold::NotLinked]);
+        }
+        assert_eq!(with(repos, Some(ProjectReadiness::Ready)), []);
+        assert_eq!(with(repos, None), [], "still being checked");
+    }
+}
+
 #[test]
 fn every_hold_is_found_and_they_come_in_the_order_to_fix_them() {
     // Without a repository nothing can be wrong with one.
     assert_eq!(
         holds(&StartFacts {
             repos: 0,
-            readiness: ProjectReadiness::Unlinked,
+            readiness: Some(ProjectReadiness::Unlinked),
             source_deleted: true,
             exclusions_hold: true,
             rules: 0,
@@ -314,7 +334,7 @@ fn every_hold_is_found_and_they_come_in_the_order_to_fix_them() {
     );
     assert_eq!(
         holds(&StartFacts {
-            readiness: ProjectReadiness::Partial,
+            readiness: Some(ProjectReadiness::Partial),
             source_deleted: true,
             exclusions_hold: true,
             rules: 0,
