@@ -927,27 +927,30 @@ pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
         ));
         return f;
     }
-    // D8 (owner-mandated opinion-class cap): the ARCH-OBSERVABILITY-* convention class
-    // (a swallowed error logged nowhere, inconsistent unstructured logging alongside an
-    // adopted structured logger, missing correlation/request id propagation) is SEMANTIC
-    // and repo-relative by the owner's own framing — never a universal defect like the R1-R4
-    // classes below, which all derive from the finding's TEXT. This one derives from the
+    // D8 (owner-mandated opinion-class cap): the rules on how an app logs (unstructured logging
+    // alongside an adopted structured logger, log levels, a request id that gets lost) are
+    // SEMANTIC and repo-relative by the owner's own framing, never a universal defect like the
+    // R1-R4 classes below, which all derive from the finding's TEXT. This one derives from the
     // finding's RULE IDENTITY instead (`crate::is_observability_convention_class`), checked
     // FIRST and unconditionally: it is authoritative over every other ceiling/floor result,
     // clamping to exactly Low bidirectionally (like R2's CORS clamp, not a cap-only ceiling
-    // like R1/R4) — an inflated Critical/High from this class is exactly as wrong as a
+    // like R1/R4): an inflated Critical/High from this class is exactly as wrong as a
     // silently-buried Info, since both misrepresent an opinionated convention. Capping the
     // severity STRING here is only HALF of the structural guarantee the owner asked for; the
-    // other half — keeping this class out of every action bucket regardless of severity — is
+    // other half, keeping this class out of every action bucket regardless of severity, is
     // `report_export::is_informational`'s matching rule-identity check, which holds even if
     // this pass somehow did not run first. See `crate::is_observability_convention_class`'s
     // doc comment for the full two-part design.
+    //
+    // ARCH-OBSERVABILITY-SILENT-FAILURE-1 is not in the class (owner's decision of December 25,
+    // 2026): its text rates a lost save, payment or deletion medium, and its own `max_severity`
+    // is the limit.
     if crate::is_observability_convention_class(&f.rule_id) {
         f.severity = "low".to_string();
         f.calibration_rationale = Some(
             "Severity ceiling: this is the observability/under-logging convention class \
-             (a swallowed error logged nowhere, inconsistent unstructured logging alongside \
-             an adopted structured logger, or missing correlation/request id propagation) — \
+             (inconsistent unstructured logging alongside an adopted structured logger, log \
+             levels, or missing correlation/request id propagation), \
              a repo-relative judgment call the owner designated as never a universal defect. \
              Capped to exactly Low and routed out of every action bucket, regardless of any \
              other calibrated severity."

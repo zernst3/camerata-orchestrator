@@ -1,5 +1,5 @@
 id = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
-version = 11
+version = 12
 title = "A caught error is never dropped without a trace or a stated reason, and a new error keeps its cause"
 domain = "universal"
 layer = "universal"
@@ -11,12 +11,12 @@ enforcement = "architectural"
 kind = "defect"
 inspectable = true
 # Low by design, and medium for a save, a payment or a deletion that fails without a word (owner's
-# decision of December 25, 2026). The server still caps every ARCH-OBSERVABILITY rule at low and
-# keeps it out of the action tiers, so the medium only shows once that cap leaves this rule out.
+# decision of December 25, 2026). The other ARCH-OBSERVABILITY rules end at low in the server and stay
+# out of the action tiers; this one doesn't.
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to an error that code catches. The fault is dropping it with nothing done and nothing said, or putting another error in its place that hides the cause. Not a fault: a block that logs, reports, rethrows, returns or shows the error and doesn't go on as if a needed step had worked, one that tries again, falls back in a narrow step whose failure is expected or says in a comment why the error can be ignored, and a new error that carries the first one or its text. An error value that comes back and is never read belongs to ARCH-FAILED-CALL-HANDLED-1. There is no detector: an AI review of the code checks this rule. Its findings are capped at Low severity and kept out of the report's action tiers (do now, do next, plan) regardless of the severity the model proposes."
+qualifies = "Applies to an error that code catches. The fault is dropping it with nothing done and nothing said, or putting another error in its place that hides the cause. Not a fault: a block that logs, reports, rethrows, returns or shows the error and doesn't go on as if a needed step had worked, one that tries again, falls back in a narrow step whose failure is expected or says in a comment why the error can be ignored, and a new error that carries the first one or its text. An error value that comes back and is never read belongs to ARCH-FAILED-CALL-HANDLED-1. There is no detector: an AI review of the code checks this rule. Its findings are medium when a save, a payment or a deletion fails that way and low otherwise, and they stand among the work to do like those of any other rule."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/390.html"

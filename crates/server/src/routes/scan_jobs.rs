@@ -199,7 +199,9 @@ pub(crate) fn external_tool_floor_category(tool_rule_id: &str) -> Option<&'stati
 
 /// Whether `rule_id` belongs to the owner-mandated, SEVERITY-CAPPED-AT-LOW observability
 /// convention class — the single source of truth both halves of that structural cap read
-/// from:
+/// from. The class is the rules on how an app logs. ARCH-OBSERVABILITY-SILENT-FAILURE-1 left it by
+/// the owner's decision of December 25, 2026: its text rates a lost save, payment or deletion
+/// medium, so its own `max_severity` limits it and its rows stand with the work to do.
 ///   - `ai_audit`'s D8 severity-ceiling pass forces the EXPORTED SEVERITY STRING to exactly
 ///     `"low"` for a matching finding, regardless of what any other calibration pass
 ///     proposed.
