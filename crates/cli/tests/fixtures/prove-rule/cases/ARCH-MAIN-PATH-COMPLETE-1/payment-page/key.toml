@@ -1,0 +1,29 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-MAIN-PATH-COMPLETE-1"
+
+# The rule's text: "It is high when customers can't finish the path or lose what they entered while the
+# app says that it worked, medium when there is a way around it and low for a side path."
+# No other page links to the payment, and the places are given away after 30 minutes.
+[[case]]
+id = "booking-form-leads-to-no-page"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The form for a booking sends the customer on to /bookings/:id/payment. The route is /bookings/:bookingId/pay, so the page for unknown addresses comes up, and nobody can pay for a class."
+places = [
+    { file = "kiln-and-clay/src/pages/booking.tsx", marker = "/payment`)" },
+    { file = "kiln-and-clay/src/main.tsx", marker = "path: \"/bookings/:bookingId/pay\"" },
+]
+twin = [{ file = "kiln-and-clay/src/pages/booking.tsx", marker = "onSuccess: ({ id }) => navigate(`/bookings/${id}/pay`)" }]
+
+[[case]]
+id = "voucher-button-not-ready-yet"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "no finding"
+note = "The button for paying with a voucher does nothing. It is off and says that it is coming soon."
+places = [{ file = "kiln-and-clay/src/pages/booking.tsx", marker = "Pay with a voucher (coming soon)" }]
