@@ -1,7 +1,7 @@
 //! #1550: the key hint under a review lane keeps one height whether the lane's keys are armed or
 //! off, so nothing under a pointer moves because a press took the focus away. The Review tree's
-//! own case is `inspection_ready::pane_holds_still`; these are the two lanes that draw the same
-//! hint, Escalations and Engine Check, at the two widths the visual gate draws and at narrower
+//! own case is `inspection_ready::pane_holds_still`; these are the Engine Check's card and the old
+//! Escalations lane, which draw the same hint, at the two widths the visual gate draws and at narrower
 //! windows, where the shorter hint of the Engine Check wraps too.
 
 use headless_chrome::protocol::cdp::Emulation;

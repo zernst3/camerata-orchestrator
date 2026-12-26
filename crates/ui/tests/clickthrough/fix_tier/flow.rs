@@ -755,67 +755,85 @@ fn the_fix_package_stops_the_walk_until_its_issue_decides_it() {
     the_fix_package_is_the_samples(&stack, "no project");
 }
 
-/// Wait for the pair the test below needs: the first label holding "high" is the severity filter
-/// **2 high**, not the label **high** itself. The results' export panel, which
-/// [`open_the_sealed_results`] waits for, can show before the filters are drawn.
+/// Open the sealed results with a row in the table's pane, for the pair the tests below need: the
+/// status tab **Confirmed 3** comes before the pane's button **Confirmed**.
+fn open_a_row_of_the_sealed_results(stack: &Stack) {
+    open_the_sealed_results(stack);
+    stack.js(
+        "(() => { const s = document.querySelector('[data-control=\"review-order\"]'); \
+         s.value = 'flat'; s.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    );
+    stack.wait_for(
+        "the flat table",
+        "T.count('.review-table tr.chorale-group-header') === 0 && T.count('.review-table .site-row') > 0",
+    );
+    stack.click(".site-row .col-loc", "");
+    stack.wait_text(".site-detail-actions .pane-dispose", "Confirmed");
+}
+
+/// What the first button holding "Confirmed" reads, its number as N.
+const FIRST_OF_THE_PAIR: &str = "(T.find('button', 'Confirmed') || { textContent: '' })\
+     .textContent.trim().replace(/[0-9,]+$/, 'N')";
+
+/// Wait for the pair: the first button holding "Confirmed" is the status tab, not the button
+/// **Confirmed** itself.
 fn wait_for_the_pair(stack: &Stack, limit: Duration) {
     stack.wait_reads_within(
-        "the severity filter \"2 high\" ahead of the label \"high\"",
-        "T.find('label', 'high').textContent.trim()",
-        "2 high",
+        "the tab \"Confirmed N\" ahead of the button \"Confirmed\"",
+        FIRST_OF_THE_PAIR,
+        "Confirmed N",
         limit,
     );
 }
 
 /// The pair is waited for while it is not drawn yet, and missed when it is really gone. The page
-/// takes the severity filter away: first for 60 of its own frames, then for good.
+/// takes the status tab away: first for 60 of its own frames, then for good.
 #[test]
 fn the_pair_is_waited_for_when_it_draws_late_and_missed_when_it_is_gone() {
     let stack = Stack::open_app(Seed::ShopPlanted);
-    // The pair is the old findings table's.
-    stack.show_old_screens();
-    open_the_sealed_results(&stack);
+    open_a_row_of_the_sealed_results(&stack);
     wait_for_the_pair(&stack, STEP_PATIENCE);
-    let first = "(T.find('label', 'high') || { textContent: '' }).textContent.trim()";
 
     let drawn_late = "(() => { \
-         const held = T.all('label').filter(e => e.textContent.includes('high')) \
+         const held = T.all('button').filter(e => e.textContent.includes('Confirmed')) \
            .map(e => { const gap = document.createComment(''); e.replaceWith(gap); return [gap, e]; }); \
          const at = T.frames() + 60; \
          (function back() { if (T.frames() < at) return requestAnimationFrame(back); \
            held.forEach(([gap, e]) => gap.replaceWith(e)); })(); \
-         return T.find('label', 'high') ? 'drawn' : 'held back'; })()";
+         return T.find('button', 'Confirmed') ? 'drawn' : 'held back'; })()";
     assert_eq!(stack.js_string(drawn_late), "held back");
     wait_for_the_pair(&stack, STEP_PATIENCE);
 
-    let filter = "T.find('label', 'high').remove()";
+    let filter = "T.find('button', 'Confirmed').remove()";
     stack.js(filter);
-    // read at once: the script above took the filter away itself
-    assert_ne!(stack.js_string(first), "2 high", "the filter is gone");
+    // read at once: the script above took the tab away itself
+    assert_ne!(
+        stack.js_string(FIRST_OF_THE_PAIR),
+        "Confirmed N",
+        "the tab is gone"
+    );
     let said = catch_unwind(AssertUnwindSafe(|| {
         wait_for_the_pair(&stack, Duration::from_secs(2));
     }))
     .expect_err("the pair is gone, so the wait for it must fail");
     let said = said.downcast_ref::<String>().expect("a message");
     assert!(
-        said.contains("the severity filter \"2 high\" ahead of the label \"high\"")
-            && said.contains("not \"2 high\""),
+        said.contains("the tab \"Confirmed N\" ahead of the button \"Confirmed\"")
+            && said.contains("not \"Confirmed N\""),
         "the failure names the pair and what it read: {said}"
     );
 }
 
-/// The walk presses the control named exactly, never a longer one holding its name. The
-/// old findings table has such a pair: the severity filter **2 high** comes before the label
-/// **high**, so a match on "holds the text" takes the filter.
+/// The walk presses the control named exactly, never a longer one holding its name. The one table
+/// has such a pair: the status tab **Confirmed 3** comes before the button **Confirmed**, so a
+/// match on "holds the text" takes the tab.
 #[test]
 fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_name() {
     let stack = Stack::open_app(Seed::ShopPlanted);
-    // The pair is the old findings table's.
-    stack.show_old_screens();
-    open_the_sealed_results(&stack);
+    open_a_row_of_the_sealed_results(&stack);
     let walk = Walk { stack: &stack };
     wait_for_the_pair(&stack, STEP_PATIENCE);
-    walk.gate_exact(START, "label", "high");
+    walk.gate_exact(START, "button", "Confirmed");
     let tagged = |find: &str| {
         let text = stack.js_string(&with_helpers(&format!(
             "FT.target(() => {find}) && \
@@ -824,7 +842,7 @@ fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_nam
         stack.js(&with_helpers("FT.untarget()"));
         text
     };
-    assert_eq!(tagged(&labelled("label", "high")), "high");
+    assert_eq!(tagged(&labelled("button", "Confirmed")), "Confirmed");
     // A count in brackets may follow a label; any other text may not.
     for (text, label, is) in [
         ("Owner queue (2)", "Owner queue", true),

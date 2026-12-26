@@ -150,7 +150,7 @@ fn save_the_draft_of_the_inspection(project: &SeededProject) {
 }
 
 /// From the Projects home (the first load or a reload) to the saved inspection's results.
-fn reach(stack: &Stack) {
+pub(super) fn reach(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
@@ -158,7 +158,7 @@ fn reach(stack: &Stack) {
     every_row_read(stack);
 }
 
-fn every_row_read(stack: &Stack) {
+pub(super) fn every_row_read(stack: &Stack) {
     stack.wait_for(
         "every row read",
         "T.count('.review-table') === 1 && T.count('.review-shown') === 1 \

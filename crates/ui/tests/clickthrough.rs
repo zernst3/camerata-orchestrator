@@ -123,6 +123,9 @@ mod review_queue_parity;
 /// #1624, #1592: the Inspection page's one table and its row of buttons.
 #[path = "clickthrough/one_table.rs"]
 mod one_table;
+/// #1624: what the headers of the old Queue did, on the one table.
+#[path = "clickthrough/one_table_groups.rs"]
+mod one_table_groups;
 
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
@@ -746,15 +749,30 @@ const BASE: Strip = Strip {
     held: 11,
 };
 
+/// The rows of the table that the escalation line put above or below it, by the filter for each.
+const BELOW_CHIP: &str = "[data-chip='below-the-line']";
+
+/// Press the filter `chip` of the table and wait for it to be on (or off).
+fn press_chip(stack: &Stack, chip: &str, on: bool) {
+    stack.click(chip, "");
+    stack.wait_text(&format!("{chip}[aria-pressed='{on}']"), "");
+}
+
+/// Show the table without groups, so a filter's rows are on the screen as soon as it is pressed.
+fn show_flat(stack: &Stack) {
+    review_queue_parity::pick_order(stack, "flat");
+    review_queue_parity::wait_flat(stack);
+}
+
 #[test]
 fn lowering_the_line_sends_nothing_but_the_queue_reload() {
     let stack = Stack::open(Seed::Base);
-    stack.show_old_screens();
+    show_flat(&stack);
     let files = stack.data_fingerprint();
 
-    // Opening the lane reads the queue, once. That is the reload.
+    // The Escalated filter reads the queue, once. That is the reload.
     let opened = stack.mark();
-    stack.click(".triage-tab", "Escalations");
+    press_chip(&stack, support::ESCALATED_CHIP, true);
     stack.wait_text(
         ".review-queue-budget",
         "Budget 2 of 10,000 lines at 0.0 per 1,000 (floor 2)",
@@ -764,27 +782,25 @@ fn lowering_the_line_sends_nothing_but_the_queue_reload() {
         reads
             .iter()
             .any(|r| r.method == "GET" && r.path().ends_with("/review/queue")),
-        "the lane reads the queue: {reads:?}"
+        "the filter reads the queue: {reads:?}"
     );
     assert!(
         reads
             .iter()
             .all(|r| r.method == "GET" && r.path().ends_with("/review/queue")),
-        "opening the lane reads the queue and nothing else: {reads:?}"
+        "the filter reads the queue and nothing else: {reads:?}"
     );
     assert_eq!(
         stack.js("T.count('.mark-cand')"),
         0,
         "the candidates are hidden"
     );
-    assert!(stack
-        .text(".review-queue-below")
-        .contains("2 candidates (hidden)"));
 
     // Lowering the line is a look: two candidates appear, and no request leaves.
     let before_look = stack.mark();
-    stack.click(".review-queue-below button", "Show below the line");
-    stack.wait_for("the candidates", "T.count('.mark-cand') === 2");
+    press_chip(&stack, BELOW_CHIP, true);
+    press_chip(&stack, support::ESCALATED_CHIP, false);
+    stack.wait_for("the candidates", "T.count('.site-row') === 2");
     // A quiet stretch of the page's own frames (about 600 ms of them at 60 a second), in which a
     // request the look should not send would have gone out.
     stack.wait_frames(36);
@@ -798,8 +814,8 @@ fn lowering_the_line_sends_nothing_but_the_queue_reload() {
         stack.text(".review-queue-budget"),
         "Budget 2 of 10,000 lines at 0.0 per 1,000 (floor 2)"
     );
-    stack.click(".review-queue-below button", "Hide the candidates");
-    stack.wait_for("the candidates to hide", "T.count('.mark-cand') === 0");
+    press_chip(&stack, BELOW_CHIP, false);
+    stack.wait_for("every row again", "T.count('.site-row') > 2");
     stack.wait_frames(18);
     assert!(
         stack.requests_since(before_look).is_empty(),
@@ -823,29 +839,23 @@ fn a_secret_escalated_from_a_test_fixture_is_not_flagged_as_a_possible_false_pos
     // rule misfit. A real secret committed in a test is still a secret, so the engine does not
     // flag it for test scope, and nothing else in the queue gives it a reason to doubt a row.
     let stack = Stack::open(Seed::Base);
-    stack.show_old_screens();
-    stack.click(".triage-tab", "Escalations");
-    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
-    // The budget is 2, so sec-05 is a candidate below the line: show it (a look only).
-    stack.click(".review-queue-below button", "Show below the line");
-    stack.wait_for("the candidates", "T.count('.mark-cand') === 2");
-    assert!(
-        stack.js_bool(
-            "[...document.querySelectorAll('.queue-row .col-loc')].some(c => c.textContent.includes('keys.rs'))"
-        ),
-        "the test fixture secret is in the queue: {}",
-        stack.page_text()
-    );
+    show_flat(&stack);
+    // The budget is 2, so sec-05 is a candidate below the line: show those (a look only).
+    press_chip(&stack, BELOW_CHIP, true);
+    stack.wait_for("the candidates", "T.count('.site-row') === 2");
+    stack.click(".site-row .col-loc", "keys.rs");
+    stack.wait_text(".site-detail .site-detail-where", "keys.rs");
     assert_eq!(
-        stack.js("T.count('.queue-row .mark-fp')"),
+        stack.js("T.count('.site-row .mark-fp') + T.all('.site-row .mark-fold').filter(e => /false positive/i.test(e.title)).length"),
         0,
-        "no queued row carries the Possible false positive chip"
+        "no candidate carries the Possible false positive chip, folded or not"
     );
-    assert_eq!(
-        stack.js("T.count('.review-queue-fp-first')"),
-        0,
-        "with no flagged row the queue offers no Possible false positives first look"
-    );
+    assert_eq!(stack.js("T.count('.site-detail .mark-fp')"), 0);
+    // Nor does a row above the line.
+    press_chip(&stack, BELOW_CHIP, false);
+    press_chip(&stack, support::ESCALATED_CHIP, true);
+    press_chip(&stack, "[data-chip='false-positive']", true);
+    stack.wait_for("no escalated row is one", "T.count('.site-row') === 0");
     stack.assert_shell_counts(&BASE);
     stack.assert_no_model_calls();
 }
@@ -1594,6 +1604,9 @@ fn the_code_arriving_in_the_pane_does_not_move_the_decision_buttons() {
     );
 }
 
+/// The button of a live undo dock above the columns.
+const LIVE_DOCK_UNDO: &str = ".tree-undo-dock .pane-undo-btn:not([disabled])";
+
 /// A live undo dock above the columns: its window is still open.
 const LIVE_DOCK: &str = "T.count('.tree-undo-dock .pane-undo-btn:not([disabled])')";
 
@@ -1767,62 +1780,53 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     stack.assert_no_model_calls();
 }
 
-/// #779, the Escalations lane: its undo dock sits above the lane as the Tree's does, so it must
-/// keep its place when its window closes too. It needs no stale row: it pins the lane's own top
-/// edge, which is what a closing dock moved, rather than a Reapply button.
-#[test]
-fn the_escalations_undo_dock_closing_does_not_move_the_lane() {
+/// The first escalated row decided, with the table without groups under its undo dock.
+fn decide_an_escalated_row() -> Stack {
     let stack = Stack::open(Seed::Moved);
-    stack.show_old_screens();
-    stack.click(".triage-tab", "Escalations");
-    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
-    stack.click(".queue-row .col-loc", "");
-    stack.wait_for(
-        "the detail",
-        "T.count('.site-detail-actions .pane-dispose') > 0",
-    );
+    show_flat(&stack);
+    press_chip(&stack, support::ESCALATED_CHIP, true);
+    stack.click(".site-row .col-loc", "");
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");
     stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
     stack.js(
-        "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
+        "(() => { for (let e = document.querySelector('.review-table'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
     );
-    let lane_top = |stack: &Stack| {
+    stack
+}
+
+/// #779, the escalated rows: the undo dock sits above the table, so it must keep its place when its
+/// window closes too. It needs no stale row: it pins the table's own top edge, which is what a
+/// closing dock moved, rather than a Reapply button.
+#[test]
+fn the_undo_dock_closing_does_not_move_the_escalated_rows() {
+    let stack = decide_an_escalated_row();
+    let table_top = |stack: &Stack| {
         stack.js(&format!(
-            "{LIVE_DOCK} + ':' + document.querySelector('.review-queue-lane').getBoundingClientRect().top"
+            "{LIVE_DOCK} + ':' + document.querySelector('.review-table').getBoundingClientRect().top"
         ))
     };
-    let before = lane_top(&stack);
+    let before = table_top(&stack);
     assert!(
         before.as_str().is_some_and(|b| b.starts_with("1:")),
-        "the dock closed before the lane was measured: {before}"
+        "the dock closed before the table was measured: {before}"
     );
     stack.close_undo_windows();
     stack.wait_for("the dock's window to close", &format!("{LIVE_DOCK} === 0"));
-    let after = lane_top(&stack);
+    let after = table_top(&stack);
     assert_eq!(
         after.as_str().map(|a| a.trim_start_matches("0:")),
         before.as_str().map(|b| b.trim_start_matches("1:")),
-        "the lane moved when the undo dock closed"
+        "the table moved when the undo dock closed"
     );
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
     stack.assert_no_model_calls();
 }
 
-/// #779: pressing the dock's own Undo leaves the bar in place, reading "Undone.", and the lane does
+/// #779: pressing the dock's own Undo leaves the bar in place, reading "Undone.", and the table does
 /// not move: the dock is not removed at once, so nothing slides up under a second click.
 #[test]
-fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
-    let stack = Stack::open(Seed::Moved);
-    stack.show_old_screens();
-    stack.click(".triage-tab", "Escalations");
-    stack.wait_for("the queue rows", "T.count('.queue-row') > 0");
-    stack.click(".queue-row .col-loc", "");
-    stack.wait_for(
-        "the detail",
-        "T.count('.site-detail-actions .pane-dispose') > 0",
-    );
-    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
-    stack.wait_for("the live dock", &format!("{LIVE_DOCK} === 1"));
+fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_table_does_not_move() {
+    let stack = decide_an_escalated_row();
     let revoked = |stack: &Stack| {
         stack.store("decisions")["decisions"]
             .as_array()
@@ -1832,13 +1836,10 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     // The decision is written before the dock arrives, so the store is settled; count what is
     // already revoked, then wait for Undo to revoke one more.
     let revoked_before = revoked(&stack);
-    stack.js(
-        "(() => { for (let e = document.querySelector('.review-queue-lane'); e; e = e.parentElement) e.scrollTop = 0; window.scrollTo(0, 0); })()",
-    );
-    let lane_top = |stack: &Stack| {
-        stack.js("document.querySelector('.review-queue-lane').getBoundingClientRect().top")
+    let table_top = |stack: &Stack| {
+        stack.js("document.querySelector('.review-table').getBoundingClientRect().top")
     };
-    let before = lane_top(&stack);
+    let before = table_top(&stack);
 
     let reads = stack.requests().len();
     stack.click(".tree-undo-dock .pane-undo-btn", "Undo");
@@ -1849,24 +1850,24 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     assert_eq!(stack.js(LIVE_DOCK), 0);
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
     // Wait for the revoke to land in the decisions file; the dock still reads "Undone." and the
-    // lane is where it was.
+    // table is where it was.
     stack.wait_on_state(
         "the revoke to land in the decisions store",
         || revoked(&stack) > revoked_before,
         || stack.store("decisions").to_string(),
     );
-    // The revoke's reload of the queue has landed and nothing is in flight: only now is the lane
+    // The revoke's reload of the table has landed and nothing is in flight: only now is the table
     // measured, so a slow reload cannot hide a late move.
-    stack.settle(reads, &["/review/queue"]);
+    stack.settle(reads, &["/review/tree"]);
     assert!(
         stack.text(".tree-undo-dock").contains("Undone."),
         "{}",
         stack.text(".tree-undo-dock")
     );
     assert_eq!(
-        lane_top(&stack),
+        table_top(&stack),
         before,
-        "the lane moved after the dock's Undo"
+        "the table moved after the dock's Undo"
     );
     stack.assert_no_model_calls();
 }

@@ -1,18 +1,19 @@
-//! A decision made in the Queue could not be stored yet when a client export is refused, because
+//! A decision made in the table could not be stored yet when a client export is refused, because
 //! the evidence of a row is gone (#559 with #1730). In the whole app, over the real store and the
 //! real evidence check: the decision stays on the screen, is stored once when the server takes it
 //! and keeps the moment it was made, and the hold shows.
 
 use serde_json::{json, Value};
 
+use super::one_table::reach;
 use super::queue_replaced::latest_inspection;
-use super::queue_store::{go_to_the_queue, screen_says, NOT_STORED};
+use super::queue_store::{screen_says, NOT_STORED};
 use super::recheck_hold::{drop_the_quoted_line, live_records};
-use super::support::{js_str, Seed, SeededProject, Stack};
-use super::{start_export, Model};
+use super::support::{Seed, SeededProject, Stack};
+use super::{node_path_of, open_subgroup, start_export, Model};
 
 /// The clean project, where every row is decided and the export is offered, with its inspection
-/// saved as the draft the results open on the Queue's Confirmed rows.
+/// saved as the draft the results open on.
 const DECIDED: Seed = Seed::Clean.then(save_the_decided_inspection);
 
 fn save_the_decided_inspection(project: &SeededProject) {
@@ -23,7 +24,7 @@ fn save_the_decided_inspection(project: &SeededProject) {
     );
     project.post(
         &project.draft_path(),
-        &json!({ "scan": report, "audit": report, "triage_view": "Confirmed" }),
+        &json!({ "scan": report, "audit": report }),
     );
 }
 
@@ -35,78 +36,54 @@ const OTHER: &str = "sql-12";
 
 struct Place {
     path: String,
-    line: usize,
+    line: u64,
 }
 
 fn place(model: &Model, id: &str) -> Place {
     let site = model.site(id);
     Place {
         path: site["path"].as_str().expect("a path").to_string(),
-        line: site["line"].as_u64().expect("a line") as usize,
+        line: site["line"].as_u64().expect("a line"),
     }
 }
 
-/// Put the Queue's cursor on the row at `at`.
+/// Put the table's cursor on the row at `at`.
 fn go_to(stack: &Stack, at: &Place) {
-    let header = "tr.chorale-group-header";
-    let row = ".queue-split-table tbody tr:not(.chorale-group-header)";
-    let line = at.line.to_string();
-    for (group, inside, text) in [
-        (RULE, header, at.path.as_str()),
-        (at.path.as_str(), row, line.as_str()),
-    ] {
-        stack.wait_for(
-            group,
-            &format!(
-                "T.all('{header}').some(e => e.textContent.includes({}))",
-                js_str(group)
-            ),
-        );
-        let shows = format!(
-            "T.all('{inside}').some(e => e.textContent.includes({}))",
-            js_str(text)
-        );
-        if !stack.js_bool(&shows) {
-            stack.click_in(header, group, ".chorale-group-toggle");
-        }
-        stack.wait_for(text, &shows);
-    }
-    stack.click_in(row, &line, "td:nth-child(3)");
-    let place = js_str(&format!("{}:{}", at.path, at.line));
-    stack.wait_for(
-        "the row's detail",
-        &format!("T.has('.finding-pane', {place})"),
-    );
+    let (category, rule, sub, rows) = node_path_of(stack, RULE, &at.path, at.line);
+    open_subgroup(stack, &category, &rule, &sub, rows);
+    let place = format!("{}:{}", at.path, at.line);
+    stack.click(".site-row .col-loc", &place);
+    stack.wait_text(".site-detail .site-detail-where", &at.path);
 }
 
-/// The Queue's count of tech debt rows.
-const TECH_DEBT: &str = "Number((document.body.innerText.match(/Tech debt (\\d+)/) || [])[1])";
+/// The row under the cursor says Tech debt.
+const TECH_DEBT: &str = "T.has('.site-row.focused .dec-decided', 'Tech debt')";
 
 /// The decision that waits changes the row at `decided` from Confirmed to Tech debt.
 fn refuse_an_export_while_a_decision_waits(decided: &str) {
     let model = Model::load();
     let (gone, decided) = (place(&model, GONE), place(&model, decided));
-    let stack = go_to_the_queue(Stack::open_app_with(DECIDED, |data| {
-        drop_the_quoted_line(data, &gone.path, gone.line)
-    }));
+    let stack = Stack::open_app_with(DECIDED, |data| {
+        drop_the_quoted_line(data, &gone.path, gone.line as usize)
+    });
+    reach(&stack);
     stack.wait_for(
         "the Export button",
         "T.count('.export-clear .btn-run') === 1",
     );
     go_to(&stack, &decided);
-    let before = stack.js(TECH_DEBT).as_i64().expect("a count");
+    let mut counts = stack.strip();
     let records = |held: &Value| held["decisions"].as_array().map_or(0, Vec::len);
     let stored = records(&stack.store("decisions"));
 
     // The server takes no decision. The row says Tech debt all the same, and the screen notes
     // every moment at which it does not.
     stack.cut_writes(Some("/decisions"));
-    stack.click(".pane-dispose", "Tech debt");
+    stack.click(".site-detail-actions .pane-dispose", "Tech debt");
     stack.wait_for("the line", &screen_says(NOT_STORED));
-    let counted = format!("{TECH_DEBT} === {}", before + 1);
-    stack.wait_for("the decision", &counted);
+    stack.wait_for("the decision", TECH_DEBT);
     stack.js(&format!(
-        "window.__lost = 0; new MutationObserver(() => {{ if (!({counted})) window.__lost += 1; }})\
+        "window.__lost = 0; new MutationObserver(() => {{ if (!({TECH_DEBT})) window.__lost += 1; }})\
          .observe(document.body, {{ childList: true, subtree: true, characterData: true }})"
     ));
 
@@ -130,11 +107,17 @@ fn refuse_an_export_while_a_decision_waits(decided: &str) {
         records(held) == stored + 1
     });
     stack.wait_for("the line leaves", &format!("!{}", screen_says(NOT_STORED)));
-    stack.wait_for("the decision", &counted);
+    stack.wait_for("the decision", TECH_DEBT);
     assert_eq!(
         stack.js("window.__lost"),
         json!(0),
         "it never left the screen"
+    );
+    counts.shift(Some("confirmed"), "tech_debt_later");
+    stack.wait_on_state(
+        "the count of tech debt",
+        || stack.strip().tech_debt == counts.tech_debt,
+        || stack.text(".review-strip"),
     );
     let all = stack.store("decisions");
     assert_eq!(records(&all), stored + 1, "stored once");

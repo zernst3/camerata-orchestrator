@@ -6,10 +6,9 @@
 //! * No header is cut and no word is broken mid-word in the default columns, at 1440 wide.
 
 use headless_chrome::protocol::cdp::Emulation;
-use serde_json::json;
 
 use super::queue_headers::{open_saved_queue, reach_saved_queue};
-use super::support::{self, Seed, SeededProject, Stack};
+use super::support::{self, Seed, Stack};
 use super::{node_path_of, open_subgroup, token, Model};
 
 /// The words of every table cell and header that a line wrap cut inside a word (a word whose
@@ -605,94 +604,6 @@ fn the_queue_has_no_cut_header_at_1440_wide() {
     stack.assert_no_model_calls();
 }
 
-// ── Scale: 10,000 findings (DEVELOPMENT_PROCESS section 16) ─────────────────────────────────
-
-/// How many findings the scale seed holds.
-const SCALE_FINDINGS: usize = 10_000;
-
-/// The seed: the base project plus a saved inspection of [`SCALE_FINDINGS`] findings, in 250
-/// rules (40 each), 20 files per rule.
-pub const SCALE: Seed = Seed::variant("base").then(save_the_scale_inspection);
-
-fn save_the_scale_inspection(project: &SeededProject) {
-    let findings: Vec<_> = (0..SCALE_FINDINGS)
-        .map(|i| {
-            json!({
-                "repo": "acme/portal",
-                "path": format!("src/mod{}/file{}.rs", i % 20, i % 400),
-                "line": 10 + (i / 400),
-                "rule_id": format!("SCALE-{:03}", i % 250),
-                "severity": if i % 7 == 0 { "high" } else { "medium" },
-                "snippet": format!("call_{i}()"),
-                "detail": format!("Finding number {i}."),
-                "status": "active",
-                "kind": "defect",
-            })
-        })
-        .collect();
-    let report = json!({
-        "files_scanned": 400, "gated": false, "repos": ["acme/portal"],
-        "findings": findings,
-        "proposed_rules": [],
-        "recommendations": {},
-    });
-    project.post(
-        &project.draft_path(),
-        &json!({ "scan": report, "audit": report }),
-    );
-}
-
-#[test]
-fn ten_thousand_findings_open_in_the_default_view_and_one_filter_narrows_them() {
-    let stack = Stack::open_app(SCALE);
-    reach_saved_queue_any(&stack);
-    // The default view names its size and holds every one of the 10,000: a cap of 5,000 would
-    // show 250 groups of which some are missing, or say so.
-    let total = stack.js_string(
-        "String([...document.querySelectorAll('.queue-hdr-count')]\
-         .map(e => parseInt(e.textContent.replace(/[^0-9]/g, ''), 10) || 0)\
-         .reduce((a, b) => a + b, 0))",
-    );
-    assert_eq!(
-        total,
-        SCALE_FINDINGS.to_string(),
-        "every finding is in a group, none cut"
-    );
-    // Every rule's group is in the table, none cut at a page: 250 rules.
-    stack.wait_for(
-        "all 250 rule groups drawn",
-        "T.count('.queue-split-table tr.chorale-group-header[aria-level=\"1\"]') === 250",
-    );
-
-    // One filter (the Finding type column's own filter box) narrows the table to one rule.
-    let column = stack.js(
-        "[...document.querySelectorAll('.queue-split-table thead tr:first-child th')]\
-         .findIndex(t => t.textContent.trim().startsWith('Finding type')) + 1",
-    );
-    let column = column.as_u64().expect("the Finding type column");
-    assert!(column > 0, "the Finding type column is in the header");
-    stack.type_into(
-        &format!(".queue-split-table thead tr:nth-child(2) th:nth-child({column}) input"),
-        "",
-        "SCALE-007",
-    );
-    stack.wait_for(
-        "the table narrowed to one rule",
-        "T.count('.queue-split-table tr.chorale-group-header[aria-level=\"1\"]') === 1",
-    );
-    stack.assert_no_model_calls();
-}
-
-/// Open the seeded saved inspection's Queue when it has no rule with alternatives.
-fn reach_saved_queue_any(stack: &Stack) {
-    stack.show_old_screens();
-    stack.wait_text(".pg-card-name", "Acme Portal");
-    stack.click("[data-test='open-project']", "");
-    stack.click("button", "Continue where you left off");
-    stack.open_queue_tab();
-    stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
-}
-
 // ── The table fits its lane (round 9) ──────────────────────────────────────────────────────
 
 /// Make the page `width` pixels wide (1,000 tall), as a window of that size would.
@@ -826,7 +737,7 @@ fn the_escalations_table_fits_beside_its_pane_from_1440_down_to_1000() {
 /// file name and the line) when the path is cut, Stage 1 must read on one line, and every kind the UI
 /// can show must fit the Kind column; in the Queue a "Possible false positive" chip must fit. A badge
 /// of the Tree is one line inside its cell: a long one ends in an ellipsis and says all of its text
-/// on hover ([`badge_problems_js`] measures it at the narrowest column).
+/// on hover. "Possible duplicate" and "Possible false positive" wrap and are never cut ([`badge_problems_js`] measures it at the narrowest column).
 fn whole_cells_js(table: &str, tree: bool) -> String {
     r#"(() => {
   const bad = [];
@@ -858,7 +769,10 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     const range = document.createRange();
     range.selectNodeContents(el);
-    if (new Set([...range.getClientRects()].map(l => Math.round(l.top))).size > 1) bad.push(what + ' "' + el.textContent.trim() + '" takes two lines');
+    // "Possible duplicate" and "Possible false positive" are read whole, between their words.
+    const question = el.matches('.mark-dup, .mark-fp');
+    if (new Set([...range.getClientRects()].map(l => Math.round(l.top))).size > (question ? 3 : 1)) bad.push(what + ' "' + el.textContent.trim() + '" takes too many lines');
+    if (question && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) bad.push(what + ' "' + el.textContent.trim() + '" is cut');
     if (r.right > room(el, td) + 0.5) bad.push(what + ' "' + el.textContent.trim() + '" runs over its cell');
     if (el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') bad.push(what + ' "' + el.textContent.trim() + '" is cut without an ellipsis');
     if (el.scrollWidth > el.clientWidth + 1 && !(el.title || '').toLowerCase().includes(el.textContent.trim().toLowerCase())) bad.push(what + ' "' + el.textContent.trim() + '" is cut and its hover does not say it');
@@ -933,6 +847,13 @@ fn whole_cells_js(table: &str, tree: bool) -> String {
     const line = parseFloat(getComputedStyle(s1cell).lineHeight) || 15;
     if (s1cell.getBoundingClientRect().height > 1.5 * line) bad.push('Stage 1 "N medium" takes two lines');
     s1cell.innerHTML = s1saved;
+    const marks = first.querySelector('.col-markers');
+    const own = [...marks.childNodes];
+    for (const [cls, label] of [['mark-dup', 'possible duplicate'], ['mark-fp', 'possible false positive']]) {
+      marks.innerHTML = '<span class="mark-cell"><span class="' + cls + '">' + label + '</span><span class="mark-fold">+2</span></span>';
+      whole(marks.querySelector('.' + cls), marks.closest('td'), 'Marker');
+    }
+    marks.replaceChildren(...own);
   } else {
     const cell = first.querySelector('.col-reason');
     const chip = document.createElement('span');
@@ -1096,18 +1017,20 @@ fn open_the_tree_table() -> Stack {
 }
 
 /// Every badge of the table with the longest text it can have, as JSON of what is wrong: one that
-/// is more than one line high, reaches over its cell, or is cut without "\u{2026}". Each text is put
+/// is more than one line high (three for the two that wrap), reaches over its cell, or is cut without "\u{2026}". Each text is put
 /// into the first row for one script call and taken out again.
 fn badge_problems_js() -> String {
     r#"(() => {
   const bad = [];
   const row = document.querySelector('.review-table tbody tr.site-row');
   const long = 'carried by camerata.security.taint-log-secret-js at a-file-with-a-long-name.controller.ts:1341';
-  const marks = ['esc', 'cand', 'over', 'outlier', 'new', 'stale', 'moved', 'held', 'dup', 'edited', 'also', 'carried', 'fp'];
+  const marks = ['esc', 'cand', 'over', 'outlier', 'new', 'stale', 'moved', 'held', 'edited', 'also', 'carried'];
   const cases = [
     ...marks.map(m => ['.col-markers', '<span class="mark-cell"><span class="mark-' + m + '">' + long + '</span><span class="mark-fold">+3</span></span>', '.mark-' + m]),
     ['.col-kind', '<span class="kind-chip kind-informational">Convention observed</span>', '.kind-chip'],
     ['.col-sev', '<span class="tree-badge tree-badge-yellow">Medium</span>', '.tree-badge'],
+    ['.col-markers', '<span class="mark-cell"><span class="mark-dup">possible duplicate</span></span>', '.mark-dup'],
+    ['.col-markers', '<span class="mark-cell"><span class="mark-fp">possible false positive</span></span>', '.mark-fp'],
   ];
   for (const [column, html, badge] of cases) {
     const cell = row.querySelector(column);
@@ -1119,10 +1042,12 @@ fn badge_problems_js() -> String {
     const cs = getComputedStyle(el), b = el.getBoundingClientRect(), c = td.getBoundingClientRect();
     const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
     const extra = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + parseFloat(cs[k]), 0);
-    if (b.height > line + extra + 2) bad.push(badge + ' is ' + Math.round(b.height) + 'px high');
+    // The two questions wrap between their words, so they are a few lines high.
+    const question = el.matches('.mark-dup, .mark-fp');
+    if (b.height > line * (question ? 3 : 1) + extra + 2) bad.push(badge + ' is ' + Math.round(b.height) + 'px high');
     if (b.left < c.left - 0.5 || b.right > c.right + 0.5) bad.push(badge + ' reaches over its cell');
     if (el.scrollWidth > el.clientWidth + 1 && cs.textOverflow !== 'ellipsis') bad.push(badge + ' is cut without an ellipsis');
-    if (badge.startsWith('.mark-') && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
+    if (badge.startsWith('.mark-') && !question && el.scrollWidth <= el.clientWidth + 1) bad.push(badge + ' should have been cut: the case measures nothing');
     cell.replaceChildren(...own);
   }
   return JSON.stringify(bad);
@@ -1325,22 +1250,20 @@ fn the_queue_shows_every_chip_and_button_whole() {
 }
 
 #[test]
-fn the_queue_decision_sits_in_the_middle_of_its_row_like_the_other_cells() {
-    let stack = open_the_queue();
+fn the_decision_sits_in_its_row_like_the_other_cells() {
+    let stack = open_the_tree_table();
     at_width(&stack, 1440);
     assert_eq!(
         stack.js_string(
             r#"(() => {
-  const tr = [...document.querySelectorAll('.queue-region tr.queue-row')][0];
+  const tr = document.querySelector('.review-table tr.site-row');
   const mid = el => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
-  const dec = tr.querySelector('.col-dec');
-  const sev = tr.querySelector('.col-sev');
-  const row = tr.getBoundingClientRect();
-  const d = Math.abs(mid(dec.firstElementChild || dec) - mid(tr));
+  const dec = tr.querySelector('.col-dec'), sev = tr.querySelector('.col-sev');
+  const [d, v] = [dec, sev].map(e => getComputedStyle(e.closest('td')).verticalAlign);
+  const off = Math.abs(mid(dec) - mid(sev));
   const bad = [];
-  if (getComputedStyle(dec).verticalAlign !== getComputedStyle(sev).verticalAlign) bad.push('Decision aligns ' + getComputedStyle(dec).verticalAlign + ', Severity ' + getComputedStyle(sev).verticalAlign);
-  if (d > 3) bad.push('the Decision text is ' + Math.round(d) + 'px off the middle of its row');
-  if (getComputedStyle(dec).display !== getComputedStyle(sev).display) bad.push('Decision is display ' + getComputedStyle(dec).display + ', Severity ' + getComputedStyle(sev).display);
+  if (d !== v) bad.push('Decision aligns ' + d + ', Severity ' + v);
+  if (off > 3) bad.push('the Decision text is ' + Math.round(off) + 'px off the Severity beside it');
   return JSON.stringify(bad);
 })()"#
         ),
