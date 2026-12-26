@@ -209,6 +209,21 @@ fn an_incomplete_inspection_without_a_count_of_parts_says_no_number() {
 }
 
 #[test]
+fn there_are_never_more_parts_missing_than_there_are() {
+    let run = finished(
+        Completeness::Incomplete {
+            missing_parts: 5,
+            total_parts: 3,
+        },
+        Some(0),
+    );
+    assert_eq!(
+        said(&strip(&facts(&run)).status),
+        ("Incomplete", "5 of 5 parts missing")
+    );
+}
+
+#[test]
 fn the_bar_shows_only_during_a_run_and_never_fills_early() {
     let bar = |run: &Run| strip(&facts(run)).progress;
     let at = |done, total| bar(&running(Parts { done, total }));
@@ -261,6 +276,37 @@ fn the_cost_before_a_run_says_how_sure_it_is() {
 }
 
 #[test]
+fn during_a_run_the_cost_slot_shows_the_limit_of_that_run() {
+    let next_run = |run: &Run, limit_usd| {
+        strip(&StripFacts {
+            limit_usd,
+            ..facts(run)
+        })
+        .cost
+    };
+    for run in [running(PARTS), paused()] {
+        for limit_usd in [None, Some(7.0)] {
+            let detail = next_run(&run, limit_usd).detail;
+            assert_eq!(detail.as_deref(), Some("Limit $50.00"), "{run:?}");
+        }
+    }
+}
+
+#[test]
+fn an_amount_under_one_cent_is_never_shown_as_nothing() {
+    let spent = |spent_usd| Run::Running {
+        parts: PARTS,
+        spent_usd,
+        limit_usd: None,
+    };
+    let value = |run: &Run| strip(&facts(run)).cost.value;
+    assert_eq!(value(&spent(0.004)), "<$0.01 spent");
+    assert_eq!(value(&spent(0.0)), "$0.00 spent");
+    assert_eq!(value(&spent(0.01)), "$0.01 spent");
+    assert_eq!(value(&failed(Some(0.004))), "<$0.01");
+}
+
+#[test]
 fn a_cost_that_was_not_recorded_is_never_nothing() {
     let run = failed(None);
     assert_eq!(said(&strip(&facts(&run)).cost), ("Not recorded", ""));
@@ -299,8 +345,7 @@ fn a_project_that_is_ready_has_no_hold() {
     assert_eq!(holds(&READY), []);
 }
 
-/// Planted break 1 of the review: a project with no folder linked at all is held like one with
-/// some folders missing.
+/// A project with no folder linked at all is held like one with some folders missing.
 #[test]
 fn a_repository_that_is_not_linked_holds_the_start() {
     let with = |repos, readiness| {
@@ -352,7 +397,12 @@ fn every_hold_is_found_and_they_come_in_the_order_to_fix_them() {
 #[test]
 fn the_start_slot_counts_the_holds_before_a_run_and_with_results() {
     let two = [Hold::NoRepository, Hold::NoRules];
-    for run in [Run::NotRun, finished(Completeness::Complete, Some(0))] {
+    for run in [
+        Run::NotRun,
+        stopped(),
+        failed(None),
+        finished(Completeness::Complete, Some(0)),
+    ] {
         let start = |holds| {
             strip(&StripFacts {
                 holds,
@@ -383,6 +433,21 @@ fn an_earlier_inspection_cannot_be_started_from() {
     assert_eq!(said(&slots.start), ("Read only", "An earlier inspection"));
     assert_eq!(said(&slots.status), ("Finished", "24 Dec 2026"));
     assert_eq!(said(&slots.export), ("Clear", ""));
+    // Whatever state it is in.
+    for run in [
+        Run::NotRun,
+        running(PARTS),
+        paused(),
+        stopped(),
+        failed(None),
+        finished(MISSING_3, None),
+    ] {
+        let slots = strip(&StripFacts {
+            read_only: true,
+            ..facts(&run)
+        });
+        assert_eq!(said(&slots.start), ("Read only", "An earlier inspection"));
+    }
 }
 
 #[test]
