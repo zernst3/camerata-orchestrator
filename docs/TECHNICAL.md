@@ -10821,21 +10821,26 @@ model at one line. Two rows collapse only when all of these hold:
    place too. `dedup_findings_keep_max_severity` keeps to the same.
 4. Their kinds may merge (`kinds_merge_compatible`): a row held for review is never folded into an
    asserted one and an informational row is never folded into a defect. Two secret rows must be the
-   same credential (`same_credential`), because a collapse lets one decision dispose of both.
+   same credential (`same_credential`), because a collapse lets one decision dispose of both. Standing on
+   one line shows that only when that line was named for both, not when a row was moved there; then the
+   quotes have to show the same credential.
 5. Both are eligible: a real line (not 0), `located` (the quoted code is in the file,
    `mark_located`) and not informational.
 
 A check's row and a reviewer's row of the same rule are also joined by the lines the reviewer names
 (`review_tree/check_and_reviewer.rs`), because a reviewer often quotes several lines, and
 such a row is not `located`. Its quote is looked up first, as the evidence check does it later: a row whose
-quote is not in the file at its place (invented, or with parts left out) stays a row of its own, so the
-evidence check holds it. The two become one when the check's line is the reviewer's own line, or
-the only place of that check inside the lines the reviewer's row covers (`finder-end-line`, which stays on
-the row through the step that holds bookkeeping aside). Condition 4 holds here too. Two secrets off the
+quote is not in the file at its place stays a row of its own, so the evidence check holds it. The two
+become one when the check's line is the reviewer's own line, or the only place of that check inside the
+lines the reviewer named (`finder-start-line` and `finder-end-line`, which stay on the row through the step
+that holds bookkeeping aside). A row that was moved to where its quote starts has no line of its own here:
+it is joined only to the one place of the check among the lines it named, together with the first line of its
+quote when that is at most `EVIDENCE_WINDOW_LINES` lines away. A row whose quote stands further off, outside
+the lines it named, is joined to nothing by this step. Condition 4 holds here too. Two secrets off the
 same line need the same credential, and two quotes that show different credentials are not joined by this
-step on the same line either. Off the same line, rows whose detectors named different objects stay apart. A check's row takes in one
-reviewer's row this way, so two statements of the reviewer stay two. Lines that are only near each other,
-and not covered, are not enough.
+step on the same line either. Off the same line, rows whose detectors named different objects stay apart. A
+check's row takes in one reviewer's row this way, so two statements of the reviewer stay two. Lines that are
+only near each other, and not covered, are not enough.
 
 Rows are bucketed by repo, file and family first; inside a bucket a row is compared with at most
 `MAX_FOLLOWERS` (64) later rows inside the line window, so a hostile pile of rows stays linear. A miss

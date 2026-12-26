@@ -6,9 +6,10 @@ use super::mapping::ToolMap;
 use crate::ai_audit::agent_finder::reply::{
     FINDER_END_LINE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
 };
-use crate::ai_audit::HEADLINE_SEP;
+use crate::ai_audit::{resolve_finding_lines, told_line, HEADLINE_SEP};
+use crate::conventions::row_range;
 use crate::onboard::evidence_check::{
-    verify_evidence, EVIDENCE_UNVERIFIED_CAPTURE, MODEL_WRITTEN_CAPTURE,
+    verify_evidence, EVIDENCE_UNVERIFIED_CAPTURE, MODEL_WRITTEN_CAPTURE, QUOTE_MOVED_FROM_CAPTURE,
 };
 use crate::onboard::Finding;
 
@@ -259,4 +260,118 @@ fn two_secrets_are_one_row_only_when_they_are_the_same_credential() {
     // Another credential, wherever the reviewer puts it.
     assert_eq!(rows(12, &other), 2);
     assert_eq!(rows(14, &other), 2);
+}
+
+/// The reviewer's rows as its own stage hands them on: moved to where their quote starts first.
+fn collapsed_after_the_move(
+    files: &[(String, String)],
+    checks: Vec<Finding>,
+    mut reviewers: Vec<Finding>,
+) -> CollapseOutcome {
+    resolve_finding_lines(&mut reviewers, files);
+    collapsed_in(files, checks, reviewers)
+}
+
+/// How many rows are left of checks on `lines` and one row of the reviewer that names the lines
+/// `from` to `to` and quotes two lines from `quoted` on.
+fn rows_left(lines: &[usize], (from, to): (usize, usize), quoted: usize) -> usize {
+    let checks = lines.iter().map(|&line| check(SQL, line)).collect();
+    let reviewers = vec![reviewer(SQL, from, to, &two_lines(quoted))];
+    collapsed_after_the_move(&file(), checks, reviewers)
+        .rows
+        .len()
+}
+
+#[test]
+fn a_moved_row_is_not_joined_to_the_check_on_the_first_line_of_its_quote() {
+    for named in [(2, 4), (20, 20)] {
+        assert_eq!(rows_left(&[14], named, 14), 2, "{named:?}");
+    }
+    // Nor to the check on the line it named, whose code it does not quote.
+    assert_eq!(rows_left(&[4], (4, 4), 14), 2);
+}
+
+#[test]
+fn a_moved_row_is_joined_by_the_lines_it_named() {
+    // The quote starts far down inside the named lines; the check is above it, or on it.
+    assert_eq!(rows_left(&[8], (5, 18), 11), 1);
+    assert_eq!(rows_left(&[11], (5, 18), 11), 1);
+    // The quote starts just below or above the named line.
+    assert_eq!(rows_left(&[14], (14, 14), 16), 1);
+    assert_eq!(rows_left(&[14], (14, 16), 11), 1);
+    // With a check on the named line and one on the quote, either may be meant.
+    assert_eq!(rows_left(&[14, 16], (14, 14), 16), 3);
+    assert_eq!(rows_left(&[5, 11], (5, 18), 11), 3);
+}
+
+/// Another object is another problem, also on the line a moved row now stands on.
+#[test]
+fn a_moved_row_about_another_object_stays_apart() {
+    let about = |mut f: Finding, table: &str| {
+        f.captures.insert("table".to_string(), table.to_string());
+        f
+    };
+    let on_orders = about(check(SQL, 11), "orders");
+    let on_cities = about(reviewer(SQL, 5, 18, &two_lines(11)), "cities");
+    let out = collapsed_after_the_move(&file(), vec![on_orders], vec![on_cities]);
+    assert_eq!(out.rows.len(), 2);
+}
+
+#[test]
+fn the_joined_row_covers_all_the_lines_a_moved_row_named_and_was_not_moved_itself() {
+    let reviewers = vec![reviewer(SQL, 5, 18, &two_lines(11))];
+    let rows = collapsed_after_the_move(&file(), vec![check(SQL, 8)], reviewers).rows;
+    assert_eq!((rows.len(), rows[0].line), (1, 8));
+    assert_eq!(row_range(&rows[0]), (5, 18));
+    assert_eq!(told_line(&rows[0]), 8);
+    assert!(!rows[0].captures.contains_key(QUOTE_MOVED_FROM_CAPTURE));
+    assert_eq!(rows[0].flagged_by[0].line, 11);
+}
+
+/// Where a moved row stands says nothing about which secret it is about.
+#[test]
+fn a_moved_row_about_a_secret_goes_by_the_value_it_shows() {
+    // A password leaves no part of itself, so nothing shows that two of them are one.
+    let password = "const mailPassword = \"\u{2026} (14 chars)\";";
+    for (code, left) in [(ONE_KEY, 1), (password, 2)] {
+        let text: String = (1..=20)
+            .map(|n| match n {
+                14 => format!("    {code}\n"),
+                _ => format!("    {}\n", line_text(n)),
+            })
+            .collect();
+        let files = [(PATH.to_string(), text)];
+        let mut on_line = check(SECRETS, 14);
+        on_line.snippet = code.to_string();
+        let quote = format!("{code}\n{}", line_text(15));
+        let reviewers = vec![reviewer(SECRETS, 5, 18, &quote)];
+        let out = collapsed_after_the_move(&files, vec![on_line], reviewers);
+        assert_eq!(out.rows.len(), left, "{code}");
+    }
+}
+
+/// Two rows of one title, named at two lines, whose quotes start at one line.
+#[test]
+fn two_moved_rows_that_show_two_secrets_stay_two() {
+    let text: String = (1..=20)
+        .map(|n| match n {
+            15 => format!("    {ONE_KEY}\n"),
+            16 => format!("    {OTHER_KEY}\n"),
+            _ => format!("    {}\n", line_text(n)),
+        })
+        .collect();
+    let files = [(PATH.to_string(), text)];
+    let first = format!("{}\n    {ONE_KEY}", line_text(14));
+    let second = format!("{}\n...\n    {OTHER_KEY}", line_text(14));
+    let rows = vec![
+        reviewer(SECRETS, 2, 2, &first),
+        reviewer(SECRETS, 20, 20, &second),
+    ];
+    let mut moved = rows.clone();
+    resolve_finding_lines(&mut moved, &files);
+    assert!(moved.iter().all(|f| f.line == 14), "{moved:#?}");
+    // The step on the finished rows, where a quote with a gap counts as in the file.
+    moved.iter_mut().for_each(|f| f.located = true);
+    let out = collapse_identical_in(moved, &ToolMap::builtin(), &files);
+    assert_eq!(out.rows.len(), 2);
 }

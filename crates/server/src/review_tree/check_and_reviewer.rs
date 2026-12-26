@@ -12,6 +12,8 @@
 //! - a row whose quote is not in the file where the row stands is joined to nothing: the evidence
 //!   check holds it for a person, and folded into a check's row its words and its severity would
 //!   pass unseen ([`crate::onboard::evidence_check::quotes_are_found`]);
+//! - a row that was moved to where its quote starts goes by the lines the reviewer named
+//!   ([`lines_covered`]): the line it stands on now is not one the reviewer named;
 //! - a row that covers several places the check reports is joined to none of them, unless it stands
 //!   on the line of one;
 //! - a check's row takes in one row of the reviewer here, never a second one;
@@ -26,20 +28,25 @@ use std::collections::{BTreeMap, HashSet};
 use super::collapse::UnionFind;
 use super::mapping::is_external_tool_row;
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_BUSINESS_CAPTURE, FINDER_END_LINE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
+    FINDER_BUSINESS_CAPTURE, FINDER_END_LINE_CAPTURE, FINDER_START_LINE_CAPTURE,
+    FINDER_UNSURE_WHY_CAPTURE, FINDER_WHY_CAPTURE,
 };
 use crate::ai_audit::{
     credential_fingerprints, finding_origin, is_secret_rule, kind_actionability_rank,
     kinds_merge_compatible, normalized_capture_values, same_credential, shared_captured_object,
-    title_and_explanation, Origin, HEADLINE_SEP,
+    title_and_explanation, told_line, Origin, HEADLINE_SEP,
 };
 use crate::conventions::row_range;
-use crate::onboard::evidence_check::{is_marked_model_written, quotes_are_found};
+use crate::onboard::evidence_check::{
+    is_marked_model_written, quotes_are_found, EVIDENCE_WINDOW_LINES,
+};
 use crate::onboard::Finding;
 
 /// What a reviewer's row says beside its title and explanation. The row that takes it in keeps
-/// these where it has none of its own.
+/// these where it has none of its own. The line a moved row was named at is not among them: the
+/// check's row was never moved.
 pub(crate) const REVIEWER_WORDS_CAPTURES: &[&str] = &[
+    FINDER_START_LINE_CAPTURE,
     FINDER_END_LINE_CAPTURE,
     FINDER_WHY_CAPTURE,
     FINDER_BUSINESS_CAPTURE,
@@ -54,12 +61,33 @@ fn may_join(f: &Finding) -> bool {
     f.all_calls.is_none() && f.line != 0 && kind_actionability_rank(f) != 0
 }
 
+/// Whether a row still stands on the line the reviewer named. One that was moved to where its quote
+/// starts has no line of its own.
+fn is_on_its_line(reviewers: &Finding) -> bool {
+    told_line(reviewers) == reviewers.line
+}
+
+/// The lines a check's row may stand on to be one with a row of the reviewer: the lines the
+/// reviewer named, with the first line of the quote when it starts close to them. `None` when the
+/// quote stands further off, so the row's own two places do not agree.
+fn lines_covered(reviewers: &Finding) -> Option<(usize, usize)> {
+    let (from, to) = row_range(reviewers);
+    let told = told_line(reviewers);
+    if is_on_its_line(reviewers) || from == told {
+        return Some((from, to));
+    }
+    // The end line was moved along with the line.
+    let told_end = told + (to - reviewers.line);
+    (told.abs_diff(reviewers.line) <= EVIDENCE_WINDOW_LINES)
+        .then(|| (told.min(reviewers.line), told_end.max(reviewers.line)))
+}
+
 /// Whether the row of a check and a row of the reviewer that covers its line are one problem.
 fn is_one_problem(check: &Finding, reviewers: &Finding) -> bool {
     if !kinds_merge_compatible(check, reviewers) {
         return false;
     }
-    let on_its_line = check.line == reviewers.line;
+    let on_its_line = check.line == reviewers.line && is_on_its_line(reviewers);
     if is_secret_rule(&check.rule_id) {
         return same_credential(check, reviewers) && !shows_another_credential(check, reviewers);
     }
@@ -118,9 +146,10 @@ pub(super) fn join_checks_and_reviewers(
         checks.sort_by_key(|&i| (findings[i].line, i));
         // A row on the check's own line comes before one that only covers it.
         let on_a_line = |i: usize| {
-            checks
-                .binary_search_by_key(&findings[i].line, |&c| findings[c].line)
-                .is_ok()
+            is_on_its_line(&findings[i])
+                && checks
+                    .binary_search_by_key(&findings[i].line, |&c| findings[c].line)
+                    .is_ok()
         };
         reviewers.sort_by_key(|&i| (!on_a_line(i), findings[i].line, i));
         let mut with_check: HashSet<usize> = checks.iter().map(|&i| uf.find(i)).collect();
@@ -132,14 +161,17 @@ pub(super) fn join_checks_and_reviewers(
             if with_check.contains(&root) || !quoted.contains(&r) {
                 continue;
             }
-            let (from, to) = row_range(&findings[r]);
-            let first = checks.partition_point(|&c| findings[c].line < from);
-            let last = checks.partition_point(|&c| findings[c].line <= to);
-            let on_its_line = checks.partition_point(|&c| findings[c].line <= from);
+            let Some((from, to)) = lines_covered(&findings[r]) else {
+                continue;
+            };
+            let up_to = |line: usize| checks.partition_point(|&c| findings[c].line <= line);
+            let before = |line: usize| checks.partition_point(|&c| findings[c].line < line);
             // The checks on its own line; without one, the only one it covers.
-            let candidates = match (&checks[first..on_its_line], &checks[first..last]) {
-                ([], [only]) => std::slice::from_ref(only),
-                (on_line, _) => on_line,
+            let own = findings[r].line;
+            let candidates = match &checks[before(from)..up_to(to)] {
+                [only] => std::slice::from_ref(only),
+                _ if on_a_line(r) => &checks[before(own)..up_to(own)],
+                _ => &[],
             };
             let about = candidates.iter().copied().find(|&check| {
                 !with_reviewer.contains(&uf.find(check))

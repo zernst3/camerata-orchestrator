@@ -5995,6 +5995,10 @@ mod tests {
                 "Fix it.",
             ),
             (evidence_check::QUOTE_MOVED_FROM_CAPTURE, "24"),
+            (
+                crate::ai_audit::agent_finder::reply::FINDER_START_LINE_CAPTURE,
+                "24",
+            ),
         ] {
             f.captures.insert(k.to_string(), v.to_string());
         }
@@ -6008,6 +6012,9 @@ mod tests {
             .contains_key(crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE));
         // The collapse after it reads the line a moved row was named at.
         assert_eq!(crate::ai_audit::told_line(&rows[0]), 24);
+        // And the first line of all the lines such a row covers.
+        rows[0].line = 30;
+        assert_eq!(crate::conventions::row_range(&rows[0]), (24, 30));
         assert!(
             !rows[0]
                 .captures
