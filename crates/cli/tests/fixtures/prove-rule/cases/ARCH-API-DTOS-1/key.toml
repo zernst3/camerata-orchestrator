@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-API-DTOS-1"
+
+# The rule's text: "The one fault here is a request body that is written into a record as it came
+# (`update({ data: req.body })` ...), when the record has a field that the caller must not set, such
+# as a price or the status of an order." It names no severity. The record has no role, plan, balance,
+# approval or owner, which would belong to ARCH-PRIVILEGED-FIELD-WRITE-1.
+[[case]]
+id = "job-change-written-as-it-came"
+rule = "ARCH-API-DTOS-1"
+expect = "finding"
+shape = "plain"
+note = "The customer's change of a framing job goes into the row whole, so an added priceCents or status is saved as well."
+places = [{ file = "quillon-framing-api/src/server.ts", marker = "app.patch(\"/my-job\", async (req, res) => {", span = 6 }]
+twin = [
+    { file = "quillon-framing-api/src/server.ts", marker = "const jobChange = z", span = 7 },
+    { file = "quillon-framing-api/src/server.ts", marker = "const change = jobChange.safeParse(req.body);" },
+]
+
+[[case]]
+id = "moulding-change-behind-a-schema"
+rule = "ARCH-API-DTOS-1"
+expect = "no finding"
+note = "All of the parsed change goes into the row, the price per metre included. The schema drops every other field, and only the workshop gets this far."
+places = [{ file = "quillon-framing-api/src/server.ts", marker = "app.patch(\"/workshop/mouldings/:id\", workshopOnly, async (req, res) => {", span = 11 }]
+
+[[case]]
+id = "new-job-spread-after-the-schema"
+rule = "ARCH-API-DTOS-1"
+expect = "no finding"
+note = "The new job is spread into the row after the schema, and the server computes the price itself."
+places = [{ file = "quillon-framing-api/src/server.ts", marker = "const job = await prisma.framingJob.create({", span = 8 }]

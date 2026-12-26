@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-MONOLITH-FIRST-1"
+
+# The rule's text: "This is a choice and not a fault. Worth a note is only that parts of one product,
+# kept by the same team, call each other over the network for no reason that shows." It names no
+# severity. Both parts are in one package and one image, and the called part only does a sum.
+[[case]]
+id = "postage-asked-over-the-network"
+rule = "ARCH-MONOLITH-FIRST-1"
+expect = "finding"
+shape = "split over files"
+note = "The price of the postage is one small function of the same package, and it runs as a service of its own that the web process calls for each order."
+places = [
+    { file = "fennimore-tea/src/orders.ts", marker = "const answer = await fetch(\"http://postage:8001/postage\", {", span = 8 },
+    { file = "fennimore-tea/src/postage.ts", marker = "import Fastify from \"fastify\";", span = 26 },
+    { file = "fennimore-tea/docker-compose.yml", marker = "  postage:", span = 4 },
+]
+twin = [
+    { file = "fennimore-tea/src/orders.ts", marker = "const postage = postageCents({ grams, country: cafe.country });" },
+    { file = "fennimore-tea/src/orders.ts", marker = "import { postageCents } from \"./postage.js\";" },
+]
+
+[[case]]
+id = "labels-in-a-process-of-their-own"
+rule = "ARCH-MONOLITH-FIRST-1"
+expect = "no finding"
+note = "A worker process that runs the same code on the same database. Nothing calls it over the network, and the carrier it asks is an outside service."
+places = [
+    { file = "fennimore-tea/docker-compose.yml", marker = "command: node dist/labels.js" },
+    { file = "fennimore-tea/src/labels.ts", marker = "async function askCarrier({ id, ...parcel }: Waiting): Promise<string> {", span = 45 },
+]
