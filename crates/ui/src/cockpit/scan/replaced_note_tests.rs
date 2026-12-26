@@ -151,6 +151,7 @@ fn undo_words(html: &str) -> Option<String> {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn confirm_all_on_a_rule_header_says_how_many_rows_replace_an_earlier_decision() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let server = MockServer::start().await;

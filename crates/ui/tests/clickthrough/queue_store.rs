@@ -99,6 +99,7 @@ fn open_queue(seed: Seed) -> Stack {
 
 /// From the Projects home to the saved results' Queue.
 pub fn go_to_the_queue(stack: Stack) -> Stack {
+    stack.show_old_screens();
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
@@ -428,6 +429,7 @@ fn the_decision_buttons_stay_where_they_are_when_the_pane_takes_the_focus() {
 #[test]
 fn the_decision_buttons_of_review_stay_where_they_are_when_the_keys_go_off() {
     let stack = Stack::open(Seed::Base);
+    stack.show_old_screens();
     stack.set_window(1000, 900);
     let top = |button: &str| {
         stack.js_string(&format!(

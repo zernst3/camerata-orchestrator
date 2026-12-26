@@ -9,7 +9,7 @@ use camerata_api_types::decisions::Decision;
 use camerata_api_types::review_view::DecisionView;
 
 use super::state::{TreeRef, TreeState};
-use super::views::{visible_in, StateTab};
+use super::views::visible_in;
 use crate::triage::TriageState;
 
 /// What a decision key says when the row under the cursor has left the table.
@@ -52,11 +52,11 @@ impl TreeState {
         }
     }
 
-    /// The decision is on the row, but the hold and the marks that keep it under the Held tab or a
-    /// chip are the server's to change. Under a state tab, or with nothing narrowed, the decision
+    /// The decision is on the row, but the hold and the marks that keep it under the Held filter or
+    /// a chip are the server's to change. Under a state tab, or with nothing narrowed, the decision
     /// alone says whether the row stays.
     fn cursor_row_settling(&self) -> bool {
-        (self.view.tab == StateTab::Held || !self.view.chips.is_empty())
+        self.view.follows_the_server()
             && matches!(&self.cursor, Some(TreeRef::Site { key, .. }) if self.settling.contains(key))
     }
 

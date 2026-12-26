@@ -1375,7 +1375,7 @@ impl InspectionPlace {
     pub fn shows(self) -> (&'static str, &'static str) {
         match self {
             Self::Main => INSPECTION.shows,
-            Self::ReviewFindings => (".triage-tab", "Tree"),
+            Self::ReviewFindings => (REVIEW_SHOWS, ""),
             Self::ClientPackage => (".audit-export-panel", "Prepared by"),
             Self::SavedInspections => (".saved-inspections", ""),
             Self::Schedule => (SCHEDULE_SHOWS, ""),
@@ -1385,6 +1385,20 @@ impl InspectionPlace {
         }
     }
 }
+
+/// What says that the review of an inspection is read: the gear on its strip, or the lane tabs of
+/// the old screens ([`Stack::show_old_screens`]).
+pub const REVIEW_SHOWS: &str = "[data-control='review-settings'], #review-lane-tree";
+/// The Escalated filter of the one table (it was the Escalations lane).
+#[allow(dead_code)]
+pub const ESCALATED_CHIP: &str = "[data-chip='escalated']";
+const ENGINE_CHIP: &str = "[data-chip='engine-check']";
+
+/// The file in the log folder whose presence asks the page for the old screens.
+const OLD_SCREENS: &str = "old-screens";
+/// The button of the Inspection page that shows the one table (**Queue**; **Review** on the old
+/// screens).
+const REVIEW_OPEN: &str = "#review-open";
 
 /// The Schedule health view's first row.
 const SCHEDULE_SHOWS: &str = "[data-control='scheduler-entry-sentence']";
@@ -1822,6 +1836,8 @@ impl Stack {
         let lv_child = liveview
             .env("CAMERATA_UNDO_CLOCK_FILE", &undo_clock)
             .env("CAMERATA_REVIEW_CLOCK_FILE", &review_clock)
+            // Not there until a test asks for the old screens ([`Stack::show_old_screens`]).
+            .env("CAMERATA_OLD_SCREENS_FILE", logs.path().join(OLD_SCREENS))
             .env(
                 "CAMERATA_BFF_URL",
                 format!("http://127.0.0.1:{}", proxy.port),
@@ -1918,13 +1934,13 @@ impl Stack {
         self.install_helpers();
         match self.mount {
             Mount::Review => {
-                self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+                self.wait_text(REVIEW_SHOWS, "");
                 self.settle(before, &["/review/tree"]);
             }
             // The Tree keeps reading sites for as long as the inspection is big: it never goes
             // quiet, so the test waits on what it expects instead.
             Mount::ReviewStreaming => {
-                self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
+                self.wait_text(REVIEW_SHOWS, "");
             }
             Mount::App | Mount::AppProcess => {
                 self.wait_for_screen(&PROJECTS_HOME);
@@ -2030,6 +2046,67 @@ impl Stack {
         self.wait_for_screen(screen);
     }
 
+    /// From here on the page draws the screens the one table replaced (#1624): the lane tabs, the
+    /// Review button and the old findings table. For the tests of their code, which stays until
+    /// the one table has taken over the last of it. Call it before the review shows; a page that
+    /// is the review alone is loaded again.
+    #[allow(dead_code)]
+    pub fn show_old_screens(&self) {
+        std::fs::write(self._logs.path().join(OLD_SCREENS), "").expect("the old screens file");
+        if matches!(self.mount, Mount::Review | Mount::ReviewStreaming) {
+            self.load_page();
+        }
+    }
+
+    /// Put the table's **Engine Check** filter on or off: with it on, the cards of the sample are
+    /// beside the table.
+    #[allow(dead_code)]
+    pub fn engine_check(&self, on: bool) {
+        self.wait_text(ENGINE_CHIP, "");
+        let pressed = format!("[...document.querySelectorAll({})].some(e => e.getAttribute('aria-pressed') === 'true')", js_str(ENGINE_CHIP));
+        if self.js_bool(&pressed) != on {
+            self.click(ENGINE_CHIP, "");
+        }
+        self.wait_reads("the Engine Check filter", &pressed, on);
+    }
+
+    /// Open the review settings with the gear and wait for their fields.
+    #[allow(dead_code)]
+    pub fn open_review_settings(&self) {
+        self.click("[data-control='review-settings']", "");
+        self.wait_for("the settings", "T.count('#rs-rate') === 1");
+    }
+
+    /// Press one of the buttons above the one table (**Queue**, **Conventions** and the others)
+    /// and wait for it to be the one that is on.
+    #[allow(dead_code)]
+    pub fn show_view(&self, label: &str) {
+        let button = format!(".kind-switch [data-kind='{label}']");
+        self.click(&button, "");
+        self.wait_text(&format!("{button}[aria-pressed='true']"), "");
+    }
+
+    /// The number on one of the buttons above the one table.
+    #[allow(dead_code)]
+    pub fn view_count(&self, label: &str) -> u64 {
+        let text = self.text(&format!(
+            ".kind-switch [data-kind='{label}'] .triage-tab-count"
+        ));
+        text.trim()
+            .replace(',', "")
+            .parse()
+            .unwrap_or_else(|_| panic!("the number on {label}: {text:?}"))
+    }
+
+    /// The labels of the buttons above the one table, in order.
+    #[allow(dead_code)]
+    pub fn view_labels(&self) -> Vec<String> {
+        self.js_string("T.all('.kind-switch [data-kind]').map(e => e.dataset.kind).join('|')")
+            .split('|')
+            .map(ToString::to_string)
+            .collect()
+    }
+
     /// Open the review shell on the inspection that has just finished (the **Review** button of
     /// the finished run) and wait for its tree to draw (#1192).
     pub fn open_review(&self) {
@@ -2041,16 +2118,24 @@ impl Stack {
     /// read, and may hold no row.
     #[allow(dead_code)]
     pub fn open_review_even_empty(&self) {
+        // The page opens on the Queue, so its table may be read already: a press on the button
+        // that is on reads nothing again.
+        let shown = format!("T.count({}) > 0", js_str(REVIEW_SHOWS));
+        let reads: &[&str] = if self.js_bool(&shown) {
+            &[]
+        } else {
+            &["/review/tree"]
+        };
         let before = self.mark();
-        self.click("#review-open", "Review");
-        self.wait_text(".triage-tab", "Tree");
-        self.settle(before, &["/review/tree"]);
+        self.click(REVIEW_OPEN, "");
+        self.wait_text(REVIEW_SHOWS, "");
+        self.settle(before, reads);
     }
 
     /// [`Self::open_review`] while the server is away: nothing is read, so nothing is waited for.
     #[allow(dead_code)]
     pub fn open_review_without_the_server(&self) {
-        self.click("#review-open", "Review");
+        self.click(REVIEW_OPEN, "");
     }
 
     /// [`Self::open_review`] by keyboard.
@@ -2112,11 +2197,14 @@ impl Stack {
     #[allow(dead_code)]
     pub fn mark_findings_export(&self, mark: &str) -> bool {
         self.js_bool(&format!(
-            "(() => {{ const bar = [...document.querySelectorAll('.findings-toolbar')]\
+            "(() => {{ const one = document.querySelector('[data-control=\"review-export-csv\"]'); \
+             if (one) {{ one.setAttribute('data-test', {}); return true; }} \
+             const bar = [...document.querySelectorAll('.findings-toolbar')]\
              .find(b => !b.querySelector({})); if (!bar) return false; \
              const btn = [...bar.querySelectorAll('button')]\
              .find(b => b.textContent.trim() === 'Export CSV'); if (!btn) return false; \
              btn.setAttribute('data-test', {}); return true; }})()",
+            js_str(mark),
             js_str(RUN_INSPECTION),
             js_str(mark)
         ))
@@ -2238,7 +2326,9 @@ impl Stack {
             InspectionPlace::Schedule if !schedule_shows => {
                 self.click(SCHEDULE_TOGGLE, "Schedule health");
             }
-            InspectionPlace::ReviewFindings if !self.js_bool("T.has('.triage-tab', 'Tree')") => {
+            InspectionPlace::ReviewFindings
+                if !self.js_bool(&format!("T.count({}) > 0", js_str(REVIEW_SHOWS))) =>
+            {
                 self.open_review();
             }
             _ => {}
@@ -2322,7 +2412,7 @@ impl Stack {
     pub fn wait_for_review_reporting(&self, report: impl FnOnce(&Self) -> String) {
         self.wait_for_reporting(
             "the run to end and Review to show",
-            "T.has('#review-open', 'Review')",
+            "T.count('#review-open') > 0",
             report,
         );
     }
@@ -3129,8 +3219,9 @@ impl Strip {
                 ["Ignored", n] => s.ignored = num(n),
                 ["FP", n] => s.false_positive = num(n),
                 ["Tech", "debt", n] => s.tech_debt = num(n),
-                ["Merged", n] => s.merged = num(n),
-                ["Held", n] => s.held = num(n),
+                // The strip's buttons follow its last number.
+                ["Merged", n, ..] => s.merged = num(n),
+                ["Held", n, ..] => s.held = num(n),
                 _ => {}
             }
         }

@@ -41,14 +41,12 @@ fn the_review_strip_states_the_tasks_the_server_counts_on_every_lane() {
         "the strip counts Fixes: {strip}"
     );
 
-    // The headline sits above every lane, so switching lanes keeps it.
-    for lane in ["Escalations", "Flat view", "Tree"] {
-        stack.click(".triage-tab", lane);
-        stack.wait_for(
-            lane,
-            &format!("T.has('.triage-tab.active', {})", support::js_str(lane)),
-        );
-        assert_eq!(headline(&stack), want, "on the {lane} lane");
-    }
+    // The headline sits above the table, so its filters and the settings keep it.
+    stack.click(support::ESCALATED_CHIP, "");
+    assert_eq!(headline(&stack), want, "with the Escalated filter on");
+    stack.engine_check(true);
+    assert_eq!(headline(&stack), want, "with the Engine Check cards");
+    stack.open_review_settings();
+    assert_eq!(headline(&stack), want, "with the settings open");
     stack.assert_shell_counts(&stack.strip());
 }

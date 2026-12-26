@@ -45,6 +45,10 @@ pub enum OrderPreset {
     ByRule,
     /// One flat list, the worst findings first.
     CriticalFirst,
+    /// One flat list in the review table's own order (#1624). Only the one table offers it, so
+    /// it is not in [`OrderPreset::ALL`]; the old Queue draws a draft that has it as its curated
+    /// order without groups.
+    Flat,
 }
 
 /// Read from the draft leniently ([`crate::lenient`]): a preset a newer build wrote, which this
@@ -68,7 +72,7 @@ pub enum Grouping {
 }
 
 impl OrderPreset {
-    /// Every preset, in the order the select lists them.
+    /// Every preset the old Queue's select lists, in its order.
     pub const ALL: [OrderPreset; 4] = [
         OrderPreset::Curated,
         OrderPreset::ByFile,
@@ -83,6 +87,7 @@ impl OrderPreset {
             OrderPreset::ByFile => "By file",
             OrderPreset::ByRule => "By rule",
             OrderPreset::CriticalFirst => "Critical first",
+            OrderPreset::Flat => "Flat",
         }
     }
 
@@ -93,12 +98,16 @@ impl OrderPreset {
             OrderPreset::ByFile => "by_file",
             OrderPreset::ByRule => "by_rule",
             OrderPreset::CriticalFirst => "critical_first",
+            OrderPreset::Flat => "flat",
         }
     }
 
     /// The preset an option value names; `None` for anything else.
     pub fn from_key(key: &str) -> Option<OrderPreset> {
-        Self::ALL.into_iter().find(|p| p.key() == key)
+        Self::ALL
+            .into_iter()
+            .chain([OrderPreset::Flat])
+            .find(|p| p.key() == key)
     }
 
     /// What the table is grouped by under this preset.
@@ -106,7 +115,7 @@ impl OrderPreset {
         match self {
             OrderPreset::Curated | OrderPreset::ByRule => Grouping::RuleThenFile,
             OrderPreset::ByFile => Grouping::FileThenRule,
-            OrderPreset::CriticalFirst => Grouping::Flat,
+            OrderPreset::CriticalFirst | OrderPreset::Flat => Grouping::Flat,
         }
     }
 
@@ -123,6 +132,7 @@ impl OrderPreset {
             OrderPreset::CriticalFirst => {
                 "Critical first: one flat list, worst severity first, no grouping".to_string()
             }
+            OrderPreset::Flat => "Flat: one list, no grouping".to_string(),
         }
     }
 
@@ -149,6 +159,7 @@ impl OrderPreset {
             OrderPreset::CriticalFirst => {
                 "One flat list with the worst findings first and no groups."
             }
+            OrderPreset::Flat => "One flat list and no groups.",
         }
     }
 }
@@ -163,7 +174,7 @@ fn enforced(f: &FindingView) -> u8 {
 pub fn compare(preset: OrderPreset, a: &FindingView, b: &FindingView) -> Ordering {
     let own = match preset {
         // The curated key is severity-led, so the flat cut is the same key ungrouped.
-        OrderPreset::Curated | OrderPreset::CriticalFirst => Ordering::Equal,
+        OrderPreset::Curated | OrderPreset::CriticalFirst | OrderPreset::Flat => Ordering::Equal,
         // The repo is part of a file's identity: `src/index.ts` in two repos is two files.
         OrderPreset::ByFile => (enforced(a), &a.repo, &a.path, &a.rule_id, a.line).cmp(&(
             enforced(b),
@@ -250,6 +261,16 @@ mod tests {
             keys(&order_findings(OrderPreset::Curated, &sample())),
             keys(&expected)
         );
+    }
+
+    /// The one table's flat order is saved in the same field and read back; the old Queue's list
+    /// does not offer it.
+    #[test]
+    fn the_flat_order_of_the_one_table_is_read_back_and_not_offered_by_the_old_queue() {
+        assert_eq!(OrderPreset::from_key("flat"), Some(OrderPreset::Flat));
+        let json = serde_json::to_string(&OrderPreset::Flat).unwrap();
+        assert_eq!(json, "\"flat\"");
+        assert!(!OrderPreset::ALL.contains(&OrderPreset::Flat));
     }
 
     #[test]

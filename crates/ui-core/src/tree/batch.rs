@@ -85,6 +85,12 @@ pub struct BatchPlan {
     /// flag (#1215). The request sends it, so the server refuses a decision over a member the
     /// screen never showed or a hold that changed since.
     pub seen: Vec<SeenMember>,
+    /// A node decision only: the critical, high and unsure rows it writes, in the group's order.
+    /// The prompt names each of them ([`super::unshown`]).
+    pub major: Vec<super::unshown::MajorRow>,
+    /// Rows of the node that belong under another button of the page (a convention, a rule the
+    /// code is split on): a triage decision made in the Queue never writes on them (#1624).
+    pub on_another_list: Vec<String>,
     /// The review timer's group (`review_timer::group_key`: repo and rule) of every member the
     /// plan read, by site key, so the rows a commit writes can be told to the timer (#1544).
     /// INTERNAL ONLY: never part of a request.
@@ -195,6 +201,7 @@ impl BatchPlan {
             .chain(&self.already_recorded)
             .chain(&self.decided_alone)
             .chain(&self.excluded_decided_alone)
+            .chain(&self.on_another_list)
             .cloned()
             .collect();
         out.sort();
@@ -241,6 +248,8 @@ pub fn batch_plan(
         by_name: None,
         hidden_by_view: 0,
         head_by_name: None,
+        major: Vec::new(),
+        on_another_list: Vec::new(),
         seen: rows
             .iter()
             .map(|r| SeenMember {
@@ -295,10 +304,38 @@ pub fn batch_plan(
             if row.held.is_some() {
                 plan.covers_needing_decision += 1;
             }
+            if row.needs_own_decision {
+                plan.major.push(super::unshown::MajorRow::of(row));
+            }
             plan.keys.push(row.site_key.clone());
         }
     }
     plan
+}
+
+/// Take the rows of another button's list out of the plan: the table the decision was made in
+/// does not show them, whatever its filters say, and a decision there is of another kind.
+pub fn leave_out_other_lists(
+    plan: &mut BatchPlan,
+    rows: &[SiteRow],
+    view: &super::views::ViewState,
+) {
+    let elsewhere: BTreeMap<&String, &SiteRow> = rows
+        .iter()
+        .filter(|r| !view.is_over(r))
+        .map(|r| (&r.site_key, r))
+        .collect();
+    let (out, keys) = std::mem::take(&mut plan.keys)
+        .into_iter()
+        .partition(|k| elsewhere.contains_key(k));
+    plan.keys = keys;
+    plan.on_another_list = out;
+    plan.major.retain(|m| !elsewhere.contains_key(&m.site_key));
+    for key in &plan.on_another_list {
+        let row = elsewhere[key];
+        plan.covers_needing_decision -= usize::from(row.held.is_some());
+        plan.ticked_included -= usize::from(is_outlier(row));
+    }
 }
 
 fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
@@ -406,6 +443,16 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
             " {} major or unsure {} covered by this decision.",
             thousands(n_cov),
             plural(n_cov, "row is", "rows are")
+        ));
+    }
+    let l = plan.on_another_list.len();
+    if l > 0 {
+        s.push_str(&format!(
+            " {} {} on another list and {} left as {}.",
+            thousands(l),
+            plural(l, "row is", "rows are"),
+            plural(l, "is", "are"),
+            plural(l, "it is", "they are")
         ));
     }
     let c = plan.carried_elsewhere;
@@ -1698,5 +1745,58 @@ mod tests {
         assert!(TreeUndo::for_site("x", TriageState::Ignored, 0)
             .all_timed_rows()
             .is_empty());
+    }
+
+    /// The critical, high and unsure rows a group decision writes are named in the plan, and a
+    /// row of another button's list is in neither the writing nor the names (#1624).
+    #[test]
+    fn the_plan_names_its_major_rows_and_leaves_the_rows_of_other_lists_alone() {
+        use super::super::views::ViewState;
+        use crate::triage::KindSurface;
+        let mut rows: Vec<SiteRow> = crate::tree::tests::data()
+            .rows
+            .iter()
+            .filter(|r| {
+                r.markers.is_empty()
+                    && r.decision.is_none()
+                    && r.held.is_none()
+                    && ViewState::over(KindSurface::Queue).is_over(r)
+            })
+            .take(3)
+            .cloned()
+            .collect();
+        assert_eq!(rows.len(), 3);
+        rows[0].needs_own_decision = true;
+        rows[1].needs_own_decision = true;
+        rows[1].kind = Some(
+            serde_json::from_value(serde_json::json!({
+                "kind": "convention_observed",
+                "convention_option_id": "o", "convention_label": "One way",
+            }))
+            .expect("a kind"),
+        );
+        let mut plan = batch_plan(
+            "sub:R/1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(plan.keys.len(), 3);
+        assert_eq!(plan.major.len(), 2);
+        leave_out_other_lists(&mut plan, &rows, &ViewState::over(KindSurface::Queue));
+        assert_eq!(plan.keys.len(), 2);
+        assert_eq!(plan.major.len(), 1);
+        assert_eq!(plan.major[0].site_key, rows[0].site_key);
+        assert_eq!(plan.except(), vec![rows[1].site_key.clone()]);
+        assert!(plan_sentence(&plan).contains("1 row is on another list and is left as it is."));
+        // A table with no button above it is over every row.
+        let mut all = batch_plan(
+            "sub:R/1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        leave_out_other_lists(&mut all, &rows, &ViewState::default());
+        assert_eq!(all.keys.len(), 3);
     }
 }

@@ -1,15 +1,14 @@
-//! The review shell (review UI spec section 4): the lane switcher and the progress strip above
-//! whichever lane is showing.
+//! The review shell (review UI spec section 4): the progress strip above the one table.
 //!
 //! ```text
-//! [ Tree 1,204 undecided ] [ Escalations 347 ] [ Engine Check 50 ] [ Flat view ] [ Settings ]
-//! Undecided 1,204 of 30,112 . Confirmed 27,900 . Ignored 600 . FP 310 . Tech debt 98 . Held 3
+//! Undecided 1,204 of 30,112 . Confirmed 27,900 . Ignored 600 . FP 310 . Tech debt 98 . Held 3  [gear]
 //! ```
 //!
 //! [`ReviewShell`] is props-only (the gallery renders it from fixtures); [`ReviewShellHost`] owns
-//! the lane and the shell read, and mounts the lane that is showing. The lanes other work orders
-//! build (Escalations, Engine Check) show their tab and say so until they land; the Flat view is
-//! the existing Queue, handed in as `flat`.
+//! the shell read and mounts the table. The escalations and the Engine Check are filters of that
+//! table (#1592), and the settings open above it from the gear or with `S`; the table stays
+//! mounted under them. The row of lane tabs they used to be is drawn only for the tests that ask
+//! for the old screens ([`super::old_screens`]).
 
 use camerata_api_types::review_view::{ReviewShellView, EARLIER_INSPECTION_READ_ONLY};
 use camerata_ui_core::tree::shell::{
@@ -20,6 +19,8 @@ use dioxus::prelude::*;
 
 use super::bff::open_project_id;
 use super::engine_check::EngineHost;
+use super::old_screens;
+use super::one_table::{ReviewPage, ReviewTimeDoor, ViewControl};
 use super::queue::{AppliedBudget, QueueHost};
 use super::review_settings::ReviewSettingsHost;
 use super::scan::AuditJobs;
@@ -47,15 +48,38 @@ pub(crate) const OPEN_LATEST: &str = "open-latest";
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OpenInspection(pub Signal<Option<String>>);
 
-/// The lane signal, provided by the host so a lane can switch to another with `1` to `5`.
+/// The `data-control` marks of the gear, of the settings it opens and of their Close.
+pub(crate) const REVIEW_SETTINGS: &str = "review-settings";
+pub(crate) const REVIEW_SETTINGS_PANEL: &str = "review-settings-panel";
+pub(crate) const REVIEW_SETTINGS_CLOSE: &str = "review-settings-close";
+
+/// The lane signal of the old screens, provided by the host so a lane can switch to another with
+/// `1` to `5`.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct LaneControl(pub Signal<Lane>);
 
-/// The shell: lane tabs, the strip, and the lane's body as `children`.
+/// The shell: the strip with the gear, and the table as `children`.
 #[component]
 pub(crate) fn ReviewShell(
     status: ViewStatus<ReviewShellView>,
+    /// The lane of the old screens that is on. It is read only with `lanes`.
+    #[props(default = Lane::Tree)]
     active: Lane,
+    /// Draw the old screens' row of lane tabs.
+    #[props(default)]
+    lanes: bool,
+    /// The settings are open (the gear is drawn pressed).
+    #[props(default)]
+    settings_open: bool,
+    /// The gear was pressed.
+    #[props(default)]
+    on_settings: Callback<()>,
+    /// The **Commands** button was pressed: the palette. `None` draws no button.
+    #[props(default)]
+    on_commands: Option<Callback<()>>,
+    /// The **Review time** button was pressed: the internal stats. `None` draws no button.
+    #[props(default)]
+    on_review_time: Option<Callback<()>>,
     #[props(default)] on_lane: Callback<Lane>,
     /// A key pressed on the tab row, as `(key, a modifier that claims it is held)`. The host runs
     /// it through `lane_for_key`.
@@ -80,9 +104,11 @@ pub(crate) fn ReviewShell(
             {
                 match &status {
                     ViewStatus::Loading => rsx! {
-                        div { class: "triage-switch",
-                            for lane in Lane::ALL {
-                                button { key: "{lane.slug()}", class: "triage-tab", disabled: true, "{lane.label()}" }
+                        if lanes {
+                            div { class: "triage-switch",
+                                for lane in Lane::ALL {
+                                    button { key: "{lane.slug()}", class: "triage-tab", disabled: true, "{lane.label()}" }
+                                }
                             }
                         }
                         p { class: "review-loading", "Loading the review" }
@@ -105,29 +131,31 @@ pub(crate) fn ReviewShell(
                                 }
                             }
                         }
-                        div {
-                            class: "triage-switch",
-                            role: "tablist",
-                            "aria-label": "Review lanes",
-                            onkeydown: move |e: KeyboardEvent| {
-                                let m = e.modifiers();
-                                let claimed = m.contains(Modifiers::CONTROL)
-                                    || m.contains(Modifiers::ALT)
-                                    || m.contains(Modifiers::META);
-                                on_tab_key.call((e.key().to_string(), claimed));
-                            },
-                            for tab in lane_tabs(&shell.lanes, active) {
-                                button {
-                                    key: "{tab.lane.slug()}",
-                                    id: "review-lane-{tab.lane.slug()}",
-                                    class: if tab.active { "triage-tab active" } else { "triage-tab" },
-                                    role: "tab",
-                                    "aria-selected": "{tab.active}",
-                                    title: "Press {tab.lane.digit()} to switch to {tab.lane.label()}",
-                                    onclick: move |_| on_lane.call(tab.lane),
-                                    "{tab.label} "
-                                    if let Some(count) = tab.count.clone() {
-                                        span { class: "triage-tab-count", "{count}" }
+                        if lanes {
+                            div {
+                                class: "triage-switch",
+                                role: "tablist",
+                                "aria-label": "Review lanes",
+                                onkeydown: move |e: KeyboardEvent| {
+                                    let m = e.modifiers();
+                                    let claimed = m.contains(Modifiers::CONTROL)
+                                        || m.contains(Modifiers::ALT)
+                                        || m.contains(Modifiers::META);
+                                    on_tab_key.call((e.key().to_string(), claimed));
+                                },
+                                for tab in lane_tabs(&shell.lanes, active) {
+                                    button {
+                                        key: "{tab.lane.slug()}",
+                                        id: "review-lane-{tab.lane.slug()}",
+                                        class: if tab.active { "triage-tab active" } else { "triage-tab" },
+                                        role: "tab",
+                                        "aria-selected": "{tab.active}",
+                                        title: "Press {tab.lane.digit()} to switch to {tab.lane.label()}",
+                                        onclick: move |_| on_lane.call(tab.lane),
+                                        "{tab.label} "
+                                        if let Some(count) = tab.count.clone() {
+                                            span { class: "triage-tab-count", "{count}" }
+                                        }
                                     }
                                 }
                             }
@@ -135,6 +163,11 @@ pub(crate) fn ReviewShell(
                         if is_empty_run(&shell.counts) {
                             if note_when_empty {
                                 p { class: "pane-empty", "{NO_INSPECTION}" }
+                            }
+                            if !lanes {
+                                div { class: "progress-strip review-strip-empty",
+                                    SettingsGear { open: settings_open, on_press: on_settings }
+                                }
                             }
                         } else {
                             div { class: "progress-strip review-strip", role: "group", "aria-label": "Review progress",
@@ -157,6 +190,28 @@ pub(crate) fn ReviewShell(
                                         separator: true,
                                     }
                                 }
+                                if let Some(open) = on_review_time {
+                                    button {
+                                        class: "btn-edit-sm progress-stats-btn",
+                                        "data-tour": camerata_ui_core::walkthrough::target::REVIEW_TIME,
+                                        title: "Internal review-time stats. Never part of an export.",
+                                        onclick: move |_| open.call(()),
+                                        "Review time"
+                                    }
+                                }
+                                if let Some(open) = on_commands {
+                                    button {
+                                        class: "btn-edit-sm",
+                                        id: super::palette::PALETTE_BUTTON_ID,
+                                        "data-tour": camerata_ui_core::walkthrough::target::SPEED_TOOLS,
+                                        title: "Open the command palette: every review action in one filtered list (Ctrl+K or Cmd+K).",
+                                        onclick: move |_| open.call(()),
+                                        "Commands"
+                                    }
+                                }
+                                if !lanes {
+                                    SettingsGear { open: settings_open, on_press: on_settings }
+                                }
                             }
                         }
                     },
@@ -167,13 +222,66 @@ pub(crate) fn ReviewShell(
     }
 }
 
+/// The gear at the end of the strip.
+#[component]
+fn SettingsGear(open: bool, on_press: Callback<()>) -> Element {
+    rsx! {
+        button {
+            "data-control": REVIEW_SETTINGS,
+            class: if open { "btn-edit-sm review-gear on" } else { "btn-edit-sm review-gear" },
+            "aria-expanded": "{open}",
+            title: "The review settings: the escalation rate and floor, the Engine Check sample (S)",
+            onclick: move |_| on_press.call(()),
+            span { "aria-hidden": "true", "\u{2699} " }
+            "Settings"
+        }
+    }
+}
+
+/// The settings, above the table and in its page: the table stays where it was. Escape or Close
+/// puts them away and gives the keyboard back to the table.
+#[component]
+fn SettingsPanel(on_close: Callback<()>) -> Element {
+    rsx! {
+        section {
+            class: "review-settings-panel",
+            "data-control": REVIEW_SETTINGS_PANEL,
+            "aria-label": "Review settings",
+            tabindex: "-1",
+            onmounted: move |e| {
+                spawn(async move {
+                    let _ = e.set_focus(true).await;
+                });
+            },
+            onkeydown: move |e: KeyboardEvent| {
+                e.stop_propagation();
+                if e.key() == Key::Escape {
+                    on_close.call(());
+                }
+            },
+            div { class: "review-settings-panel-head",
+                h3 { class: "node-title", "Review settings" }
+                button {
+                    class: "btn-edit-sm",
+                    "data-control": REVIEW_SETTINGS_CLOSE,
+                    title: "Close the settings (Esc)",
+                    onclick: move |_| on_close.call(()),
+                    "Close"
+                }
+            }
+            SettingsLane {}
+        }
+    }
+}
+
 /// The shell with its I/O, on the inspection [`OpenInspection`] names (the latest when there is
 /// none, or when the screen provides none). Opening another inspection mounts the shell afresh,
 /// with an api whose every read and write carries that inspection's id (#790).
 #[component]
 pub(crate) fn ReviewShellHost(
     project_id: String,
-    /// The existing Queue, shown in the Flat view lane.
+    /// What the old screens show in their Flat view lane.
+    #[props(default)]
     children: Element,
 ) -> Element {
     let own = use_signal(|| Option::<String>::None);
@@ -220,8 +328,15 @@ fn ShellOnInspection(
     use_context_provider(|| ShellRefresh(refresh));
     // A request from outside (the export panel's `open`) to show a site in the tree.
     let door = try_use_context::<DoorRequest>();
+    // The old screens' tabs, for the tests that ask for them. On the page there are none: the
+    // table is always on, and `lane` stays on it.
+    let lanes = use_hook(old_screens::on);
     let mut lane = use_signal(|| Lane::Tree);
-    use_context_provider(|| LaneControl(lane));
+    use_hook(move || {
+        if lanes {
+            provide_context(LaneControl(lane));
+        }
+    });
     // What the Settings lane last applied, for the queue's "Budget is now ..." banner.
     let mut applied = use_signal(|| Option::<EscalationBudgetOutcome>::None);
     use_context_provider(|| AppliedBudget(applied));
@@ -268,11 +383,43 @@ fn ShellOnInspection(
         load.call(());
     });
 
-    // A door from the export panel switches to the lane that owns what it opens: the tree for a
+    // What the shell and its table share: the settings above it, and the Engine Check sample.
+    let mut settings_open = use_signal(|| false);
+    let sampled = use_memo(move || {
+        let read = shell.read();
+        let counts = &read.ready()?.lanes;
+        (!counts.engine_check_off).then_some(counts.engine_check)
+    });
+    let of = format!(
+        "{project_id}\0{}",
+        inspection.as_deref().unwrap_or("latest")
+    );
+    use_hook(|| {
+        if !lanes {
+            provide_context(ReviewPage {
+                settings_open,
+                sampled: sampled.into(),
+                card: Signal::new(None),
+                wanted_card: Signal::new(None),
+            });
+            provide_context(ShownInspection(of));
+        }
+    });
+    let close_settings = use_callback(move |()| {
+        settings_open.set(false);
+        super::viewer::focus_element(super::tree::TREE_REGION_ID);
+    });
+    let page_view = try_use_context::<ViewControl>();
+    let review_time = try_use_context::<ReviewTimeDoor>().map(|d| d.0);
+
+    // On the old screens a door from the export panel switches to the lane that owns what it opens: the tree for a
     // site or a node, the Engine Check lane for a held card. That lane's host takes the request.
     // The lane a door left is kept here, in the shell, so every lane has a "Back to" (#1137).
     let mut back = use_signal(|| Option::<LaneOrigin>::None);
     use_effect(move || {
+        if !lanes {
+            return;
+        }
         if let Some(wanted) = door.and_then(|d| d.0.read().clone()) {
             let current = *lane.peek();
             let next = lane_origin_after_door(current, wanted.lane(), *back.peek());
@@ -314,8 +461,20 @@ fn ShellOnInspection(
                     true
                 }
                 PaletteAction::FirstNeedingDecision => {
-                    lane.set(Lane::Escalations);
+                    if lanes {
+                        lane.set(Lane::Escalations);
+                    }
                     needs_decision.set(true);
+                    true
+                }
+                PaletteAction::GoView(view) => {
+                    if let Some(mut control) = page_view {
+                        control.view.set(view);
+                    }
+                    true
+                }
+                PaletteAction::OpenReviewSettings => {
+                    settings_open.set(true);
                     true
                 }
                 PaletteAction::SetTableOrder(order) => {
@@ -346,7 +505,14 @@ fn ShellOnInspection(
         palette_open.set(Some(super::palette::PaletteOpen {
             id,
             entries: {
-                let mut entries = camerata_ui_core::palette::shell_entries();
+                let mut entries = if lanes {
+                    camerata_ui_core::palette::shell_entries()
+                } else {
+                    // Without the page's buttons (the table on its own) there is none to go to.
+                    page_view.map_or_else(camerata_ui_core::palette::table_page_entries, |v| {
+                        camerata_ui_core::palette::page_entries(&v.counts.peek())
+                    })
+                };
                 // The table's own lines, while the Tree lane shows it.
                 if *lane.peek() == Lane::Tree {
                     if let Some(order) = *table_order.peek() {
@@ -387,6 +553,18 @@ fn ShellOnInspection(
             ReviewShell {
                 status: shell.read().clone(),
                 active,
+                lanes,
+                settings_open: settings_open(),
+                on_settings: move |()| {
+                    if settings_open() {
+                        close_settings.call(());
+                    } else {
+                        settings_open.set(true);
+                    }
+                },
+                on_commands: (!lanes && palette_slot.is_some())
+                    .then(|| Callback::new(move |()| toggle_palette.call(false))),
+                on_review_time: review_time,
                 on_lane: move |l: Lane| lane.set(l),
                 // `1` to `5` switch lanes from the tab row; the tree switches them the same way
                 // while its own region has focus. No text field is inside either.
@@ -418,13 +596,20 @@ fn ShellOnInspection(
                         }
                     }
                 }
+                if settings_open() {
+                    SettingsPanel { on_close: close_settings }
+                }
                 {lane_body(active, &children, audited_shas)}
             }
         }
     }
 }
 
-/// The lane that is showing.
+/// The project and inspection the shell is on, for the table's kept state.
+#[derive(Clone, PartialEq)]
+pub(crate) struct ShownInspection(pub String);
+
+/// The table; on the old screens, the lane that is showing.
 fn lane_body(
     active: Lane,
     flat: &Element,
@@ -620,6 +805,34 @@ mod tests {
         assert!(lane_html(Lane::Flat).contains("the flat view"));
     }
 
+    fn the_lanes() -> Element {
+        let shell = camerata_ui_core::test_support::review_fixtures::dataset_base().shell;
+        rsx! {
+            ReviewShell { status: ViewStatus::Ready(shell), active: Lane::Tree, lanes: true }
+        }
+    }
+
+    /// The old screens' tabs are drawn only where a test asks for them.
+    #[test]
+    fn the_lane_tabs_are_drawn_for_the_old_screens_alone() {
+        let html = crate::test_harness::render_fragment(|()| the_lanes(), ());
+        for tab in [
+            "Tree",
+            "Escalations",
+            "Engine Check",
+            "Flat view",
+            "Settings",
+        ] {
+            assert!(html.contains(tab), "tab {tab}");
+        }
+        assert!(html.contains("undecided"), "the tree tab counts them");
+        assert!(html.contains("aria-selected=\"true\""), "one is active");
+        assert!(
+            !html.contains(REVIEW_SETTINGS),
+            "the settings are a tab there: {html}"
+        );
+    }
+
     #[derive(Clone, PartialEq, Props)]
     struct TimerCase {
         timer: bool,
@@ -635,7 +848,7 @@ mod tests {
         }
         let shell = camerata_ui_core::test_support::review_fixtures::dataset_base().shell;
         rsx! {
-            ReviewShell { status: ViewStatus::Ready(shell), active: Lane::Tree, timer: case.timer }
+            ReviewShell { status: ViewStatus::Ready(shell), timer: case.timer }
         }
     }
 

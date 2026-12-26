@@ -19,15 +19,18 @@ pub mod after_decision;
 pub mod batch;
 pub mod csv;
 pub mod export;
+pub mod facets;
 pub mod feed;
 pub mod jump;
 pub mod keys;
 pub mod order;
 pub mod place;
+pub mod resume;
 pub mod shell;
 pub mod state;
 pub mod table;
 pub mod timing;
+pub mod unshown;
 pub mod views;
 
 use camerata_api_types::audit::FindingKind;
@@ -204,6 +207,18 @@ pub struct Chip {
     pub tip: String,
 }
 
+impl Chip {
+    /// The hover text of a badge that may be cut off in its column: the whole label first, when
+    /// the tip does not say it, then what the badge means.
+    pub fn hover(&self) -> String {
+        if self.tip.contains(&self.label) {
+            self.tip.clone()
+        } else {
+            format!("{}\n{}", self.label, self.tip)
+        }
+    }
+}
+
 /// An outlier reason in words, for the `mark-outlier` chip.
 pub fn outlier_phrase(reason: OutlierReason) -> &'static str {
     match reason {
@@ -377,7 +392,9 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                         || "carried".to_string(),
                         |b| format!("carried by {} at {}:{}", b.rule_id, base_name(&b.path), b.line),
                     ),
-                    tip: "Another row at this place carries this rule. It is decided there unless you decide this rule alone.".to_string(),
+                    tip: by.map_or_else(String::new, |b| {
+                        format!("Carried by {} at {}:{}. ", b.rule_id, b.path, b.line)
+                    }) + "Another row at this place carries this rule. It is decided there unless you decide this rule alone.",
                 }
             }
             Marker::Edited => Chip {

@@ -77,6 +77,10 @@ pub(crate) enum DetailEvent {
     GoTo(String, String, String),
     /// The add form's "Load code" button.
     LoadSnippet,
+    /// "Move to Unresolved": the lane takes the row's decision back, whenever it was made.
+    BackToUnresolved,
+    /// Tech debt to resolve now (`true`) or later: the lane records the other bucket.
+    DebtNow(bool),
 }
 
 /// The undo bar as drawn.
@@ -196,6 +200,10 @@ pub(crate) fn SiteDetailView(
     /// row (#1588). The queue draws nothing there.
     #[props(default)]
     under_snippet: Option<Element>,
+    /// The lane takes a decision back ("Move to Unresolved") and moves tech debt between now and
+    /// later (#1624). The one table does.
+    #[props(default)]
+    can_reopen: bool,
     /// The lane's reason prompt for a site decision, drawn above the buttons.
     children: Element,
 ) -> Element {
@@ -210,6 +218,16 @@ pub(crate) fn SiteDetailView(
     let outlier = is_outlier(&row);
     let ack = ack_line(&row);
     let ack_who = ack_detail(&row);
+    let reopens = can_reopen && row.decision.is_some();
+    let debt_now = row
+        .decision
+        .as_ref()
+        .filter(|_| can_reopen)
+        .and_then(|d| match d.state {
+            camerata_api_types::decisions::DecisionState::TechDebtNow => Some(true),
+            camerata_api_types::decisions::DecisionState::TechDebtLater => Some(false),
+            _ => None,
+        });
     let needs_ack = matches!(ack_state(&row), AckState::Needed { .. });
     let stage1 = stage1_line(&row);
     let stage2 = stage2_line(&row);
@@ -609,6 +627,24 @@ pub(crate) fn SiteDetailView(
                             "{state.label()}"
                         }
                     }
+                    if let Some(now) = debt_now {
+                        button {
+                            class: "btn-edit-sm",
+                            "data-control": DEBT_BUCKET,
+                            title: if now { "This tech debt is to be resolved now. Plan it for later instead." } else { "This tech debt is planned for later. Resolve it now instead." },
+                            onclick: move |_| on_event.call(DetailEvent::DebtNow(!now)),
+                            if now { "Resolve later" } else { "Resolve now" }
+                        }
+                    }
+                    if reopens {
+                        button {
+                            class: "btn-edit-sm",
+                            "data-control": MOVE_TO_UNRESOLVED,
+                            title: "Take the decision on this row back, whenever it was made. It stays in the record.",
+                            onclick: move |_| on_event.call(DetailEvent::BackToUnresolved),
+                            "Move to Unresolved"
+                        }
+                    }
                     button {
                         class: "btn-edit-sm site-detail-merge",
                         title: "Merge this row into another site (M)",
@@ -642,6 +678,10 @@ pub(crate) fn SiteDetailView(
         }
     }
 }
+
+/// The `data-control` marks of "Resolve now" / "Resolve later" and of "Move to Unresolved".
+pub(crate) const DEBT_BUCKET: &str = "site-detail-debt-bucket";
+pub(crate) const MOVE_TO_UNRESOLVED: &str = "site-detail-unresolved";
 
 /// The DOM id of a decision button, so a test or a click-through can press the real one.
 pub(crate) fn decide_button_id(state: TriageState) -> &'static str {
@@ -1566,6 +1606,8 @@ impl DetailCtl {
             | DetailEvent::OpenCode
             | DetailEvent::OpenStack
             | DetailEvent::TickCarried(_)
+            | DetailEvent::BackToUnresolved
+            | DetailEvent::DebtNow(_)
             | DetailEvent::GoTo(..) => {}
         }
     }

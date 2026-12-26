@@ -133,6 +133,7 @@ mod run_figures_panel;
 mod running_inspection;
 mod scan_results;
 mod start_panel;
+mod view_buttons;
 mod wire;
 pub use audit_calls::*;
 pub(crate) use audit_jobs::*;

@@ -14,6 +14,8 @@ use crate::toast::ToastKind;
 pub(crate) struct JumpFail {
     pub kind: ToastKind,
     pub message: String,
+    /// The row is not in this table: the button of the page it is under (#1624).
+    pub elsewhere: Option<camerata_ui_core::triage::KindSurface>,
 }
 
 /// A change to the state, handed to the host to make.
@@ -35,6 +37,7 @@ fn fail(kind: ToastKind, message: impl Into<String>) -> JumpFail {
     JumpFail {
         kind,
         message: message.into(),
+        elsewhere: None,
     }
 }
 
@@ -89,6 +92,15 @@ pub(crate) async fn jump_to_site(
     let sub = row.group_path.get(2).cloned().unwrap_or_default();
     // A row the tab, a chip or the search hides is shown first.
     let view = (host.snapshot)().view;
+    // A row of another button's list has no place in this table: the host presses that button.
+    if !view.is_over(&row) {
+        let surface = camerata_ui_core::tree::views::surface_of_row(&row);
+        return Err(JumpFail {
+            kind: ToastKind::Info,
+            message: format!("That row is under {}.", surface.label()),
+            elsewhere: Some(surface),
+        });
+    }
     let (next_view, changed) = camerata_ui_core::tree::views::reveal(&view, &row);
     let mut requests = Vec::new();
     (host.edit)(&mut |st| {

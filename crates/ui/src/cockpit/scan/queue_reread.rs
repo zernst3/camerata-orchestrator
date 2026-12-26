@@ -56,3 +56,40 @@ where
     });
     use_memo(move || visits() != read_for())
 }
+
+/// Read the store again after every write the one table makes (#1624): this screen counts, exports
+/// and saves the draft from its own copy of the decisions. `writes` is the page's count of writes;
+/// `reread` never counts one itself unless it stored something of this screen's, so the reading
+/// ends.
+///
+/// One read runs at a time, and a write made while one is out is followed by another.
+pub(super) fn use_reread_after_writes<F>(
+    on: bool,
+    writes: Signal<u32>,
+    loaded: Signal<bool>,
+    reread: impl Fn() -> F + Clone + 'static,
+) where
+    F: std::future::Future<Output = ()> + 'static,
+{
+    let mut read_for = use_signal(|| *writes.peek());
+    let mut reading = use_signal(|| false);
+    use_effect(move || {
+        let now = writes();
+        if !on || !loaded() || now == *read_for.peek() || *reading.peek() {
+            return;
+        }
+        reading.set(true);
+        let reread = reread.clone();
+        spawn(async move {
+            loop {
+                let now = *writes.peek();
+                if now == *read_for.peek() {
+                    break;
+                }
+                reread().await;
+                read_for.set(now);
+            }
+            reading.set(false);
+        });
+    });
+}

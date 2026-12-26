@@ -126,13 +126,10 @@ fn under_all_a_decided_row_can_be_decided_again() {
 /// row stays on screen until its page is read again. No key decides it a second time meanwhile.
 #[test]
 fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again() {
-    for (tab, chips) in [
-        (StateTab::Held, vec![]),
-        (StateTab::All, vec![Chip::Outlier]),
-    ] {
+    for (held, chips) in [(true, vec![]), (false, vec![Chip::Outlier])] {
         let (idx, mut st) = table(StateTab::All, ReviewOrder::default());
         st.set_view(ViewState {
-            tab,
+            held,
             chips: chips.into_iter().collect(),
             ..ViewState::default()
         });
@@ -141,7 +138,7 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
         st.focus_site(&node, &key);
         assert!(decidable(&st));
         st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
-        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "{tab:?}");
+        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "held {held}");
         assert_eq!(st.why_no_key(), ROW_SAVED);
 
         // Another group's page says nothing about the row; its own page does, whatever it says.
@@ -153,7 +150,7 @@ fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again()
         assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
         let mut read_failed = st.clone();
         st.apply_page(&data().sites_page(&node, None, 500).expect("a page"));
-        assert!(decidable(&st), "{tab:?}: read again and still here");
+        assert!(decidable(&st), "held {held}: read again and still here");
         // A read that failed leaves the row as it was: the reviewer is not locked out.
         read_failed.apply_failure(&node, "down");
         assert!(decidable(&read_failed));

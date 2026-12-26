@@ -9,7 +9,6 @@ use camerata_ui_core::edits::{
 use camerata_ui_core::test_support::review_fixtures::{
     fixture, Body, DetailBody, DetailForm, StateFixture,
 };
-use camerata_ui_core::tree::shell::Lane;
 use camerata_ui_core::tree::state::{TreeIndex, TreeState};
 use dioxus::prelude::*;
 
@@ -138,7 +137,7 @@ pub(super) fn DetailPage(props: PageProps) -> Element {
         }
     };
     rsx! {
-        ReviewShell { status: (&shell).into(), active: Lane::Tree,
+        ReviewShell { status: (&shell).into(),
             {viewer_pane}
             div { class: "site-detail-page", {pane} }
         }

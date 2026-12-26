@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::review_view::{
-    SiteRow, SitesPage, TreeLevel, TreeNodeView, TreeView, SITES_PAGE_SIZE,
+    NodeCountsView, SiteRow, SitesPage, TreeLevel, TreeNodeView, TreeView, SITES_PAGE_SIZE,
 };
 
 use crate::triage::FocusMove;
@@ -47,6 +47,50 @@ impl TreeIndex {
             children,
             roots,
         }
+    }
+
+    /// The same tree with `less` taken off the counts of the nodes it names. A node whose sites
+    /// come down to none is left out, with what is under it.
+    pub fn with_counts_less(&self, less: &BTreeMap<String, NodeCountsView>) -> Self {
+        let nodes = self
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                let Some(l) = less.get(&node.id) else {
+                    return Some(node.clone());
+                };
+                if node.counts.sites <= l.sites {
+                    return None;
+                }
+                let mut node = node.clone();
+                let c = &mut node.counts;
+                c.sites = c.sites.saturating_sub(l.sites);
+                c.escalated = c.escalated.saturating_sub(l.escalated);
+                c.below_the_line = c.below_the_line.saturating_sub(l.below_the_line);
+                c.outliers = c.outliers.saturating_sub(l.outliers);
+                c.new_since_decision = c.new_since_decision.saturating_sub(l.new_since_decision);
+                c.stale = c.stale.saturating_sub(l.stale);
+                c.held = c.held.saturating_sub(l.held);
+                c.decided = c.decided.saturating_sub(l.decided);
+                c.open = c.open.saturating_sub(l.open);
+                Some(node)
+            })
+            .collect::<Vec<_>>();
+        // A node whose parent is gone would become a top level node of its own.
+        let ids: BTreeSet<String> = nodes.iter().map(|n| n.id.clone()).collect();
+        let nodes = nodes
+            .into_iter()
+            .filter(|n| {
+                n.parent
+                    .as_ref()
+                    .is_none_or(|p| ids.contains(p) || !self.by_id.contains_key(p))
+            })
+            .collect();
+        Self::new(&TreeView {
+            run_id: String::new(),
+            group_reviewed: true,
+            nodes,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -351,10 +395,10 @@ impl TreeState {
             .find(|s| matches!(s, TreeRef::Site { node: n, .. } if index.is_under(n, node)))
     }
 
-    /// The flat order's stops: every loaded row in tree order, whether its group is open or not
-    /// (the rows the flat table draws).
+    /// The stops of an order without group rows: every loaded row in that order, whether its group
+    /// is open or not (the rows the table draws).
     fn flat_stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
-        let mut out = Vec::new();
+        let mut out: Vec<(String, &std::sync::Arc<SiteRow>)> = Vec::new();
         let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
         stack.reverse();
         while let Some(id) = stack.pop() {
@@ -365,10 +409,7 @@ impl TreeState {
                             .rows
                             .iter()
                             .filter(|r| !filtered || super::views::visible_in(&self.view, r))
-                            .map(|r| TreeRef::Site {
-                                node: id.clone(),
-                                key: r.site_key.clone(),
-                            }),
+                            .map(|r| (id.clone(), r)),
                     );
                 }
             } else {
@@ -376,7 +417,13 @@ impl TreeState {
                 stack.extend(kids.into_iter().rev());
             }
         }
-        out
+        self.order.sort_rows(&mut out, |(_, r)| &***r);
+        out.into_iter()
+            .map(|(node, r)| TreeRef::Site {
+                node,
+                key: r.site_key.clone(),
+            })
+            .collect()
     }
 
     pub fn is_open(&self, id: &str) -> bool {

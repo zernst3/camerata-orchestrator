@@ -71,6 +71,7 @@ fn tree_markers_draws_every_chip_the_indentation_and_the_counts_line() {
         "mark-moved",
         "mark-dup",
         "mark-edited",
+        "mark-carried",
     ] {
         assert!(
             html.contains(&format!("class=\"{class}")) || html.contains(&format!("{class} ")),

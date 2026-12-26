@@ -10,6 +10,7 @@ use super::support::{Seed, SeededProject, Stack};
 /// Open the seeded project, run the zero-token inspection and open the Queue kind tab.
 fn open_queue() -> Stack {
     let stack = Stack::open_app(Seed::Inspect);
+    stack.show_old_screens();
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.open_project("Acme Portal", &super::full_app::INSPECTION);
     stack.propose_rules();
@@ -180,8 +181,9 @@ fn open_queue_of(stack: Stack) -> Stack {
     stack
 }
 
-/// From the Projects home (the first load, or a reload), open the saved inspection's Queue.
+/// From the Projects home (the first load, or a reload), open the saved inspection's old Queue.
 pub(super) fn reach_saved_queue(stack: &Stack) {
+    stack.show_old_screens();
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.

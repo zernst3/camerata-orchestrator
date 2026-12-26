@@ -28,7 +28,7 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 | 1, 2 | Projects, the nav and its pages |
 | 2a | The guided inspection (walkthrough) |
 | 3 | The Inspection screen (onboarding a repo): stack, rules, the scan, triage, apply, CI wiring |
-| 3a | The review screen: Tree, Escalations, Engine Check, Flat view, Settings |
+| 3a | The one table of an inspection: its buttons, filters, decisions and settings |
 | 3b | The finder: agent or engine, and how to run Opus 5.5 as finder and group reviewer |
 | 3c | Running a scan: estimate, spend limit, live cost, approve and continue, run to completion |
 | 3d | Review a command line inspection in the app (`camerata run import`) |
@@ -1237,24 +1237,24 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    accusing the operator of something (a defect or a deviation) and only when the row has a real file and
    line; the ceiling always gets the last word. See `docs/TECHNICAL.md` section 6a for the exact
    resolution order and `docs/RULES_REFERENCE.md` for the fields themselves.
-   Findings land in five tables the operator switches between: **Unresolved · Confirmed · Ignored · Tech debt ·
-   False positive**; select and **Confirm**, **Ignore (with reason)**, **Save as tech debt** or **Mark false
-   positive (with reason)**, and re-bucket freely. A **Needs-review** column shows
-   the calibration pass's flag + reason (and the Test badge for test-scope findings). In the Tech-debt
-   table mark items **resolve later** or **resolve now**, then **Process**: ignores become baseline
-   waivers, and **every tech-debt item is filed as a GitHub issue** (the story). Resolve-now issues
+   Findings land in the one table of the results, under **Queue** (§3a). The buttons **Unresolved**,
+   **Confirmed**, **Ignored**, **Tech debt** and **False positive** over it show the rows of one
+   status, each with its number. Decide a row with **Confirm**, **Ignore** (with a reason), **Tech
+   debt** or **False positive** (with a reason), and change your mind at any time. Tech debt is for
+   later unless you press **Resolve now**. When the findings are decided, press **Process**: ignores
+   become baseline waivers, and **every tech-debt item is filed as a GitHub issue** (the story). Resolve-now issues
    are titled for pickup by the dev engine (the actual dev work is Pillar 2; onboarding only *writes
    the story*). There is no separate "fix the findings" button; fixing a finding is just its
    resolve-now story flowing into the dev layer. Triage/Process is **not required** to finish
    onboarding. The **Process** button reads **Process ignored + tech-debt buckets** ("Processing..."
-   while it works); the screen advises it for when nothing is Unresolved. **Export CSV** (in the
-   toolbar) writes the findings as a CSV file with the columns `repo`, `severity`, `status`,
-   `rule_id`, `also_matches`, `path`, `line`, `snippet`, `detail`, `preview` and `preview_tool`.
+   while it works); the screen advises it for when nothing is Unresolved. **Export CSV** (over
+   the table) writes the rows shown as a CSV file (§3a).
 
-   **The review stage: lanes, the group reviewer and the escalation queue.** The review screen has
-   five lanes, switched by their tabs or by the keys `1` to `5`: **Tree**, **Escalations**, **Engine
-   Check**, **Flat view** and **Settings**. The Queue described in this section (the three tables,
-   the Order select, the progress strip) is the **Flat view**.
+   **The review stage: one table, the group reviewer and the escalation line.** The inspection page
+   has one table with a row of buttons over it: **Queue**, **Conventions**, **No convention**, **Not
+   assessed**, **Rule options** and, for a project of several repositories, **Patterns across
+   services**. Every finding to decide is under **Queue**. Escalations and Engine Check are filters
+   of that table and the settings open from the gear or with `S`. See §3a.
 
    - **The group reviewer (stage 2).** After the per-place review (stage 1, the calibration model),
      the group reviewer reads each rule's problems together. One structured call per rule (more for a rule with over 150 members) writes the
@@ -1265,20 +1265,20 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      stored beside it) and never writes a count: the numbers come from the tree. The review screens call a place a "site". Its model is
      Claude Opus 5.5 by default, changed only by `--group-review-model` or the project's review
      settings. In a client engagement it must be an Anthropic API model like every other stage.
-   - **Tree.** The operator works through areas, rules and rule groups. A node is either
+   - **The groups.** The operator works through areas, rules and rule groups. A node is either
      an escalation node (it holds a security-class place or a critical or high one, so the operator expects
      to open it) or a bulk node (routine places that can be decided as a batch). Decisions and
      edits are stored under a site key, so on a rerun a decision on an unchanged place is kept, a
      moved place shows its old decision beside it as stale rather than applying it silently, and a
      place that is gone keeps its decision for history.
-   - **Escalations.** The escalation queue orders the places that most need a person's eyes. A
+   - **Escalated.** The escalation line marks the places that most need a person's eyes. A
      budget decides how many reach the queue: by default 1 place per 1,000 counted lines of code
-     with a floor of 20 (`--escalation-rate`, or the **Escalation formula** in the Settings lane).
+     with a floor of 20 (`--escalation-rate`, or the **Escalation formula** in the settings).
      A major place (rated critical or high) whose reason is a severe kind (unauthenticated reach, a
      secret exposed, data loss, cross-tenant access, authorization bypass or injection) goes past the
      budget. A place with unverified evidence always goes past it, because the release
-     gate refuses that row without a decision. Places below the line are listed by **Show below the
-     line** and are checked like any other problem. Once a queue row is decided, its **Needed**
+     gate refuses that row without a decision. Places below the line are listed by the **Below the
+     line** filter and are checked like any other problem. Once a queue row is decided, its **Needed**
      box records whether the reviewer needed to see that place; it is available only for rows above
      the line, and the workbook marks escalated places "Reviewed in person".
    - **Engine Check.** An internal sample of rows for the operator's own quality control: one
@@ -1401,33 +1401,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    taken from the working tree. It is kept for the session, and a file the code viewer has already
    opened supplies it without asking again.
 
-   **The group header.** The Queue is grouped by rule, then by file. Each rule's group header is
-   one line, left to right: the collapse chevron and the group checkbox, the **rule id** (a button:
-   it opens the Rule Hub, everything the inspection knows about that rule), the deviation sentence
-   (for example "2 of 47 sites deviate from ...", cut with an ellipsis when the window is narrow;
-   hover for the full sentence), the row count ("12 rows"), then on the right, for a deviation
-   rule only, **Review stacked**, **Confirm all 12** and **False positive all 12** (the same
-   decisions as the toolbar's, on every row of the rule in this table; false positive asks for
-   its reason first), and, for a rule with more than one adopted alternative, **Option: \<name\>**
-   (see "Rule alternatives" below). When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). **Confirm all** and **False positive all** are off for the moment it takes the release gate to answer when the screen opens; their tooltip says so. Nothing wraps to a second line: when the window is narrow the
-   sentence is cut first and the buttons never hide. A defect rule has no rule-level decision (each
-   defect is its own accusation), so its header carries the rule id, the count and the Option
-   button when it has one. A file's header carries its path and count. In the By file cut the rule
-   is the inner group, so its header has no rule-level decision buttons (a rule header there is
-   one file's share of the rule); use the By rule or Curated cut to decide a whole rule at once.
-
-   **Keyboard: reaching a header.** Tab from a row never enters a header (Shift+Tab walks back
-   through every later header's controls, which is long when there are many rules). So with the
-   table's grid focused (not a text field), press **G** to move the focus to the first control of
-   the header of the rule the cursor is in (its rule id button), then Tab through that header's
-   buttons. **Esc** from any control in a header puts the cursor on the first row under that
-   header and gives the keyboard back to the grid. Opening the Option popover moves the focus into it; Esc, from the popover or from the Option button, closes it and returns to the Option button, and a second Esc leaves the header.
+   **The group header.** The Queue is grouped by area, then rule, then rule group. Putting the cursor
+   on a group shows its texts and its decisions in the detail pane (§3a, "The Queue's table").
 
    **Stacked group view ("same fix, many places").** When one rule has many findings and the
    question is the same for all of them (is this convention real, is this pattern a bug), read them
    together instead of one at a time. Press **B** while the detail pane has focus on a finding of a
-   deviation or defect group, or click **Stack** in the pane or click **Review stacked** on
-   the rule's group header in the Queue. An overlay lists every row of that rule in the table
+   deviation or defect group, or click **Stack** in the pane. An overlay lists every row of that rule in the table
    the operator is in, as cards. Each card shows `path:line`, a dot in the severity colour, the finding's
    line with three lines of code either side (the finding's line highlighted), the row's status, and
    a checkbox. Undecided cards start checked; a card that is already decided shows its status and
@@ -1532,34 +1512,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    at the reviewer's pace (the median of the last 50 decisions' active time times the findings still undecided);
    before that it shows nothing rather than guess.
 
-   **The timer runs in the Tree lane too.** The Review tab's Tree lane feeds the same timer, with
-   the same rules: its strip shows the same `Review timer ...` text and **Pause** / **Resume**
+   **The timer of the one table.** The table feeds the timer, with
+   these rules: the strip above it shows the same `Review timer ...` text and **Pause** / **Resume**
    button (Tab reaches it and it takes no key of its own; after it is used the tree gets the
    keyboard back). Putting the cursor on a group or a site row, or opening a group, starts it;
-   keys and clicks in the lane count as activity. Every decision made in the Tree is recorded the
-   way a Flat view decision is: a single row, and each group decision (Confirm all, Ignore all,
+   keys and clicks in the table count as activity. Every decision is recorded: a single row, and each group decision (Confirm all, Ignore all,
    False positive all, Tech debt all, a ruling on a place) records each row it wrote, with the
    decision's time split across them. A merge or a ruling on a row the engine threw out, made in
    the site detail, is recorded too (putting a thrown-out row back into review is not a
    decision). Undo takes the rows back out of the record. There is one timer for the inspection:
-   time spent in the Tree and in the Queue adds up in one record, and switching between them
-   neither resets it nor counts anything twice. The Escalations lane does not feed it yet.
+   going to another button and back neither resets it nor counts anything twice. **Review time** in
+   the strip opens the stats.
 
-   **Order of the Queue.** The **Order** select above the table cuts the Queue four ways.
-   **Curated** (the default) is severity, then kind, then the cheapest deviations first, grouped by
-   rule then file. **By file** groups by file (in path order) then rule, with the rows in line order,
-   so the operator can read one file's findings together. **By rule** groups by rule (in rule id order) then
-   file, worst severity first within a rule, so the operator can decide one rule at a time. **Critical first**
-   is one flat list with no groups, worst severity first. Picking a cut re-orders the table where it
-   stands: the finding the cursor is on stays the finding the cursor is on (also right after the operator
-   has decided a finding, when the cursor is on the next one), its group is opened if the new
-   grouping had closed it, and the table scrolls to bring its row into view. The keyboard goes back
-   to the detail pane, so the decision keys work without a click. The operator's row selection is kept; a column sort the operator had applied is
-   dropped, because it would hide the order the operator just chose (**Default order**, beside the sentence
-   that names the order on screen, still removes any later column sort). The choice is saved with
-   the rest of the operator's in-progress review, so it is still there after a restart. If a newer version of
-   the app saved a view setting this version does not know (an order, or which table was open), it
-   falls back to the default; the decisions are never lost to it.
+   **Order of the Queue.** The **Order** select above the table lays the rows out three ways: **Area
+   first** (the default), **Flat** and **Critical first**. The order is saved with the operator's in-progress review, so it is still there after a
+   restart. See §3a.
 
    **Command palette.** Press **Ctrl+K** (**Cmd+K** on a Mac) anywhere on the results screen
    (the operator does not have to click into the Queue first), or click **Commands** at the end of the
@@ -1577,8 +1544,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    deciding the focused finding (Confirm, Ignore, Tech debt, False positive), the next and
    previous finding, **Open in the code viewer** (`O`), **Review this group stacked** (`B`, offered
    only on a deviation or defect row), the pane's **Full detail** and Rule Hub buttons, **Undo**
-   (offered only while the five-second undo is live), the four **Order** cuts (the cut the operator is in
-   is not listed), the strip's **Pause** / **Resume** button and its **Review time** button, and
+   (offered only while the five-second undo is live), the **Order** choices (the one the operator is in
+   is not listed), a line for each button over the table, the strip's **Pause** / **Resume** button and its **Review time** button, and
    **Start walkthrough** (the Help menu's item; see §2a). A
    decision line has the same rules as its key: Confirm and Tech debt apply at once with the
    five-second undo, while Ignore and False positive open the reason prompt and write nothing
@@ -1677,18 +1644,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    everywhere). This is why a no-default rule no longer blocks the operator in step 3: the audit picks one for
    the operator.
 
-   The rule alternatives live in two places over one source, so they cannot disagree. On the
-   **Queue**, the group header of a multi-option rule carries an **Option: \<name\>** button (with
-   "(AI recommended)" when the model's pick is the one in force). It opens a small popover with the
-   rule's control line, **Evaluated against: \<option\>**, a badge, **Why?** and **Change**. Esc or a
-   click outside closes it. The **Rule options (n)** button beside the Queue's other view buttons
-   (Unresolved, Confirmed and the rest) switches the same table to one row per multi-option rule
+   The rule alternatives are under the **Rule options** button. It shows one row per multi-option rule
    the inspection evaluated, including rules with zero violations (so the operator can still
    review and override them): the rule, what it is evaluated against, an **Evidence** column (the file:line the model's pick was
    grounded in, when it gave one), the badge, its violations, **Why?** and **Change**. The badge is **AI recommended**, **Your choice** (the operator has already
    overrode it), **Override, pending re-run** (staged but not yet re-run) or **Accepted** (the
-   selection is saved to the ruleset). Clicking any Unresolved, Confirmed or other triage button
-   switches back to the findings.
+   selection is saved to the ruleset). Pressing **Queue** goes back to the findings; what the operator
+   staged stays staged.
 
    - **Why?** opens a modal with the model's reasoning for that recommendation (grounded in what it
      saw in the code). If the model returned an option id that wasn't real for that rule, the modal
@@ -1791,27 +1753,40 @@ Design rationale: [`decisions/2026-06-15_brownfield_onboarding_flow.md`](decisio
 
 ---
 
-## 3a. The review screen (the five lanes)
+## 3a. The one table of an inspection
 
-The review screen is where the operator reads what the inspection found and rules on it. Nothing
+The table is where the operator reads what the inspection found and rules on it. Nothing
 reaches a client package until the operator has done this. Every word below is the screen's own.
 
-**How to open it.** Run a scan (§3, §3c) or open a saved inspection. Under the **Findings** heading
-a row of kind tabs appears (**Queue**, **Conventions**, **No convention**, **Not assessed**, and
-**Patterns across services** for a project of several repos). Beside them a **Review** button
-(hover text: "The tree of groups: decide a whole group at once, with the exceptions listed.") opens
-the review screen. It needs an open project. With no inspection it says "No inspection to review.
-Run a scan or open a saved inspection." While it loads it says "Loading the review"; if the load
-fails a banner shows the reason and a **Retry** button. An inspection the group reviewer never read
-(an old one) shows a muted banner: "This inspection was not reviewed by the group reviewer. The tree
-shows the groups the engine made, with no summaries or stage 2 columns."
+**How to open it.** Run an inspection (§3, §3c) or open a saved one. The results open on the
+**Queue**. With no inspection the page says "No inspection to review. Run an inspection or open a
+saved one." While it loads it says "Loading the review"; if the load fails a banner shows the reason
+and a **Retry** button. An inspection the group reviewer never read (an old one) shows a muted
+banner: "This inspection was not reviewed by the group reviewer. The tree shows the groups the
+engine made, with no summaries or stage 2 columns."
+
+**The buttons over the table (#1624).** One row of buttons says what the list under it shows. One
+button is on at a time, there is only ever one list on the page and each number is the rows of that
+list. The keys `1` to `6` press them from the table and from the row of buttons itself.
+
+| Button | What it shows |
+|---|---|
+| **Queue** | The findings to decide: defects, deviations and findings of no known kind. An inspection opens here. |
+| **Conventions** | The conventions the code follows, each to adopt or skip. A convention with exceptions is listed here too and its exceptions are rows of the Queue. |
+| **No convention** | The rules the code is split on. Accept an option, press **No recommendation, leave it to the client** or **Withdraw** a ruling. A split rule with no ruling holds the export: the export panel then has an **Open No convention** button. |
+| **Not assessed** | The rules that could not be judged and why. Nothing is decided here. |
+| **Rule options** | Every rule with more than one option, also those with no findings. |
+| **Patterns across services** | Where the services differ on a rule. Only for a project of several repositories. |
+
+Going to another button and back keeps the search, the filters, the ticks and the place in the
+table. A tick in one list is never used by the actions of another.
 
 **An earlier inspection is read only.** When a project has several inspections, the review screen
 can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
 inspection. It is read only." and an **Open latest** button. It shows that inspection's own places,
 with the decisions and edits in force now. Nothing on it can be changed: a decision, an edit, an
 Engine Check verdict or a settings change is refused with the same sentence, and
-nothing is recorded. The export panel under the lanes acts on the inspection on screen, never on
+nothing is recorded. The export panel under the table acts on the inspection on screen, never on
 the latest: its export gate is the earlier inspection's, **Export product** builds that inspection's
 package again with the decisions it had then ("Opening an earlier inspection") and **Download triage
 log** saves its own log. Its deep report cannot be shown, because only the latest
@@ -1826,13 +1801,17 @@ reason. Stage 2 is the group reviewer: it reads each rule's problems together an
 the groups by shared cause, the outliers and the escalation picks (§3b has what it may and may not
 do). The screen shows both, side by side, and never lets one overwrite the other.
 
-**The lane tabs.** Five tabs sit at the top: **Tree** (with "N undecided"), **Escalations** (with a
-count), **Engine Check** (with a count; it reads "Engine Check off" when the sample size is 0) and
-**Flat view** and **Settings**. Hovering a tab says "Press 3 to switch to Engine Check" and so on.
-The keys `1` to `5` switch lanes from the tab row or an armed lane region, but not while the operator is typing in a field (so not inside the Settings fields) and not with Ctrl,
-Alt or Cmd held.
+**The filters that were lanes (#1592).** **Escalated** shows the rows above the escalation line and
+**Below the line** the candidates the budget did not reach. With either on, a line over the table
+states the budget and what "needed me" says so far. **Engine Check** shows the rows drawn for the
+sample, with a card beside the table for the row the cursor is on. There is no button for it when
+the sample size is 0. There are no lane tabs and there is no separate Flat view: pick **Flat** in
+the **Order** select.
 
-**The progress strip.** Under the tabs one line says where the review stands, for example
+**The settings.** The gear in the progress line, or the key `S`, opens the settings over the table.
+**Close** or Esc puts them away and the table is as it was.
+
+**The progress strip.** Under the buttons one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
 `FP` is false positive. `Merged N` appears once a row is merged.
 After the counts the strip states the work in Tasks, as the client package does, for example
@@ -1841,12 +1820,12 @@ do; it covers one or more Fixes and counts once, at its highest severity. The li
 no Task is to do.
 `Held N` is shown in red when any row is held from export.
 
-### The Tree lane
+### The Queue's table
 
-The tree is the main place to work. The left column is the tree and the right column is the detail
-of whatever the cursor is on (a node or a place).
+The left column is the table and the right column is the detail
+of whatever the cursor is on (a group or a place).
 
-- **One table.** The Tree lane is one table with one header for the whole table. The area, the
+- **One table.** It has one header for the whole table. The area, the
   rule and the rule group are nested group rows: an arrow (Open or Close), a green
   check when every place under it is decided, its label, a "N flags" tag when the group reviewer
   flagged it, and a counts line such as `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. A long
@@ -1863,7 +1842,7 @@ of whatever the cursor is on (a node or a place).
   finding and every decision; only the group rows at the top are new. A note on a decision about one
   of the old top groups isn't shown on an area, and the decision still stands on every row it covered.
 - **Opening a group** shows its sites in the same table. The first page of every group is read
-  when the lane opens, so every group is there to open; a group with more than one page says
+  when the table opens, so every group is there to open; a group with more than one page says
   "Show next N of M remaining" and "N of M loaded" in its row, and a failed page shows its reason
   and **Retry**.
 - **The columns** are a checkbox (only on an outlier), **Markers**, **Severity**, **Kind**,
@@ -1875,7 +1854,8 @@ of whatever the cursor is on (a node or a place).
   hover it, and words are never broken in the middle. **File:line** is cut from the left when it
   does not fit, so the end of the path and the line always show; hover it for the full path and the
   repository. The file name shows whole from a window about 1440 pixels wide (for example
-  `api/src/users13.ts:341`), and more of the path shows the wider the window is. Every chip and
+  `api/src/users13.ts:341`), and more of the path shows the wider the window is. A badge is always
+  one line inside its cell: a long one ends in "…" and shows its whole text when you hover it. Every
   button shows whole, and a header is never cut. The other columns have the width their content
   needs, and **File:line** and **Headline** share the room that is left, so a wider window gives
   both more. In a window too narrow for all the columns (with the detail beside the table, from
@@ -1906,35 +1886,44 @@ of whatever the cursor is on (a node or a place).
   remembered for later exports. It is no decision about the finding. **Export anyway** exports without
   changing anything; the places are then listed under the button. This warning never stops an export.
   Everything else that stops one still does, and its answer stays under the button until the next export.
-- **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
-  **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
+- **Statuses, filters and search.** Above the table, the buttons **All**, **Unresolved**,
+  **Confirmed**, **Ignored**, **False positive**, **Tech debt** and **Merged** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you
-  rule on it). The chips **Escalated**, **Outliers**, **Possible duplicates** and **Possible false
-  positives** narrow the tab further; with two on, a row must carry both. The search box takes
+  rule on it). **Held** is a filter beside them: it shows the rows that hold the export under the
+  status that is on, for example the held rows that are Unresolved. The chips **Escalated**, **Below
+  the line**, **Outliers**, **Possible duplicates**, **Possible false positives** and **Engine
+  Check** narrow the list further; with two on, a row must carry both. The **Severity** and **Kind**
+  selects do the same. **Unspecified** in the Kind select shows the findings the engine gave no kind.
+  Every one of these has a number: the rows you see when you press it with the other filters as they
+  are. The search box takes
   words and shows the rows that contain every one of them in their rule, file and line, headline or
   detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
-  filters** brings every row back. The keys skip a row the view hides. The tabs, the areas, the chips and the
+  filters** brings every row back. The keys skip a row the view hides. The statuses, the areas, the filters and the
   search see only the sites that have been read: a group reads its first 500 sites and the rest on
   **Show next**. Whenever some are not read, a line under the tabs says so ("2,112 sites are not
   read yet and are not searched") with **Read them**, which reads every page that is left. While
-  the lane is still reading it says "Loaded 12,500 of 30,112 sites", and when a group could not be
+  the table is still reading it says "Loaded 12,500 of 30,112 sites", and when a group could not be
   read it says "N groups could not be read" with **Retry**. A decision on a group or a batch
   covers every site of the group, including the ones the view hides, and its prompt says "including
-  N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on; when your decision takes that row out of the tab, press Down for the next one first: until then the letters decide nothing and the app says so, and a second letter pressed while a row is still being saved is not saved). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
-- **Order, Export CSV and the palette (#1588).** The **Order** select above the table has two
+  N the view hides". **A group decision never decides a critical, high or unsure row you were not
+  shown:** when one of them is in a closed group or behind a filter, the first press puts those rows
+  on the table and decides nothing. The next press asks for the reason and names each of them. An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on; when your decision takes that row out of the tab, press Down for the next one first: until then the letters decide nothing and the app says so, and a second letter pressed while a row is still being saved is not saved). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
+- **Order, Export CSV and the palette (#1588).** The **Order** select above the table has three
   orders. **Area first** (the default) shows the rows under their area, rule and group rows.
   **Flat** shows every row that has been read in one list with no group rows, in the same order,
   so a closed group's rows show too, and the arrow keys walk the rows (Left has no group to go to
   and keeps the row). A cursor on a group when you pick **Flat** goes to that group's first row.
+  **Critical first** is the same list with the critical rows on top, then high, medium and low. Both
+  lists have a **Rule** column, because no group row names the rule there.
   The order is saved with the inspection, in the same place the Queue's Order select saved its
-  choice, so it comes back after a reload: the Queue's **Critical first** reads as **Flat** here
-  and its other three orders read as **Area first**. **Export CSV** saves the rows the table
+  choice, so it comes back after a reload: an inspection saved with **By rule** or **By file** opens
+  as **Area first**. **Export CSV** saves the rows the table
   shows, in the order it shows them: the state tab, the area, the chips and the search decide the rows, and
   a closed group's rows are in the file too. The file is `camerata-review.csv`, one line per row,
   with the repository, the area, the rule and the group, then severity, kind, path, line,
   headline, Stage 1, Stage 2, decision, the hold reason, the markers and the site key. A cell a
   spreadsheet would read as a formula is written as text. The command palette (Ctrl+K or Cmd+K)
-  has, while the Tree lane shows, a line for the order the table is not in ("Order the table:
+  has, while the Queue shows, a line for each order the table is not in ("Order the table:
   Flat") and **Export CSV of the rows shown**.
 - **The row's detail** cites the rule's standard ("Cited standard": the option you chose for the
   rule, else the rule's title) and, once the cursor rests on the row, shows the code around it
@@ -1948,21 +1937,13 @@ of whatever the cursor is on (a node or a place).
   you always land on it. A **Back to RULE at file:line** button then appears above the detail and
   returns you to the row you left (and puts the view back the way that row needs). It is one step:
   after you use it the button goes.
-- **Back to a lane.** When a row in the Escalations or the Engine Check lane opens a finding in
-  the Tree, **Back to Escalations** (or **Back to Engine Check**) appears above the lane and
-  returns you to the lane you came from. It is one step as well.
-- **The Queue's columns** (the Flat view) work the same way: every column can be dragged wider,
-  the widths are kept across reloads, **Reset widths** puts them back, and no header is cut off.
-  Double-click a border to reset one column.
-- **What changed (#1137), the merge.** The Tree lane's table is now one table with one header (it
-  was a table for every group), with columns you can drag and reset, group rows whose title, counts and buttons start on the
-  line of the arrow (they wrap onto a second line when the window is narrow), state
-  tabs, chips and a search box, and links that jump (with Back to) from a possible duplicate, a
-  merged row, a "decided with" pointer and a group's outliers. A jump that the view would hide
-  switches the tab or clears the filter. The Escalations lane is still its own table; only the
-  Tree lane is this table so far. Since #1588 the Tree lane's table also has the Queue's flat list
-  (the **Flat** order), **Export CSV** of what it shows, and the Queue pane's cited standard and
-  code around the row.
+- **Change your mind at any time.** A decided row has **Move to Unresolved** in its detail, also
+  long after the undo bar has gone and after a reload. It takes back every decision that still
+  stands on the row and keeps them all in the record. A decided group has **Take the group decision
+  back**. You can also press another decision on a decided row: the new one replaces the old one.
+- **Tech debt for now or for later.** **Tech debt** (`T`) plans the row for later. **Resolve now** in
+  the row's detail moves it to now and **Resolve later** moves it back. A group has **Tech debt now,
+  all** beside its other buttons.
 - **The node detail** shows the crumb (area > rule > group), the title, the cause, then
   **Summary (model)** or **Summary (edited by you)** with an **Edit** button, then two more texts,
   **Why it matters to the business** and **Why it matters technically**, each with its own **Edit**
@@ -2156,7 +2137,7 @@ seconds are up the bar stays where it is, greyed and without its button, until y
 site, so nothing in the pane moves under the pointer. Pressing **Undo edit** (or **Undo**) leaves the
 bar in place the same way, greyed, so a double click cannot land on whatever moved up; once the undo
 has gone through, its words become "Undone.". If the undo fails, the words stay as they were and the
-message says what went wrong. The bar above the Tree and the Escalations lanes, which says "1 row
+message says what went wrong. The bar above the table, which says "1 row
 confirmed." after a decision on the row, behaves the same: when its five seconds are up it stays
 greyed in place with its words, and after you press its **Undo** it reads "Undone." once the undo has
 gone through, until the next decision replaces it. Screen readers read the words of the bars as
@@ -2170,7 +2151,7 @@ example "Stale edit discarded. The field keeps the engine's text.") appears unde
 buttons, not above the fields. A line that leaves on the reload after your decision or your
 **Reapply** or **Discard** (the red held line, a stale edit's line, the stale decision's words and
 buttons, a chip of the head) keeps its room, empty, until you open another site. The bar above the
-Tree and the Escalations lanes keeps its place the same way, and the offer a group decision leaves
+table keeps its place the same way, and the offer a group decision leaves
 (**Apply to them too**, **Keep their own**) appears beside its undo bar, not under it, so neither
 moves the columns. While the page reloads after a write, the open sites table and the pane keep
 what they show until the new page is in; no "Loading sites" line takes their place.
@@ -2191,7 +2172,7 @@ checks the decision against (the screen and the server read one list), so a row 
 decision can always be decided. If the stale decision a row showed is no longer the one waiting on it when the decision
 reaches the server (someone else decided or discarded it meanwhile), nothing is recorded and the
 app says: "The earlier decision this row showed is no longer the one waiting on it. Nothing was
-recorded. Read the row again and decide." The lane reads its rows again at once, so the row shows
+recorded. Read the row again and decide." The table reads its rows again at once, so the row shows
 what is waiting on it now and your next decision goes through. A **Merge into** on such a row
 names the stale decision it replaces the same way.
 
@@ -2234,7 +2215,7 @@ when it reaches other Areas they are named on it ("also in ..."). The Fixes of a
 first, so you can work Fix by Fix. Rows stay grouped by place. A row is named by the rule it is counted
 under everywhere else: a row the finder filed under a name of its own and that was fitted to a library
 rule reads "<rule> (filed by the finder as <its name>)". **Open Fix** opens the first of the Fix's rule
-groups in Review (the tree lane has no Fix of its own to open), and **Go to row** opens the row itself
+groups in the Queue (the table has no Fix of its own to open), and **Go to row** opens the row itself
 (a row held only for an Engine Check No opens its Engine Check card). A Fix stays under the Area of its
 first place, held or not, so it does not move as you rule its rows. An Area's rows in no Fix sit under
 "Rows in no Fix", and rows with no rule group under "Rows in no rule group". **Other holds** lists what
@@ -2296,8 +2277,7 @@ check is never flagged for this, even where it counts toward the departures); **
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
 rules it out. How often a flagged row turns out to be a real problem is not shown as a rate on the
 row. The Engine Check measures it: the second look (below) reports "Real problems among rows ruled out
-while flagged". The Escalations lane also uses the term to head the places escalated only for a
-doubt (see "Danger before doubt" there).
+while flagged".
 
 **Possible duplicate.** A hint that two causes (two Fix ids) each have a row within a few lines of
 each other in one file, so the same flaw may have been written twice. The engine only proposes such
@@ -2308,52 +2288,40 @@ shown. The detail shows **Possible duplicate of** with the other cause's title a
 button (key M, you give the reason). Like the false positive flag, it never hides or merges a row by
 itself.
 
-### The Escalations lane
+### The escalation line
 
-The escalation queue holds the places that most need a person's eyes, in rank order. Header:
-**Escalations**, the budget line `Budget 300 of 300,000 lines at 1.0 per 1,000 (floor 20)` with a
-**Change** button (opens the Settings lane; key **S**), the counts line
+The **Escalated** filter holds the places that most need a person's eyes. With it on, a line over
+the table shows the budget line `Budget 300 of 300,000 lines at 1.0 per 1,000 (floor 20)` with a
+**Change** button (opens the settings; key **S**), the counts line
 `Escalated 347 · 47 over budget (all unauthenticated reach or secret exposure at critical or high) · 1,212 candidates below the line`
 and `Needed me: 120 of 140 decided (86%)` (or "Needed me: nothing decided yet").
 
-- **The line.** A divider row reads `the line: 300 of a budget of 300`. Rows above it are within the
-  budget. A band under it, `47 over budget: all ... at critical or high`, holds the rows that went past the
-  budget for a reason that may exceed it. Rows below the line are **candidates**: the group reviewer
-  wanted them but the budget did not reach them. They are hidden until **Show below the line**
-  ("A look only. It changes nothing and sends nothing."); **Hide the candidates** hides them again;
-  **Show N more** pages more.
+- **The line.** A budget decides how many rows are above the line. A row past it for a reason that
+  may exceed the budget is marked `ESC over`. The rows below the line are **candidates**: the group
+  reviewer wanted them but the budget did not reach them. The **Below the line** filter shows them.
 - **Danger before doubt.** The places escalated for a security reason (unauthenticated reach,
   authorization bypass, injection, secret exposure, cross-tenant access or data loss) take the
   budget first. The places escalated only for a doubt about the finding (conflicting verdicts,
-  unverified evidence, a rule misfit and the like) take what is left, and they are listed last,
-  under a **Possible false positive** heading: `13 escalated for a doubt, not a danger`. The list is
+  unverified evidence, a rule misfit and the like) take what is left. The order is
   yours only: no client file names it. A place marked held for a decision, rated high or critical,
   with one of those security reasons is always above the line, whatever the budget.
-- **The two looks.** **Possible false positives first (N)** lists, inside each band, the rows the
-  engine has reasons to doubt first. **Possible duplicates together (N)** lists rows of causes at the
-  same place side by side. Both are "a look only": every row stays and nothing is sent or written.
-  Click again for **Back to rank order (N flagged)** or **(N paired)**.
-- **The table.** Columns: rank (#), **Reason** (what the group reviewer escalated it for), **Sev**,
-  **Node**, **Site**, **Stage 1**, **Stage 2 why**, **Decision**, **Needed**.
-- **The detail** shows "Escalated for" and "Why", the **Needed me: I needed to see this row**
-  checkbox (disabled until the row is decided: "Decide the row first. Needed me records whether you
-  needed to see it."), **Open in the tree** (Enter) and **Go to the node** (G). It has the same four
-  decisions as the tree. The **Needed** box is the reviewer's own note on whether the escalation was
-  worth reading. It exists only for rows above the line, and only once the row is decided; the
-  workbook marks escalated places "Reviewed in person".
-- **Empty.** "No escalations. The group reviewer found nothing that needs you, or the run has not
-  reached stage 2." followed by "The group reviewer read this run." or "...has not read this run."
-- **How the budget is set** is in the Settings lane. Changing it re-marks the line from the stored
+- **The detail** of an escalated row shows why it was escalated and the **Needed me: I needed to see
+  this row** checkbox (disabled until the row is decided: "Decide the row first. Needed me records
+  whether you needed to see it."). It is the reviewer's own note on whether the escalation was worth
+  reading. It exists only for rows above the line; the workbook marks escalated places "Reviewed in
+  person".
+- **How the budget is set** is in the settings. Changing it re-marks the line from the stored
   candidates. It calls no model. A toast says, for example, "Budget is now 450. 103 candidates moved
   above the line. No model call was made."
 
-### The Engine Check lane
+### Engine Check
 
 An **internal** quality control of the engine for the operator: one question per card, Yes or No.
-It is **never in a client file**. Header: "Engine Check", a **QC** tag and the line "quality control of
+It is **never in a client file**. The **Engine Check** filter shows the sampled rows and puts the
+card of the row under the cursor beside the table, with a **QC** tag and the line "quality control of
 the engine, internal only, never in a client export".
 
-- **What is sampled.** The sample size is a setting (default 50; Settings lane). The sample line
+- **What is sampled.** The sample size is a setting (default 50; in the settings). The sample line
   reads `Sample 50 of this run's 27,900 unread rows (setting: 50)`, and "Allocated by unread share,
   at least 3 per category". When the per-category floor of 3 puts the sample above the setting the
   floor wins and the line says so: `180 cards: at least 3 from each of 60 categories, above your sample size of 50`.
@@ -2402,16 +2370,9 @@ the engine, internal only, never in a client export".
   size in Settings to turn it on." with an **Open Settings** button; or "No rows to check in this
   run: the sample drew none."
 
-### The Flat view
+### The settings
 
-The flat list is now the Tree lane's table with **Order** set to **Flat** (§3a, The Tree lane).
-The **Flat view** lane says so and has one button, **Show the flat list**, which sets the order to
-**Flat** and opens the Tree lane. It no longer sends you to the Queue. The Queue (§3) is still on
-the results screen as its own tab while the one table takes over the rest of what it does.
-
-### The Settings lane
-
-Everything here changes the project's review settings. While a run is in flight the lane is locked:
+Everything here changes the project's review settings. While a run is in flight the settings are locked:
 "A run is in flight, so these settings are locked until it finishes." A refused save shows a red
 banner with the server's reason and the field keeps what was typed.
 
@@ -2430,7 +2391,7 @@ banner with the server's reason and the field keeps what was typed.
   count at high or critical, the major problems." While the operator types, a sentence previews the effect ("103
   candidates would move above the line. Applying makes no model call."). **Apply** saves
   (hover when disabled shows why). **Enter** applies and **Esc** puts the field back to what is saved.
-- **Engine Check, Sample size per run.** A whole number; **0 turns the lane off**; the hint reads "0
+- **Engine Check, Sample size per run.** A whole number; **0 turns the sample off**; the hint reads "0
   turns the lane off; suggested N for early engagements. Enter saves, Esc reverts." A changed value
   shows "Not saved yet. Press Enter to save."
 
@@ -2661,7 +2622,7 @@ writes into the review:
   authorization bypass, injection, conflicting verdicts, a likely false alarm at high severity, an
   outlier in its group, a rule misfit, unverified evidence, a need for more code) and a rank and a
   sentence. **The escalation line and budget** then decide how many reach the queue: by default 1
-  place per 1,000 counted lines with a floor of 20 (**Escalation formula** in the Settings lane, or
+  place per 1,000 counted lines with a floor of 20 (**Escalation formula** in the settings, or
   `--escalation-rate` and `--escalation-floor`). The severe reasons go past the budget (see the "May
   exceed the budget" checkboxes), and so does any place with unverified evidence.
 - **The reasons**: every disagreement with stage 1 (it can disagree on severity or on whether the
@@ -2684,7 +2645,7 @@ appear the last whole one counts (a valid object followed by a malformed correct
 read as the stale first one); an escalation with no rank keeps the engine's order. A reply that is
 still not usable after the re-ask is a failed part, with a reason that says where the JSON broke.
 
-### The stage models (Settings lane)
+### The stage models (the settings of the table)
 
 Every model the engine calls can be set on the project, one row each, in **Review > Settings >
 Stage models**. Each row is a select; a change saves at once. The first option of a row that has a
@@ -4175,8 +4136,8 @@ Rule scopes: **corpus-global**, **repo-local** (from onboarding), **cross-repo**
 The floating chat bubble is a single, context-rich assistant. There are no modes to pick. Every turn it is grounded in all of its sources at once, and the prompt decides which it leans on: ask "how do I onboard a repo" and it draws on the docs; ask "what did my last audit find" and it draws on the live project state; ask "where are we at" and it draws on the development state across every Unit of Work.
 
 **Asking about one finding.** Every row of the review screens has an **Ask** button (hover: "Ask
-about this finding: open the chat focused on this row"): each row of the **Tree**, of the
-**Escalations** queue and of the five tables of the **Flat view**, and each card of the stacked group
+about this finding: open the chat focused on this row"): each row of the
+**Queue**'s table and each card of the stacked group
 view. A click opens the chat on a new conversation focused on that row and changes nothing about the
 row (it does not move the cursor or tick the row). The chat first reads the row's focused context
 from the server by the row's key ("Reading everything the review holds about this row..."), and
@@ -5092,7 +5053,7 @@ process went away), **Failed** (a part failed or a repository could not be inspe
 now**. An inspection that stopped before it saved any findings is listed too, with a line saying there
 is nothing to open, and its **Open** button is off.
 
-**Open** shows that inspection's findings in the review lanes. The newest one is the latest, the one
+**Open** shows that inspection's findings in the one table. The newest one is the latest, the one
 the review shows by default. An earlier one is read only: "This is an earlier inspection. It is read
 only." No decision, edit or export setting changes on it, and **Open latest** goes to the newest.
 The export panel under it builds the package of that inspection again: its own findings, the rules
@@ -5854,9 +5815,9 @@ does and where it runs:
 | Clarification | Generating structured clarification questions |
 
 This list has no **Research chat** row: the in-app assistant's model is the project's **Chat model**
-row on the review screen's Settings lane while the project is open, and the app-level **Chat
+row on the settings of the review while the project is open, and the app-level **Chat
 assistant model** in the cross-project section (above) otherwise. The group review, finder, rule
-fit, duplicate check, clone judge and chat models are on the review screen's Settings lane (below).
+fit, duplicate check, clone judge and chat models are on the settings of the review (below).
 
 Every step defaults to Sonnet 5.5 when a project is created, except calibration (Opus 5.5) and the fix
 step (not set: Haiku 5.5 by default). A change to one project never touches another project's step models.
@@ -5876,7 +5837,7 @@ scan, Claude Opus 5.5 for calibration (stage 1), Claude Opus 5.5 for the group r
 for the agent finder, Claude Sonnet 5.5 for the possible-duplicate check and for the rule fit judge, Claude Haiku 5.5 for the fix
 wording (unless the `fix_on_haiku` measure is off) and, for the duplicate-code judge (the clone judge),
 the project's fast model band (Claude Haiku 5.5 unless the project's fast band says otherwise). A project saved before a model setting existed opens with these built-in defaults. A new project starts on Agent, and so does a project saved before the finder setting existed, which shows the note "This project was saved before the finder setting existed, so it now opens on the Agent finder." under the Finder row until a finder is picked. A client engagement saved before the backend setting existed opens on the API backend, the only backend a client engagement runs on; a backend the project saved is kept, so a client engagement saved on CLI is still refused before any file is read.
-The review screen's Settings lane shows every one of these rows (§3a, "The Settings lane").
+The settings of the review show every one of these rows (§3a, "The settings").
 
 #### L3 AI code review
 
@@ -6164,37 +6125,27 @@ Rules that hold everywhere:
 
 | Where | Key | What it does |
 |---|---|---|
-| Review screen | `1` `2` `3` `4` `5` | Switch to Tree, Escalations, Engine Check, Flat view, Settings (not while typing) |
+| Results screen | `1` to `6` | Press a button over the table: Queue, Conventions, No convention, Not assessed, Rule options, Patterns across services (not while typing) |
+| Results screen | `S` | Open the settings from the table |
 | Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette |
 | Command palette | `Up` `Down`, `Enter`, `Esc` | Move, run the highlighted line, close and give the keyboard back |
 | Command palette | `Tab` `Shift+Tab` | Stay inside the palette |
-| Flat view detail pane | `C` `I` `T` `F` | Confirm, Ignore (reason), Tech debt, False positive (reason) |
-| Flat view detail pane | `Up` `Down` | Previous or next row |
-| Flat view detail pane | `O` | Open the code viewer |
-| Flat view detail pane | `B` | Open the stacked view of the rule's rows (deviation or defect rows) |
 | Code viewer | see the table in §3 | `C T I F`, `]` `[`, `}` `{`, `.`, `G`, `/`, `S`, `Y`, `Space`, `H`, `Backspace` / `Alt+Left`, `PgUp` `PgDn` `Home` `End`, `?`, `Esc` |
 | Stacked view | see the table in §3 | `J` `K`, `Space`, `C` `T` `F` `I`, `Enter`, `>` `<`, `Esc` |
-| Tree | `Down` `Up` | Move the cursor |
-| Tree | `Right` / `Left` | Open or step into a node / close or go up one level |
-| Tree | `Shift+Left` | Close everything |
-| Tree | `Enter` | On a node: open it and step into its sites |
-| Tree, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
-| Tree, node | `E` | Edit the node's summary (reason required) |
-| Tree, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
-| Tree, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
-| Tree, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
-| Tree, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
-| Tree, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` rule group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
-| Tree, place | `M` | Merge into another site |
-| Tree, place | `A` | Add a finding the engine missed |
-| Tree, place | `U` | Move to a rule group |
-| Escalations | `Up` `Down` | Move |
-| Escalations | `Enter` | Open the row in the tree |
-| Escalations | `C` `I` `F` `T` | Decide the row |
-| Escalations | `N` | Tick or untick Needed me (after the row is decided; rows above the line only) |
-| Escalations | `G` | Go to the row's node in the tree |
-| Escalations | `S` | Open the Settings lane |
-| Escalations | `Shift+Down` | Show more rows |
+| Table | `Down` `Up` | Move the cursor |
+| Table | `Right` / `Left` | Open or step into a node / close or go up one level |
+| Table | `Shift+Left` | Close everything |
+| Table | `Enter` | On a node: open it and step into its sites |
+| Table, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
+| Table, node | `E` | Edit the node's summary (reason required) |
+| Table, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
+| Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision; **Keep their own** dismisses the offer |
+| Table, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
+| Table, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
+| Table, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` rule group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
+| Table, place | `M` | Merge into another site |
+| Table, place | `A` | Add a finding the engine missed |
+| Table, place | `U` | Move to a rule group |
 | Engine Check card | `Y` / `N` | Yes (the engine got it right) / No |
 | Engine Check card | `Up` `Down` | Previous or next card |
 | Engine Check card | `M` | Merge |
@@ -6202,7 +6153,7 @@ Rules that hold everywhere:
 | Engine Check, "What was wrong?" | `1` to `8` | Pick what was wrong |
 | Engine Check, "What was wrong?" | `Up` `Down` then `Enter` | Pick by cursor |
 | Engine Check, correction form | `Enter` / `Esc` | Commit the correction / leave it uncorrected |
-| Settings lane, a number field | `Enter` / `Esc` | Apply or save / put the field back to what is saved |
+| Settings, a number field | `Enter` / `Esc` | Apply or save / put the field back to what is saved |
 | Any reason prompt | `Enter` / `Esc` | Commit / cancel (a blank reason is refused) |
 | In-app assistant | `Enter` / `Shift+Enter` | Send / new line |
 | Guided inspection | `Esc` | Exit the walkthrough (not while typing or while a dialog is open) |
@@ -6317,10 +6268,9 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   unsure row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown
   and decided on its own or together with the others of its fix. The wire value of the second is
   still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
-- **Review timer**: the internal clock on the Flat view's strip and the Tree lane's strip (§3).
-- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first), and how the Tree
-  lane's table lays out its rows (Area first or Flat). The two share one saved choice.
-- **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with
+- **Review timer**: the internal clock in the progress strip over the table (§3).
+- **Order**: how the table lays out its rows (Area first, Flat or Critical first).
+- **Stack** (the stacked view): every row of a rule group as cards with
   code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
 - **Rule Hub**: everything a scan knows about one rule (opened from a rule id).
@@ -6367,11 +6317,11 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Keep going after a cost pause | **Approve and continue**, then **Confirm and resume** (§3c). |
 | Finish a scan that failed or was interrupted | **Run what remains** (§3c, §11a). |
 | Do a free pass first | Untick **AI architectural review** (§3c). |
-| Open the review screen | **Review** next to the kind tabs (§3a). |
+| Decide the findings | **Queue** over the one table of the results (§3a). An inspection opens there. |
 | Review an inspection run with `camerata inspect` | Close the app, run `camerata run import --run <ID>`, open the app (§3d). |
 | Decide a whole group at once | Tree > the node > **Confirm all** / **Ignore all** / **False positive all** / **Tech debt all** (§3a). |
 | Decide one row from the keyboard | `C`, `I`, `T`, `F` on the row (§19). |
-| Undo a decision | **Undo** in the bar (five seconds). After that, decide the row again, or move it back to Unresolved in the Flat view (§3, §3a). |
+| Undo a decision | **Undo** in the bar (five seconds). After that, decide the row again, or press **Move to Unresolved** in its detail (§3a). |
 | Rule out a row the engine flagged | **False positive** or **Ignore**, with a reason (§3a). |
 | Edit a row's wording, severity or group | `E` then a letter, or the pencil buttons (§3a). |
 | Merge duplicate rows | **merge into** or `M` (§3a). |
@@ -6380,7 +6330,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | See why a severity changed | The severity line in the detail pane (§3a). |
 | Read the code of a finding | **Code** or `O` (§3). |
 | Review many rows of one rule together | **Stack** or `B` (§3). |
-| Change the escalation budget | Review > Settings > Escalation formula, or **Change** in the Escalations lane (§3a). |
+| Change the escalation budget | The gear > Escalation formula, or **Change** in the line over the **Escalated** filter (§3a). |
 | Turn the Engine Check off or on | Review > Settings > **Sample size per run** (0 is off) (§3a). |
 | Answer an Engine Check card | **Yes (Y)** or **No (N)**, then pick what was wrong (§3a). |
 | Release a held row | In the export panel open **Held work by Fix**, open its Area and Fix, then **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
@@ -6463,7 +6413,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This finding was already ... when it was held, so the same answer records nothing and the hold stands..." | You gave a held row in the Queue table the answer it already had. | Press **Move to Unresolved**, then decide it again. |
 | "the export was refused because the evidence in the findings could not be re-checked against the inspected code: ..." | A repository's code could not be read at the inspected commit; the message names each one and why. | Check out that commit in the repository's folder, or inspect again, then export. For an earlier inspection ("does not hold the commit ... that the inspection read") the folder only has to hold that commit: fetch it, then export. |
 | "the re-check at export held this finding: ... It cannot be released: an earlier inspection cannot be decided any more. Export the latest inspection instead" | A row of the earlier inspection cites a file or quotes code that is not in the code at its commit. Nothing was written, and the latest inspection's holds are unchanged. | Export the latest inspection. |
-| "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
+| "A reason is required to move 1 site to “X”." / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
@@ -6475,8 +6425,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Finding added, but the evidence check held it..." | The quoted code was not found at that line. | Decide the row; it stays out of every export until then. |
 | "Only an Ignored row can be acknowledged by the client." / "Say who at the client acknowledged it." | An acknowledgement was refused. | Ignore the row first, name who acknowledged. |
 | "A stale merge cannot be carried over: its target belongs to the earlier run. Discard it and merge again." | A stale merge cannot be reapplied. | **Discard**, then merge again. |
-| "Engine Check is off: the sample size is 0..." | The lane is off. | **Open Settings**, set a sample size. |
-| "A run is in flight, so these settings are locked until it finishes." | The Settings lane is locked. | Wait for the run. |
+| "Engine Check is off: the sample size is 0..." | The sample is off. | **Open Settings**, set a sample size. |
+| "A run is in flight, so these settings are locked until it finishes." | The settings are locked. | Wait for the run. |
 | "The rate must be between 0 and N escalations per 1,000 lines." / "The floor must be a whole number between 0 and N." / "The sample size must be a whole number between 0 and N." | A settings value is out of range. | Fix it; **Esc** puts the field back. |
 | "That row is not in the tree any more." | The row left the tree (a rerun or a merge). | Pick another row. |
 | "That undo expired (the window is five seconds). Move the finding back from its triage table." | The Undo window closed. | Move the row back by hand. |
@@ -6592,40 +6542,31 @@ above. A control not listed has its own heading in the section named for its scr
 | Scan screen | Deterministic scan progress, Scan coverage | 3 |
 | Scan screen | "AI review did not run", "AI review failed", "Scan failed" | 22 |
 | Scan screen | **Rule options (n)** view and the **Option** popover: **Why?**, **Change**, **Re-run inspection for N changed rule(s)**, **Accept alternatives** | 3 |
-| Scan screen | Kind tabs: Queue, Conventions, No convention, Not assessed, Patterns across services | 3, 3a |
+| Results screen | The buttons over the one table: Queue, Conventions, No convention, Not assessed, Rule options, Patterns across services | 3a |
 | Scan screen | Conventions panel: **Open**, **Adopt** or **Skip**, **Write N into <repo>...** dialog | 3, 20 |
-| Scan screen | **Review** button | 3a |
-| Queue (Flat view) | Five triage tables, **Order** select, **Default order** | 3 |
-| Queue (Flat view) | Toolbar: **Confirm**, **Ignore with reason**, **Save as tech debt**, **Mark false positive**, **Move to ...**, **Export CSV**, **Commands** | 3 |
-| Queue (Flat view) | Rule group header: rule id (Rule Hub), sentence, row count, **Review stacked**, **Confirm all N**, **False positive all N**, **Option** | 3 |
-| Queue (Flat view) | Keyboard: **G** to the rule's group header, **Esc** back to the group's first row | 3 |
-| Queue (Flat view) | Progress strip, **Pause** or **Resume**, **Review time**, **Save stats JSON** | 3 |
-| Queue (Flat view) | Detail pane: **Code**, **Stack**, **Full detail**, rule id (Rule Hub) | 3 |
-| Queue (Flat view) | **Process ignored + tech-debt buckets** | 3 |
 | Code viewer | all keys, popover, search, references, permalink | 3, 19 |
 | Stacked view | cards, keys, pages | 3, 19 |
 | Command palette | Ctrl+K or Cmd+K, **Commands** | 3, 19 |
-| Review screen | Lane tabs and `1` to `5`, progress strip | 3a |
-| Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
-| Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
-| Tree lane | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
-| Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
-| Tree lane | **Back to** (row), **Back to** (lane: Escalations or Engine Check) | 3a |
-| Tree lane | **All areas** and a button for each area, with its open findings; **Order** (Area first, Flat), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
-| Flat view lane | **Show the flat list** | 3a |
+| Queue | Progress strip, **Pause** or **Resume**, **Review time**, **Commands**, the gear, `1` to `6` and `S` | 3a |
+| Queue | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
+| Queue | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
+| Queue | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
+| Queue | Statuses (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged), **Held**, the chips, **Severity** and **Kind**, all with their numbers, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
+| Queue | **Back to** (row), **Move to Unresolved**, **Resolve now** and **Resolve later**, **Tech debt now, all**, **Take the group decision back** | 3a |
+| Queue | **All areas** and a button for each area, with its open findings; **Order** (Area first, Flat, Critical first), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
 | Site detail | **Possible duplicate of**, **merge into** and **Go to it**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier**, the outlier links of a group | 3a |
 | Site detail | **Possible false positive** | 3a, 20 |
 | Site detail | **Reapply**, **Discard**, **record acknowledgement** | 3a |
-| Escalations lane | **Change**, two looks, **Show below the line**, **Hide the candidates**, **Show N more** | 3a |
-| Escalations lane | **Needed me**, **Open in the tree**, **Go to the node** | 3a |
-| Engine Check lane | **Prev**, **Next**, **Yes (Y)**, **No (N)**, "What was wrong?", **Commit the correction**, **Leave uncorrected** | 3a |
-| Engine Check lane | **Put it back into review**, **Confirm thrown out**, **Keep it as a problem** | 3a |
-| Engine Check lane | **Open Settings**, **Engine Check report (operator only)** | 3a |
-| Settings lane | Stage model selects (Scan, Calibration, Group review, Fix, Finder model, Rule fit, Duplicate check, Clone judge, Chat) | 3b, 8 |
-| Settings lane | **Finder** select | 3b |
-| Settings lane | Rate per 1,000 lines, Floor, May exceed the budget, **Apply** | 3a |
-| Settings lane | **Sample size per run** | 3a |
+| Queue | **Process ignored + tech-debt buckets** | 3 |
+| Escalated | The budget line, **Change**, **Needed me** | 3a |
+| Engine Check | **Prev**, **Next**, **Yes (Y)**, **No (N)**, "What was wrong?", **Commit the correction**, **Leave uncorrected** | 3a |
+| Engine Check | **Put it back into review**, **Confirm thrown out**, **Keep it as a problem** | 3a |
+| Engine Check | **Open Settings**, **Engine Check report (operator only)** | 3a |
+| Settings | Stage model selects (Scan, Calibration, Group review, Fix, Finder model, Rule fit, Duplicate check, Clone judge, Chat) | 3b, 8 |
+| Settings | **Finder** select | 3b |
+| Settings | Rate per 1,000 lines, Floor, May exceed the budget, **Apply** | 3a |
+| Settings | **Sample size per run** | 3a |
 | Export | **Client name**, Project title, Prepared by, Executive summary override, **Triage log** | 11a |
 | Export | **Export product (ZIP: PDF + Excel + JSON)** | 11a |
 | Export | "Export blocked" panel, **Show them**, **Open Review**, **Held work by Fix** (Area, Fix, Rule group, place, row, with counts; Other holds), **Open Fix**, **Go to row** | 3a, 22 |

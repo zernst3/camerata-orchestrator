@@ -772,6 +772,8 @@ fn wait_for_the_pair(stack: &Stack, limit: Duration) {
 #[test]
 fn the_pair_is_waited_for_when_it_draws_late_and_missed_when_it_is_gone() {
     let stack = Stack::open_app(Seed::ShopPlanted);
+    // The pair is the old findings table's.
+    stack.show_old_screens();
     open_the_sealed_results(&stack);
     wait_for_the_pair(&stack, STEP_PATIENCE);
     let first = "(T.find('label', 'high') || { textContent: '' }).textContent.trim()";
@@ -802,12 +804,14 @@ fn the_pair_is_waited_for_when_it_draws_late_and_missed_when_it_is_gone() {
     );
 }
 
-/// The walk presses the control named exactly, never a longer one holding its name. Today's
-/// results screen has such a pair: the severity filter **2 high** comes before the label
+/// The walk presses the control named exactly, never a longer one holding its name. The
+/// old findings table has such a pair: the severity filter **2 high** comes before the label
 /// **high**, so a match on "holds the text" takes the filter.
 #[test]
 fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_name() {
     let stack = Stack::open_app(Seed::ShopPlanted);
+    // The pair is the old findings table's.
+    stack.show_old_screens();
     open_the_sealed_results(&stack);
     let walk = Walk { stack: &stack };
     wait_for_the_pair(&stack, STEP_PATIENCE);

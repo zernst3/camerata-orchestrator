@@ -187,6 +187,7 @@ async fn stub(answer: SnapshotFrameworkReferences) -> wiremock::MockServer {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_results_screen_reads_the_references_of_its_run_and_the_pane_draws_them() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let server = stub(snapshot()).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
@@ -207,6 +208,7 @@ async fn the_results_screen_reads_the_references_of_its_run_and_the_pane_draws_t
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_results_screen_says_so_when_the_inspections_rules_cannot_be_used() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let answer = unusable();
     let problem = answer.problem.clone().expect("a problem");
     let server = stub(answer).await;

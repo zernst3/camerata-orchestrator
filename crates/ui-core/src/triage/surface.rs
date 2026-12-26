@@ -51,8 +51,14 @@ impl KindSurface {
 /// forbids. It is flagged there, never silently counted as a `Defect` — see
 /// [`is_unspecified_kind`] and [`unspecified_kind_count`].
 pub fn kind_surface(f: &FindingView) -> KindSurface {
+    surface_of_kind(f.kind.as_ref())
+}
+
+/// The surface a row of this kind belongs on, for the rows that are not a [`FindingView`] (the
+/// one table's).
+pub fn surface_of_kind(kind: Option<&camerata_api_types::audit::FindingKind>) -> KindSurface {
     use camerata_api_types::audit::FindingKind;
-    match &f.kind {
+    match kind {
         Some(FindingKind::ConventionObserved(_)) => KindSurface::Conventions,
         Some(FindingKind::NoConvention(_)) => KindSurface::NoConvention,
         Some(FindingKind::NotAssessed(_)) => KindSurface::NotAssessed,
