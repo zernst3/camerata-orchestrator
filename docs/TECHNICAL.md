@@ -8650,6 +8650,10 @@ without one of its ways.
 
 ### Rows from problems
 
+The briefs ask for every problem and name one thing that is none: what only becomes a fault after a
+change that nobody has made. They say in the same place that a fault the code has today is one, also when
+it shows only under load, at a certain time or for certain input (`brief_text.rs`).
+
 Each problem becomes a finding (`reply::to_findings`) carrying captures the operator can read (the
 piece, `sure`, effort, the fix text, `unsure_why`, the business and technical reasons, the rules it
 was cited to). All of them are bookkeeping keys: none names an object, so the same value on two

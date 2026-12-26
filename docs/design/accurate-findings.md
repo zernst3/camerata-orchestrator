@@ -69,3 +69,14 @@ word for word, in order, in one statement, within 60 lines and close to the cite
 - **Dots right in front of a name are code** (`...args`), and an altered quote with such dots stays held.
 - An existing test expected such quotes to be refused. It now holds quotes with an invented part, and the
   correct ones moved to the tests of what is found.
+
+## 4. A fault that doesn't exist yet
+
+Both briefs of the finder say: "What only becomes a fault after a change that nobody has made is no
+problem. A fault that the code has today is one, also when it shows only under load, at a certain time
+or for certain input." The second sentence is there so that the first silences no fault that is already
+in the code. The step that fits findings to rules (`rule_fit/`) is unchanged; another session works on it.
+
+What the finder makes of the two sentences can't be tested without a real AI call, so the tests hold two
+other things. The brief without them is the brief of before, and a weakness that shows only under load,
+at a certain time or for certain input still ships as the finder reported it.

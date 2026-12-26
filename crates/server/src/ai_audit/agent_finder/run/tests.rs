@@ -252,6 +252,7 @@ mod counted_basis;
 mod coverage;
 mod data_kept_together;
 mod downstream;
+mod faults_of_today;
 mod injection_backstop;
 mod join_follow_ups;
 mod joints;

@@ -91,6 +91,26 @@ fn the_joints_brief_says_two_faults_are_two_problems() {
     assert!(JOINTS_BRIEF.contains(ONE_FAULT_SENTENCE), "{JOINTS_BRIEF}");
 }
 
+/// The sentence that names what is no problem stands right beside the one that says what is: a
+/// fault that is in the code and only shows under load, at a certain time or for certain input.
+#[test]
+fn both_briefs_say_what_is_no_fault_yet_and_that_a_fault_of_today_is_one() {
+    const NOT_YET: &str = "What only becomes a fault after a change that nobody has made is no \
+         problem. A fault that the code has today is one, also when it shows only under load, at a \
+         certain time or for certain input.";
+    for (name, brief) in [("piece", PIECE_BRIEF), ("joints", JOINTS_BRIEF)] {
+        assert_eq!(brief.matches(NOT_YET).count(), 1, "the {name} brief");
+        // Everything else the brief asks for stays: the sentence is an addition.
+        let without = brief.replacen(&format!(" {NOT_YET}"), "", 1);
+        assert!(
+            without.contains(&format!("{ONE_FAULT_SENTENCE}\n\nNever copy a credential")),
+            "the {name} brief"
+        );
+    }
+    // The first paragraph still asks for every problem.
+    assert!(PIECE_BRIEF.contains("report every security and architecture problem you find"));
+}
+
 const BUSINESS_FIELD: &str = "`why` (why it matters technically: what breaks and under what \
     conditions), `business` (why it matters to the client's business: what can go wrong for the \
     product, its data, its users or the people who work on it, and when it starts to matter. \
