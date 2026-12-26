@@ -10,15 +10,18 @@ use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
 use camerata_ui_core::inspection_views::{InspectionView, ViewCounts};
-use camerata_ui_core::test_support::review_fixtures::dataset_base;
+use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::state::TreeState;
 use camerata_ui_core::tree::views::{Chip, StateTab};
 use dioxus::prelude::*;
 
-use super::super::one_table::{KeptTable, ReviewPage, ViewControl};
+use super::super::one_table::{KeptTable, ReviewPage, ViewControl, ENGINE_CHIP, HELD_SWITCH};
 use super::super::review_shell::ShownInspection;
-use super::{DoorRequest, ShellRefresh, TreeHost, BATCH_DEBT_NOW, GROUP_UNRESOLVED};
+use super::{
+    DoorRequest, ShellRefresh, TreeHost, BATCH_DEBT_NOW, GROUP_UNRESOLVED, PROMPT_COMMIT,
+    PROMPT_REASON,
+};
 use crate::click_harness::Mounted;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
 
@@ -27,6 +30,7 @@ type Toasts = Signal<Vec<crate::toast::Toast>>;
 thread_local! {
     static WRITES: RefCell<Option<Rc<RecordingWrites>>> = const { RefCell::new(None) };
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
+    static DATA: RefCell<Option<ReviewDataSet>> = const { RefCell::new(None) };
     static PAGE: RefCell<Option<(ViewControl, KeptTable, Toasts, Signal<bool>)>> =
         const { RefCell::new(None) };
 }
@@ -42,7 +46,9 @@ fn app() -> Element {
     use_context_provider(|| DoorRequest(door));
     let writes = WRITES.with(|w| w.borrow().clone().expect("a write side"));
     use_context_provider(move || ReviewApi {
-        reads: Rc::new(FixtureReviewSource::base()),
+        reads: Rc::new(FixtureReviewSource::new(
+            DATA.with(|d| d.borrow().clone()).expect("the data"),
+        )),
         writes,
     });
     let view = use_signal(InspectionView::default);
@@ -83,9 +89,15 @@ struct Page {
 impl Page {
     /// The table with its cursor on what `door` opens, every row read.
     async fn on(door: Option<Door>) -> Self {
+        Self::over(dataset_base(), door).await
+    }
+
+    /// The same, over `data`.
+    async fn over(data: ReviewDataSet, door: Option<Door>) -> Self {
         let writes = Rc::new(RecordingWrites::default());
         WRITES.with(|w| *w.borrow_mut() = Some(writes.clone()));
         DOOR.with(|d| *d.borrow_mut() = door);
+        DATA.with(|d| *d.borrow_mut() = Some(data));
         let mut this = Self {
             page: Mounted::mount_app(app),
             writes,
@@ -149,42 +161,55 @@ fn number_on(html: &str, mark: &str) -> usize {
 
 /// `(shown, over)` of "N of M rows shown".
 fn rows_shown(html: &str) -> (usize, usize) {
-    let at = html.find(" rows shown").expect("the line");
-    let from = html[..at].rfind('>').expect("its tag") + 1;
+    let mark = html
+        .find("data-control=\"review-shown\"")
+        .expect("the line");
+    let from = mark + html[mark..].find('>').expect("its tag") + 1;
+    let at = from + html[from..].find(" rows shown").expect("its words");
     let clean = html[from..at].replace(',', "");
     let (shown, over) = clean.split_once(" of ").expect("two numbers");
     (shown.parse().expect("a number"), over.parse().expect("one"))
 }
 
-/// A sub-group a decision may cover, with at least two rows and at least one the gate needs a
-/// decision on.
-fn group_with_a_major_row() -> (String, Vec<SiteRow>) {
-    let ds = dataset_base();
-    ds.node_rows
+/// The fixture with two critical rows the gate needs a decision on in one group of three rows or
+/// more: the data, the group and its rows.
+fn group_with_major_rows() -> (ReviewDataSet, String, Vec<SiteRow>) {
+    let mut ds = dataset_base();
+    let (node, at) = ds
+        .node_rows
         .iter()
-        .filter(|(id, _)| id.starts_with("sub:"))
-        .find_map(|(id, idx)| {
-            let rows: Vec<SiteRow> = idx.iter().map(|i| ds.rows[*i].clone()).collect();
-            let plan = camerata_ui_core::tree::batch::batch_plan(
-                id,
-                &DecisionState::TechDebtNow,
-                &rows,
-                &std::collections::BTreeSet::new(),
-            );
-            let major = rows
-                .iter()
-                .any(|r| r.needs_own_decision && plan.keys.contains(&r.site_key));
-            (major && plan.keys.len() >= 2 && !plan.is_place_plan()).then(|| (id.clone(), rows))
+        .find(|(id, at)| {
+            id.starts_with("sub:")
+                && (3..=20).contains(&at.len())
+                && at.iter().all(|i| {
+                    let r = &ds.rows[*i];
+                    r.thrown_out_reason.is_none() && r.group_path.last() == Some(*id)
+                })
         })
-        .expect("a group with a row the gate needs")
+        .map(|(id, at)| (id.clone(), at.clone()))
+        .expect("a group of three rows");
+    for i in at.iter().take(2) {
+        let row = &mut ds.rows[*i];
+        row.needs_own_decision = true;
+        row.decided_alone = false;
+        row.severity = "critical".into();
+        row.held = None;
+        row.decision = None;
+        row.markers.clear();
+        if let Some(s) = row.stage2.as_mut() {
+            s.outlier_reason = None;
+        }
+    }
+    let rows = at.iter().map(|i| ds.rows[*i].clone()).collect();
+    (ds, node, rows)
 }
 
 /// found.md 46: one press on a closed group used to raise the prompt at once, and a reason decided
 /// critical rows whose text was never on the screen.
 #[tokio::test(flavor = "current_thread")]
 async fn a_group_button_shows_the_major_rows_first_and_decides_nothing_until_the_next_press() {
-    let (node, rows) = group_with_a_major_row();
-    let mut on = Page::on(Some(Door::Node { id: node.clone() })).await;
+    let (data, node, rows) = group_with_major_rows();
+    let mut on = Page::over(data, Some(Door::Node { id: node.clone() })).await;
     // The group is closed, as every group is on a table just opened.
     if on.state(|s| s.is_open(&node)) {
         let (_, kept, _, _) = PAGE.with(|p| p.borrow().expect("the page"));
@@ -213,15 +238,15 @@ async fn a_group_button_shows_the_major_rows_first_and_decides_nothing_until_the
         .page
         .until("the prompt", |h| h.contains("data-control=\"batch-major\""))
         .await;
-    let major = rows.iter().find(|r| r.needs_own_decision).expect("one");
-    assert!(
-        html.contains(&format!("{}:{}", major.path, major.line)),
-        "{html}"
-    );
-    on.page
-        .type_text("prompt-reason", "one plan for all of them");
+    for major in rows.iter().filter(|r| r.needs_own_decision) {
+        assert!(
+            html.contains(&format!("{}:{}", major.path, major.line)),
+            "{html}"
+        );
+    }
+    on.page.type_text(PROMPT_REASON, "one plan for all of them");
     on.page.pump(50).await;
-    on.page.click("prompt-commit");
+    on.page.click(PROMPT_COMMIT);
     on.page.pump(200).await;
     let written = on.written();
     let [Written::Decision(req)] = written.as_slice() else {
@@ -256,11 +281,7 @@ async fn the_number_on_every_status_and_chip_is_the_rows_it_shows() {
     on.page.pump(120).await;
     // On All, each chip alone.
     let html = on.html();
-    for chip in Chip::ALL
-        .into_iter()
-        .map(Chip::slug)
-        .chain(["engine-check"])
-    {
+    for chip in Chip::ALL.into_iter().map(Chip::slug).chain([ENGINE_CHIP]) {
         let said = number_on(&html, &format!("data-chip=\"{chip}\""));
         on.page.click(&format!("chip:{chip}"));
         on.page.pump(200).await;
@@ -268,8 +289,8 @@ async fn the_number_on_every_status_and_chip_is_the_rows_it_shows() {
         on.page.click(&format!("chip:{chip}"));
         on.page.pump(200).await;
     }
-    let said = number_on(&html, "data-control=\"review-held\"");
-    on.page.click("review-held");
+    let said = number_on(&html, &format!("data-control=\"{HELD_SWITCH}\""));
+    on.page.click(HELD_SWITCH);
     on.page.pump(120).await;
     assert_eq!(rows_shown(&on.html()).0, said, "the Held switch");
 }
@@ -335,7 +356,7 @@ async fn the_escalated_filter_draws_the_escalation_line_above_the_table() {
 #[tokio::test(flavor = "current_thread")]
 async fn the_engine_check_filter_puts_the_cards_beside_the_one_table() {
     let mut on = Page::on(None).await;
-    on.page.click("chip:engine-check");
+    on.page.click(&format!("chip:{ENGINE_CHIP}"));
     let html = on
         .page
         .until("the cards", |h| h.contains("engine-region"))
@@ -398,9 +419,12 @@ async fn an_open_row_has_no_move_to_unresolved() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_decided_group_can_be_taken_back() {
     let ds = dataset_base();
-    let Some(node) = ds.tree.nodes.iter().find(|n| n.decision.is_some()) else {
-        return;
-    };
+    let node = ds
+        .tree
+        .nodes
+        .iter()
+        .find(|n| n.decision.is_some())
+        .expect("a decided group");
     let id = node.decision.as_ref().expect("it is decided").id.clone();
     let mut on = Page::on(Some(Door::Node {
         id: node.id.clone(),

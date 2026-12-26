@@ -135,6 +135,10 @@ pub(crate) struct ReviewPage {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ReviewTimeDoor(pub Callback<()>);
 
+/// The `data-chip` mark of the Engine Check filter and the `data-control` mark of the Held switch.
+pub(crate) const ENGINE_CHIP: &str = "engine-check";
+pub(crate) const HELD_SWITCH: &str = "review-held";
+
 /// The Engine Check filter's state on the table's toolbar.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EngineChip {

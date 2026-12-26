@@ -969,6 +969,7 @@ fn screen() -> Element {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_in_the_table_reaches_the_export_line_through_the_store() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let server = MockServer::start().await;
@@ -1256,6 +1257,7 @@ fn screen_with_a_rule() -> Element {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_unreadable_draft_switches_off_only_the_draft_save_never_a_decision() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let server = MockServer::start().await;

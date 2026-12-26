@@ -724,6 +724,10 @@ fn NodeSide(
 pub(crate) const BATCH_DEBT_NOW: &str = "node-debt-now";
 pub(crate) const GROUP_UNRESOLVED: &str = "node-unresolved";
 
+/// The `data-control` marks of a group prompt's reason and of its Commit.
+pub(crate) const PROMPT_REASON: &str = "prompt-reason";
+pub(crate) const PROMPT_COMMIT: &str = "prompt-commit";
+
 /// The element ids of the apply buttons, so a test can press the real ones.
 pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
 pub(crate) const OFFER_APPLY_KEPT_ID: &str = "tree-apply-kept";
@@ -1013,7 +1017,7 @@ fn ReasonField(
     rsx! {
         textarea {
             class: "addressee-input queue-reason-input",
-            "data-control": "prompt-reason",
+            "data-control": PROMPT_REASON,
             rows: "2",
             placeholder: "{placeholder}",
             value: "{reason}",
@@ -1048,7 +1052,7 @@ fn PromptButtons(
         div { class: "queue-prompt-actions",
             button {
                 class: "btn-run queue-prompt-commit",
-                "data-control": "prompt-commit",
+                "data-control": PROMPT_COMMIT,
                 disabled: commit_disabled,
                 onclick: move |_| on_commit.call(()),
                 "Commit \u{2192}"

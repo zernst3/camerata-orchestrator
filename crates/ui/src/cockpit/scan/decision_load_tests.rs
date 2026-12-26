@@ -238,6 +238,7 @@ fn tab_count(html: &str, label: &str) -> Option<usize> {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_is_not_undone_by_a_decision_store_that_answers_late() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     answer(
         &stub.server,
@@ -265,6 +266,7 @@ async fn a_decision_is_not_undone_by_a_decision_store_that_answers_late() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn rows_decided_earlier_are_not_offered_again_when_the_store_answers_late() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     let earlier = [decision("e1", key_of(3), DecisionState::Ignored)];
     answer(
@@ -301,6 +303,7 @@ async fn rows_decided_earlier_are_not_offered_again_when_the_store_answers_late(
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_made_while_retry_reads_the_store_is_kept_and_stored() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     stub.fail_first(DECISIONS).await;
     answer(
@@ -332,6 +335,7 @@ async fn a_decision_made_while_retry_reads_the_store_is_kept_and_stored() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_gate_is_read_for_the_project_when_the_project_is_known_last() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::from_millis(500)).await;
     answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
     answer(&stub.server, "GET", GATE, gate()).await;
@@ -352,6 +356,7 @@ async fn the_gate_is_read_for_the_project_when_the_project_is_known_last() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_group_decisions_are_off_until_the_release_gate_has_answered() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
     answer(&stub.server, "GET", GATE, gate().set_delay(HELD)).await;
@@ -370,6 +375,7 @@ async fn the_group_decisions_are_off_until_the_release_gate_has_answered() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn after_a_failed_gate_read_trying_again_works() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
     stub.fail_first(GATE).await;
@@ -448,6 +454,7 @@ async fn opening_another_inspection_waits_for_that_inspections_gate() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn with_no_open_project_the_group_decisions_say_so() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let stub = Stub::start(Duration::ZERO).await;
     Mock::given(method("GET"))
         .and(path("/api/projects/active"))

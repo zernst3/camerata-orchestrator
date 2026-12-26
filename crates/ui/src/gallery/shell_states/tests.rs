@@ -21,7 +21,8 @@ fn every_shell_state_renders_with_no_em_dash_and_no_raw_nul() {
 fn shell_empty_says_there_is_no_inspection_and_has_no_strip() {
     let html = page("shell/empty");
     assert!(html.contains(NO_INSPECTION), "{html}");
-    assert!(!html.contains("progress-strip"));
+    // The line keeps its place for the gear alone; it says no number.
+    assert!(!html.contains("progress-counts"), "{html}");
     assert!(
         html.contains("data-control=\"review-settings\""),
         "the settings can be opened before the first inspection: {html}"

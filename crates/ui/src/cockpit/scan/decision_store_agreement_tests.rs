@@ -385,6 +385,7 @@ fn not_stored(html: &str) -> bool {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_made_in_review_is_decided_in_the_queue_too() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     let mut screen = Mounted::mount_app(project);
     queue_reads(&mut screen, "Undecided 2 of 2").await;
@@ -411,6 +412,7 @@ async fn a_decision_made_in_review_is_decided_in_the_queue_too() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_waits_for_the_server_through_a_visit_to_review() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.answers.send_replace(false);
     let mut screen = Mounted::mount_app(project);
@@ -441,6 +443,7 @@ async fn a_decision_waits_for_the_server_through_a_visit_to_review() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_waiting_decision_never_replaces_a_newer_one() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.decide_elsewhere(FIRST, DecisionState::FalsePositive, "called by reflection");
     let mut screen = Mounted::mount_app(project);
@@ -461,6 +464,7 @@ async fn a_waiting_decision_never_replaces_a_newer_one() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_visit_to_review_during_a_batch_stores_nothing_twice() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let lines: Vec<usize> = (1..=12).collect();
     let (server, _env) = Server::start(&lines, &lines).await;
     server.answers.send_replace(false);
@@ -486,6 +490,7 @@ async fn a_visit_to_review_during_a_batch_stores_nothing_twice() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn results_opened_without_the_server_keep_the_decision_that_waited() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.go_away(true);
     let mut screen = Mounted::mount_app(project);
@@ -508,6 +513,7 @@ async fn results_opened_without_the_server_keep_the_decision_that_waited() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_results_keep_their_project_when_another_window_opens_one() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
     server.decide_elsewhere(FIRST, DecisionState::Confirmed, "");
     let mut screen = Mounted::mount_app(project);
@@ -525,6 +531,7 @@ async fn the_results_keep_their_project_when_another_window_opens_one() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn leaving_the_results_leaves_no_decision_behind() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST, SECOND]).await;
     server.answers.send_replace(false);
     let mut screen = Mounted::mount_app(project);
@@ -548,6 +555,7 @@ async fn leaving_the_results_leaves_no_decision_behind() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.with(|held| held.lose_an_answer = true);
     let mut screen = Mounted::mount_app(project);
@@ -565,6 +573,7 @@ async fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken_back() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.with(|held| held.lose_an_answer = true);
     let mut screen = Mounted::mount_app(project);
@@ -590,6 +599,7 @@ async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_again() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
     server.with(|held| held.draft["audit"] = unfinished(&[FIRST, SECOND]));
     server.answers.send_replace(false);
@@ -689,6 +699,7 @@ async fn an_export_is_refused_while_a_decision_waits(gone: usize) {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_export_with_a_hold_on_another_row_keeps_the_decision_that_waits() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     an_export_is_refused_while_a_decision_waits(SECOND).await;
 }
 
@@ -697,5 +708,6 @@ async fn a_refused_export_with_a_hold_on_another_row_keeps_the_decision_that_wai
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_export_with_a_hold_on_the_row_that_waits_shows_both() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     an_export_is_refused_while_a_decision_waits(FIRST).await;
 }

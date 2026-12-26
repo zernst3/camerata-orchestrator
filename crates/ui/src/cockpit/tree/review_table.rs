@@ -34,7 +34,7 @@ use chorale_core::GroupKey;
 use chorale_dioxus::GroupHeaderContext;
 use dioxus::prelude::*;
 
-use super::super::one_table::EngineChip;
+use super::super::one_table::{EngineChip, ENGINE_CHIP, HELD_SWITCH};
 use super::super::scan::kind_chip_parts;
 use super::super::table::CamerataTable;
 use super::super::{CellValue, ColumnDef, ColumnId, RowCellRenderer, RowCellRenderers, RowClass};
@@ -979,7 +979,7 @@ fn ReviewToolbar(
                 button {
                     class: if view.held { "review-tab review-held active" } else { "review-tab review-held" },
                     "aria-pressed": "{view.held}",
-                    "data-control": "review-held",
+                    "data-control": HELD_SWITCH,
                     title: "Only the rows that hold the export until they are decided, under the status that is on",
                     onclick: {
                         let view = view.clone();
@@ -1038,7 +1038,7 @@ fn ReviewToolbar(
                     button {
                         class: if chip.on { "review-chip active" } else { "review-chip" },
                         "aria-pressed": "{chip.on}",
-                        "data-chip": "engine-check",
+                        "data-chip": ENGINE_CHIP,
                         title: "The rows the engine drew for you to check. Each is a card beside the table: say Yes or No.",
                         onclick: move |_| on_engine_check.call(()),
                         "Engine Check "

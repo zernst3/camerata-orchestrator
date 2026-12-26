@@ -45,6 +45,7 @@ async fn pump(vdom: &mut VirtualDom, ms: u64) {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_draft_that_names_a_preset_brings_the_queue_back_cut_that_way_and_saves_it_again() {
+    let _old = crate::cockpit::old_screens::for_this_test();
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
