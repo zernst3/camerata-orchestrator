@@ -19,7 +19,9 @@ type Filter = "all" | Invoice["state"];
   imports: [CurrencyPipe],
   template: `
     <h1>Billing</h1>
-    <p>{{ openCents() / 100 | currency: "EUR" }} still to come in.</p>
+    @if (invoices.hasValue()) {
+      <p>{{ openCents() / 100 | currency: "EUR" }} still to come in.</p>
+    }
     <div role="group" aria-label="Show">
       @for (name of filters; track name) {
         <button type="button" [attr.aria-pressed]="name === filter()" (click)="filter.set(name)">
@@ -71,9 +73,7 @@ export class BillingPage {
   protected readonly filter = signal<Filter>("all");
   protected readonly sending = signal(false);
   protected readonly message = signal("");
-  protected readonly invoices = httpResource<Invoice[]>(() => "/api/invoices", {
-    defaultValue: [],
-  });
+  protected readonly invoices = httpResource<Invoice[]>(() => "/api/invoices");
 
   private readonly list = computed(() => (this.invoices.hasValue() ? this.invoices.value() : []));
   protected readonly shown = computed(() =>

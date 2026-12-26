@@ -1,4 +1,3 @@
-import { DatePipe } from "@angular/common";
 import { HttpClient, httpResource, provideHttpClient } from "@angular/common/http";
 import { Component, inject } from "@angular/core";
 import { bootstrapApplication } from "@angular/platform-browser";
@@ -16,10 +15,11 @@ import { StatisticsPage } from "./statistics/statistics-page";
 
 type Visit = { id: string; startsAt: string; patient: string; room: string };
 
+const CLOCK = new Intl.DateTimeFormat("en-IE", { timeStyle: "short", timeZone: "Europe/Dublin" });
+
 /** The first page after signing in: who comes today. */
 @Component({
   selector: "app-today-page",
-  imports: [DatePipe],
   template: `
     <h1>Today</h1>
     @if (visits.error()) {
@@ -28,8 +28,7 @@ type Visit = { id: string; startsAt: string; patient: string; room: string };
       <ul>
         @for (visit of visits.value(); track visit.id) {
           <li>
-            {{ visit.startsAt | date: "HH:mm" : "Europe/Dublin" }} {{ visit.patient }}, room
-            {{ visit.room }}
+            {{ timeOf(visit) }} {{ visit.patient }}, room {{ visit.room }}
           </li>
         } @empty {
           <li>Nobody is booked today.</li>
@@ -40,6 +39,10 @@ type Visit = { id: string; startsAt: string; patient: string; room: string };
 })
 class TodayPage {
   protected readonly visits = httpResource<Visit[]>(() => "/api/visits/today");
+
+  protected timeOf(visit: Visit): string {
+    return CLOCK.format(new Date(visit.startsAt));
+  }
 }
 
 @Component({

@@ -81,7 +81,7 @@ function TicketCard({
 }
 
 function StationBoard({ station }: { station: Station }) {
-  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [tickets, setTickets] = useState<Ticket[]>();
   const [problem, setProblem] = useState("");
   const underway = useRef(new Set<string>());
 
@@ -95,7 +95,7 @@ function StationBoard({ station }: { station: Station }) {
       underway.current.add(ticket.id);
       try {
         await finishTicket(station, ticket.id);
-        setTickets((list) => list.filter((other) => other.id !== ticket.id));
+        setTickets((list) => list?.filter((other) => other.id !== ticket.id));
       } catch {
         setProblem(`Table ${ticket.table} is still open. Please press again.`);
       } finally {
@@ -108,7 +108,7 @@ function StationBoard({ station }: { station: Station }) {
   // The steel keypad under the screen types a digit: 1 finishes the first ticket, 2 the second.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      const ticket = event.repeat ? undefined : tickets[Number(event.key) - 1];
+      const ticket = event.repeat ? undefined : tickets?.[Number(event.key) - 1];
       if (ticket) {
         void finish(ticket);
       }
@@ -120,7 +120,9 @@ function StationBoard({ station }: { station: Station }) {
     <main>
       <h1>{station}</h1>
       {problem && <p role="alert">{problem}</p>}
-      {tickets.length === 0 ? (
+      {!tickets ? (
+        <p role="status">Waiting for the tickets</p>
+      ) : tickets.length === 0 ? (
         <p>Nothing to cook.</p>
       ) : (
         <div className="tickets">

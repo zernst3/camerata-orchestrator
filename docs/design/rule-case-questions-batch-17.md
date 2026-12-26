@@ -106,4 +106,47 @@ Its key expects medium, which those limits enforce anyway, so it proves nothing 
 - The Redux cases were run in Node with a made-up server. The changed trip leaves the store with the old
   state object, the saved Date comes back as a text and `getTime` fails, and the sale that the reducer
   sends stays marked as waiting. The fixed sides do none of this.
-- The other cases were read and not run in a browser.
+- After the second reading, the Angular and React cases were run in Chromium with a made-up server, both
+  sides, before and after the corrections. `JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1` was compiled and linted
+  and not run.
+
+## After the second reading
+
+The review is `docs/design/rule-case-review-batch-17.md` on `claude/rule-cases-16`. Each of its points was
+checked against the code, the rule and the library, and all of them are right. Every correction stands in
+`fault` and `right` alike. No marker, severity or planted fault changed.
+
+### Where the correction differs from the review
+
+- **`JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1`:** the two packages alone don't make `npm run lint` work. ESLint
+  10 stops with "couldn't find an eslint.config.* file", and `typescript-eslint` 8.77.0 takes TypeScript
+  below 6.1 only. Both cases now have an `eslint.config.mjs`, `typescript-eslint` and TypeScript 6.0.3
+  in place of 7.1.2. The fixed sides lint without a word, the fault sides with one warning, the planted line.
+- **`JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1`:** "Take out" is switched off as well while the bag is
+  handed in. A line taken out in that time was sent all the same.
+- **`JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1`:** the comparison stands in a method of its own,
+  because the answer now also loads the season again (below).
+
+### Second faults that the review didn't name
+
+- **`JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1`:** after a reservation the card kept the old seats, "Seats
+  left" where "Last seats" was right (`ARCH-CACHE-REFRESH-1`). The season is loaded again now, and the
+  seats with it. The note in the key also says now what the planted fault does in a browser: the
+  requests never stop, and the seats never show.
+- **`UI-UTC-DATES-1`:** the form kept its values when the page went to another patient that was already
+  loaded, so a date typed for a cat stood on the page of a dog. It has a `key` now. What was typed while a
+  save ran was emptied unsaved, so the fields are off in that time.
+- **`JAVASCRIPT-REACT-RULES-OF-HOOKS-1`:** the note to the neighbour was emptied the same way. The field is
+  off while it is sent.
+- **`JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1`:** a card that broke for one hive stayed broken for the next
+  one, and the litres typed for one hive stood on the other. The cards have the hive as their `key`.
+- **`JAVASCRIPT-REACT-EFFECT-CLEANUP-1`:** the board said "Nothing to cook" before the first list had come,
+  also without a connection. It says "Waiting for the tickets" now.
+
+### Left as it is
+
+- **No linter in the other React projects:** `UI-REACT-HOOKS-LINT-1` calls a React project without any linter
+  a fault of low severity. That is true of every React case in this batch except the pair above. It is an
+  automatic check, which `prove-rule` leaves out, and a linter in the case of
+  `JAVASCRIPT-REACT-RULES-OF-HOOKS-1` would report the planted line. Proposal: decide it once for all
+  batches.

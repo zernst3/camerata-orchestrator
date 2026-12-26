@@ -203,7 +203,7 @@ export function HiveCards({ hiveId }: { hiveId: string }) {
     return <p role="alert">The hive could not be loaded. Please reload the page.</p>;
   }
   return (
-    <div className="cards">
+    <div key={hiveId} className="cards">
       <CardBoundary name="Feeding">
         <FeedCard hive={hive.data} />
       </CardBoundary>

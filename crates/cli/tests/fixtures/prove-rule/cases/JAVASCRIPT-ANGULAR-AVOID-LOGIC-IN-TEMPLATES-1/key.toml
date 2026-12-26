@@ -11,7 +11,7 @@ id = "seats-asked-for-on-every-check"
 rule = "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1"
 expect = "finding"
 shape = "behind a helper"
-note = "The template calls a method that builds a new HTTP observable each time, so every check of the card sends the request again."
+note = "The template calls a method that builds a new HTTP observable each time, so every check of the card sends the request again. The answer causes the next check, so the requests never stop and the seats never show."
 places = [
     { file = "gallowglass-playhouse/src/app/season-page.ts", marker = "@if (seatsOf(show.id) | async; as seats) {" },
     { file = "gallowglass-playhouse/src/app/season-page.ts", marker = "protected seatsOf(id: string): Observable<Seats | null> {", span = 3 },

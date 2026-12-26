@@ -1,4 +1,4 @@
-import { AsyncPipe, CurrencyPipe, DatePipe } from "@angular/common";
+import { AsyncPipe, CurrencyPipe } from "@angular/common";
 import { HttpClient, httpResource } from "@angular/common/http";
 import {
   Component,
@@ -32,6 +32,17 @@ type Reservation = { eveningId: string; seats: number };
 
 const FEW_SEATS = 12;
 const MOST_SEATS = 8;
+const CURTAIN = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "full",
+  timeStyle: "short",
+  timeZone: "Europe/London",
+});
+
+/** Every evening of the season, for the page and for the box that reserves. */
+@Injectable({ providedIn: "root" })
+export class Season {
+  readonly evenings = httpResource<Evening[]>(() => "/api/evenings", { defaultValue: [] });
+}
 
 /** The cast is the same on every evening of a play, so it is asked for once. */
 @Injectable({ providedIn: "root" })
@@ -55,14 +66,14 @@ export class CastList {
 
 @Component({
   selector: "app-evening-card",
-  imports: [AsyncPipe, CurrencyPipe, DatePipe],
+  imports: [AsyncPipe, CurrencyPipe],
   template: `
     @let show = evening();
     <article [class.outside]="show.stage === 'courtyard'">
       <h3>{{ show.title }}</h3>
       <p class="cast">{{ castOf(show.playId) | async }}</p>
       <p>
-        {{ show.curtainAt | date: "EEEE d MMMM, HH:mm" : "Europe/London" }}
+        {{ curtain() }}
       </p>
       <p>{{ show.stage }}{{ show.stage === "courtyard" ? ", bring a coat" : "" }}</p>
       <p>{{ length() }}</p>
@@ -91,6 +102,7 @@ export class EveningCard {
   readonly chosen = output<Evening>();
 
   protected readonly few = FEW_SEATS;
+  protected readonly curtain = computed(() => CURTAIN.format(new Date(this.evening().curtainAt)));
   protected readonly length = computed(() => {
     const { minutes, hasInterval } = this.evening();
     const hours = `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
@@ -138,6 +150,7 @@ export class EveningCard {
 })
 export class ReserveBox {
   private readonly http = inject(HttpClient);
+  private readonly season = inject(Season);
 
   readonly evening = input.required<Evening>();
   readonly closed = output<void>();
@@ -159,11 +172,22 @@ export class ReserveBox {
       return;
     }
     this.state.set("sending");
-    const body: Reservation = { eveningId: this.evening().id, seats: this.count() };
+    const evening = this.evening();
+    const body: Reservation = { eveningId: evening.id, seats: this.count() };
     this.http.post("/api/reservations", body).subscribe({
-      next: () => this.state.set("done"),
-      error: () => this.state.set("failed"),
+      next: () => {
+        this.season.evenings.reload();
+        this.finish(evening, "done");
+      },
+      error: () => this.finish(evening, "failed"),
     });
+  }
+
+  /** The visitor may have chosen another evening while the answer was on its way. */
+  private finish(evening: Evening, state: "done" | "failed") {
+    if (evening === this.evening()) {
+      this.state.set(state);
+    }
   }
 }
 
@@ -199,7 +223,7 @@ export class SeasonPage {
   protected readonly stages: Stage[] = ["main house", "studio", "courtyard"];
   protected readonly stage = signal<Stage | "">("");
   protected readonly chosen = signal<Evening | undefined>(undefined);
-  protected readonly season = httpResource<Evening[]>(() => "/api/evenings", { defaultValue: [] });
+  protected readonly season = inject(Season).evenings;
 
   protected readonly shown = computed(() => {
     const stage = this.stage();

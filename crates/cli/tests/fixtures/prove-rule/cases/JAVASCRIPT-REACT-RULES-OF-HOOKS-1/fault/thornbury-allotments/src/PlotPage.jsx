@@ -144,6 +144,7 @@ function NeighbourNote({ plotId }) {
         <textarea
           value={text}
           maxLength={500}
+          disabled={state === "sending"}
           required
           onChange={(event) => setText(event.target.value)}
         />

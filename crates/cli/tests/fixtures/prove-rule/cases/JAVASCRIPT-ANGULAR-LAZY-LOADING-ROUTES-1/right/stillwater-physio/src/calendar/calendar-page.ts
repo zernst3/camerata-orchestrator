@@ -47,7 +47,7 @@ function thisMonday(): string {
                 }
               </li>
             } @empty {
-              <li>Closed</li>
+              <li>{{ slots.hasValue() ? "Closed" : "Not known yet" }}</li>
             }
           </ul>
         </section>

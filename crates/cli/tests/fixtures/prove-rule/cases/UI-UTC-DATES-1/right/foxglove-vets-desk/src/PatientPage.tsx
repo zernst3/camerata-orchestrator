@@ -147,7 +147,12 @@ function ShotForm({ patient }: { patient: Patient }) {
     <form onSubmit={submit}>
       <label>
         Vaccine
-        <select value={vaccine} onChange={(e) => setVaccine(e.target.value)} required>
+        <select
+          value={vaccine}
+          onChange={(e) => setVaccine(e.target.value)}
+          disabled={save.isPending}
+          required
+        >
           <option value="">Choose one</option>
           {VACCINES[patient.species].map((name) => (
             <option key={name}>{name}</option>
@@ -160,6 +165,7 @@ function ShotForm({ patient }: { patient: Patient }) {
           type="date"
           value={givenOn}
           onChange={(e) => setGivenOn(e.target.value)}
+          disabled={save.isPending}
           required
         />
       </label>
@@ -219,7 +225,7 @@ export function PatientPage({ patientId }: { patientId: string }) {
       <section aria-labelledby="shots">
         <h2 id="shots">Vaccinations</h2>
         <ShotTable shots={patient.data.shots} />
-        <ShotForm patient={patient.data} />
+        <ShotForm key={patientId} patient={patient.data} />
       </section>
       <section aria-labelledby="visits">
         <h2 id="visits">Visits</h2>

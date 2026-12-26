@@ -59,7 +59,8 @@ export class RepairBag {
 
   /** The shop works out the price itself. The sum on the page is only shown. */
   async handIn(): Promise<string> {
-    const lines = this.inside().map(({ repair, pairs, note }) => ({
+    const sent = this.inside();
+    const lines = sent.map(({ repair, pairs, note }) => ({
       repairId: repair.id,
       pairs,
       note,
@@ -67,7 +68,7 @@ export class RepairBag {
     const { number } = await firstValueFrom(
       this.http.post<{ number: string }>("/api/tickets", { lines }),
     );
-    this.inside.set([]);
+    this.inside.update((lines) => lines.filter((line) => !sent.includes(line)));
     return number;
   }
 }
@@ -115,7 +116,9 @@ export class RepairRow {
         @for (line of bag.lines(); track line) {
           <li>
             {{ line.pairs }} × {{ line.repair.name }}
-            <button type="button" (click)="bag.remove(line)">Take out</button>
+            <button type="button" [disabled]="sending()" (click)="bag.remove(line)">
+              Take out
+            </button>
           </li>
         }
       </ul>
