@@ -3295,8 +3295,8 @@ fn in_short(notes: Vec<String>) -> Vec<String> {
 }
 
 /// The store's view of a failed part. A stage whose replies are each recorded as rejected at the
-/// point of rejection (today the clone judge) says so here, so the set-aside of a failed part
-/// leaves its good replies alone. A part whose output could not be used has its replies set aside
+/// point of rejection (the clone judge and the rule fit judge) says so here, so the set-aside of a
+/// failed part leaves every good reply alone. A part whose output could not be used has its replies set aside
 /// for the whole repository, so its files are not handed on: a stored reply that names no file would
 /// be replayed.
 pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailure {
@@ -3310,7 +3310,8 @@ pub(crate) fn finish_failure_of(f: &crate::ai_audit::FailedPass) -> FinishFailur
             f.files.clone()
         },
         scope_note: f.scope_note,
-        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME,
+        per_reply_rejections: f.pass == crate::onboard::clone_advisory::FAILED_PASS_NAME
+            || crate::rule_fit::judge::is_failed_pass(f),
     }
 }
 

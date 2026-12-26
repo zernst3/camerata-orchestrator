@@ -859,6 +859,15 @@ fn record_entry(store: &RunStore, call: &FreshCall, entry: CallEntry) {
     }
 }
 
+/// Whether `resp` is a good reply to `call`. The rule fit judge reads the one object of its form
+/// whatever stands after it, so its own reading decides for a reply [`reply_is_good`] refuses.
+fn call_is_answered(call: &FreshCall, resp: &LlmResponse) -> bool {
+    reply_is_good(call.kind, resp)
+        || (call.check == Some(ReportCheck::RuleFit)
+            && !resp.truncated
+            && crate::rule_fit::judge::reads_reply(&resp.text))
+}
+
 fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmResponse>) {
     if result.is_ok() {
         // The provider itself answered this one (a replay never comes here).
@@ -867,7 +876,7 @@ fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmRes
     let entry = match result {
         Ok(resp) => CallEntry {
             attempt: 0,
-            status: if reply_is_good(call.kind, resp) {
+            status: if call_is_answered(call, resp) {
                 EntryStatus::Done
             } else {
                 EntryStatus::Unusable
@@ -877,7 +886,9 @@ fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmRes
             error: None,
             class: None,
             cost_usd: resp.cost_usd.unwrap_or(0.0),
-            reason: unusable_reason(call.kind, resp),
+            reason: (!call_is_answered(call, resp))
+                .then(|| unusable_reason(call.kind, resp))
+                .flatten(),
             output_path: call.asked_schema.then(|| {
                 if crate::llm::structured_output_used(true, &resp.backend, &resp.model) {
                     "schema"
@@ -1886,13 +1897,16 @@ fn all_call_files(store: &RunStore) -> Vec<CallFile> {
 /// pass that failed for a CONTENT reason (the reply parsed but held nothing usable) is the case:
 /// its replies are marked rejected. A scan pass names the files it did not review, so only the
 /// calls over those files are set aside; every other stage is set aside as a whole for the repo,
-/// with the failed part named as the reason. The fix and detail stages, and the clone judge, are
-/// NOT set aside here: each of their replies was marked at the point of rejection
-/// ([`reject_reply`]), with its reason, and a reply with an accepted entry in it stays good.
+/// with the failed part named as the reason. The fix and detail stages, the clone judge and the
+/// rule fit judge are NOT set aside here: each of their replies was marked at the point of
+/// rejection ([`reject_reply`]), with its reason, and a reply with an accepted entry in it stays
+/// good.
 pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) {
     let rejected: Vec<&FinishFailure> = failures
         .iter()
-        .filter(|f| !f.scope_note && f.class == "content")
+        // A part that marked each rejected reply itself has nothing left to set aside, in its own
+        // stage or in the one its name happens to read as.
+        .filter(|f| !f.scope_note && !f.per_reply_rejections && f.class == "content")
         .collect();
     if rejected.is_empty() {
         return;
@@ -1909,11 +1923,10 @@ pub(crate) fn quarantine_rejected(store: &RunStore, failures: &[FinishFailure]) 
             continue;
         }
         let hit = rejected.iter().find(|f| {
-            // A stage that records each rejected reply itself keeps the replies that parsed, and
-            // its calls are never set aside by another stage's failure. (A file written before
-            // owners were recorded has none and keeps the blanket set-aside.)
-            !(file.kind == PartKind::Other
-                && (f.per_reply_rejections || file.owner == Some(CallOwner::CloneJudge)))
+            // The calls of a stage that records each rejected reply itself are never set aside by
+            // another stage's failure. (A file written before owners were recorded has none and
+            // keeps the blanket set-aside.)
+            !(file.kind == PartKind::Other && file.owner == Some(CallOwner::CloneJudge))
                 && PartKind::of_pass_name(&f.pass) == file.kind
                 && (f.repo.is_empty() || file.repo.is_empty() || f.repo == file.repo)
                 && (file.kind != PartKind::Scan

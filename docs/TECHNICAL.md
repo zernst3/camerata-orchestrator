@@ -11623,13 +11623,31 @@ a bad list is not a fit, and that `null` is always safe.
   pinned before rule fit existed has none: the first recheck that asks the judge pins the model it
   asks on (`RunStore::pin_rule_fit_model`), so every later recheck uses the same.
 * **Plumbing:** the shared runner (`stage_batch::run_stage`), so it has the run's spend limit, the
-  outage stop, one re-ask of a rejected reply, the stage checkpoint (`rule-fit`), stage telemetry and
+  outage stop, one re-ask of a reply it cannot read, the stage checkpoint (`rule-fit`), stage telemetry and
   the Message Batch path on a batch run on the API backend, like the duplicate check. Its text is
   framed as untrusted data (section 15).
-* **It never guesses.** A reply that names a rule the item was not shown, skips an item or cannot be
-  read is turned down. A call that still has no usable reply, or was stopped by the spend limit, a
-  cost checkpoint, an outage or a cancel, leaves its ids **not judged**: they stay as found and are
-  listed as rule candidates marked not judged.
+* **It never guesses, and one slip costs one item.** Every item of a reply is judged by itself
+  (`judge/ask.rs`). The good answers count. An item whose answer names a rule it was not shown, is
+  missing, was given twice with two different answers or is in another form is asked about once more,
+  in a call of its own (`repeat_call`): the same question, then the reason and the rules it may name.
+  An id whose repeat has no usable answer either, or whose call was stopped by the spend limit, a cost
+  checkpoint, an outage or a cancel, is **not judged**: it stays as found, never under the refused
+  rule, and is listed as a rule candidate marked not judged. The system prompt and the first call's
+  question are the same as before; the added words are in the repeat only.
+* **What stands around the object** (`judge/reply.rs`). The reply must hold exactly one whole JSON
+  object of the form asked for (`items`, a list). Text or an object of another form before or after it
+  does not matter. With none, or more than one, the reply is turned down and the call asked again
+  whole, once; it is never chosen between two. So ten ids take one call as a rule, one more for each
+  item asked about alone, and one more when the first reply could not be read at all.
+* **A resume pays only for what is left.** The second round has a checkpoint of its own
+  (`rule-fit-again`) and one item a call, so a stored reply there is an answer or nothing. Each reply
+  that nothing came out of is marked at the point of rejection (`note_rejected_reply`); the replies
+  with an answer in them stay good, so a failed `rule fit` part sets nothing aside at the end of the
+  attempt, in its own stage or another (`finish_failure_of`, `quarantine_rejected`). A first reply
+  that was asked again whole keeps its place too when the second one was read, so a rerun reaches
+  that one; a first reply that held no JSON at all, or two objects, is never stored as good, and a
+  rerun leaves its ids not judged. So does a rerun of a run saved before items were judged one by
+  one, for an id whose first answer slipped: it holds no reply to the repeat.
 * **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
   is not judged (`rule_fit::not_judged_ids`: recorded not judged, or with no decision at all, #742), `ScanReport::incomplete_reasons` carries one
   hold (`rule_fit::hold_reason_for`): "N problem name(s) the finder made up were not compared with
@@ -11683,8 +11701,9 @@ a bad list is not a fit, and that `null` is always safe.
   is saved. A run with no decision and no mark of who ran it (stored before rule fit existed) names
   both ways, each for its kind of run (`rule_fit::HoldWay::Either`), so an app run is never sent
   only to a recheck that refuses it.
-* **A failed call is also a failed part**: one `rule fit` entry on the report's failed parts
-  (`judge::FAILED_PASS_NAME`), with the failure's class and attempts, so the failure report names it.
+* **An id a call left not judged is also a failed part**: one `rule fit` entry on the report's failed
+  parts (`judge::FAILED_PASS_NAME`), with the ids by name (the first ten and how many more), the
+  failure's class and attempts, so the failure report names it.
   A recheck with `--judge-rule-fits` redoes exactly that part: it asks about the ids left not judged
   and no others, and the entry and the hold go when every one has an answer.
 * **A client recheck without the flag** is refused before anything is asked or written while any

@@ -5320,16 +5320,18 @@ fixed when the run starts: a resume or a recheck uses the same model, whatever t
 A run started before rule fit existed has no model fixed; the first recheck that asks the judge fixes
 the model it asks on, and every later recheck uses it.
 
-In a new inspection both steps run on their own, before the group reviewer. If a judge call fails or
-its answer cannot be read, those names are marked **not judged**: nothing is guessed and the findings
-stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
+In a new inspection both steps run on their own, before the group reviewer. Each name is judged by
+itself. When the judge's answer for one name cannot be used (it names a rule that was not on that
+name's list, for example), the other answers count and only that name is asked about once more. If
+there is still no usable answer, or the call fails, the name is marked **not judged**: nothing is
+guessed, and its findings are kept and stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
 without the flag, a run saved before rule fit existed, an inspection stored in the app before rule
 fit, a run with no rule library): a name with no decision at all counts as not judged. A name that
 is left only as a place merged into another finding is compared too, and once it fits, that place
 counts under the library rule. When the name holds the run, the run is incomplete, its status and the
 report say "N problem name(s) the finder made up were not compared with the rule library" and name
-the way on, an internal export is marked incomplete, and a client export is refused. A failed
-call is also a failed part, so the failure report names it ("rule fit"). The way on depends on where
+the way on, an internal export is marked incomplete, and a client export is refused. Names left
+not judged are also a failed part, so the failure report lists them ("rule fit"). The way on depends on where
 the inspection ran. An inspection run from the app is resumed from the app: choose "Run what
 remains", which shows its estimate before anything runs and asks the judge again for the names left
 not judged, and only those. The recheck below refuses an inspection run from the app. For an

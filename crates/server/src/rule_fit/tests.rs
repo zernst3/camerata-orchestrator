@@ -1228,3 +1228,5 @@ fn a_made_up_id_with_a_forbid_or_require_word_goes_to_the_judge_even_with_identi
     assert_eq!(fit("AI-NO-RETRY-LOOP"), None);
     assert_eq!(fit("AI-USE-CONNECTION-POOL"), None);
 }
+
+mod item_by_item;
