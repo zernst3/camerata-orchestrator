@@ -109,7 +109,7 @@ function PackingNote() {
 }
 
 function Basket() {
-  const { items, branch, note, setPieces, setBranch, empty } = useBasket();
+  const { items, branch, note, setPieces, setBranch, ordered } = useBasket();
   const [status, setStatus] = useState<"open" | "sending" | "sent" | "failed">("open");
   const total = items.reduce((sum, item) => sum + item.priceCents * item.pieces, 0);
 
@@ -122,7 +122,7 @@ function Basket() {
         body: JSON.stringify({ branch, note, items: items.map(({ productId, pieces }) => ({ productId, pieces })) }),
       });
       if (!response.ok) throw new Error(`the order answered ${response.status}`);
-      empty();
+      ordered(items, note);
       setStatus("sent");
     } catch {
       setStatus("failed");
@@ -154,6 +154,7 @@ function Basket() {
       <button type="button" disabled={status === "sending"} onClick={() => void order()}>
         Order for {euros.format(total / 100)}
       </button>
+      {status === "sent" && <p role="status">Thank you. We are packing your order. This is a new basket.</p>}
       {status === "failed" && <p role="alert">Your order did not reach us. Please try again.</p>}
     </section>
   );

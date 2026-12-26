@@ -108,6 +108,7 @@ export const useBoard = defineStore("board", () => {
       .eq("id", data.id)
       .maybeSingle();
     if (added) notices.value = [added, ...notices.value.filter((notice) => notice.id !== added.id)];
+    else problem.value = "Your notice is published. Please load the page again to see it.";
     return true;
   }
 

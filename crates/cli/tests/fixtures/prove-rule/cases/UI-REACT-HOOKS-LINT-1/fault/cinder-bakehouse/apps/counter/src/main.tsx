@@ -73,24 +73,27 @@ function NewOrder({ loaves, onSaved }: { loaves: Loaf[]; onSaved: () => void }) 
 
   return (
     <form onSubmit={(event) => void save(event)}>
-      <label>
-        Name
-        <input name="customer" required maxLength={80} />
-      </label>
-      <label>
-        Loaf
-        <select name="loaf" required>
-          {loaves.map((loaf) => (
-            <option key={loaf.id} value={loaf.id} disabled={loaf.left === 0}>
-              {loaf.name}, {euros.format(loaf.priceCents / 100)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Pieces
-        <input name="pieces" type="number" min={1} max={20} defaultValue={1} required />
-      </label>
+      <fieldset disabled={status === "saving"}>
+        <legend>New order</legend>
+        <label>
+          Name
+          <input name="customer" required maxLength={80} />
+        </label>
+        <label>
+          Loaf
+          <select name="loaf" required>
+            {loaves.map((loaf) => (
+              <option key={loaf.id} value={loaf.id} disabled={loaf.left === 0}>
+                {loaf.name}, {euros.format(loaf.priceCents / 100)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Pieces
+          <input name="pieces" type="number" min={1} max={20} defaultValue={1} required />
+        </label>
+      </fieldset>
       <button disabled={status === "saving"}>Save the order</button>
       {status === "failed" && <p role="alert">The order was not saved. Please try again.</p>}
     </form>

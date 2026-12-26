@@ -35,7 +35,8 @@ The text says "low at most", also when the two places decide where an order goes
 shelves can belong to one branch and the order to another, which costs a customer a wasted trip. By
 the text it is low, and the key says so. A model may well rate it medium.
 
-Proposal: keep the text, or say "low at most, also when the two values end up in an order".
+Proposal: say "low at most, also when the two values end up in an order". The second reader prefers this
+to leaving the text as it is.
 
 ### UI-QUERY-LIBRARY-1
 
@@ -83,3 +84,31 @@ covers, because the brief asks for the mildest and the most serious one.
 - The recommended set of version 7 of the React hooks plugin reports `set-state-in-effect` in the two
   effects of UI-PUBLIC-PAGES-IN-HTML-1 that read the browser's storage, on both sides. UI-STATE-SHAPE-1
   allows exactly that ("state that an effect fills from outside React"), so I left it.
+
+## After the second reading
+
+I checked both points of `rule-case-review-batch-16.md` in the running app and agree with them. All four
+copies of UI-STALE-RESPONSE-1 are corrected: the patient can't be changed while a call is being saved,
+and each visit carries its own message. There is nothing in the review that I disagree with.
+
+I then read all 18 cases once more for a fault that stands in both twins. These were corrected in every
+copy of the case. The ones marked * were seen in a browser before and after the change:
+
+- UI-IMAGE-COMPONENT-1: the photo could be changed while the question was being sent.
+- UI-OPTIMISTIC-UNDO-1: text that was typed while a notice was being saved got lost, and so did a second
+  notice opened for a change. A published notice that couldn't be loaded was missing without a word.
+- UI-REACT-HOOKS-LINT-1: an order typed while the one before was being saved was emptied with it.
+- UI-SHARED-PRIMITIVE-1: "Next" showed a ferry that had left*, a second press sent the refund twice*, and
+  a failure was not shown once the menu was closed*. The planted place in `Tickets.tsx` is one line
+  longer in the key.
+- UI-SHARED-STATE-1: what was added while the order was being sent was thrown away with the basket*.
+- UI-SIDE-EFFECTS-1: a press on "Pause" before the recording had loaded was reported as a failure*.
+- UI-STABLE-LIST-KEYS-1: "The quote is saved" stayed after a later change*.
+- UI-STATE-SHAPE-1: a failure of the server was shown as an unknown voucher, and the code was sent in
+  other letters than the ones that were checked.
+
+UI-ERROR-BOUNDARY-1, UI-PUBLIC-PAGES-IN-HTML-1 and UI-QUERY-LIBRARY-1 needed no change.
+
+Left as it is: a booking or an order that runs into its time limit is reported as not saved, although the
+server may have received it. No rule of this batch asks about that, and a correct answer needs a server
+that recognizes a repeated request, which these apps don't show.

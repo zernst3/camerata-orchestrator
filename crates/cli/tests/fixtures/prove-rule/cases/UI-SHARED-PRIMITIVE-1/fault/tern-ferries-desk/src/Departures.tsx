@@ -45,15 +45,16 @@ function RouteFilter({ route, onRoute }: { route: string; onRoute: (route: strin
 }
 
 /** The minutes until the next departure, counted down on the big screen above the desk. */
-function NextDeparture({ departure }: { departure: Departure | undefined }) {
+function NextDeparture({ departures }: { departures: Departure[] }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, []);
 
+  const departure = departures.find((d) => d.state !== "cancelled" && Date.parse(d.leavesAt) > now);
   if (!departure) return <p>No more departures today.</p>;
-  const minutes = Math.max(0, Math.ceil((Date.parse(departure.leavesAt) - now) / 60_000));
+  const minutes = Math.ceil((Date.parse(departure.leavesAt) - now) / 60_000);
   return (
     <p>
       Next: {departure.route} in {minutes} {minutes === 1 ? "minute" : "minutes"}
@@ -72,7 +73,7 @@ export function Departures({ departures, onSell }: Props) {
   const shown = departures.filter((d) => route === ROUTES[0] || d.route === route);
   return (
     <section aria-label="Departures">
-      <NextDeparture departure={departures.find((d) => d.state !== "cancelled")} />
+      <NextDeparture departures={departures} />
       <RouteFilter route={route} onRoute={setRoute} />
       <table>
         <tbody>

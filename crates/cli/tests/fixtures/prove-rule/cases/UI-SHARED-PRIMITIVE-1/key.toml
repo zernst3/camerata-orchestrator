@@ -17,7 +17,7 @@ highest_severity = "low"
 note = "The filter of the departures and the menu of a ticket each close on a press outside and on Escape, with the same code written out in both."
 places = [
     { file = "tern-ferries-desk/src/Departures.tsx", marker = "function RouteFilter(", span = 12 },
-    { file = "tern-ferries-desk/src/Tickets.tsx", marker = "function TicketMenu(", span = 24 },
+    { file = "tern-ferries-desk/src/Tickets.tsx", marker = "function TicketMenu(", span = 25 },
 ]
 twin = [
     { file = "tern-ferries-desk/src/ui.tsx", marker = "export function useDismiss(", span = 11 },

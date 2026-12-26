@@ -14,7 +14,7 @@ const euros = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR
 /** Asks for the worth of a voucher once the guest has stopped typing its code. */
 function useVoucher(code: string) {
   const [settledCode, setSettledCode] = useState(code);
-  const [answer, setAnswer] = useState<{ code: string; cents: number | null }>();
+  const [answer, setAnswer] = useState<{ code: string; state: "valid" | "unknown" | "failed"; cents: number }>();
 
   useEffect(() => {
     const pause = setTimeout(() => setSettledCode(code), VOUCHER_PAUSE_MS);
@@ -28,19 +28,20 @@ function useVoucher(code: string) {
       signal: AbortSignal.any([left.signal, AbortSignal.timeout(10_000)]),
     })
       .then(async (response) => {
-        const found = response.ok ? ((await response.json()) as { cents: number }) : { cents: null };
-        setAnswer({ code: settledCode, cents: found.cents });
+        if (response.status === 404) return setAnswer({ code: settledCode, state: "unknown", cents: 0 });
+        if (!response.ok) throw new Error(`the voucher answered ${response.status}`);
+        const { cents } = (await response.json()) as { cents: number };
+        setAnswer({ code: settledCode, state: "valid", cents });
       })
       .catch(() => {
-        if (!left.signal.aborted) setAnswer({ code: settledCode, cents: null });
+        if (!left.signal.aborted) setAnswer({ code: settledCode, state: "failed", cents: 0 });
       });
     return () => left.abort();
   }, [settledCode]);
 
   if (code === "") return { state: "none", cents: 0 } as const;
   if (answer?.code !== code) return { state: "asking", cents: 0 } as const;
-  if (answer.cents === null) return { state: "unknown", cents: 0 } as const;
-  return { state: "valid", cents: answer.cents } as const;
+  return answer;
 }
 
 type GuestFormProps = { guest: Guest; busy: boolean; onBook: (guest: Guest) => void };
@@ -96,7 +97,8 @@ export function StayPlanner({ lodge }: { lodge: Lodge }) {
   const [extraIds, setExtraIds] = useState<string[]>([]);
   const [voucherCode, setVoucherCode] = useState("");
   const [booking, setBooking] = useState<"open" | "sending" | "booked" | "failed">("open");
-  const voucher = useVoucher(voucherCode.trim().toUpperCase());
+  const code = voucherCode.trim().toUpperCase();
+  const voucher = useVoucher(code);
 
   const room = lodge.rooms.find((r) => r.id === roomId);
   const extras = lodge.extras.filter((extra) => extraIds.includes(extra.id));
@@ -113,7 +115,7 @@ export function StayPlanner({ lodge }: { lodge: Lodge }) {
       const response = await fetch("/api/stays", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ roomId, arrival, nights, extraIds, voucherCode: voucherCode.trim(), guest }),
+        body: JSON.stringify({ roomId, arrival, nights, extraIds, voucherCode: code, guest }),
         signal: AbortSignal.timeout(15_000),
       });
       setBooking(response.ok ? "booked" : "failed");
@@ -165,6 +167,7 @@ export function StayPlanner({ lodge }: { lodge: Lodge }) {
         <input value={voucherCode} maxLength={20} onChange={(event) => setVoucherCode(event.target.value)} />
       </label>
       {voucher.state === "unknown" && <p role="alert">We do not know this voucher.</p>}
+      {voucher.state === "failed" && <p role="alert">The voucher could not be checked. Please call the lodge.</p>}
       <p>
         {nights} {nights === 1 ? "night" : "nights"} in {room.name}: <strong>{euros.format(totalCents / 100)}</strong>
       </p>

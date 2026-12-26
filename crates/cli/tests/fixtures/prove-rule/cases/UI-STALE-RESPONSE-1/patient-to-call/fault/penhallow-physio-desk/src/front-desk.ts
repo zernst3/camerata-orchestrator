@@ -17,7 +17,7 @@ import {
 } from "rxjs";
 
 type Patient = { id: string; name: string; bornOn: string };
-type Visit = { id: string; time: string; patient: string; therapist: string; arrived: boolean };
+type Visit = { id: string; time: string; patient: string; therapist: string; arrived: boolean; unsaved?: boolean };
 type MonthCount = { visits: number; missed: number };
 type Loaded<T> = { state: "idle" } | { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 
@@ -117,6 +117,9 @@ export class PatientPicker {
             <span>is here</span>
           } @else {
             <button type="button" (click)="arrivals.next(visit.id)">{{ visit.patient }} is here</button>
+            @if (visit.unsaved) {
+              <span role="alert">This was not saved. Please press the button again.</span>
+            }
           }
         </li>
       }
@@ -156,10 +159,11 @@ export class TodayList {
         ),
         takeUntilDestroyed(),
       )
-      .subscribe(({ id, saved }) => {
-        this.problem.set(saved ? "" : "An arrival was not saved. Please press the button again.");
-        if (saved) this.visits.update((all) => all.map((v) => (v.id === id ? { ...v, arrived: true } : v)));
-      });
+      .subscribe(({ id, saved }) =>
+        this.visits.update((all) =>
+          all.map((v) => (v.id === id ? { ...v, arrived: v.arrived || saved, unsaved: !saved } : v)),
+        ),
+      );
   }
 }
 
@@ -204,7 +208,9 @@ export class MonthCounter {
   template: `
     <h1>Front desk</h1>
     <h2>Call back</h2>
-    <patient-picker (picked)="patient.set($event); status.set('open')" />
+    <fieldset [disabled]="status() === 'saving'">
+      <patient-picker (picked)="patient.set($event); status.set('open')" />
+    </fieldset>
     @if (patient(); as chosen) {
       <p>
         {{ chosen.name }}, born on {{ chosen.bornOn }}

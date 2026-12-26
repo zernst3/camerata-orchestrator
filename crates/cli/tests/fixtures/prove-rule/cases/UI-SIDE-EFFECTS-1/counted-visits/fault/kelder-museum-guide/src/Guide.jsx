@@ -114,8 +114,9 @@ function StopPlayer({ stop, onNext }) {
     }
     try {
       await audio.current.play();
-    } catch {
-      setRefused(true);
+    } catch (error) {
+      // A press on Pause before the recording has started ends play() with this error.
+      if (error.name !== "AbortError") setRefused(true);
     }
   }
 

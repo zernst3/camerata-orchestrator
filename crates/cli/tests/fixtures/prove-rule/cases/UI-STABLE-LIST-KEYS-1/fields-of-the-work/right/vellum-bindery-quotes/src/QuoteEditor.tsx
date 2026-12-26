@@ -137,7 +137,8 @@ function Deliveries({ deliveries, onDeliveries }: DeliveriesProps) {
 export function QuoteEditor({ quote }: { quote: Quote }) {
   const [lines, setLines] = useState(quote.lines);
   const [deliveries, setDeliveries] = useState(quote.deliveries);
-  const [status, setStatus] = useState<"open" | "saving" | "saved" | "failed">("open");
+  const [status, setStatus] = useState<"open" | "saving" | "failed">("open");
+  const [saved, setSaved] = useState<{ lines: Line[]; deliveries: Delivery[] }>();
 
   async function save() {
     setStatus("saving");
@@ -148,7 +149,8 @@ export function QuoteEditor({ quote }: { quote: Quote }) {
         body: JSON.stringify({ lines, deliveries }),
         signal: AbortSignal.timeout(10_000),
       });
-      setStatus(response.ok ? "saved" : "failed");
+      if (response.ok) setSaved({ lines, deliveries });
+      setStatus(response.ok ? "open" : "failed");
     } catch {
       setStatus("failed");
     }
@@ -171,7 +173,7 @@ export function QuoteEditor({ quote }: { quote: Quote }) {
       <button type="button" disabled={status === "saving"} onClick={() => void save()}>
         Save the quote
       </button>
-      {status === "saved" && <p role="status">The quote is saved.</p>}
+      {saved?.lines === lines && saved.deliveries === deliveries && <p role="status">The quote is saved.</p>}
       {status === "failed" && <p role="alert">The quote was not saved. Please try again.</p>}
     </main>
   );

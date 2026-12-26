@@ -55,13 +55,15 @@ function askAndRemove(notice: Notice) {
         <h3>{{ notice.title }}</h3>
         <p>{{ notice.author_name }}, {{ day.format(new Date(notice.published_at)) }}</p>
         <form v-if="editing?.id === notice.id" @submit.prevent="save">
-          <label>Text <textarea v-model="editing.body" required maxlength="4000" /></label>
+          <label>Text <textarea v-model="editing.body" required maxlength="4000" :disabled="sending" /></label>
           <button :disabled="sending">Save</button>
         </form>
         <p v-else>{{ notice.body }}</p>
         <button v-if="!notice.read" type="button" @click="board.markRead(notice.id)">Mark as read</button>
         <template v-if="notice.mine">
-          <button type="button" @click="editing = { id: notice.id, body: notice.body }">Change</button>
+          <button type="button" :disabled="sending" @click="editing = { id: notice.id, body: notice.body }">
+            Change
+          </button>
           <button type="button" @click="askAndRemove(notice)">Delete</button>
         </template>
       </article>
@@ -81,8 +83,8 @@ function askAndRemove(notice: Notice) {
 
     <form aria-label="New notice" @submit.prevent="publish">
       <h2>New notice</h2>
-      <label>Title <input v-model="title" required maxlength="120" /></label>
-      <label>Text <textarea v-model="body" required maxlength="4000" /></label>
+      <label>Title <input v-model="title" required maxlength="120" :disabled="sending" /></label>
+      <label>Text <textarea v-model="body" required maxlength="4000" :disabled="sending" /></label>
       <button :disabled="sending">Publish</button>
     </form>
   </main>

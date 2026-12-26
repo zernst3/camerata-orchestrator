@@ -37,6 +37,7 @@ function TicketMenu({ ticket, onChanged }: { ticket: Ticket; onChanged: (ticket:
   }, [shown]);
 
   async function run(what: Change) {
+    if (status === "busy") return;
     setStatus("busy");
     try {
       onChanged(await change(ticket, what));
@@ -62,9 +63,9 @@ function TicketMenu({ ticket, onChanged }: { ticket: Ticket; onChanged: (ticket:
               {ticket.passenger} gets the whole price back, and the ticket {ticket.code} is no longer valid.
             </p>
           </Question>
-          {status === "failed" && <p role="alert">The ticket was not changed. Please try again.</p>}
         </div>
       )}
+      {status === "failed" && <p role="alert">The ticket was not changed. Please try again.</p>}
     </div>
   );
 }

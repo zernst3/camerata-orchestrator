@@ -20,7 +20,8 @@ type BasketState = {
   setPieces: (productId: string, pieces: number) => void;
   setBranch: (branch: BranchId) => void;
   setNote: (note: string) => void;
-  empty: () => void;
+  /** Takes out what the shop has received. What was added meanwhile stays. */
+  ordered: (received: Item[], note: string) => void;
 };
 
 const MAX_PIECES = 24;
@@ -49,7 +50,13 @@ export const useBasket = create<BasketState>()(
 
       setBranch: (branch) => set({ branch }),
       setNote: (note) => set({ note }),
-      empty: () => set({ items: [], note: "" }),
+      ordered: (received, note) =>
+        set((now) => ({
+          items: now.items
+            .map((i) => ({ ...i, pieces: i.pieces - (received.find((r) => r.productId === i.productId)?.pieces ?? 0) }))
+            .filter((i) => i.pieces > 0),
+          note: now.note === note ? "" : now.note,
+        })),
     }),
     {
       name: "larder-lane-basket",

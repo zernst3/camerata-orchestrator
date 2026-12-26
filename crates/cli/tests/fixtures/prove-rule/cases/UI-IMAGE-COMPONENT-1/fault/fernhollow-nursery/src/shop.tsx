@@ -171,7 +171,13 @@ export function AskTheGardener() {
       </label>
       <label>
         A photo of the plant
-        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pick} required />
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          disabled={status === "sending"}
+          onChange={pick}
+          required
+        />
       </label>
       {picked && (
         <img className="picked" src={picked.preview} alt="The photo you picked" width={240} height={300} />
