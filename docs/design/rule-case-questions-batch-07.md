@@ -65,7 +65,7 @@ no severity in the key.
 ## The tool and the tests
 
 - `a_case_has_the_size_of_ordinary_code` doesn't count `.yml` files. The size of a workflow, which is where
-  the fault of six cases stands, is not checked, and such a case needs two to four files of other code
+  the fault of nine cases stands, is not checked, and such a case needs a file or more of other code
   beside it. Counting workflow files as code, with a smaller lower limit, would fit these rules better.
 - The workflows call `npm ci` and `uv sync --locked`, and the lockfiles are left out, as in the cases that
   were there before. They would be thousands of lines that a paid run reads. An inspection may remark on it
