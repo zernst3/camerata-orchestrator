@@ -7232,7 +7232,10 @@ recorded", never zero. It has two sources, read separately:
   files read and not read by skip reason (files in scope = read + not read; coverage = read over in
   scope), the language count, and the ledger's stage figures (calls, tokens in, out and cached with the
   cache hit share computed as `StageUsage::cache_hit_share` does, models, busy time, first and last
-  call, batch wait);
+  call, batch wait). When a part over files failed or never ran (`failed_passes` with
+  `files_not_reviewed`, never a `scope_note`), the files it left out, each counted once, are taken
+  off the coverage and the "Files read" line says how many they are. The coverage line then names
+  the parts (`NotReviewed`), and with a part that did not name its files it states no share;
 * `GET /api/inspections/:id/figures` (read-only, `run_store::figures::record_figures`, the shared type
   `camerata_api_types::run_figures::RunRecordFigures`): the wall clock summed over the run's session
   segments (first run and each resume) and the session count, and per batch stage how many batches
@@ -7247,7 +7250,7 @@ recorded", never zero. It has two sources, read separately:
 Agent roles group the stages (no role is recorded on its own; `STAGES` in `ui-core/src/run_figures.rs`):
 Finder = scan, finder and deep tier; Reviewer = calibration, group review, rule fit, duplicate check and clone
 judge; Writer = alternatives, detail and fix. No path, code, finding, batch id, run id, repository or
-language name reaches the panel or its copy.
+language name reaches the panel or its copy: `NotReviewed` keeps counts and part names only.
 
 ### How a failure is treated
 

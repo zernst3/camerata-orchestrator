@@ -233,6 +233,8 @@ pub struct FinderGate {
     closed: AtomicBool,
     /// How many more pieces may send their first request: `usize::MAX` for no limit.
     first_sends_left: AtomicUsize,
+    /// How many of the next pieces fail instead of being reviewed ([`Self::fail_next`]).
+    failures_left: AtomicUsize,
     /// The number of the latest hold. A hold that is no longer the latest (a second one was taken
     /// before it was dropped) does not touch the gate when it is dropped.
     latest_hold: AtomicUsize,
@@ -243,6 +245,7 @@ impl Default for FinderGate {
         Self {
             closed: AtomicBool::new(false),
             first_sends_left: AtomicUsize::new(usize::MAX),
+            failures_left: AtomicUsize::new(0),
             latest_hold: AtomicUsize::new(0),
         }
     }
@@ -270,6 +273,19 @@ impl FinderGate {
         let number = self.latest_hold.fetch_add(1, Ordering::SeqCst) + 1;
         self.first_sends_left.store(n, Ordering::SeqCst);
         GateHold(self.clone(), number)
+    }
+
+    /// The next `n` pieces fail before anything is sent, as a part whose call the provider refused
+    /// does: the run ends with those parts missing.
+    pub fn fail_next(&self, n: usize) {
+        self.failures_left.store(n, Ordering::SeqCst);
+    }
+
+    /// Whether this piece is one that fails.
+    fn takes_a_failure(&self) -> bool {
+        self.failures_left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
     }
 
     /// A piece's first send: waits while the gate is closed or its allowance is spent.
@@ -423,6 +439,9 @@ impl PieceAgent for Gated {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         self.gate.pass_first().await;
+        if self.gate.takes_a_failure() {
+            anyhow::bail!("the recorded failure of a part");
+        }
         self.inner.run(room, brief, limits).await
     }
 

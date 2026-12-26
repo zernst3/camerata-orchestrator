@@ -513,6 +513,9 @@ pub(in crate::cockpit) struct FailedPassView {
     /// Empty for a report from before the class existed.
     #[serde(default)]
     pub class: String,
+    /// How many files the part was to review and did not. Zero for a part that is not over files.
+    #[serde(default)]
+    pub files_not_reviewed: usize,
     /// The files the part was shown and did not review.
     #[serde(default)]
     pub files: Vec<String>,
@@ -747,6 +750,17 @@ impl ScanReportView {
             code_lines_by_language: read(&self.code_lines_by_language),
             files_scanned: Some(self.files_scanned as u64),
             ledger: read(&self.ledger),
+            not_reviewed: camerata_ui_core::run_figures::NotReviewed::of(
+                self.failed_passes
+                    .iter()
+                    .map(|p| camerata_ui_core::run_figures::FailedPart {
+                        repo: &p.repo,
+                        part: &p.pass,
+                        files_not_reviewed: p.files_not_reviewed,
+                        files: &p.files,
+                        scope_note: p.scope_note,
+                    }),
+            ),
         }
     }
 }

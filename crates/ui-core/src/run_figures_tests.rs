@@ -252,3 +252,86 @@ fn every_saved_stage_has_a_role_and_a_word() {
     }
     assert_eq!(stage_label("a_stage_from_later"), "Other");
 }
+
+fn part<'a>(repo: &'a str, name: &'a str, files: &'a [String]) -> FailedPart<'a> {
+    FailedPart {
+        repo,
+        part: name,
+        files_not_reviewed: files.len(),
+        files,
+        scope_note: false,
+    }
+}
+
+/// A part that did not finish left its files unreviewed: they are no part of the coverage, each is
+/// counted once, and the line names the part.
+#[test]
+fn coverage_counts_no_file_of_a_part_that_did_not_finish() {
+    let first: Vec<String> = (0..11).map(|i| format!("src/{i}.rs")).collect();
+    let again: Vec<String> = first[..4].to_vec();
+    let mut report = report();
+    report.not_reviewed = NotReviewed::of([
+        part("acme/portal", "agent finder, part 2 of 3", &first),
+        part("acme/portal", "agent finder, part 3 of 3", &again),
+    ]);
+    let f = RunFigures::new(report, None);
+    assert_eq!(
+        value(&f, "Coverage"),
+        "92.0% (300 of 326 files reviewed in full). Not finished: \
+         agent finder, part 2 of 3; agent finder, part 3 of 3"
+    );
+    assert_eq!(
+        value(&f, "Files read"),
+        "311 (11 not reviewed in full by the AI)"
+    );
+    assert_eq!(value(&f, "Files in scope"), "326");
+    // No path and no repository enters the figures.
+    let copied = f.copy_text();
+    assert!(!copied.contains("src/"), "{copied}");
+    assert!(!copied.contains("acme"), "{copied}");
+}
+
+/// A part that does not say which files it left out: no share is stated at all.
+#[test]
+fn coverage_states_no_share_when_the_missing_files_are_not_known() {
+    let mut report = report();
+    let mut unnamed = part("acme/portal", "scan pass 2 of 5", &[]);
+    unnamed.files_not_reviewed = 7;
+    report.not_reviewed = NotReviewed::of([unnamed]);
+    let f = RunFigures::new(report, None);
+    assert_eq!(
+        value(&f, "Coverage"),
+        "not complete. Not finished: scan pass 2 of 5"
+    );
+    assert_eq!(
+        value(&f, "Files read"),
+        "311 (not all reviewed in full by the AI)"
+    );
+}
+
+/// A stage over no file and a disclosed limit of the scope leave the coverage as it is, and a long
+/// list of parts is cut with its count.
+#[test]
+fn only_parts_over_files_change_the_coverage() {
+    let files = vec!["src/a.rs".to_string()];
+    let mut limit = part("acme/portal", "clippy", &files);
+    limit.scope_note = true;
+    assert_eq!(
+        NotReviewed::of([part("acme/portal", "calibration", &[]), limit]),
+        None
+    );
+    let many = NotReviewed::of([
+        part("a", "1", &files),
+        part("b", "1", &files),
+        part("a", "2", &files),
+        part("a", "3", &files),
+        part("a", "4", &files),
+        part("a", "5", &files),
+    ])
+    .unwrap();
+    assert_eq!(many.files, Some(2), "one file of each repository");
+    assert_eq!(
+        many.missing(),
+        "Not finished: 1 (in 2 repositories); 2; 3; and 2 more"
+    );
+}

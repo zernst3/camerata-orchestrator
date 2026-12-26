@@ -98,6 +98,10 @@ mod rule_screens;
 #[path = "clickthrough/floating_buttons.rs"]
 mod floating_buttons;
 
+/// A part of the AI review that failed is no part of the coverage and is named.
+#[path = "clickthrough/failed_part.rs"]
+mod failed_part;
+
 
 /// #487: the app names the deep tier "Deep security review", as the client package does.
 #[path = "clickthrough/deep_tier_label.rs"]

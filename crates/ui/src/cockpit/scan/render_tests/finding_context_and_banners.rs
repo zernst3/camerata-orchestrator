@@ -594,6 +594,7 @@ fn failure_detail_harness() -> Element {
                 pass: "audit pass[all] 1/2".to_string(),
                 reason: "Anthropic API HTTP 529: overloaded".to_string(),
                 class: "transport".to_string(),
+                files_not_reviewed: 1,
                 files: vec!["src/a.rs".to_string()],
                 attempts: vec![AttemptView {
                     at: "2026-10-28T10:00:00Z".to_string(),

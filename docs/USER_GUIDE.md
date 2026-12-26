@@ -1638,7 +1638,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the run went, for the operator only: lines and files read, the stages, the agent roles, the
    models and the batches (switch views with the buttons above the table), with the time summed over
    the first run and each resume. **Copy** copies every figure as plain text. A figure the run did
-   not record reads "not recorded". It holds counts and timings only, never code, paths or findings,
+   not record reads "not recorded". **Coverage** counts a file only when every part of the AI review
+   that was to look at it finished: when a part failed or never ran, its files are taken off and the
+   line names the part ("66.7% (2 of 3 files reviewed in full). Not finished: agent finder, part 2 of
+   3"). The panel holds counts and timings only, never code, paths or findings,
    and it is never part of the client package.
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
