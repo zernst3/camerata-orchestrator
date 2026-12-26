@@ -471,6 +471,7 @@ pub(super) fn providers(scan: Option<ScanReportView>) {
     use_context_provider(move || Signal::new(scan));
     use_context_provider(|| Signal::new(CockpitView::Stories));
     use_context_provider(AuditJobs::default);
+    use_context_provider(KeptRunChoices::default);
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
 }
 
@@ -878,6 +879,55 @@ async fn full_inspection_and_the_spend_limit_reach_the_request_for_the_engine_fi
         "Full inspection is ticked"
     );
     assert_eq!(started[0]["max_cost_usd"], json!(5.0), "{}", started[0]);
+}
+
+/// The inspection screen beside a button that opens another screen in its place, and back.
+fn rules_proposed_and_another_screen() -> Element {
+    providers(Some(the_report()));
+    let mut elsewhere = use_signal(|| false);
+    // The test screen lists only what a page sets while it is drawn, not its fixed parts.
+    let name = "other-screen";
+    rsx! {
+        button { "data-test": "{name}", onclick: move |_| elsewhere.toggle(), "Docs" }
+        if !elsewhere() {
+            OnboardView { connection: None }
+        }
+    }
+}
+
+/// Found by the first full click-through: the limit read "no limit" after a look at another screen,
+/// without a word.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_spend_limit_and_the_other_run_choices_survive_a_look_at_another_screen() {
+    let (server, _) = stub_server("engine", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed_and_another_screen);
+    screen.pump(900).await;
+    screen.pick("inspection-full", "true");
+    screen.type_into("inspection-spend-limit", "35");
+    screen.pump(200).await;
+    screen.click_control("other-screen");
+    screen.pump(300).await;
+    assert!(!screen.html().contains("inspection-spend-limit"));
+    screen.click_control("other-screen");
+    screen.pump(900).await;
+    let html = screen.html();
+    let at = html
+        .find("id=\"inspection-spend-limit\"")
+        .expect("the field");
+    let field = &html[html[..at].rfind('<').unwrap_or(0)..at + html[at..].find('>').unwrap()];
+    assert!(field.contains("value=\"35\""), "{field}");
+    // The run goes out with it.
+    screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    screen.click(super::PREFLIGHT_START_ID);
+    screen.pump(1500).await;
+    let started = requests_to(&server, "/api/onboard/audit/start").await;
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["max_cost_usd"], json!(35.0), "{}", started[0]);
+    assert_eq!(started[0]["incremental"], json!(false), "{}", started[0]);
 }
 
 #[tokio::test(flavor = "current_thread")]

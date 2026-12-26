@@ -5,7 +5,7 @@
 //! Kept in its own file because it holds one bug down: before #1202 was fixed the pre-flight
 //! suggested a limit under its projection, then refused that limit as under the projection.
 
-use crate::full_app::INSPECTION;
+use crate::full_app::{INSPECTION, SETTINGS};
 use crate::support::{js_str, Seed, Stack};
 
 #[test]
@@ -29,4 +29,28 @@ fn the_spend_limit_the_preflight_suggests_is_accepted_by_the_preflight() {
         stack.text("#inspection-preflight")
     );
     assert!(stack.start_is_on(), "Start is on under the suggested limit");
+}
+
+/// Found by the first full click-through: after a look at another screen the field was empty and the
+/// inspection had no limit, without a word.
+#[test]
+fn the_spend_limit_is_still_there_after_a_look_at_another_screen() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.set_spend_limit("35");
+    stack.open_screen(&SETTINGS);
+    stack.open_screen(&INSPECTION);
+    stack.wait_for(
+        "the spend limit",
+        "document.querySelector('#inspection-spend-limit')?.value === '35'",
+    );
+    stack.open_preflight();
+    assert!(
+        stack
+            .preflight_figures()
+            .iter()
+            .any(|line| line == "Spend limit: $35.00"),
+        "{:?}",
+        stack.preflight_figures()
+    );
 }

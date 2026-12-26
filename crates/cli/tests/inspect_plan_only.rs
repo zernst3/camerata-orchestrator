@@ -589,7 +589,8 @@ fn on_a_big_stack<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) 
 }
 
 /// The plan reports what the real run cuts: the same pre-flight text, the same pieces with the
-/// same files, context, checklist and turn limit, and the same pause under a tiny limit.
+/// same files, context, checklist and turn limit. Under a tiny limit both send nothing, and the
+/// lowest limit the plan names is one the real run starts under.
 #[test]
 #[serial_test::serial(process_env)]
 fn the_plan_matches_what_a_real_run_cuts_and_says() {
@@ -652,18 +653,26 @@ fn the_plan_matches_what_a_real_run_cuts_and_says() {
             "the pre-flight table counts a different number of pieces than the run cuts:\n{text}"
         );
 
-        // The same pause under a tiny limit.
+        // Under a tiny limit the plan refuses and the real run pauses before its first piece.
         let tiny = 0.01;
         let (_, small, dump) = real_run(&repo, Some(tiny)).await;
         assert!(small.is_empty(), "no piece may start under the tiny limit");
         let (_, refused) = plan(planned_args(Some(tiny))).await;
         let why = refused.expect_err("refused").to_string();
-        let pause = &why[why
-            .find("Paused before going over")
-            .expect("the pause message")..];
         assert!(
-            dump.contains(pause),
-            "the real run's pause differs from the plan's:\n{pause}\n{dump}"
+            dump.contains("Paused before going over"),
+            "the real run doesn't say why it stopped:\n{dump}"
+        );
+        let named = "The lowest limit this run accepts is $";
+        let lowest: f64 = why
+            .split_once(named)
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .and_then(|usd| usd.trim_end_matches('.').parse().ok())
+            .unwrap_or_else(|| panic!("no lowest limit in: {why}"));
+        let (_, started, dump) = real_run(&repo, Some(lowest)).await;
+        assert!(
+            !started.is_empty(),
+            "the real run refuses the ${lowest:.2} that the plan names:\n{dump}"
         );
     });
 }
