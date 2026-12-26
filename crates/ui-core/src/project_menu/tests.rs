@@ -3,12 +3,14 @@
 use super::*;
 use crate::console_nav::{MenuKey, MenuPress};
 
-/// A project with two linked repositories, after repositories moved to Repository Workspace.
+/// A project with two linked repositories and no inspection yet, after repositories moved to
+/// Repository Workspace.
 fn facts(parts_on: &[Feature]) -> MenuFacts<'_> {
     MenuFacts {
         parts_on,
         repos: 2,
         readiness: Some(ProjectReadiness::Ready),
+        has_inspection: Some(false),
         repo_step: RepoStep::RepositoryWorkspace,
     }
 }
@@ -106,7 +108,7 @@ fn a_project_without_a_repository_says_why() {
 }
 
 #[test]
-fn a_repository_that_is_not_on_this_machine_says_why() {
+fn without_an_inspection_a_repository_that_is_not_linked_closes_only_the_inspection() {
     for (repos, readiness, why) in [
         (
             1,
@@ -134,7 +136,36 @@ fn a_repository_that_is_not_on_this_machine_says_why() {
             readiness: Some(readiness),
             ..facts(&Feature::ALL)
         };
-        assert_eq!(closed(&menu), FOUR.map(|title| (title, why)));
+        // Rules, the units of work and the designs are read without the folder.
+        assert_eq!(closed(&menu), [("Inspection", why)]);
+    }
+}
+
+/// Owner's decision of 2026-12-26: results can be read and exported, and a run can be reached,
+/// whatever is wrong with the folders.
+#[test]
+fn a_project_with_an_inspection_or_a_run_keeps_the_inspection_open() {
+    for repos in [0, 1, 3] {
+        for readiness in [
+            None,
+            Some(ProjectReadiness::Ready),
+            Some(ProjectReadiness::Partial),
+            Some(ProjectReadiness::Unlinked),
+        ] {
+            // Also while it is not known yet whether there is one.
+            for has_inspection in [Some(true), None] {
+                let menu = MenuFacts {
+                    repos,
+                    readiness,
+                    has_inspection,
+                    ..facts(&Feature::ALL)
+                };
+                let closed: Vec<_> = closed(&menu).into_iter().map(|(title, _)| title).collect();
+                // Without any repository there is nothing to read in the other three.
+                let expected = if repos == 0 { &FOUR[1..] } else { &[] };
+                assert_eq!(closed, expected, "{menu:?}");
+            }
+        }
     }
 }
 

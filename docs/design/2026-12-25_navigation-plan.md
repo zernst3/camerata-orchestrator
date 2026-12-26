@@ -539,6 +539,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *What:* the entries in order, from the switched-on parts, with a reason when one is off for this project.
 - *Tests:* `the_default_menu_has_five_consoles_and_back`, `a_switched_off_part_is_not_listed`, `routines_is_never_listed`, `a_project_without_a_repository_says_why`.
 - *Depends on:* nothing. *Replaces:* C2 and the order part of C4 in #1253.
+- *Decision 5:* a folder that is not linked closes only an Inspection with nothing in it. *Tests:* `a_project_with_an_inspection_or_a_run_keeps_the_inspection_open`, `after_a_crash_the_inspection_opens_although_a_folder_is_not_linked`.
 
 **A4. What the strip and the notice line say** · pure `ui-core` · clash: none
 - *The owner sees:* nothing.
@@ -585,9 +586,10 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 **C2. The project menu and the top bar** · clash: `app.rs`
 - *The owner sees:* Open leads to a menu. Every console has the breadcrumb, Back and the usage meter on top.
 - *Files:* `app.rs`, a new `project_menu.rs` and `top_bar.rs` in `cockpit/`, `style.rs`, `clickthrough/support.rs`.
-- *Tests:* the eight of #1253. C2's test reads the list of A3, so its name becomes `the_menu_lists_the_consoles_that_are_on_and_back_in_order`. Plus `a_running_inspection_goes_on_in_the_menu`.
+- *Tests:* the eight of #1253. C2's test reads the list of A3, so its name becomes `the_menu_lists_the_consoles_that_are_on_and_back_in_order`. Plus `a_running_inspection_goes_on_in_the_menu`, `results_open_from_the_menu_although_a_folder_is_not_linked`, `without_the_folder_each_console_holds_only_what_needs_it`.
 - *Depends on:* A2, A3, B1, B2, B4, C1. *Replaces:* #1253.
 - *With it lands* #1180, per its note of 2026-12-22: "It lands together with the new navigation (#1252, #1253) and before the Inspection page loses its rule step." If #1180 is late, C2 can go first. The views Repos and Rules then keep today's two steps.
+- *Decision 5:* the menu asks whether the project has an inspection or a run (`has_inspection`). Rules, Governed Development and Design Canvas open without the folder, so each holds its own actions that need it, with the reason and the way to Repository Workspace.
 
 **C3. Esc and Back go up** · clash: `app.rs`
 - *The owner sees:* Esc on a console opens the menu, Esc on the menu opens Projects. Focus is where they left.
@@ -620,7 +622,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 **D3. The Start slot** · clash: `scan/scan_results.rs`
 - *The owner sees:* one place that says what holds a start, what this run does and what it should cost.
 - *Files:* `scan/strip.rs`, `scan/start_panel.rs`, `scan/preflight_panel.rs`, `scan/inspection_run.rs`.
-- *Tests:* `the_slot_counts_the_holds`, `this_run_reads_the_settings`, `nothing_starts_before_start_inspection`, `back_in_the_pre_flight_returns_to_the_holds`. The pre-flight tests keep their assertions.
+- *Tests:* `the_slot_counts_the_holds`, `this_run_reads_the_settings`, `a_folder_that_is_not_linked_holds_only_the_start`, `nothing_starts_before_start_inspection`, `back_in_the_pre_flight_returns_to_the_holds`. The pre-flight tests keep their assertions.
 - *Depends on:* D2. *Replaces:* a part of #1597 and the Start part of #1519.
 
 **D4. The Export slot and Client package** · clash: `scan/exports.rs`, `export_gate.rs`
@@ -741,3 +743,22 @@ The button Repos shows, adds and removes repositories until they move to Reposit
 From the table to the project menu and from the menu to Projects. It first closes whatever is open, and Enter brings you back to the same row. This starts once the menu exists.
 
 The mockup is drawn with all four.
+
+---
+
+## 6. The owner's decisions of December 26, 2026
+
+The independent review of the navigation logic left three questions. The owner answered each as recommended.
+
+**5. A folder that is not linked does not close what can be read.**
+A project with an inspection or a run keeps its Inspection open. Results can be read and exported, and a run that is going or waits at its limit can be reached. After a crash the app opens there again. Only a new inspection is held, and **Start** says "1 hold, Every repository linked". Without any inspection the entry stays closed, with the reason.
+
+The other three entries follow the same thought. This is how they were settled, from what each console reads today:
+
+| Entry | Without the folder | Held until it is linked |
+|---|---|---|
+| Rules | Open. The rules, the choices and the changes of a rule belong to the project | Writing rules into the repository |
+| Governed Development | Open. The units of work, their stories, the history and the issues belong to the project | Everything that edits, builds, tests or ships the source |
+| Design Canvas | Open. The designs belong to the project | Publishing a design |
+
+A project without any repository keeps Rules, Governed Development and Design Canvas closed, because there is nothing in them yet. While the app does not know yet whether the folders are there or whether there is an inspection, nothing is closed because of it.

@@ -6,9 +6,10 @@
 //! is the one of #1253. The keys are not here: [`enabled`] gives the flags that
 //! [`MenuCursor`] moves over.
 //!
-//! An entry whose console needs the repositories on this machine says why it cannot be opened
-//! (rule 8 of `docs/NAVIGATION_MAP.md`), but only once repositories are chosen in Repository
-//! Workspace (#1180). Until then the Inspection is where the first one is added, so a menu that
+//! What can be read without the repositories on this machine stays open. The Inspection of a project
+//! that has none yet is only a start, so it is closed and says why (rule 8 of
+//! `docs/NAVIGATION_MAP.md`), but only once repositories are chosen in Repository Workspace
+//! (#1180). Until then the Inspection is where the first one is added, so a menu that
 //! closed it would lock the project ([`RepoStep`]).
 
 use camerata_api_types::features::Feature;
@@ -84,9 +85,9 @@ impl MenuEntry {
         }
     }
 
-    /// Whether the console works on the repositories of the project: the ones the readiness gate
-    /// holds back today. Repository Workspace is where they are added and linked, so it never is.
-    fn needs_repositories(self) -> bool {
+    /// Whether the console is about the repositories of the project: without one there is nothing
+    /// in it. Repository Workspace is where they are added and linked, so it is always open.
+    fn needs_a_repository(self) -> bool {
         match self {
             Self::Inspection | Self::GovernedDevelopment | Self::Rules | Self::DesignCanvas => true,
             Self::RepositoryWorkspace | Self::Docs | Self::Settings | Self::BackToProjects => false,
@@ -113,6 +114,9 @@ pub struct MenuFacts<'a> {
     /// Whether they are on this machine. `None` while that is still being checked: no entry is
     /// closed on a guess.
     pub readiness: Option<ProjectReadiness>,
+    /// Whether the project has an inspection or a run, whatever became of it. `None` while that is
+    /// still being read: the Inspection is not closed on a guess.
+    pub has_inspection: Option<bool>,
     pub repo_step: RepoStep,
 }
 
@@ -126,26 +130,35 @@ pub struct MenuLine {
 
 /// The lines of the menu, top to bottom.
 pub fn lines(facts: &MenuFacts) -> Vec<MenuLine> {
-    let without_repositories = why_no_repositories(facts);
     MenuEntry::ALL
         .iter()
         .copied()
         .filter(|entry| entry.part().is_none_or(|p| facts.parts_on.contains(&p)))
         .map(|entry| MenuLine {
             entry,
-            closed_because: without_repositories.filter(|_| entry.needs_repositories()),
+            closed_because: closed_because(entry, facts),
         })
         .collect()
 }
 
-/// Why the consoles that work on the repositories cannot be opened, if they cannot.
-fn why_no_repositories(facts: &MenuFacts) -> Option<&'static str> {
-    if facts.repo_step == RepoStep::Inspection {
+/// Why an entry cannot be opened, if it cannot. What can be read without the folder stays open
+/// (owner's decision of 2026-12-26), and the console holds the actions that need the folder:
+///
+/// - The Inspection with an inspection or a run: results, export and the run itself. Without one
+///   there is only a start, and that needs the folder.
+/// - Rules, Governed Development and Design Canvas: the rules, the units of work and the designs
+///   are the project's own and are read without the folder.
+fn closed_because(entry: MenuEntry, facts: &MenuFacts) -> Option<&'static str> {
+    if facts.repo_step == RepoStep::Inspection || !entry.needs_a_repository() {
         return None;
     }
+    let only_a_start = entry == MenuEntry::Inspection && facts.has_inspection == Some(false);
     match (facts.repos, facts.readiness) {
-        (0, _) => Some("Add a repository in Repository Workspace first."),
-        (_, None | Some(ProjectReadiness::Ready)) => None,
+        (0, _) if entry != MenuEntry::Inspection || only_a_start => {
+            Some("Add a repository in Repository Workspace first.")
+        }
+        (0, _) | (_, None | Some(ProjectReadiness::Ready)) => None,
+        _ if !only_a_start => None,
         (1, _) => Some("Link the repository in Repository Workspace first."),
         (_, Some(ProjectReadiness::Unlinked)) => {
             Some("Link the repositories in Repository Workspace first.")

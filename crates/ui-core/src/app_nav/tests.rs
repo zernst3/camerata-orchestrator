@@ -50,6 +50,7 @@ fn menu(parts_on: &[Feature], repos: usize) -> Vec<MenuLine> {
         parts_on,
         repos,
         readiness: Some(ProjectReadiness::Ready),
+        has_inspection: Some(false),
         repo_step: RepoStep::RepositoryWorkspace,
     })
 }
@@ -394,10 +395,37 @@ fn after_a_crash_the_place_opens_before_the_folders_are_checked() {
         parts_on: &[],
         repos: 2,
         readiness: None,
+        has_inspection: Some(false),
         repo_step: RepoStep::RepositoryWorkspace,
     });
     let nav = console(MenuEntry::Inspection);
     assert_eq!(restart(&nav.saved(), &[harbor()], &unknown), nav);
+}
+
+/// A run that waits at its limit must be found again, also when a folder was moved meanwhile.
+#[test]
+fn after_a_crash_the_inspection_opens_although_a_folder_is_not_linked() {
+    let menu = |has_inspection, readiness| {
+        lines(&MenuFacts {
+            parts_on: &[],
+            repos: 3,
+            readiness: Some(readiness),
+            has_inspection,
+            repo_step: RepoStep::RepositoryWorkspace,
+        })
+    };
+    let nav = console(MenuEntry::Inspection);
+    for readiness in [ProjectReadiness::Partial, ProjectReadiness::Unlinked] {
+        for has_inspection in [Some(true), None] {
+            let menu = menu(has_inspection, readiness);
+            assert_eq!(restart(&nav.saved(), &[harbor()], &menu), nav);
+            // The run chip and the palette ask here.
+            let opened = menu_of_harbor().open_entry(MenuEntry::Inspection, &menu);
+            assert_eq!(opened.nav, nav);
+        }
+        let menu = menu(Some(false), readiness);
+        assert_eq!(restart(&nav.saved(), &[harbor()], &menu), menu_of_harbor());
+    }
 }
 
 #[test]

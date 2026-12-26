@@ -16207,8 +16207,10 @@ up to a level, or to the console's main screen, which is `ConsoleNav::open_scree
 `reopen()` opens it after a crash; Exit writes `SavedPlace::after_exit()`, so the next start is on
 Projects. A project that is gone opens Projects and a console that is off or closed opens the menu.
 `open_entry(entry, menu)` refuses an entry that is closed or not listed, whoever asks for it.
-`project_menu` gives the entries of the menu and why one is closed (nothing is closed while the
-folders are still being checked), and `inspection_strip` the words
+`project_menu` gives the entries of the menu and why one is closed. Nothing is closed while the
+folders are still being checked, and a folder that is not linked closes only the Inspection of a
+project that has neither an inspection nor a run (`MenuFacts::has_inspection`): the rest can be read
+without it, and each console holds the actions that need it. `inspection_strip` gives the words
 of the strip, the run chip and the notice line. No component uses them yet.
 
 **The menu cursor.** `MenuCursor` is the focused item of a screen's menu, given as one `enabled`

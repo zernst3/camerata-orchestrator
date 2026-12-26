@@ -422,6 +422,51 @@ fn the_start_slot_counts_the_holds_before_a_run_and_with_results() {
     assert_eq!(said(&going.start), ("Running", ""));
 }
 
+/// Owner's decision of 2026-12-26: a folder that is not linked holds only the next start. What the
+/// project has already stays readable and can be exported.
+#[test]
+fn a_folder_that_is_not_linked_holds_only_the_start() {
+    let holds = holds(&StartFacts {
+        readiness: Some(ProjectReadiness::Partial),
+        ..READY
+    });
+    let others = [Notice::NotLinked { repos: 1 }];
+    let not_linked = others[0].text();
+    for (run, first_notice) in [
+        (Run::NotRun, not_linked.clone()),
+        (stopped(), not_linked.clone()),
+        (failed(None), of_run(&failed(None)).text()),
+        (finished(Completeness::Complete, Some(0)), not_linked),
+        (
+            finished(MISSING_3, Some(11)),
+            of_run(&finished(MISSING_3, None)).text(),
+        ),
+    ] {
+        let free = strip(&facts(&run));
+        let held = strip(&StripFacts {
+            holds: &holds,
+            ..facts(&run)
+        });
+        assert_eq!(said(&held.start), ("1 hold", "Every repository linked"));
+        assert_eq!(
+            (&held.status, &held.cost, &held.export),
+            (&free.status, &free.cost, &free.export),
+            "{run:?}"
+        );
+        let line = notice_line(&run, &others).expect("a line");
+        assert_eq!(line.text, first_notice, "{run:?}");
+    }
+    // One that is going, or waits at its limit, is shown as if every folder were there.
+    for run in [running(PARTS), paused()] {
+        let held = strip(&StripFacts {
+            holds: &holds,
+            ..facts(&run)
+        });
+        assert_eq!(held, strip(&facts(&run)));
+        assert!(run_chip(&run).is_some());
+    }
+}
+
 #[test]
 fn an_earlier_inspection_cannot_be_started_from() {
     let run = finished(Completeness::Complete, Some(0));
