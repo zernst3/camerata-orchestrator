@@ -26,7 +26,8 @@ to the text of ARCH-CURRENCY-CONSISTENCY-1. In the audit rule, a role that was g
 are the same.
 
 **Proposal:** currency: "High when a customer is charged or refunded the wrong sum, medium when it is
-only shown or stored." Audit: say that it is always medium, or name what makes it high.
+only shown or stored." Audit: `max_severity = "medium"`. The comment above `min_severity` in the rule's
+file gives the reason: "a missing record opens no data and loses no money by itself".
 
 **In the cases:** one case each, medium at least, no highest. So neither catches a rating that is too
 severe.
@@ -81,7 +82,9 @@ moves money or gives access, medium when it breaks a page or a job."
 inspection both rules fit the one mistake, and neither text gives it to the other.
 
 **Proposal:** in ARCH-APP-DATABASE-AGREE-1: "A column that a script in the repository adds outside the
-migrations belongs to PROC-CI-MIGRATION-HYGIENE-1 where that rule is in your list."
+migrations belongs to PROC-CI-MIGRATION-HYGIENE-1 where that rule is in your list, also in Django." The
+last words are needed because the directive says of Django that "a query that names a column no migration
+creates is still reported here".
 
 **In the case:** `prove-rule` selects one rule alone, so it doesn't matter there. The script is the only
 code that uses the column.
@@ -115,12 +118,44 @@ text rates both of its situations: low and medium. The kind with the missing nam
 ## How the cases were checked
 
 Beyond the tests in `prove_rule_cases.rs`, the TypeScript was type checked with the library versions it
-names. All schemas and migrations ran on PostgreSQL 16. The apps ran on both sides, apart from the print
-shop of ARCH-CURRENCY-CONSISTENCY-1, which needs Stripe: there only the types and the schema were
+names. All schemas and migrations ran on PostgreSQL 16, those of the cake shop with a script of my own
+until the review, and since then with its own `npm run migrate`. The apps ran on both sides, apart from the
+print shop of ARCH-CURRENCY-CONSISTENCY-1, which needs Stripe: there only the types and the schema were
 checked. In the others the planted fault showed in `fault` and was gone in `right`. For the mild pairs,
 where nothing goes wrong yet, only that the app works was confirmed. After their run the two Express apps
-(SQL-PRIVILEGED-WRITE-AUDIT-1 and ARCH-EXPAND-CONTRACT-1) got the named import of `express-rate-limit`;
-that was type checked and not run again.
+(SQL-PRIVILEGED-WRITE-AUDIT-1 and ARCH-EXPAND-CONTRACT-1) got the named import of `express-rate-limit`.
+The second reader ran both with it, and the print shop with a stand-in for Stripe's call.
+
+## After the review
+
+The review is `docs/design/rule-case-review-batch-04.md` on `claude/rule-cases-03`. All of its points were
+checked and are right. Its corrections are in, one of them in another form:
+
+- **SQL-TIMESTAMPTZ-1, both cases:** a driver can pay the rest after the 15 minutes. With the proposed code,
+  a driver who had just paid was asked for the next half hour as soon as it began, and that payment was
+  then refused. So the fee is now nothing while the way out is open, in one function for both answers.
+- **ARCH-DESTRUCTIVE-MIGRATION-1, both cases:** the path of the migrations, as proposed.
+- **ARCH-EXTERNAL-EFFECT-RECORDED-1:** both messages, as proposed.
+
+Reading all cases again gave five more faults outside the tested rule. They are corrected on both sides,
+except where only `right` had them:
+
+- **SQL-TIMESTAMPTZ-1, both cases:** when the ticket printer failed, the car was noted as inside and never got
+  a ticket. Now the entry is only kept when the ticket was printed.
+- **ARCH-EXACT-DECIMALS-1:** the list hides cars with a low battery, but the trip could still be started.
+- **ARCH-EXPAND-CONTRACT-1:** the list hides lessons on a day when the pool is closed, but they could still be
+  booked.
+- **ARCH-DESTRUCTIVE-MIGRATION-1, both cases:** a comment said that the bakery is closed on Mondays, while
+  the shop takes orders for Mondays. The comment no longer says so.
+- **SQL-INVARIANTS-CONSTRAINTS-1, only `right`:** a press with bookings can't be deleted, and nothing said what
+  to do when it is sold. The message now says to take it out of service. The key's place for the `right`
+  side is two lines longer for that.
+
+Left as they are, since they are gaps and not wrong behaviour:
+
+- ARCH-CURRENCY-CONSISTENCY-1: the checkout has no limit on the number of requests.
+- ARCH-ATOMIC-UPDATE-1: when the cut that used up a roll is sent again, the answer is "not-enough-fabric"
+  and not "cut-already". Nothing is cut twice.
 
 ## The test tool
 

@@ -129,7 +129,9 @@ def order_pickup(parcel_id: UUID, form: PickupIn, packer: Packer) -> dict[str, s
             [form.pickup_id, parcel_id, form.day, packer],
         )
         if saved.rowcount == 0:
-            raise HTTPException(status.HTTP_409_CONFLICT, "The courier is ordered already")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This form was sent before, or the courier is ordered"
+            )
     state, number = COURIER.order(
         {"reference": str(form.pickup_id), "day": form.day.isoformat(), **parcel}
     )

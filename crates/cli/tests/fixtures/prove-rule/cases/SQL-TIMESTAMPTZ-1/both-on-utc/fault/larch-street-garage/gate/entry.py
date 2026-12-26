@@ -1,7 +1,7 @@
 """The entry barrier: takes plates from the camera, notes the car and prints its ticket.
 
 The camera writes one plate per line to standard input. The barrier opens when the ticket printer
-has answered.
+has answered. A car whose ticket can't be printed isn't noted, so the camera can read it again.
 """
 
 import logging
@@ -62,11 +62,12 @@ def main() -> int:
             if not PLATE.match(plate):
                 logger.warning("the camera sent something that is no plate")
                 continue
-            ticket = note_entry(conn, plate)
+            with conn.transaction():
+                ticket = note_entry(conn, plate)
+                if ticket is not None:
+                    print_ticket(ticket, plate)
             if ticket is None:
                 logger.info("a car that is inside was read again")
-                continue
-            print_ticket(ticket, plate)
     return 0
 
 

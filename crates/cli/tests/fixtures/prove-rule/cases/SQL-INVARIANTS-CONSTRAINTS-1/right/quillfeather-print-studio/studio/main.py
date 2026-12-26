@@ -133,7 +133,9 @@ def sell_press(press_id: UUID, conn: Conn, staff: Staff) -> None:
             "DELETE FROM presses WHERE id = %s RETURNING id, name", [press_id]
         ).fetchone()
     except psycopg.errors.ForeignKeyViolation:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This press has bookings") from None
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This press has bookings, take it out of service instead"
+        ) from None
     if press is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such press")
     write_log(conn, press, "Sold", staff["id"])

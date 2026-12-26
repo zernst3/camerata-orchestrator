@@ -95,7 +95,11 @@ app.post("/lessons/:id/bookings", async (req, res) => {
   const { childName } = read(bookingForm, req.body);
   const booked = await pool.query(
     `INSERT INTO bookings (lesson_id, person_id, child_name)
-     SELECT id, $2, $3 FROM lessons WHERE id = $1 AND starts_at > now()
+     SELECT l.id, $2, $3 FROM lessons l
+      WHERE l.id = $1 AND l.starts_at > now()
+        AND NOT EXISTS (SELECT 1 FROM pool_closings c
+                         WHERE c.pool = l.pool
+                           AND c.day = (l.starts_at AT TIME ZONE 'Europe/London')::date)
      ON CONFLICT DO NOTHING`,
     [read(uuid, req.params.id), person.id, childName],
   );

@@ -21,7 +21,7 @@ places = [
 ]
 twin = [
     { file = "quillfeather-print-studio/db/schema.sql", marker = "press_id uuid NOT NULL REFERENCES presses (id)," },
-    { file = "quillfeather-print-studio/studio/main.py", marker = "except psycopg.errors.ForeignKeyViolation:", span = 2 },
+    { file = "quillfeather-print-studio/studio/main.py", marker = "except psycopg.errors.ForeignKeyViolation:", span = 4 },
 ]
 
 [[case]]

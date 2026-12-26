@@ -52,7 +52,7 @@ def car_list(request: HttpRequest) -> HttpResponse:
 @require_POST
 @login_required
 def start_trip(request: HttpRequest, car_id: int) -> HttpResponse:
-    car = get_object_or_404(Car, pk=car_id, in_service=True)
+    car = get_object_or_404(Car, pk=car_id, in_service=True, charge__gte=LOWEST_CHARGE)
     try:
         with transaction.atomic():
             Trip.objects.create(member=request.user, car=car, started_at=timezone.now())

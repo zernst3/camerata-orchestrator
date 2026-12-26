@@ -128,7 +128,7 @@ def order_pickup(parcel_id: UUID, form: PickupIn, packer: Packer) -> dict[str, s
         {"reference": str(form.pickup_id), "day": form.day.isoformat(), **parcel}
     )
     if state != "done":
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The courier didn't take the order")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The courier didn't confirm the order")
     with pool.connection() as conn:
         conn.execute(
             """INSERT INTO pickups (id, parcel_id, day, outside_number, ordered_by)

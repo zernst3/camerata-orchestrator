@@ -1,5 +1,5 @@
 #!/bin/sh
-# A release on the shop's server. The bakery is closed on Mondays, so the shop goes offline for it.
+# A release on the shop's server. Orders can wait for some minutes, so the shop goes offline.
 set -eu
 
 cd /srv/saltmarsh-cakes

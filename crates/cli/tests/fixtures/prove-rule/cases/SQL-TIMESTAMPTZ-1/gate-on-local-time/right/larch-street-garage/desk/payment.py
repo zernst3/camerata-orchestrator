@@ -81,24 +81,36 @@ def has_season_ticket(conn: psycopg.Connection, ticket: UUID) -> bool:
     return row is not None
 
 
+def still_due(conn: psycopg.Connection, ticket: UUID, minutes: int) -> int:
+    """What these minutes cost after earlier payments, or nothing while the way out is open."""
+    if has_season_ticket(conn, ticket):
+        return 0
+    row = conn.execute(
+        """SELECT coalesce(paid_cents, 0) FROM stays
+            WHERE ticket = %s
+              AND (paid_at IS NULL OR paid_at <= now() - make_interval(mins => %s))""",
+        [ticket, MINUTES_TO_LEAVE],
+    ).fetchone()
+    return max(fee_for(minutes) - row[0], 0) if row else 0
+
+
 @app.get("/stays/{ticket}/fee")
 def fee(ticket: UUID, conn: Conn) -> dict[str, int]:
     minutes = minutes_inside(conn, ticket)
-    due = 0 if has_season_ticket(conn, ticket) else fee_for(minutes)
-    return {"minutes": minutes, "due_cents": due}
+    return {"minutes": minutes, "due_cents": still_due(conn, ticket, minutes)}
 
 
 @app.post("/stays/{ticket}/payment", status_code=status.HTTP_204_NO_CONTENT)
 def pay(ticket: UUID, form: PaymentIn, conn: Conn) -> None:
     """The machine has taken the money and says how much. The driver had some minutes to find it."""
     minutes = minutes_inside(conn, ticket)
-    due = 0 if has_season_ticket(conn, ticket) else fee_for(minutes - MINUTES_TO_PAY)
-    if form.paid_cents < due:
+    if form.paid_cents < still_due(conn, ticket, minutes - MINUTES_TO_PAY):
         raise HTTPException(status.HTTP_409_CONFLICT, "The fee has gone up")
     paid = conn.execute(
-        """UPDATE stays SET paid_cents = %s, paid_at = now()
-            WHERE ticket = %s AND paid_at IS NULL AND left_at IS NULL""",
-        [form.paid_cents, ticket],
+        """UPDATE stays SET paid_cents = coalesce(paid_cents, 0) + %s, paid_at = now()
+            WHERE ticket = %s AND left_at IS NULL
+              AND (paid_at IS NULL OR paid_at <= now() - make_interval(mins => %s))""",
+        [form.paid_cents, ticket, MINUTES_TO_LEAVE],
     )
     if paid.rowcount == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "This ticket is paid")
