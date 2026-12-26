@@ -214,12 +214,14 @@ fn every_variable_of_the_stylesheet_has_a_name_here() {
         "--opacity-mid",
         "--opacity-low",
     ];
-    let named: Vec<String> = values()
-        .map(|v| match v.source {
-            Source::Root(variable) => variable.to_string(),
-            _ => v.css_name(),
-        })
-        .collect();
+    // Once style.rs is converted, the old names stand beside the shared ones.
+    let old = values().filter_map(|v| match v.source {
+        Source::Root(variable) => Some(variable.to_string()),
+        _ => None,
+    });
+    let shared = values().map(Value::css_name);
+    let near = NEAR.iter().map(|n| format!("--cam-{}", n.name));
+    let named: Vec<String> = old.chain(shared).chain(near).collect();
     let missing: Vec<_> = style
         .variables
         .keys()
