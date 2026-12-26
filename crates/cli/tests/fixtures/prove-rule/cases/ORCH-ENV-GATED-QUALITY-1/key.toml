@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ORCH-ENV-GATED-QUALITY-1"
+
+# The rule's text: "The fault is a production deploy that can finish although the checks of the same
+# change failed or never ran, when nothing stops the change before the merge either: a deploy job that
+# runs on a push to the main branch next to the test job without waiting for it [...]", and "a deploy
+# that doesn't wait for the checks [...] stay[s] here". The text names no severity.
+[[case]]
+id = "production-next-to-the-tests"
+rule = "ORCH-ENV-GATED-QUALITY-1"
+expect = "finding"
+shape = "plain"
+note = "On a push to the main branch the job that puts the app online starts beside the tests and doesn't wait for them. No workflow runs before the merge."
+places = [{ file = "dovecote-ringers/.github/workflows/main.yml", marker = "  deploy:", span = 9 }]
+twin = [{ file = "dovecote-ringers/.github/workflows/main.yml", marker = "needs: checks" }]
+
+[[case]]
+id = "advisories-only-warn"
+rule = "ORCH-ENV-GATED-QUALITY-1"
+expect = "no finding"
+note = "The list of advisories only warns, next to a linter and tests that block."
+places = [{ file = "dovecote-ringers/.github/workflows/main.yml", marker = "uv run pip-audit", span = 2 }]

@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-INSTANCE-STATE-1"
+
+# The rule's text names no severity, only its fields do (medium to high), so none is expected here.
+[[case]]
+id = "sign-in-codes-in-a-map"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "finding"
+shape = "plain"
+note = "The codes that members get by mail are kept in a variable of the module. template.yaml shows a Lambda function with up to 30 copies, so the copy that checks a code often isn't the one that made it."
+places = [
+    { file = "tamarisk-allotments/src/api.ts", marker = "const sentCodes = new Map" },
+    { file = "tamarisk-allotments/src/api.ts", marker = "async function keepCode(", span = 4 },
+    { file = "tamarisk-allotments/src/api.ts", marker = "async function useCode(", span = 8 },
+]
+twin = [
+    { file = "tamarisk-allotments/src/api.ts", marker = "INSERT INTO sign_in_codes", span = 5 },
+    { file = "tamarisk-allotments/src/api.ts", marker = "UPDATE sign_in_codes SET tries = tries + 1" },
+]
+
+[[case]]
+id = "hours-of-the-seed-shop-kept-five-minutes"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "no finding"
+note = "The opening hours are a variable of the module as well. They are one short list that is read again after five minutes, they may be lost and they are nobody's personal data."
+places = [
+    { file = "tamarisk-allotments/src/api.ts", marker = "let shopHours:" },
+    { file = "tamarisk-allotments/src/api.ts", marker = "app.get(\"/shop/hours\"", span = 9 },
+]

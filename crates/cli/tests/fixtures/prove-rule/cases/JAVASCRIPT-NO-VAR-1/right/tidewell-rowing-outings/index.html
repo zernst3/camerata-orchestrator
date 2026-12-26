@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Outings - Tidewell Rowing Club</title>
+  </head>
+  <body>
+    <main>
+      <h1>Outings</h1>
+      <label for="boat">Boat</label>
+      <select id="boat">
+        <option value="all">All boats</option>
+        <option value="single">Single</option>
+        <option value="double">Double</option>
+        <option value="quad">Quad</option>
+        <option value="eight">Eight</option>
+      </select>
+      <p id="message" role="status"></p>
+      <h2>Free seats</h2>
+      <ul id="days"></ul>
+      <h2>This week and next</h2>
+      <ul id="outings"></ul>
+    </main>
+    <script type="module" src="/src/outings.ts"></script>
+  </body>
+</html>

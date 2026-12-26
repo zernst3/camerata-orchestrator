@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-LOAD-IN-STEPS-1"
+
+# The rule's text: "One page is one problem, medium when a main page waits through three or more steps or
+# for something slow by nature and low otherwise." Three steps here, on the start page of the
+# club: the tides, then the boats, then the duties.
+[[case]]
+id = "three-requests-one-after-the-other"
+rule = "ARCH-LOAD-IN-STEPS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The start page waits for the tides before it draws the boats, and the boats wait for their own answer before they draw the duties. Each request needs only the day, which stands in the address."
+places = [
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "  if (tides.isPending) {", span = 3 },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "      <BoatList day={day} />" },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "const boats = useQuery(boatsOn(day));" },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "  if (boats.isPending) {", span = 3 },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "      <DutyList day={day} />" },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "const duties = useQuery(dutiesOn(day));" },
+]
+twin = [
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "{tides.isPending && <Loading what=\"the tides\" />}" },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "      <DutyList day={day} />" },
+]
+
+[[case]]
+id = "skipper-of-the-opened-boat"
+rule = "ARCH-LOAD-IN-STEPS-1"
+expect = "no finding"
+note = "The card of the skipper starts its request after the one of the boat. It needs the skipper's id from that answer, and the dialog opens only when somebody asks for it."
+places = [
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "function BoatDialog(", span = 19 },
+    { file = "saltings-sailing-club/src/day/DayPage.tsx", marker = "const skipper = useQuery(skipperById(skipperId));" },
+]

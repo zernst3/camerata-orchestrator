@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-OPTIMISTIC-UNDO-1"
+
+# The rule's text: "high when the person relies on the save (an order, a delete, an upload or
+# something they typed), medium for another change such as a setting or a moved task and low for a
+# like, a mark as read or the order of a list."
+[[case]]
+id = "delete-without-a-failure-path"
+rule = "UI-OPTIMISTIC-UNDO-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "A notice disappears at once. Nobody looks at the error that Supabase returns, so a failed delete stays hidden while everyone else still sees the notice."
+places = [{ file = "rookery-lane-allotments/src/stores/board.ts", marker = "async function remove(id: string) {", span = 4 }]
+twin = [{ file = "rookery-lane-allotments/src/stores/board.ts", marker = "if (error || data.length === 0) {", span = 4 }]
+
+[[case]]
+id = "helper-told-without-an-undo"
+rule = "UI-OPTIMISTIC-UNDO-1"
+expect = "no finding"
+note = "The name is shown on the list at once and is not taken off when the save fails. The person is told that it was not saved, which is enough."
+places = [{ file = "rookery-lane-allotments/src/stores/board.ts", marker = "async function help(id: string) {", span = 10 }]
+
+[[case]]
+id = "read-mark-that-is-taken-back"
+rule = "UI-OPTIMISTIC-UNDO-1"
+expect = "no finding"
+note = "A notice is shown as read at once, and the mark is taken back when the save fails."
+places = [{ file = "rookery-lane-allotments/src/stores/board.ts", marker = "async function markRead(id: string) {", span = 9 }]

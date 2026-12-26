@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1"
+
+# The rule's text: "Two or more files of one program make clients of the same service and account
+# with settings that differ, such as the version, the time limit, the number of retries or the
+# region, and nothing shows why." and "One service is one problem, and it is low."
+[[case]]
+id = "refunds-with-a-client-of-their-own"
+rule = "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The cancellations make a second Stripe client with the same key, another time limit and no retries. Checkout and the webhook use the one of payments.ts."
+places = [
+    { file = "emberlane-pottery/src/cancellations.ts", marker = "const stripe = new Stripe(settings.STRIPE_SECRET_KEY, {", span = 4 },
+    { file = "emberlane-pottery/src/payments.ts", marker = "export const stripe = new Stripe(settings.STRIPE_SECRET_KEY, {", span = 4 },
+]
+twin = [{ file = "emberlane-pottery/src/cancellations.ts", marker = "import { stripe } from \"./payments.js\";" }]
+
+[[case]]
+id = "mail-client-in-one-short-line"
+rule = "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1"
+expect = "no finding"
+note = "The mail client is made here and in cancellations.ts with the same short line and only the key, so nothing differs."
+places = [{ file = "emberlane-pottery/src/server.ts", marker = "const resend = new Resend(settings.RESEND_API_KEY);" }]

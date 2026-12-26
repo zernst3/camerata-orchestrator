@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+
+# The rule's text: "The first is high, and critical when the repository is public or the credential
+# belongs to a production system or opens money or private data." In a full inspection the rule
+# SEC-NO-HARDCODED-SECRETS-1 reports a credential in the file. This rule is proven alone, so it is
+# reported here ("alone reports it" holds only "where it is in your list").
+[[case]]
+id = "live-database-password-in-the-workflow"
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The address of the live database stands in the workflow with its password, so everybody who can read the repository can open the database."
+places = [{ file = "millrace-concerts/.github/workflows/concerts.yml", marker = "  DATABASE_URL: " }]
+twin = [{ file = "millrace-concerts/.github/workflows/concerts.yml", marker = "DATABASE_URL: ${{ secrets.DATABASE_URL }}" }]
+
+[[case]]
+id = "password-of-the-throwaway-database"
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+expect = "no finding"
+note = "The password stands in the file, but it opens only the database that lives as long as the test job."
+places = [
+    { file = "millrace-concerts/.github/workflows/concerts.yml", marker = "POSTGRES_USER: millrace", span = 2 },
+    { file = "millrace-concerts/.github/workflows/concerts.yml", marker = "TEST_DATABASE_URL: postgresql" },
+]
+
+[[case]]
+id = "hook-in-its-one-step"
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+expect = "no finding"
+note = "The address that starts a deployment comes from the store and is handed to the one step that calls it."
+places = [{ file = "millrace-concerts/.github/workflows/concerts.yml", marker = "DEPLOY_HOOK: ${{ secrets.DEPLOY_HOOK }}" }]

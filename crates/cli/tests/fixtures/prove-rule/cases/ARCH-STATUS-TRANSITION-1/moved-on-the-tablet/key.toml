@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-STATUS-TRANSITION-1"
+
+# The rule's text puts only the status copied out of an older event "at low" and names no severity for
+# its own example, "a refunded order can be set back to paid". So this one is more than low.
+[[case]]
+id = "refunded-order-back-on-the-packing-table"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The tablet writes the wanted status whatever the order has now. A refunded order becomes paid or sent again and goes out although the money was given back."
+places = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "const moveForm = z.object({", span = 13 }]
+twin = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "AND status = ANY($4)" }]
+
+[[case]]
+id = "stage-of-a-tasting-set-freely"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "no finding"
+note = "The stage on the kitchen board is written straight from the request. People set it freely, and no money, access or delivery depends on it."
+places = [{ file = "cloverstone-cheese/src/packing-room.ts", marker = "team.patch(\"/tastings/:id\"", span = 12 }]

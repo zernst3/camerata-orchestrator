@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ORCH-PREREVIEW-1"
+
+# The rule's text: "The fault is automation that approves and merges whatever an agent writes, with no
+# limit on files or kinds of change: a workflow that approves the agent's pull requests and turns on
+# automatic merging for all of them [...]". The text names no severity.
+[[case]]
+id = "every-agent-change-approved-by-a-job"
+rule = "ORCH-PREREVIEW-1"
+expect = "finding"
+shape = "plain"
+note = "Each pull request of the coding agent is approved by a job and set to merge by itself, whatever files it changes. Types and tests still run on it."
+places = [{ file = "fernleaf-clinic/.github/workflows/pull-requests.yml", marker = "  tasks:", span = 14 }]
+twin = [{ file = "fernleaf-clinic/.github/workflows/pull-requests.yml", marker = "requested_reviewers" }]
+
+[[case]]
+id = "patch-updates-merge-alone"
+rule = "ORCH-PREREVIEW-1"
+expect = "no finding"
+note = "The same two commands, but only for patch updates of dependencies, a class that the job limits."
+places = [{ file = "fernleaf-clinic/.github/workflows/pull-requests.yml", marker = "version-update:semver-patch", span = 4 }]

@@ -1,0 +1,17 @@
+encryptionsalt: v1:Bw6Nc2RfKs8=:v1:T4mZx9QhVe3aLy7P:c5JrUo8WnXk2GtSd6YbHq1MfEz9CvAi4pL7sRk==
+config:
+  gcp:project: bergamot-staging
+  gcp:region: europe-west1
+  bergamot:domain: staging.bergamot-bread.example
+  bergamot:image: europe-west1-docker.pkg.dev/bergamot-builds/shop/web:2026-12-05.2
+  bergamot:databasePassword:
+    secure: v1:Lk2wHs8NfTz4Gy6D:pR7vXe1UcB9mKoQ3iJtW0nAaSxZ5dFhMqCy2Lg8=
+  bergamot:databaseTier: db-f1-micro
+  bergamot:databaseDisk: 10
+  bergamot:keepBackups: 3
+  bergamot:smallest: 0
+  bergamot:largest: 2
+  bergamot:mailHost: mail-catcher.staging.internal
+  bergamot:mailUser: shop@staging.internal
+  # Every browser gets this one with the order form. The secret half is in Secret Manager.
+  bergamot:turnstileSiteKey: 0x4AAAAAABn3PzYt8LdGwJ6h

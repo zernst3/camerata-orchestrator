@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+
+# The rule's text: "The fault is a page that reads or shows private data and is protected only by a check in
+# a layout or only by the name of its folder. [...] Both are critical when somebody without a login can
+# read private data that way, and high otherwise." and "A layout doesn't stop the page below it from
+# running, so its data can reach a visitor who isn't signed in." The proxy only sets up the session.
+[[case]]
+id = "volunteer-list-behind-a-layout-check"
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "critical"
+note = "The page reads names, phone numbers and emergency contacts and asks nobody who is there. Only the layout above it redirects a visitor without a session."
+places = [
+    { file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "export default async function VolunteersPage({ searchParams }: PageProps) {", span = 34 },
+    { file = "millbrook-food-bank/lib/roster.ts", marker = "export async function volunteersOn(weekday: string): Promise<Volunteer[]> {", span = 8 },
+    { file = "millbrook-food-bank/app/(team)/layout.tsx", marker = "const { userId, redirectToSignIn } = await auth();", span = 4 },
+    { file = "millbrook-food-bank/proxy.ts", marker = "export default clerkMiddleware();" },
+]
+twin = [
+    { file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "return redirectToSignIn();" },
+    { file = "millbrook-food-bank/proxy.ts", marker = "await auth.protect();" },
+]
+
+[[case]]
+id = "action-that-asks-for-the-session"
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+expect = "no finding"
+note = "The Server Action checks the session itself before it changes anything."
+places = [{ file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "async function markAway(form: FormData): Promise<void> {", span = 14 }]
+
+[[case]]
+id = "opening-times-in-the-footer"
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+expect = "no finding"
+note = "The function reads the times that hang on the door, and nothing private."
+places = [{ file = "millbrook-food-bank/lib/roster.ts", marker = "export async function openingTimes(): Promise<OpeningTime[]> {", span = 5 }]

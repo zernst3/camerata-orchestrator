@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-EXACT-DECIMALS-1"
+
+# The rule's text: "A column that holds money that is charged, paid, owed or summed in such a type is
+# high at least." Here the cost of a trip is owed and summed. The text names no other severity.
+[[case]]
+id = "cost-of-a-trip-as-a-float"
+rule = "ARCH-EXACT-DECIMALS-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "high"
+note = "The cost of a trip is computed and stored as a floating-point number and summed for the month that a member owes. The trips on the page and the sum that is collected can differ by a cent."
+places = [
+    { file = "millbrook-wheels/sharing/models.py", marker = "cost = models.FloatField(null=True, blank=True)" },
+    { file = "millbrook-wheels/sharing/migrations/0001_initial.py", marker = "\"cost\", models.FloatField(" },
+    { file = "millbrook-wheels/sharing/views.py", marker = "trip.cost = float(trip.car.rate_per_hour) * minutes / 60" },
+    { file = "millbrook-wheels/sharing/views.py", marker = "\"owed\": trips.aggregate(owed=Sum(\"cost\"))" },
+    { file = "millbrook-wheels/sharing/views.py", marker = ".annotate(trips=Count(\"pk\"), owed=Sum(\"cost\"))" },
+]
+twin = [
+    { file = "millbrook-wheels/sharing/models.py", marker = "cost = models.DecimalField(max_digits=9, decimal_places=2" },
+    { file = "millbrook-wheels/sharing/views.py", marker = "cost.quantize(CENT, rounding=ROUND_HALF_UP)" },
+]
+
+[[case]]
+id = "charge-of-a-battery"
+rule = "ARCH-EXACT-DECIMALS-1"
+expect = "no finding"
+note = "The charge of a car is what its battery holds, in percent. It is measured, and nobody pays by it."
+places = [
+    { file = "millbrook-wheels/sharing/models.py", marker = "charge = models.FloatField(" },
+    { file = "millbrook-wheels/sharing/views.py", marker = "charge = forms.FloatField(" },
+]

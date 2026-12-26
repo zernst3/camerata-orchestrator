@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-ONE-IMPORT-PATH-1"
+
+# The rule's text: "Reported, always at low severity: a symbol that such code imports by both paths
+# with no visible reason." and "Make one finding for each symbol, with its places", so the re-export
+# and the definition of the symbol count as places too.
+[[case]]
+id = "days-late-by-two-paths"
+rule = "ARCH-ONE-IMPORT-PATH-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
+note = "letters.ts takes daysLate from the file that defines it, server.ts takes it from the index file. letters.ts imports from the index file on the line above, so nothing explains the second path."
+places = [
+    { file = "fettle-tool-library/src/letters.ts", marker = "import { type LateLoan, lateFeeCents, lateLoans, today }", span = 2 },
+    { file = "fettle-tool-library/src/server.ts", marker = "import { daysLate, lend, openLoansOf, takeBack, today }" },
+    { file = "fettle-tool-library/src/loans/index.ts", marker = "export { daysLate, lateFeeCents, today } from" },
+    { file = "fettle-tool-library/src/loans/terms.ts", marker = "export function daysLate(dueOn: Day, on: Day): number {" },
+]
+twin = [{ file = "fettle-tool-library/src/letters.ts", marker = "import { type LateLoan, daysLate, lateFeeCents, lateLoans, today }" }]
+
+[[case]]
+id = "index-file-uses-its-own-folder"
+rule = "ARCH-ONE-IMPORT-PATH-1"
+expect = "no finding"
+note = "The index file imports the same function straight from the file beside it. Files inside the folder may do that."
+places = [{ file = "fettle-tool-library/src/loans/index.ts", marker = "import { type Day, daysLate, dueDay, lateFeeCents, today } from" }]

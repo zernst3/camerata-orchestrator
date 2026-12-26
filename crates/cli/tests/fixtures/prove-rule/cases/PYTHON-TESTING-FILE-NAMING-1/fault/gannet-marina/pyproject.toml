@@ -1,0 +1,13 @@
+[project]
+name = "marina"
+version = "1.8.0"
+description = "Berth fees of the Gannet marina"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

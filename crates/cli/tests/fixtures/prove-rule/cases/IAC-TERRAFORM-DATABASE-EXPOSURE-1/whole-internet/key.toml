@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
+
+# The rule's text: "When the firewall lets in every address, a database with customer data is
+# critical."
+[[case]]
+id = "everybody-reaches-the-children"
+rule = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The firewall of the database with the children's data admits every address on the internet. Only the app needs that way in."
+places = [
+    { file = "lanternfish-swim-school/infra/main.tf", marker = "resource \"azurerm_postgresql_flexible_server_firewall_rule\" \"app\"", span = 6 },
+    { file = "lanternfish-swim-school/infra/main.tf", marker = "  public_network_access_enabled = true" },
+]
+twin = [{ file = "lanternfish-swim-school/infra/main.tf", marker = "resource \"azurerm_postgresql_flexible_server_firewall_rule\" \"app\"", span = 6 }]
+
+[[case]]
+id = "reporting-service-with-one-address"
+rule = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
+expect = "no finding"
+note = "The second rule of the firewall lets in one named, fixed address, that of the accountant's reporting service."
+places = [{ file = "lanternfish-swim-school/infra/main.tf", marker = "resource \"azurerm_postgresql_flexible_server_firewall_rule\" \"reports\"", span = 6 }]

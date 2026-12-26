@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-MODEL-USE-BOUNDED-1"
+
+# The rule's text: "Severity is high for the fourth when anyone can reach the address or sign up and
+# for a loop that users or outside text can start on a server without a time limit, medium [...] for
+# other loops and for the second". Here only the deli's own staff start
+# the loop, with a command. The corrected side is the same for both cases of the rule, so the platter
+# is asked for by customers there.
+[[case]]
+id = "platter-loop-ends-only-with-the-model"
+rule = "AI-APP-MODEL-USE-BOUNDED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The agent that puts a platter together goes on for as long as the model asks for tools. Only the deli's staff start it, with a command."
+places = [
+    { file = "barrowby-deli/deli/app.py", marker = "def compose_platter(occasion: str, guests: int) -> str | None:", span = 19 },
+    { file = "barrowby-deli/deli/app.py", marker = "@app.cli.command(\"platter-of-the-week\")", span = 6 },
+]
+twin = [
+    { file = "barrowby-deli/deli/app.py", marker = "STEPS_FOR_A_PLATTER = 12" },
+    { file = "barrowby-deli/deli/app.py", marker = "for _ in range(STEPS_FOR_A_PLATTER):", span = 17 },
+    { file = "barrowby-deli/deli/app.py", marker = "@app.post(\"/platters\")", span = 7 },
+]
+
+[[case]]
+id = "pairing-loop-ends-after-its-seconds"
+rule = "AI-APP-MODEL-USE-BOUNDED-1"
+expect = "no finding"
+note = "The same kind of loop with a total time: it gives up 45 seconds after its start, and each call has a time limit too."
+places = [
+    { file = "barrowby-deli/deli/app.py", marker = "def pair(dish: str, drink: str) -> str | None:", span = 20 },
+    { file = "barrowby-deli/deli/app.py", marker = "SECONDS_FOR_A_PAIRING = 45" },
+]

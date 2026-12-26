@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-SHARED-PRIMITIVE-1"
+
+# The rule's text: "The fault, at low severity, is the same mechanism with the same behavior written
+# out again in two or more components".
+[[case]]
+id = "outside-press-written-twice"
+rule = "UI-SHARED-PRIMITIVE-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The filter of the departures and the menu of a ticket each close on a press outside and on Escape, with the same code written out in both."
+places = [
+    { file = "tern-ferries-desk/src/Departures.tsx", marker = "function RouteFilter(", span = 12 },
+    { file = "tern-ferries-desk/src/Tickets.tsx", marker = "function TicketMenu(", span = 25 },
+]
+twin = [
+    { file = "tern-ferries-desk/src/ui.tsx", marker = "export function useDismiss(", span = 11 },
+    { file = "tern-ferries-desk/src/Departures.tsx", marker = "useDismiss(box, open, () => setOpen(false));" },
+    { file = "tern-ferries-desk/src/Tickets.tsx", marker = "useDismiss(menu, shown, () => setShown(false));" },
+]
+
+[[case]]
+id = "badge-markup-in-both-tables"
+rule = "UI-SHARED-PRIMITIVE-1"
+expect = "no finding"
+note = "Both files have a badge of one line for their own states. It is markup without any behavior."
+places = [
+    { file = "tern-ferries-desk/src/Departures.tsx", marker = "function StateBadge(", span = 3 },
+    { file = "tern-ferries-desk/src/Tickets.tsx", marker = "function StateBadge(", span = 3 },
+]

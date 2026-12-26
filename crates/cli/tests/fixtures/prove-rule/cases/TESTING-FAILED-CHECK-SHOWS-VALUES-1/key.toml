@@ -1,0 +1,51 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-FAILED-CHECK-SHOWS-VALUES-1"
+
+# The rule's text: "it is one problem for the whole project with two or three places as examples and
+# never one for each place, and it is low." It counts from "about five places" on; here are eight.
+[[case]]
+id = "comparisons-worked-out-first"
+rule = "TESTING-FAILED-CHECK-SHOWS-VALUES-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "Eight checks compare two values themselves and hand only the answer to assert.ok, so a failure doesn't say which value came."
+places = [
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(minutesOf("7:40") === 460);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(minutesOf("23:05") === 1385);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(timeOf(1450) === "0:10");' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(morning.length === 4);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(morning.at(-1) === 550);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(nextBus(morning, 431) === 470);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(nextBus(morning, 551) === undefined);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.ok(signText(morning, 418) === "Next bus in 12 min");' },
+]
+twin = [
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(minutesOf("7:40"), 460);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(minutesOf("23:05"), 1385);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(timeOf(1450), "0:10");' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(morning.length, 4);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(morning.at(-1), 550);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(nextBus(morning, 431), 470);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(nextBus(morning, 551), undefined);' },
+    { file = "fernhill-bus-times/test/timetable.test.js", marker = 'assert.strictEqual(signText(morning, 418), "Next bus in 12 min");' },
+]
+
+[[case]]
+id = "order-of-all-stops"
+rule = "TESTING-FAILED-CHECK-SHOWS-VALUES-1"
+expect = "no finding"
+note = "A condition over a whole list, for which the library has no ready check."
+places = [{ file = "fernhill-bus-times/test/timetable.test.js", marker = "assert.ok(times.every((time, n) =>" }]
+
+[[case]]
+id = "holiday-or-not"
+rule = "TESTING-FAILED-CHECK-SHOWS-VALUES-1"
+expect = "no finding"
+note = "The function answers yes or no, so there is no other value to show."
+places = [{ file = "fernhill-bus-times/test/timetable.test.js", marker = "assert.ok(isHoliday(\"2026-05-01\"));" }]

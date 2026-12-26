@@ -1,0 +1,24 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1"
+
+# The rule's text: "its findings are capped at severity Low".
+[[case]]
+id = "printer-failure-printed"
+rule = "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The worker writes its lines with structlog. When the label printer can't be reached it uses print, so the line has no level, no time and no parcel."
+places = [{ file = "fenwick-seed-library/mailroom/worker.py", marker = "            except OSError as error:", span = 2 }]
+twin = [{ file = "fenwick-seed-library/mailroom/worker.py", marker = "            except OSError:", span = 2 }]
+
+[[case]]
+id = "missing-settings-before-the-logger"
+rule = "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1"
+expect = "no finding"
+note = "The line about missing settings is printed to the error output before the logger is set up, and the program ends there."
+places = [{ file = "fenwick-seed-library/mailroom/worker.py", marker = "print(f\"mailroom: please set" }]

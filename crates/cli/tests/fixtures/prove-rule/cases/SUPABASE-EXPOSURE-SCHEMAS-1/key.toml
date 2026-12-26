@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-EXPOSURE-SCHEMAS-1"
+
+# The file's note on the severity floor: "Listing an internal schema widens what the API can reach, but
+# the API roles still need rights on the objects in it. [...] Medium." The rule's text names no other
+# severity and no ceiling, so no highest one is given.
+[[case]]
+id = "helpers-of-the-policies-on-the-live-list"
+rule = "SUPABASE-EXPOSURE-SCHEMAS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The live project's list names the schema with the helper functions of the policies and the committee's notes. No code asks for it through the API, and any member could call its function on another member."
+places = [{ file = "harrowgate-tool-library/supabase/config.toml", marker = "schemas = [\"public\", \"graphql_public\", \"counter\", \"internal\"]" }]
+twin = [{ file = "harrowgate-tool-library/supabase/config.toml", marker = "[remotes.production.api]", span = 2 }]
+
+[[case]]
+id = "schema-made-for-the-tablet"
+rule = "SUPABASE-EXPOSURE-SCHEMAS-1"
+expect = "no finding"
+note = "The schema `counter` was made for the API: the app calls its functions, and each asks for a volunteer first."
+places = [
+    { file = "harrowgate-tool-library/supabase/config.toml", marker = "enabled = true", span = 2 },
+    { file = "harrowgate-tool-library/supabase/migrations/20260511080000_tool_library.sql", marker = "grant usage on schema counter to authenticated;", span = 3 },
+    { file = "harrowgate-tool-library/src/counter.ts", marker = "supabase.schema(\"counter\")" },
+]
+
+[[case]]
+id = "usage-for-the-policies"
+rule = "SUPABASE-EXPOSURE-SCHEMAS-1"
+expect = "no finding"
+note = "Signed-in users need these rights so that the policies can call the helper functions. They don't put the schema on the list."
+places = [{ file = "harrowgate-tool-library/supabase/migrations/20260511080000_tool_library.sql", marker = "grant usage on schema internal to authenticated;", span = 2 }]

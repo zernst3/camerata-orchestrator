@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "TESTING-DETERMINISTIC-1"
+
+# The rule names one severity, its maximum: "Medium at most: an unreliable test weakens the safety net
+# and isn't a fault in the running app."
+[[case]]
+id = "pass-that-runs-out-one-day"
+rule = "TESTING-DETERMINISTIC-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "medium"
+note = "The pass of the test data is valid until a fixed day in 2028, and the door compares it with the real time. From that day on the test fails with the same code."
+places = [
+    { file = "copperbeech-climbing/test/passes.test.js", marker = "test(\"takes one entry off the pass\", () => {", span = 7 },
+    { file = "copperbeech-climbing/test/passes.test.js", marker = "validUntil: \"2028-09-29T16:20:00.000Z\"," },
+]
+twin = [{ file = "copperbeech-climbing/test/passes.test.js", marker = "jest.useFakeTimers({ now: new Date(\"2027-11-06T18:00:00Z\") });" }]
+
+[[case]]
+id = "day-handed-in"
+rule = "TESTING-DETERMINISTIC-1"
+expect = "no finding"
+note = "Fixed days in the past, but the function gets the day to count from as an argument."
+places = [{ file = "copperbeech-climbing/test/passes.test.js", marker = "describe(\"daysLeft\", () => {", span = 13 }]
+
+[[case]]
+id = "length-of-a-pass-sold-now"
+rule = "TESTING-DETERMINISTIC-1"
+expect = "no finding"
+note = "The pass is sold at the real time, and the check compares its two dates with each other. That holds at any time."
+places = [{ file = "copperbeech-climbing/test/passes.test.js", marker = "test(\"ends a month pass thirty days after the sale\", () => {", span = 6 }]

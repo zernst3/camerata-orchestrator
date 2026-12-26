@@ -1,0 +1,4 @@
+httpx==0.29.0
+psycopg[binary]==3.3.11
+pytest==9.2.0
+ruff==0.17.8

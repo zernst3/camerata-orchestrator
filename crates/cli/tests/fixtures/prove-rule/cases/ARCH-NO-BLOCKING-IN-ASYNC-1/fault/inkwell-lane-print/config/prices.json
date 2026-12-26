@@ -1,0 +1,6 @@
+{
+  "minimumCents": 450,
+  "pageCents": { "80g": 6, "120g": 9, "170g": 14 },
+  "colourPageCents": 18,
+  "bindingCents": { "none": 0, "stapled": 80, "glued": 320 }
+}

@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
+
+# The rule's text: "It is medium when the limit is missing on pages where signed-in people change data or
+# when `nosniff` is missing for uploaded files, otherwise low." The limit on framing is set, and the
+# uploaded papers come "from the storage provider's own domain", which the text calls correct. So only
+# the pages are left without nosniff. `right` is the one of the other case.
+[[case]]
+id = "pages-with-a-guessable-type"
+rule = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The app sends its pages with no X-Content-Type-Options anywhere. Uploaded papers are opened from the storage service."
+places = [
+    { file = "tern-harbour-berths/src/server.ts", marker = "app.use((_req, res, next) => {", span = 7 },
+    { file = "tern-harbour-berths/src/server.ts", marker = "function sendPage(res: Response, title: string, body: Html, status = 200) {", span = 8 },
+    { file = "tern-harbour-berths/src/server.ts", marker = "app.get(\"/berth\", holderOnly, async (_req, res) => {", span = 29 },
+]
+twin = [{ file = "tern-harbour-berths/src/server.ts", marker = "\"X-Content-Type-Options\": \"nosniff\"," }]
+
+[[case]]
+id = "contract-behind-a-signed-link"
+rule = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
+expect = "no finding"
+note = "The scanned contract is opened from the address of the storage service, so this app sends no file and needs no header for it."
+places = [{ file = "tern-harbour-berths/src/server.ts", marker = "app.get(\"/berth/contract\", holderOnly, async (_req, res) => {", span = 13 }]

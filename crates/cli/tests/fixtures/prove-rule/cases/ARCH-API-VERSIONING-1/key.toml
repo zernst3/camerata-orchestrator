@@ -1,0 +1,38 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-API-VERSIONING-1"
+
+# The rule's text: "This is a choice and not a fault. Worth a note is only that endpoints of the same
+# published API carry their version in different ways." It names no severity. The README says who
+# calls the API, so the answer isn't "not determined".
+[[case]]
+id = "crossings-with-the-version-in-a-header"
+rule = "ARCH-API-VERSIONING-1"
+expect = "finding"
+shape = "plain"
+note = "Four endpoints for partners have the version in the path. The one for crossings reads it from a request header and has none in its path."
+places = [
+    { file = "skerry-tides/skerry/api.py", marker = "@app.get(\"/crossings\", dependencies=[Depends(partner)])", span = 4 },
+    { file = "skerry-tides/skerry/api.py", marker = "v1 = APIRouter(prefix=\"/v1\", dependencies=[Depends(partner)])" },
+]
+twin = [{ file = "skerry-tides/skerry/api.py", marker = "@v1.get(\"/crossings\")" }]
+
+[[case]]
+id = "tides-as-json-or-csv"
+rule = "ARCH-API-VERSIONING-1"
+expect = "no finding"
+note = "The Accept header chooses the format of the answer here. The version stands in the path like everywhere else."
+places = [{ file = "skerry-tides/skerry/api.py", marker = "@v1.get(\"/stations/{code}/tides\", response_model=list[Tide])", span = 25 }]
+
+[[case]]
+id = "deliveries-of-the-gauge-maker"
+rule = "ARCH-API-VERSIONING-1"
+expect = "no finding"
+note = "A webhook from an outside service needs no version, and neither does the health check."
+places = [
+    { file = "skerry-tides/skerry/api.py", marker = "@app.post(\"/hooks/gauges\", status_code=204)", span = 5 },
+    { file = "skerry-tides/skerry/api.py", marker = "@app.get(\"/healthz\")", span = 3 },
+]

@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "IAC-TERRAFORM-REMOTE-STATE-1"
+
+# The rule's text: "It is the same fault when an `s3` backend has neither `use_lockfile = true` nor
+# `dynamodb_table`, because two runs at the same time can overwrite each other's record. It is high
+# for production run by several people or pipelines and medium otherwise." The README and the
+# workflow show who applies production. The other case leaves the lock out of the sandbox.
+[[case]]
+id = "production-state-without-a-lock"
+rule = "IAC-TERRAFORM-REMOTE-STATE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The workflow and two people apply production, and its state has no lock. The sandbox has one."
+places = [{ file = "plumbline-platform/live/production/main.tf", marker = "terraform {", span = 16 }]
+twin = [{ file = "plumbline-platform/live/production/main.tf", marker = "use_lockfile = true" }]
+
+# A root configuration holds one backend, so the look-alikes are in the files beside it.
+[[case]]
+id = "state-bucket-with-its-own-state-on-one-machine"
+rule = "IAC-TERRAFORM-REMOTE-STATE-1"
+expect = "no finding"
+note = "The small configuration that only creates the bucket for the state. Its own state can be local."
+places = [{ file = "plumbline-platform/bootstrap/main.tf", marker = "terraform {", span = 10 }]
+
+[[case]]
+id = "module-without-a-backend"
+rule = "IAC-TERRAFORM-REMOTE-STATE-1"
+expect = "no finding"
+note = "A reusable module. Its callers hold the state."
+places = [{ file = "plumbline-platform/modules/uploads/main.tf", marker = "terraform {", span = 10 }]

@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-ATOMIC-UPDATE-1"
+
+# The rule names two ends, `min_severity = "medium"` and `max_severity = "high"`, and its text doesn't
+# say what decides between them. So there is no pair, and both pass here.
+[[case]]
+id = "last-seat-sold-twice"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "high"
+note = "The seats left are read, compared in the program and written back as a computed number. The transaction runs at PostgreSQL's default level, so two guests can both take the last seat."
+places = [{ file = "thimble-street-workshops/src/server.ts", marker = "app.post(\"/workshops/:id/seats\"", span = 30 }]
+twin = [{ file = "thimble-street-workshops/src/server.ts", marker = "gte(workshops.seatsLeft, seats)" }]
+
+[[case]]
+id = "fabric-cut-with-the-row-held"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "no finding"
+note = "The fabric on the roll is read, computed and written back too, but its row is locked from the read to the end of the transaction."
+places = [{ file = "thimble-street-workshops/src/server.ts", marker = "app.post(\"/fabrics/:id/cuts\"", span = 31 }]

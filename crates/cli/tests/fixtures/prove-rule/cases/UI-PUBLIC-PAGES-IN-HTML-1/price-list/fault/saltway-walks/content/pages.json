@@ -1,0 +1,66 @@
+[
+  {
+    "path": "",
+    "title": "Guided walks on the salt marsh",
+    "description": "Small guided walks over the Wendlesea salt marsh, all year round, with local wardens.",
+    "text": [
+      "The marsh between Wendlesea and the old salt road changes with every tide. Our four wardens grew up beside it and take groups of at most twelve people along paths that no map shows.",
+      "Bring boots and something warm. We lend binoculars and walking sticks, and there is tea at the hut when we are back."
+    ]
+  },
+  {
+    "path": "dunes-at-dawn",
+    "title": "Dunes at dawn",
+    "description": "A quiet walk of two hours that starts before sunrise and ends with breakfast at the hut.",
+    "text": [
+      "We leave the hut an hour before sunrise and walk along the dunes while the marsh wakes up. In spring the skylarks start before we see the first light.",
+      "The path is soft sand for most of the way, four kilometres in all. Breakfast at the hut is part of the walk."
+    ],
+    "walk": "dunes-at-dawn"
+  },
+  {
+    "path": "old-salt-pans",
+    "title": "The old salt pans",
+    "description": "How salt was made at Wendlesea for six hundred years, told where it happened.",
+    "text": [
+      "Until 1870 every barn on this coast was filled with salt. We follow the channels that led the sea into the pans and boil a pot of brine over a fire at the end.",
+      "The walk is flat, three kilometres long and good for children from the age of six."
+    ],
+    "walk": "old-salt-pans"
+  },
+  {
+    "path": "winter-geese",
+    "title": "Winter geese",
+    "description": "From November to February thousands of geese come in at dusk. We watch them from the sea wall.",
+    "text": [
+      "Brent geese arrive from the north in November and stay until the end of February. At dusk they come in from the fields in long lines and settle on the water.",
+      "We walk two kilometres to the sea wall, stand still for half an hour and go back by torchlight."
+    ],
+    "walk": "winter-geese"
+  },
+  {
+    "path": "getting-here",
+    "title": "Getting here",
+    "description": "The hut is ten minutes on foot from Wendlesea station and has a small car park.",
+    "text": [
+      "Take the train to Wendlesea and follow the signs to the sea wall. The hut is the black building with the red door.",
+      "By car, leave the coast road at the water tower. The car park has twenty places and is free for our guests."
+    ]
+  },
+  {
+    "path": "wardens",
+    "title": "The wardens",
+    "description": "Four people who know the marsh: a former fisherman, two biologists and a teacher.",
+    "text": [
+      "Every walk is led by one of our four wardens. All of them are trained in first aid and know the tides by heart.",
+      "When fog comes in we turn back. You then choose another day or get your money back."
+    ]
+  },
+  {
+    "path": "prices",
+    "title": "Prices",
+    "description": "What a walk costs for grown-ups, children and groups, with tea and binoculars.",
+    "text": ["The price is the same on every day of the year. Children under six walk with us for free."],
+    "prices": true
+  }
+]

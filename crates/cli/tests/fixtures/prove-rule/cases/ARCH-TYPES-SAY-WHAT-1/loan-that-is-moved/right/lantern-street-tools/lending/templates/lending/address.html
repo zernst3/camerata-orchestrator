@@ -1,0 +1,6 @@
+{% extends "lending/base.html" %}
+{% block title %}My address{% endblock %}
+{% block heading %}My address{% endblock %}
+{% block content %}
+  <form method="post">{% csrf_token %}{{ form.as_p }}<button>Save</button></form>
+{% endblock %}

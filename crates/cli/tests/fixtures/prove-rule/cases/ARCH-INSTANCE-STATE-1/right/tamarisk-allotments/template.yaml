@@ -1,0 +1,39 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: The members' API of the Tamarisk allotment society
+
+Resources:
+  MembersApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+
+  MembersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: dist/
+      Handler: api.handler
+      Runtime: nodejs24.x
+      MemorySize: 512
+      Timeout: 10
+      ReservedConcurrentExecutions: 30
+      Environment:
+        Variables:
+          DATABASE_URL: "{{resolve:secretsmanager:tamarisk/members-api:SecretString:databaseUrl}}"
+          MAIL_FROM: plots@tamarisk-allotments.example
+          SITE_ORIGIN: https://members.tamarisk-allotments.example
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/tamarisk-allotments.example"
+      Events:
+        Everything:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MembersApi
+            Path: /{proxy+}
+            Method: ANY

@@ -1,0 +1,38 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isCaller(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // The three bikes with their sheds, on the start page of the website.
+    match /bikes/{bikeId} {
+      allow read: if true;
+    }
+
+    function isBooking(booking) {
+      return booking.keys().hasOnly(['riderId', 'bikeId', 'from', 'to', 'load'])
+        && exists(/databases/$(database)/documents/bikes/$(booking.bikeId))
+        && booking.from is timestamp && booking.from > request.time
+        && booking.to is timestamp && booking.to > booking.from
+        && booking.to <= booking.from + duration.value(8, 'h')
+        && booking.load in ['children', 'shopping', 'furniture', 'other'];
+    }
+
+    // Overlapping bookings are sorted out by the volunteers, who call both riders.
+    match /bookings/{bookingId} {
+      allow read, delete: if isCaller(resource.data.riderId);
+      allow create: if isCaller(request.resource.data.riderId)
+        && isBooking(request.resource.data);
+    }
+
+    match /riders/{riderId} {
+      allow read, delete: if isCaller(riderId);
+      allow create, update: if isCaller(riderId)
+        && request.resource.data.keys().hasOnly(['name', 'phone'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 20;
+    }
+  }
+}

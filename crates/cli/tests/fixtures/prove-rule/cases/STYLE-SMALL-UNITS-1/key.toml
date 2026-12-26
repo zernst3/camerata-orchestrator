@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "STYLE-SMALL-UNITS-1"
+
+# The rule's text: "This is about how easily people can change the code, and a finding is low." and
+# "an interface or a base class whose users must write methods that they can't fill, so that at least
+# two of them hold a method that only throws \"not implemented\"".
+[[case]]
+id = "labels-asked-of-every-carrier"
+rule = "STYLE-SMALL-UNITS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The base class demands a label from every carrier. Two of the three have none and only throw, and the evening run keeps a list of those it may ask."
+places = [
+    { file = "fell-and-finch-dispatch/dispatch/carriers.py", marker = "class Carrier(ABC):", span = 20 },
+    { file = "fell-and-finch-dispatch/dispatch/carriers.py", marker = "raise NotImplementedError(\"the bike messenger has no labels\")" },
+    { file = "fell-and-finch-dispatch/dispatch/carriers.py", marker = "raise NotImplementedError(\"the freight office brings its own waybill\")" },
+    { file = "fell-and-finch-dispatch/dispatch/evening.py", marker = "WITH_LABEL = {\"nordparcel\"}" },
+    { file = "fell-and-finch-dispatch/dispatch/evening.py", marker = "if carrier.name in WITH_LABEL:", span = 3 },
+]
+twin = [
+    { file = "fell-and-finch-dispatch/dispatch/carriers.py", marker = "class LabelCarrier(Carrier):" },
+    { file = "fell-and-finch-dispatch/dispatch/evening.py", marker = "if isinstance(carrier, LabelCarrier):" },
+]
+
+[[case]]
+id = "freight-has-nothing-to-close"
+rule = "STYLE-SMALL-UNITS-1"
+expect = "no finding"
+note = "An empty close of a class that holds nothing open. The rule's text calls it correct."
+places = [{ file = "fell-and-finch-dispatch/dispatch/carriers.py", marker = "        pass" }]

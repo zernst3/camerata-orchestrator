@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
+
+# The rule's text names no severity.
+[[case]]
+id = "cloud-sign-in-by-a-tag"
+rule = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
+expect = "finding"
+shape = "plain"
+note = "The action that signs in to AWS is by an outside publisher and named by a tag that can move. It runs in the job that puts the site online. There is no lockfile."
+places = [{ file = "brindle-shop-window/.github/workflows/shop-window.yml", marker = "uses: aws-actions/configure-aws-credentials@" }]
+twin = [{ file = "brindle-shop-window/.github/workflows/shop-window.yml", marker = "uses: aws-actions/configure-aws-credentials@" }]
+
+[[case]]
+id = "own-shared-workflow-by-a-tag"
+rule = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
+expect = "no finding"
+note = "The reusable workflow belongs to the project's own organization, as the repository address in package.json shows."
+places = [{ file = "brindle-shop-window/.github/workflows/shop-window.yml", marker = "uses: brindle-bakery/site-workflows" }]
+
+[[case]]
+id = "platform-actions-by-a-tag"
+rule = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
+expect = "no finding"
+note = "Actions of GitHub itself may be named by a tag."
+places = [{ file = "brindle-shop-window/.github/workflows/shop-window.yml", marker = "- uses: actions/checkout@v6", span = 2 }]

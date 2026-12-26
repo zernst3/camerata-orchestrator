@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-FAILED-CALL-HANDLED-1"
+
+# The rule's text: "It is high when a write, a payment or a message is taken as done, medium when wrong or
+# partial data is used and low when a failed read only shows an empty list."
+[[case]]
+id = "absence-reported-and-not-saved"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The error of the insert is never read. When it fails the parent still gets `reported: true`, and the room doesn't know that the child stays at home."
+places = [
+    { file = "pebble-lane-nursery/src/server.js", marker = "await supabase.from(\"absences\").insert({", span = 8 },
+    { file = "pebble-lane-nursery/src/server.js", marker = "res.status(201).json({ reported: true" },
+]
+twin = [{ file = "pebble-lane-nursery/src/server.js", marker = "const { error: notSaved } = await supabase", span = 11 }]
+
+[[case]]
+id = "visits-counted-without-waiting"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "no finding"
+note = "Nobody waits for this call and its failure is dropped. It only counts visits, and the comment says so."
+places = [{ file = "pebble-lane-nursery/src/server.js", marker = "fetch(settings.VISITS_URL, {", span = 6 }]
+
+[[case]]
+id = "child-not-found-is-a-refusal"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "no finding"
+note = "The error isn't read, and a missing row ends in a refusal."
+places = [{ file = "pebble-lane-nursery/src/server.js", marker = "const { data: child } = await supabase", span = 9 }]

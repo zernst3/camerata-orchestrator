@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-DISABLED-TLS-1"
+
+# The rule's text: "That is high when the connection carries passwords or private data, otherwise
+# medium." This one carries the password of the register and the names and phone numbers of owners.
+[[case]]
+id = "any-certificate-accepted-from-the-register"
+rule = "SEC-NO-DISABLED-TLS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The connection to the register accepts any certificate in production. Whoever answers gets the password, and the owners' names and phone numbers can be read on the way."
+places = [
+    { file = "lantern-bay/src/quay.ts", marker = "const register = new Pool(", span = 5 },
+]
+twin = [{ file = "lantern-bay/src/quay.ts", marker = "const register = new Pool(", span = 5 }]
+
+[[case]]
+id = "visitors-without-a-certificate"
+rule = "SEC-NO-DISABLED-TLS-1"
+expect = "no finding"
+note = "The switch is on the service itself, which asks its visitors for a certificate and lets them in without one. The routes of the crew check it."
+places = [{ file = "lantern-bay/src/quay.ts", marker = "const app = Fastify({", span = 11 }]

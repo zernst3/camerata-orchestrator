@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
+
+# The rule's text, on a rule of a field that the model claims and no migration creates: "That one is
+# low, and medium when a write that the project really makes can break it." Here the one write looks
+# for the bench under a row lock on the sitting, so it can't make a second row.
+[[case]]
+id = "claimed-uniqueness-no-write-breaks-it"
+rule = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
+expect = "finding"
+shape = "split over files"
+highest_severity = "low"
+note = "The model claims one booking for each bench of a sitting, and no migration creates the constraint. The only code that adds a booking locks the sitting and looks first."
+places = [
+    { file = "smokehouse-sauna/sauna/models.py", marker = "constraints = [", span = 3 },
+    { file = "smokehouse-sauna/sauna/migrations/0001_initial.py", marker = "options={\"ordering\": [\"session\", \"bench\"]}," },
+    { file = "smokehouse-sauna/sauna/migrations/0001_initial.py", marker = "name=\"Booking\",", span = 36 },
+    { file = "smokehouse-sauna/sauna/views.py", marker = "def book_bench(request, session_id: int):", span = 14 },
+    { file = "smokehouse-sauna/sauna/views.py", marker = "booking = get_object_or_404(Booking, session_id=session_id, bench=bench)" },
+]
+twin = [{ file = "smokehouse-sauna/sauna/migrations/0001_initial.py", marker = "migrations.AddConstraint(", span = 6 }]
+
+[[case]]
+id = "help-text-without-a-migration"
+rule = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
+expect = "no finding"
+note = "The model has a help text that the migration lacks. The text allows it, because it touches no column."
+places = [{ file = "smokehouse-sauna/sauna/models.py", marker = "help_text=\"We only ring" }]
+
+[[case]]
+id = "day-figures-from-a-view"
+rule = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
+expect = "no finding"
+note = "An unmanaged model over a view, which a hand-written SQL step of the migration creates."
+places = [
+    { file = "smokehouse-sauna/sauna/models.py", marker = "managed = False", span = 3 },
+    { file = "smokehouse-sauna/sauna/migrations/0001_initial.py", marker = "DAY_FIGURES = \"\"\"", span = 10 },
+]

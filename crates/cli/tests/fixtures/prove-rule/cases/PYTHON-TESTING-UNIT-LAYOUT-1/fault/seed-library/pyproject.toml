@@ -1,0 +1,13 @@
+[project]
+name = "seed-library"
+version = "1.6.0"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+# All tests of this project go into tests/, one file for each subject. The package holds none.
+pythonpath = ["."]
+addopts = "--strict-markers"

@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-BOUNDED-LIST-READS-1"
+
+# The rule's one severity is medium (`min_severity` and `max_severity`). Its text: "A filter alone is no
+# bound when the filtered part grows too, such as all orders of one customer."
+[[case]]
+id = "own-logbook-read-whole"
+rule = "ARCH-BOUNDED-LIST-READS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The member's logbook is read without a limit. It holds every radio contact since the first one, and active members add thousands a year."
+places = [{ file = "skylark-radio-log/src/app.ts", marker = "app.get(\"/contacts\", signedIn,", span = 9 }]
+twin = [{ file = "skylark-radio-log/src/app.ts", marker = "app.get(\"/contacts\", signedIn, zValidator(\"query\", place)", span = 14 }]
+
+[[case]]
+id = "bands-of-the-band-plan"
+rule = "ARCH-BOUNDED-LIST-READS-1"
+expect = "no finding"
+note = "The amateur bands are read whole. There are a few dozen of them, and they don't grow with use."
+places = [{ file = "skylark-radio-log/src/app.ts", marker = "app.get(\"/bands\"", span = 8 }]
+
+[[case]]
+id = "contacts-counted-by-band"
+rule = "ARCH-BOUNDED-LIST-READS-1"
+expect = "no finding"
+note = "The database counts the contacts and returns one row for each band."
+places = [{ file = "skylark-radio-log/src/app.ts", marker = "app.get(\"/contacts/by-band\"", span = 9 }]

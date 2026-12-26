@@ -1,0 +1,12 @@
+{
+  "name": "fernbank-vets-infra",
+  "version": "1.4.0",
+  "private": true,
+  "scripts": {
+    "local": "supabase start",
+    "local:stop": "supabase stop"
+  },
+  "devDependencies": {
+    "supabase": "2.67.1"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "fieldfare-rides",
+  "version": "1.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "release": "npm run build && npm run release:supabase && netlify deploy --prod --dir dist",
+    "release:supabase": "supabase link --project-ref \"$LIVE_PROJECT_REF\" && supabase db push && supabase config push --yes"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "netlify-cli": "27.33.0",
+    "supabase": "2.67.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

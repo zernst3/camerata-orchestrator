@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-DOWNLOAD-NEEDED-CODE-1"
+
+# The rule's text: "It is medium when a library from the first form comes with the page where most
+# visitors arrive, and low otherwise." The first form is a large library, such as a maker of PDF
+# files, that the page needs only after a click. Here it is the page for
+# clubs, which is linked in the footer.
+[[case]]
+id = "pdf-library-with-the-page-for-groups"
+rule = "UI-DOWNLOAD-NEEDED-CODE-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The page for groups imports the module that makes PDF files at the top, though only a click on the button needs it. Few visitors open this page."
+places = [
+    { file = "kestrel-valley-tours/pages/groups.vue", marker = "import { saveOffer } from \"~/lib/brochure\";" },
+    { file = "kestrel-valley-tours/pages/groups.vue", marker = "saveOffer(tour.value, club.value.trim(), riders.value);", span = 1 },
+    { file = "kestrel-valley-tours/lib/brochure.ts", marker = "import { jsPDF } from \"jspdf\";" },
+]
+twin = [{ file = "kestrel-valley-tours/pages/groups.vue", marker = "const { saveOffer } = await import(\"~/lib/brochure\");" }]
+
+[[case]]
+id = "programme-loads-its-library-on-the-click"
+rule = "UI-DOWNLOAD-NEEDED-CODE-1"
+expect = "no finding"
+note = "The home page loads the same module only when somebody asks for the programme."
+places = [{ file = "kestrel-valley-tours/pages/index.vue", marker = "const { saveProgramme } = await import(\"~/lib/brochure\");", span = 2 }]

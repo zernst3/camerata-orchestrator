@@ -1,0 +1,5 @@
+[
+  { "name": "Dunes at dawn", "includes": "breakfast at the hut", "adult": { "GBP": 28, "EUR": 33 }, "child": { "GBP": 14, "EUR": 17 } },
+  { "name": "The old salt pans", "includes": "tea and a bag of salt", "adult": { "GBP": 18, "EUR": 21 }, "child": { "GBP": 9, "EUR": 11 } },
+  { "name": "Winter geese", "includes": "tea and binoculars", "adult": { "GBP": 22, "EUR": 26 }, "child": { "GBP": 11, "EUR": 13 } }
+]

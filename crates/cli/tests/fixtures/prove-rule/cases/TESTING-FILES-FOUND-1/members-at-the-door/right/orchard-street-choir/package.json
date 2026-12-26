@@ -1,0 +1,19 @@
+{
+  "name": "orchard-street-choir",
+  "version": "2.0.4",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "jest",
+    "test:slow": "jest --testMatch '**/tests/slow/*.slow.js'"
+  },
+  "jest": {
+    "testMatch": ["**/tests/*.{spec,test}.js"]
+  },
+  "devDependencies": {
+    "jest": "30.5.2"
+  }
+}

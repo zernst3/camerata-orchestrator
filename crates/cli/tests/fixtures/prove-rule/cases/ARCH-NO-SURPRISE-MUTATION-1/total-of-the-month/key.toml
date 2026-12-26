@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-NO-SURPRISE-MUTATION-1"
+
+# The rule's text: "It is medium when a wrong amount, a wrong record or a screen that doesn't update
+# follows, and low otherwise."
+# The total and the share of each person are too low here.
+[[case]]
+id = "list-cut-to-the-largest-three"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "biggest sorts the list of its caller and deletes all but three entries from it. The statement goes on with that list, so its days and its total lack the other expenses."
+places = [
+    { file = "halfway-house-kitty/kitty/main.py", marker = "    expenses.sort(key=lambda expense: expense.cents, reverse=True)", span = 3 },
+    { file = "halfway-house-kitty/kitty/main.py", marker = "for top in biggest(expenses)]" },
+    { file = "halfway-house-kitty/kitty/main.py", marker = "    total = sum(expense.cents for expense in expenses)" },
+]
+twin = [{ file = "halfway-house-kitty/kitty/main.py", marker = "    ranked = sorted(expenses, key=lambda expense: expense.cents, reverse=True)", span = 2 }]
+
+[[case]]
+id = "own-list-sorted-again-and-again"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "no finding"
+note = "payments sorts and changes a list in place in every round. It has made that list itself, and nobody else has it."
+places = [{ file = "halfway-house-kitty/kitty/main.py", marker = "        open_amounts.sort(key=lambda entry: entry[1])", span = 7 }]

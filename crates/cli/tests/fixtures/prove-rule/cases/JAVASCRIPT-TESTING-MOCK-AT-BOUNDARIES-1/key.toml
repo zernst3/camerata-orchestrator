@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"
+
+# The rule's text: "Only a mix is worth a note, and a low one: tests of the same kind of module replace a certain
+# own module in one file and run it for real in the next, with no reason to see."
+[[case]]
+id = "fees-replaced-in-one-of-two-test-files"
+rule = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The tests of endHire replace the project's own fee table, a small calculation. The tests of startHire run the same table for real."
+places = [
+  { file = "fairlead-boat-hire/src/hires.end.test.ts", marker = "import { lateFee } from \"./fees.js\";", span = 46 },
+  { file = "fairlead-boat-hire/src/hires.start.test.ts", marker = "describe(\"startHire\", () => {", span = 16 },
+]
+twin = [{ file = "fairlead-boat-hire/src/hires.end.test.ts", marker = "expect(await endHire(jetty, \"h-311\")).toBe(1500);" }]
+
+[[case]]
+id = "stand-ins-for-the-database-and-the-card-terminal"
+rule = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"
+expect = "no finding"
+note = "The store and the card terminal are outside systems, so both test files replace them."
+places = [{ file = "fairlead-boat-hire/src/hires.end.test.ts", marker = "function jettyWith(found", span = 11 }]

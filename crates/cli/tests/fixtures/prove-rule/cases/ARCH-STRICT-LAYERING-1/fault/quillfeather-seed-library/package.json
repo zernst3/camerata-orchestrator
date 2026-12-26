@@ -1,0 +1,21 @@
+{
+  "name": "quillfeather-seed-library",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/app.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "1.19.20",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.28",
+    "postgres": "3.4.7",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "drizzle-kit": "0.31.11",
+    "typescript": "5.8.3"
+  }
+}

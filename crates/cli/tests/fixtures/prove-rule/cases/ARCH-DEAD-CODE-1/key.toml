@@ -1,0 +1,25 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-DEAD-CODE-1"
+
+# The rule's text: "The fault is a source file that nothing in the repository uses in any of these
+# ways". Its directive names no severity. The remediation deletes the file, and both sides of a case
+# hold the same files, so here the correct side uses it instead.
+[[case]]
+id = "seating-that-nobody-imports"
+rule = "ARCH-DEAD-CODE-1"
+expect = "finding"
+shape = "plain"
+note = "Nothing imports, names or runs the file that places the singers in rows."
+places = [{ file = "larksong-choir/src/seating.ts", marker = "import type { VoicePart } from \"./db.js\";", span = 34 }]
+twin = [{ file = "larksong-choir/src/server.ts", marker = "import { placeSingers, type Singer } from \"./seating.js\";" }]
+
+[[case]]
+id = "reminders-run-by-the-host"
+rule = "ARCH-DEAD-CODE-1"
+expect = "no finding"
+note = "No file imports it, but a script of the package.json and the README name it: the host runs it every day."
+places = [{ file = "larksong-choir/src/remind.ts", marker = "import { Resend } from \"resend\";", span = 50 }]

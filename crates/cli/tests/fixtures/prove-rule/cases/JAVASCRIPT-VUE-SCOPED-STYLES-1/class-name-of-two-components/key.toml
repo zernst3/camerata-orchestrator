@@ -1,0 +1,37 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
+
+# The rule's text: "It is medium when such a component exists in the code, otherwise low."
+[[case]]
+id = "card-styles-reach-the-summary"
+rule = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The style block of the card has no scoped and styles .title, and the summary has a .title as well: its heading turns red, wide and into capitals."
+places = [
+  { file = "gaslight-box-office/src/components/ShowCard.vue", marker = ".card {", span = 14 },
+  { file = "gaslight-box-office/src/components/ShowCard.vue", marker = "<h2 class=\"title\">" },
+  { file = "gaslight-box-office/src/components/PriceSummary.vue", marker = "<h3 class=\"title\">" },
+  { file = "gaslight-box-office/src/components/PriceSummary.vue", marker = ".title {", span = 4 },
+]
+twin = [{ file = "gaslight-box-office/src/components/ShowCard.vue", marker = "<style scoped>" }]
+
+[[case]]
+id = "introduction-from-the-editor"
+rule = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
+expect = "no finding"
+note = "A second block without scoped beside the scoped one, for the HTML that v-html puts in. Its class name belongs to this component alone."
+places = [{ file = "gaslight-box-office/src/components/ShowCard.vue", marker = ".show-introduction p {", span = 10 }]
+
+[[case]]
+id = "styles-of-the-whole-page"
+rule = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
+expect = "no finding"
+note = "The App component holds the styles that are meant for the whole page, the bare button among them."
+places = [{ file = "gaslight-box-office/src/App.vue", marker = "button {", span = 4 }]

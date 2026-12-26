@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+
+# The rule names one severity, its lowest one: `min_severity = "medium"`. It has no highest one and
+# doesn't say when it is more.
+[[case]]
+id = "credit-changed-at-the-desk"
+rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+note = "The front desk adds to or takes from a member's credit, and only the new amount stays. Nobody can find out later who did it, when and what the credit was before."
+places = [{ file = "copper-ledge-climbing/src/server.ts", marker = "app.post(\"/members/:id/credit\"", span = 19 }]
+twin = [{ file = "copper-ledge-climbing/src/server.ts", marker = "await noteAction(client, clerk.id, memberId, \"credit\"" }]
+
+[[case]]
+id = "role-given-by-a-manager"
+rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+expect = "no finding"
+note = "The new role is saved together with a row that names the manager, the member, the old and the new role."
+places = [{ file = "copper-ledge-climbing/src/server.ts", marker = "app.put(\"/members/:id/role\"", span = 21 }]
+
+[[case]]
+id = "course-paid-from-the-own-credit"
+rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+expect = "no finding"
+note = "The credit goes down here too, but members spend their own, and the place they get holds the amount and the time."
+places = [{ file = "copper-ledge-climbing/src/server.ts", marker = "app.post(\"/courses/:id/places\"", span = 26 }]

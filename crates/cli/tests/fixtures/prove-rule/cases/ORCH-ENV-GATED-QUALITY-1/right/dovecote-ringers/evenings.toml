@@ -1,0 +1,23 @@
+[[evening]]
+date = 2027-01-12
+tower = "Dovecote"
+bells = 6
+ringers = ["Maud", "Percy", "Ines", "Tobias", "Wren", "Alfie"]
+
+[[evening]]
+date = 2027-01-14
+tower = "Nether Combe"
+bells = 8
+ringers = ["Maud", "Ines", "Rosalind", "Jory"]
+
+[[evening]]
+date = 2027-01-19
+tower = "Dovecote"
+bells = 6
+ringers = ["Percy", "Wren", "Alfie"]
+
+[[evening]]
+date = 2027-01-21
+tower = "Saint Budoc"
+bells = 5
+ringers = ["Jory", "Tobias", "Maud", "Rosalind", "Ines", "Percy"]

@@ -1,0 +1,42 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
+
+# The rule's text: "Worth a low note is only a new component declared in an NgModule when all others of
+# the same app are standalone."
+[[case]]
+id = "one-component-declared-in-a-module"
+rule = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The field for the voucher is declared in an NgModule of its own. Every other component of the app is standalone."
+places = [
+    { file = "pennywhistle-workshops/src/app/workshops/voucher-field.ts", marker = "standalone: false," },
+    { file = "pennywhistle-workshops/src/app/workshops/voucher-field.ts", marker = "export class VoucherField {" },
+    { file = "pennywhistle-workshops/src/app/workshops/voucher-field.ts", marker = "@NgModule({", span = 2 },
+    { file = "pennywhistle-workshops/src/app/workshops/workshop.page.ts", marker = "import { VoucherFieldModule } from './voucher-field';" },
+    { file = "pennywhistle-workshops/src/app/workshops/workshop.page.ts", marker = "imports: [FormatsModule, RouterLink, SeatsLeft, VoucherFieldModule]," },
+]
+twin = [
+    { file = "pennywhistle-workshops/src/app/workshops/voucher-field.ts", marker = "imports: [ReactiveFormsModule]," },
+    { file = "pennywhistle-workshops/src/app/workshops/workshop.page.ts", marker = "imports: [FormatsModule, RouterLink, SeatsLeft, VoucherField]," },
+]
+
+[[case]]
+id = "module-that-only-groups-exports"
+rule = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
+expect = "no finding"
+note = "An NgModule that hands on two pipes and a provider. It declares no component."
+places = [{ file = "pennywhistle-workshops/src/app/shared/formats.ts", marker = "@NgModule({", span = 6 }]
+
+[[case]]
+id = "standalone-written-out"
+rule = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
+expect = "no finding"
+note = "A standalone component with the line that newer versions no longer need."
+places = [{ file = "pennywhistle-workshops/src/app/shared/formats.ts", marker = "standalone: true," }]

@@ -1,0 +1,41 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+
+# The rule's text: "When `proxy.ts` is the only check for a page that reads private data on request, Next.js
+# advises a second one near the data: report that as low." The matcher covers the page. `right` is the
+# one of the other case, so its layout has a check as well.
+[[case]]
+id = "volunteer-list-behind-the-proxy-alone"
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
+note = "proxy.ts asks for a session on every address. The page and the function that reads the volunteers have no check of their own."
+places = [
+    { file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "export default async function VolunteersPage({ searchParams }: PageProps) {", span = 34 },
+    { file = "millbrook-food-bank/lib/roster.ts", marker = "export async function volunteersOn(weekday: string): Promise<Volunteer[]> {", span = 8 },
+    { file = "millbrook-food-bank/proxy.ts", marker = "export default clerkMiddleware(async (auth) => {", span = 3 },
+]
+twin = [
+    { file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "return redirectToSignIn();" },
+    { file = "millbrook-food-bank/app/(team)/layout.tsx", marker = "return redirectToSignIn();" },
+]
+
+[[case]]
+id = "action-that-asks-for-the-session"
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+expect = "no finding"
+note = "The Server Action checks the session itself before it changes anything."
+places = [{ file = "millbrook-food-bank/app/(team)/volunteers/page.tsx", marker = "async function markAway(form: FormData): Promise<void> {", span = 14 }]
+
+[[case]]
+id = "opening-times-in-the-footer"
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+expect = "no finding"
+note = "The function reads the times that hang on the door, and nothing private."
+places = [{ file = "millbrook-food-bank/lib/roster.ts", marker = "export async function openingTimes(): Promise<OpeningTime[]> {", span = 5 }]

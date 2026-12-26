@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
+
+# The rule's text: "That is high, and critical for private data." The start page holds only the tours in
+# the language of the visitor, which is nothing private. The rule keeps this fault for itself only where
+# ARCH-CACHE-SCOPE-1 isn't in the list, and it is proven alone. `right` is the one of the other case, so
+# it also returns the contact data.
+[[case]]
+id = "start-page-in-the-wrong-language"
+rule = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "CacheInterceptor keeps GET /start under its address alone for five minutes, and the tours depend on the language of the visitor."
+places = [{ file = "lantern-museum-guide/src/guide.controller.ts", marker = "@Get(\"start\")", span = 8 }]
+twin = [{ file = "lantern-museum-guide/src/guide.controller.ts", marker = "@Get(\"start\")", span = 3 }]
+
+[[case]]
+id = "exhibitions-cached-for-everyone"
+rule = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
+expect = "no finding"
+note = "The same interceptor on a public route whose answer is the same for everyone."
+places = [{ file = "lantern-museum-guide/src/guide.controller.ts", marker = "@Get(\"exhibitions\")", span = 10 }]
+
+[[case]]
+id = "progress-cached-under-the-visitor"
+rule = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
+expect = "no finding"
+note = "The answer belongs to one visitor, and the key of the cache holds the id of that visitor."
+places = [{ file = "lantern-museum-guide/src/guide.controller.ts", marker = "@Get(\"progress\")", span = 14 }]

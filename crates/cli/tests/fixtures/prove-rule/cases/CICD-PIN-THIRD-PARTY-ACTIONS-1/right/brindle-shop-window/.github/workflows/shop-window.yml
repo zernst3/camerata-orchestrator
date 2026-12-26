@@ -1,0 +1,60 @@
+name: Shop window
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The same check of all outgoing links that the bakery's other two sites use.
+  links:
+    uses: brindle-bakery/site-workflows/.github/workflows/links.yml@v2
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: dist
+          retention-days: 3
+
+  online:
+    if: github.ref == 'refs/heads/main'
+    needs: [links, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://www.brindle-bakery.example
+    concurrency:
+      group: online
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: dist
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
+        with:
+          role-to-assume: arn:aws:iam::418350276614:role/shop-window-upload
+          aws-region: eu-west-1
+      - name: Copy the site
+        run: |
+          aws s3 sync dist/assets s3://brindle-shop-window/assets --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp dist/index.html s3://brindle-shop-window/index.html --cache-control "no-cache"
+      - name: Show the new page
+        run: aws cloudfront create-invalidation --distribution-id E2QWRTY8LSHOPW --paths /index.html
