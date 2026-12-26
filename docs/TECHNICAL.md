@@ -2419,7 +2419,7 @@ The review read model carries them on `SiteRow::framework_references`, a
 sent by the server so the sentence lives in one place) that is `None` and left out of the JSON for
 an unmapped row, so an unmapped row's wire form and its pane are byte for byte what they were. The
 composer's corpus is the inspection's snapshot (`review_corpus_with_problem`), never the live library. The
-Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
+old Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
 `GET /api/projects/:id/review/framework-references` (`SnapshotFrameworkReferences`: the run id,
 the disclaimer, every mapped rule of the snapshot by id with its references and every mapped row
 by site key with the rule it counts under), once per inspection, shared as context by
@@ -9069,7 +9069,10 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
 | `KeptTable` | `one_table.rs` | The table's state (filters, open groups, ticks, cursor, prompt, undo clock, scroll), held by the page. It is dropped for another project or inspection. |
 | `ViewState` | `crates/ui-core/src/tree/views.rs` | The filters of the table: status, held, chips, severity, kind, Engine Check sample, area and search. `surface` says which button's rows the table is over; it is not a filter the reviewer set. `filters_against` names what hides a row. |
 | `facets` | `crates/ui-core/src/tree/facets.rs` | The numbers beside the filters: what a press would show with the others as they are. `index_over` takes the rows of other buttons out of the group counts. |
-| `unshown` | `crates/ui-core/src/tree/unshown.rs` | The guard of a group decision: the critical, high and unsure rows it would write that are not on the table. With one, the press opens them and decides nothing. |
+| `unshown` | `crates/ui-core/src/tree/unshown.rs` | The guard of a group decision: the critical, high and unsure rows it would write that are not on the table. With one, the press opens them and decides nothing. An order without groups shows no group, so there the press switches to Area first and opens it. `kept_major` names the rows **Apply to them too** would replace. |
+| `PageWrites` | `crates/ui/src/cockpit/tree/writes.rs` | Every write of the table. It runs in the root scope, so it ends whatever is on the page, and its answer goes into `KeptTable`: the Undo bar, the prompt, what is being saved. `changed()` has the table and its open groups read again, now or when the table is back. |
+| `WaitingDecisions` | `crates/ui/src/review_io/waiting.rs` | Decisions on one row that the server did not answer. `HttpReviewSource` hands them to the project's `decision_queue` through `TableDesk` (`scan/decision_desk.rs`) and puts them on the rows it reads, so every way to decide a row is covered. |
+| `LoadedGroups`, `Kept` | `crates/ui-core/src/tree/loaded.rs` | The rows read so far with a stamp that changes with every write to them. The group counts and the numbers beside the filters are worked out once for a stamp and a view, not at every move of the cursor. |
 | `resume` | `crates/ui-core/src/tree/resume.rs` | What a table that mounts again keeps of the state it left. |
 
 * **The Queue's rows** are those of the review tree (`GET .../review/tree` and `/review/sites`) with
@@ -9081,15 +9084,26 @@ what a tick there means (`TickMeans`, so a rule tick is never a triage tick). Th
 * **Move to Unresolved** (`back_to_unresolved`, `crates/ui/src/cockpit/tree/page.rs`) revokes the
   records that decide the row one after another, because taking one back brings the one before it
   back into force. Nothing is deleted.
+* **No answer, and a refusal.** `ReviewSourceError::unanswered` tells them apart. A row decision with
+  no answer waits in the queue and is sent again; the store answers the same decision sent twice
+  with the record that is there. A refusal is said and nothing is kept. A row decision names the
+  record the row showed (`seen_decision`), so the store refuses one that would replace a newer
+  decision. A group decision with no answer is not queued: its plan may be out of date by then. Its
+  prompt stays open and the table is read again when the server answers.
 * **The old screens** (`crates/ui/src/cockpit/old_screens.rs`): the old findings table and the lane
   tabs are on no screen of the product. Their code and tests stay until the rest of the lists are
   rows of the table. A component test asks for them with `old_screens::for_this_test()`; a
   click-through does with the file `CAMERATA_OLD_SCREENS_FILE` names, which only a build with the
-  feature `liveview-review` reads. The shipped build has no way to turn them on.
+  feature `liveview-review` reads. The shipped build has no way to turn them on. Three things of the
+  old table are left out of the one table for good (owner, 2026-12-26): the order "Curated default"
+  (**Critical first** covers it), the separate Line column (**File:line**) and the "Full detail"
+  window (the pane).
 
 Tests: the unit tests beside each module, `crates/ui/src/cockpit/tree/one_table_tests.rs` and
 `crates/ui/tests/clickthrough/one_table.rs`, which presses every button and fails when a second list
-is on the page.
+is on the page. The table over the decision store, with the server away, slow or its answer lost, is
+in `scan/decision_store_agreement_tests.rs` and the click-through `queue_store.rs`; groups, rule
+options and 10,000 findings are in `one_table_groups.rs`.
 
 ## 6h. What the review screen reads from the engine
 

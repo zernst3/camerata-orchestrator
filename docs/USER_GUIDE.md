@@ -1380,8 +1380,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      confirms. The link names a place; it contains no code. When the code on screen is the working
      tree (the amber banner), there is no commit to link to and `Y` says so instead of copying.
 
-   **Framework references.** Under **Recommended fix**, the detail pane, the **Full detail**
-   window and the Rule Hub show the same Framework references block as the review tree's site
+   **Framework references.** Under **Recommended fix**, the detail pane and the Rule Hub show the same Framework references block as the review tree's site
    detail (see "The site detail" in section 3a): the items the finding (in the Rule Hub, the rule)
    relates to and the disclaimer once, read from the rules the inspection ran with. An unmapped
    finding or rule shows no block. When the references cannot be read, including when the rules
@@ -1540,23 +1539,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    palette. A letter typed in the palette's field is text; it is never read as `C` / `I` / `T` /
    `F`.
 
-   The palette adds no action of its own. Each line runs exactly what its button or key runs:
-   deciding the focused finding (Confirm, Ignore, Tech debt, False positive), the next and
-   previous finding, **Open in the code viewer** (`O`), **Review this group stacked** (`B`, offered
-   only on a deviation or defect row), the pane's **Full detail** and Rule Hub buttons, **Undo**
-   (offered only while the five-second undo is live), the **Order** choices (the one the operator is in
-   is not listed), a line for each button over the table, the strip's **Pause** / **Resume** button and its **Review time** button, and
-   **Start walkthrough** (the Help menu's item; see §2a). A
-   decision line has the same rules as its key: Confirm and Tech debt apply at once with the
-   five-second undo, while Ignore and False positive open the reason prompt and write nothing
-   until the operator commits a reason. A line whose control is not on screen is not listed, and a line is checked again at the
-   moment the operator runs it: if what it named is gone (the focused finding was decided, the undo window
-   closed) or it now says something else (the timer paused itself, so "Pause" is now "Resume"), it
-   says what changed and runs nothing. The palette does not open while a reason prompt is open (the
-   pane's or the toolbar's), nor over the code viewer, the stacked view or any dialog (full detail,
-   the Rule Hub, the review-time view); it says so instead. If a reason prompt opens while the
-   palette is up, running a line is refused and the keyboard goes to that prompt. Keys and clicks inside the palette count as
-   review activity for the internal review timer.
+   The palette adds no action of its own. Each line runs exactly what its button or key runs: a line
+   for each button over the table, the **Order** choices (the one the operator is in is not listed),
+   **Export CSV of the rows shown**, the review settings and the first escalated row that needs a
+   decision. Deciding a row, Undo, the code viewer and the stacked view have their keys and buttons
+   in the table and the pane, and no line in the palette. The palette does not open over a dialog.
 
    **Scan-time deterministic preview.** For each **mechanical** rule the operator selected that maps to a tool
    Camerata can drive (clippy, ruff, eslint or semgrep), the deterministic scan **runs that tool
@@ -1779,7 +1766,17 @@ list. The keys `1` to `6` press them from the table and from the row of buttons 
 | **Patterns across services** | Where the services differ on a rule. Only for a project of several repositories. |
 
 Going to another button and back keeps the search, the filters, the ticks and the place in the
-table. A tick in one list is never used by the actions of another.
+table. A tick in one list is never used by the actions of another. A decision that is still on its
+way is stored all the same, its Undo bar is there when you are back and an open reason prompt keeps
+what you typed. After the key `1` the arrow keys work in the table at once.
+
+**When the server does not answer.** A decision on one row is kept and sent again every few seconds.
+Until it is stored the row says "not stored yet" and a line over the table says that your last
+decisions wait. The numbers of the progress line count what is stored. You can take a waiting
+decision back or change it. If the row was decided in another window meanwhile, the newer decision
+stands and a message names the row. A decision on a group is not kept this way: its prompt stays
+open with your reason and says that it is not known whether it was stored. The table is read again
+as soon as the server answers, so look at the group before you press Commit again.
 
 **An earlier inspection is read only.** When a project has several inspections, the review screen
 can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
@@ -1804,8 +1801,9 @@ do). The screen shows both, side by side, and never lets one overwrite the other
 **The filters that were lanes (#1592).** **Escalated** shows the rows above the escalation line and
 **Below the line** the candidates the budget did not reach. With either on, a line over the table
 states the budget and what "needed me" says so far. **Engine Check** shows the rows drawn for the
-sample, with a card beside the table for the row the cursor is on. There is no button for it when
-the sample size is 0. There are no lane tabs and there is no separate Flat view: pick **Flat** in
+sample, with a card beside the table for the row the cursor is on. A reason that a key of the table
+asks for is above the card. The keys that open a form of the row (`E`, `M`, `A`, `U`) need the row's
+pane and say so while the filter is on. There is no button for it when the sample size is 0. There are no lane tabs and there is no separate Flat view: pick **Flat** in
 the **Order** select.
 
 **The settings.** The gear in the progress line, or the key `S`, opens the settings over the table.
@@ -1915,8 +1913,12 @@ of whatever the cursor is on (a group or a place).
   and keeps the row). A cursor on a group when you pick **Flat** goes to that group's first row.
   **Critical first** is the same list with the critical rows on top, then high, medium and low. Both
   lists have a **Rule** column, because no group row names the rule there.
+  **What the old table had and this one does not.** The order **Curated default** is gone:
+  **Critical first** puts the most serious rows on top. There is no separate Line column: the
+  **File:line** column says both. There is no **Full detail** window: the pane beside the table
+  shows the whole finding.
   The order is saved with the inspection, in the same place the Queue's Order select saved its
-  choice, so it comes back after a reload: an inspection saved with **By rule** or **By file** opens
+  choice, so it comes back after a reload: one saved with **Curated default**, **By rule** or **By file** opens
   as **Area first**. **Export CSV** saves the rows the table
   shows, in the order it shows them: the state tab, the area, the chips and the search decide the rows, and
   a closed group's rows are in the file too. The file is `camerata-review.csv`, one line per row,
@@ -1979,7 +1981,10 @@ of whatever the cursor is on (a group or a place).
 **Batch decisions (the four buttons on a node).** **Confirm all**, **Ignore all**, **False positive
 all** and **Tech debt all** decide every place in the group that the batch covers, in one act. They
 are disabled when the group has no sites or holds rows the engine threw out (the tooltip says why;
-put such a row back from the Engine Check instead). Pressing one first reads the sites ("Reading the
+put such a row back from the Engine Check instead). A group is decided only with its critical, high
+and unsure rows on the screen. If one is not, or the order is **Flat** or **Critical first**, which
+show no groups, the first press decides nothing: it switches to **Area first**, opens the group and
+says so. Pressing one first reads the sites ("Reading the
 sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) and asks for a
 **reason**. A group decision always needs a reason, Confirm included ("A group decision needs a
 reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
@@ -2041,7 +2046,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
-- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The offer names each critical, high and unsure row whose decision it would replace. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
@@ -6126,6 +6131,7 @@ Rules that hold everywhere:
 | Where | Key | What it does |
 |---|---|---|
 | Results screen | `1` to `6` | Press a button over the table: Queue, Conventions, No convention, Not assessed, Rule options, Patterns across services (not while typing) |
+| Results screen | `1` | Also puts the keyboard in the table, so the arrow keys work at once |
 | Results screen | `S` | Open the settings from the table |
 | Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette |
 | Command palette | `Up` `Down`, `Enter`, `Esc` | Move, run the highlighted line, close and give the keyboard back |
@@ -6401,7 +6407,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No inspection to review. Run a scan or open a saved inspection." | There is nothing to review yet. | Run a scan. |
 | "This project has no completed inspection to review. Run an audit first." | The server refused the review read: the project has no completed inspection. | Run an audit first. |
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
-| "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. | Keep the app open until the line leaves. |
+| "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. The row says "not stored yet" until then. | Keep the app open until the line leaves. |
+| "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
+| "This inspection has no findings to review." | The inspection is there and found nothing. | Nothing to do. |
 | "src/app.rs:12 was decided again elsewhere and is Confirmed now. Your earlier decision on it was not stored." | The decision had to wait and the row was decided in Review or in another window meanwhile. The newer decision stands. | Open the row and decide it again if you do not agree. |
 | "Reading the decisions made in Review" | The Queue reads your decisions again each time you come back from Review, so both show the same. | Wait a moment. |
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
