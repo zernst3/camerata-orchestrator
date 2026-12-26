@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-SECRET-COMPARED-SAFELY-1"
+
+# The rule's text: "The whole app has this fault once, with all its places, and severity is low."
+[[case]]
+id = "key-of-the-scheduler"
+rule = "SEC-SECRET-COMPARED-SAFELY-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "The key that the scheduler sends is compared with an ordinary operator, which stops at the first character that differs."
+places = [{ file = "copper-laundry/src/server.ts", marker = "if (sent !== settings.TIMER_SECRET) {", span = 3 }]
+twin = [{ file = "copper-laundry/src/server.ts", marker = "timingSafeEqual(sha256(sent), sha256(settings.TIMER_SECRET))" }]
+
+[[case]]
+id = "length-looked-at-first"
+rule = "SEC-SECRET-COMPARED-SAFELY-1"
+expect = "no finding"
+note = "The lengths are compared with an ordinary operator before timingSafeEqual, which would throw otherwise. The length of a signature is no secret."
+places = [{ file = "copper-laundry/src/server.ts", marker = "if (sent.length !== signed.length || !timingSafeEqual(sent, signed)) {", span = 3 }]
+
+[[case]]
+id = "session-looked-up-by-its-hash"
+rule = "SEC-SECRET-COMPARED-SAFELY-1"
+expect = "no finding"
+note = "The token of a resident is looked up in the database by its hash."
+places = [{ file = "copper-laundry/src/server.ts", marker = "WHERE s.token_hash = $1 AND s.expires_at > now()", span = 2 }]
