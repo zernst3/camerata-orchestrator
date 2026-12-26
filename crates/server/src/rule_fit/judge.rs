@@ -11,21 +11,39 @@
 //!
 //! # What a call holds
 //!
-//! At most [`IDS_PER_CALL`] invented ids. For each: the id, its category, up to
-//! [`super::SAMPLE_ROWS`] of its findings (headline and explanation, clipped) and at most
-//! [`super::SHORTLIST_SIZE`] library rules (id, title, summary). Ten ids keep a call near eleven
-//! thousand input tokens and its reply under a thousand, the size at which every numbered item
-//! comes back answered; the duplicate check asks twenty at a time, of items a third the size.
+//! At most [`IDS_PER_CALL`] invented ids. The judge is asked in two steps:
+//!
+//! 1. **Propose** ([`system_prompt`]). For each id: the id, its category, up to
+//!    [`super::SAMPLE_ROWS`] of its findings (headline and explanation, clipped) and at most
+//!    [`super::SHORTLIST_SIZE`] library rules (id, title, summary). Ten ids keep a call near eleven
+//!    thousand input tokens and its reply under a thousand, the size at which every numbered item
+//!    comes back answered; the duplicate check asks twenty at a time, of items a third the size.
+//! 2. **Check** ([`check_system_prompt`]). For each id with a proposed rule: every one of its
+//!    findings, the first [`FULL_PLACES`] with their explanation and code, and the WHOLE text of
+//!    that one rule. A title says what a rule is about; only its text says what it does not call a
+//!    fault. The check answers covered, named as correct, not covered or not certain, and only
+//!    covered files the id under the rule.
+//!
+//! The rule texts are in a call of their own because that is the cheaper way: a rule's text is
+//! about 600 tokens, so the texts of all eight listed rules in the first call would add some
+//! 48,000 input tokens for ten ids, and the check sends one text for each id that has a proposal,
+//! with its findings and their code near fourteen thousand input tokens for ten ids. An id with no proposal costs nothing more.
+//!
+//! Where the finder reviewed the place of a finding with the proposed rule and answered that the
+//! code follows it, the check is told so, and it files the id there only with words that are in
+//! the rule's text ([`super::reply::read_check`]).
 //!
 //! # What it never does
 //!
 //! It never guesses. A reply is read item by item ([`super::reply`]): an item that is damaged,
-//! cut off or left out, or that names a rule it was not shown, has no answer, and its neighbours
-//! keep theirs. Those items alone are asked about once more ([`super::rounds`]). An id that still
-//! has no answer, that got two, or whose call was stopped by the spend limit, a cost checkpoint,
-//! an outage or a cancel is **not judged**: it stays as found and is listed as a rule candidate
-//! marked not judged, and the run names it. An answer to a number nobody asked about is ignored,
-//! and the run notes it.
+//! cut off or left out, that names a rule it was not shown or that has two answers that do not
+//! agree has no answer, and its neighbours keep theirs. Those items alone are asked about once
+//! more ([`super::rounds`]). An item that names the same unlisted rule both times has said that
+//! none of the listed ones fits, and the run notes the id and the rule. An id that still has no
+//! answer, or whose call was stopped by the spend limit, a cost checkpoint, an outage or a cancel
+//! is **not judged**: it stays as found and is listed as a rule candidate marked not judged, and
+//! the run names it. An answer to a number nobody asked about is ignored, and the run notes it.
+//! No finding is dropped by either step.
 //!
 //! An id the judge left not judged is a failed part of the run (PO ruling on #695): one
 //! [`FAILED_PASS_NAME`] entry joins the report's failed parts, so the run is incomplete and a client
@@ -38,9 +56,11 @@
 //! the effort is fixed for the stage ([`camerata_ui_core::scan::RULE_FIT_EFFORT`]). This stage
 //! reads no environment variable. Both are recorded with each decision and on the ledger.
 
+use super::reply::{CORRECT, COVERED, NOT_COVERED, UNSURE};
 use super::rounds::{self, Asker};
 use super::{
-    not_judged, FitBy, FitOutcome, JudgeItem, RuleFitBlock, RuleFitDecision, SHORTLIST_SIZE,
+    not_judged, FitBy, FitOutcome, JudgeItem, ListedRule, RuleFitBlock, RuleFitDecision,
+    SHORTLIST_SIZE,
 };
 use crate::ai_audit::stage_batch::{StageCtx, StageFeedback, StageMode, StageSettings};
 use crate::ai_audit::{stage_model, UsageMeter};
@@ -65,6 +85,17 @@ pub fn is_failed_pass(pass: &crate::ai_audit::FailedPass) -> bool {
 
 /// Output tokens budgeted for each id: its number, a rule id or null, and one short reason.
 const OUTPUT_TOKENS_PER_ID: u32 = 90;
+
+/// The same for a check: its number, the verdict, the words of the rule and one short reason.
+const OUTPUT_TOKENS_PER_CHECK: u32 = 140;
+
+/// How many findings of an id a check shows with their explanation and code. The others are shown
+/// by headline and file, so the answer is about every one of them.
+pub const FULL_PLACES: usize = 5;
+
+/// How much explanation and how much code of one finding a check shows.
+const MAX_CHECK_DETAIL_CHARS: usize = 1_200;
+const MAX_CHECK_CODE_CHARS: usize = 1_200;
 
 const MAX_HEADLINE_CHARS: usize = 200;
 const MAX_DETAIL_CHARS: usize = 400;
@@ -104,7 +135,45 @@ pub fn system_prompt() -> String {
         .to_string()
 }
 
-fn clip(text: &str, max: usize) -> String {
+/// A rule the judge named for an id, still to be checked against the rule's full text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Proposal {
+    pub item: JudgeItem,
+    pub rule: ListedRule,
+}
+
+/// The system prompt of a check: one question for each item, and what each answer means.
+pub fn check_system_prompt() -> String {
+    format!(
+        "You check where the findings of a code audit are filed. Each numbered item is a name the \
+         finder made up for a problem it found, the findings filed under that name and ONE rule of \
+         the audit's rule library with its full text. That rule was proposed from its title alone. \
+         Read its full text and say whether these findings belong under it.\n\n\
+         Give one of four answers:\n\
+         {COVERED}: the text describes the fault of every finding of the item.\n\
+         {CORRECT}: the text names a case like this one as correct, allowed or no fault of this \
+         rule.\n\
+         {NOT_COVERED}: the text is about something else, or it covers only some of the \
+         findings.\n\
+         {UNSURE}: you cannot tell from the text and the findings.\n\n\
+         Only {COVERED} files the findings under the rule. After any other answer they stay under \
+         their own name and nothing is lost, so when you are not sure say so. A shared topic, \
+         technology or file is not enough. Do not judge whether a finding is right or how bad it \
+         is, only whether the text covers it.\n\n\
+         An item can say that a reviewer read the code with this very rule and answered that the \
+         code follows it. Then answer {COVERED} only when the text itself gives a clear reason \
+         against that answer.\n\n\
+         `words` holds the words of the rule's text that decide, copied exactly and not shortened \
+         with dots, one sentence at most. `reason` is one short sentence.\n\n\
+         Answer with one JSON object and nothing else:\n\
+         {{\"items\": [{{\"n\": 1, \"verdict\": \"{COVERED}\", \"words\": \"...\", \
+         \"reason\": \"...\"}}, {{\"n\": 2, \"verdict\": \"{NOT_COVERED}\", \"words\": \
+         \"\", \"reason\": \"...\"}}]}}\n\
+         Answer every numbered item exactly once, with its number as given."
+    )
+}
+
+pub(super) fn clip(text: &str, max: usize) -> String {
     let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > max {
         one.chars().take(max.saturating_sub(3)).collect::<String>() + "..."
@@ -137,11 +206,12 @@ fn item_text(n: usize, item: &JudgeItem) -> String {
         ));
     }
     out.push_str("Rules:\n");
-    for (rule_id, title, summary) in item.rules.iter().take(SHORTLIST_SIZE) {
+    for rule in item.rules.iter().take(SHORTLIST_SIZE) {
         out.push_str(&format!(
-            "  {rule_id}: {} | {}\n",
-            clip(title, MAX_HEADLINE_CHARS),
-            clip(summary, MAX_SUMMARY_CHARS)
+            "  {}: {} | {}\n",
+            rule.id,
+            clip(&rule.title, MAX_HEADLINE_CHARS),
+            clip(&rule.summary, MAX_SUMMARY_CHARS)
         ));
     }
     out.push('\n');
@@ -162,6 +232,65 @@ fn items_prompt(items: &[JudgeItem], nonce: &crate::prompt_frame::FrameNonce) ->
     )
 }
 
+fn check_text(n: usize, proposal: &Proposal) -> String {
+    let (id, rule) = (&proposal.item.id, &proposal.rule);
+    let mut out = format!(
+        "Item {n}\nName: {}\nFindings under this name: {}\n",
+        id.id,
+        id.places.len()
+    );
+    for (i, place) in id.places.iter().enumerate() {
+        out.push_str(&format!(
+            "  Finding {}: {} | file: {}\n",
+            i + 1,
+            clip(&place.headline, MAX_HEADLINE_CHARS),
+            place.path
+        ));
+        if i < FULL_PLACES {
+            out.push_str(&format!(
+                "    {}\n",
+                clip(&place.detail, MAX_CHECK_DETAIL_CHARS)
+            ));
+            if !place.code.trim().is_empty() {
+                out.push_str(&format!(
+                    "    Code: {}\n",
+                    clip(&place.code, MAX_CHECK_CODE_CHARS)
+                ));
+            }
+        }
+    }
+    out.push_str(&format!(
+        "Proposed rule: {}: {}\nFull text of the rule:\n{}\n",
+        rule.id,
+        clip(&rule.title, MAX_HEADLINE_CHARS),
+        rule.text.trim()
+    ));
+    if !rule.answered_clean.is_empty() {
+        let findings: Vec<String> = rule.answered_clean.iter().map(usize::to_string).collect();
+        out.push_str(&format!(
+            "A reviewer read the code that holds finding {} with this rule and answered that the \
+             code follows it.\n",
+            findings.join(", ")
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+fn checks_prompt(asked: &[Proposal], nonce: &crate::prompt_frame::FrameNonce) -> String {
+    let body: String = asked
+        .iter()
+        .enumerate()
+        .map(|(i, proposal)| check_text(i + 1, proposal))
+        .collect();
+    format!(
+        "There are {} items below. Say for each whether the full text of its rule covers its \
+         findings.\n\n{}",
+        asked.len(),
+        crate::prompt_frame::frame_untrusted(nonce, "findings and rule texts", &body)
+    )
+}
+
 /// What a call that asks again adds to its prompt. `ask` tells one asking from the next, so no two
 /// of them are the same request.
 fn asks_again(items: usize, ask: u32) -> String {
@@ -174,55 +303,133 @@ fn asks_again(items: usize, ask: u32) -> String {
     )
 }
 
-/// Whether `req` is a rule fit judge call (its system prompt is the judge's).
+/// The same for a check.
+fn checks_again(items: usize, ask: u32) -> String {
+    format!(
+        "\n\nAn earlier reply held no usable answer for the {items} item(s) above, so they are \
+         asked again (time {}). Answer with one JSON object, one answer for every numbered item. \
+         Escape every quote inside `words` and `reason`, keep each to one sentence, and give one \
+         of the four answers.\n",
+        ask + 1
+    )
+}
+
+/// Whether `req` is a call of the rule fit judge that asks which rule fits.
 pub fn is_judge_request(req: &LlmRequest) -> bool {
     req.system
         .as_deref()
         .is_some_and(|s| s.starts_with(&system_prompt()))
 }
 
-/// The checkpoint key of a call about `asked`. The model is part of it: a resume on another model
-/// asks again, so a stored decision never names a model that did not give it.
-pub(super) fn call_key(model: &str, asked: &[JudgeItem]) -> String {
-    crate::checkpoint::batch_key(
-        "rule-fit",
-        std::iter::once(model).chain(asked.iter().map(|i| i.id.id.as_str())),
-    )
+/// Whether `req` is a call of the rule fit judge that checks proposed rules.
+pub fn is_check_request(req: &LlmRequest) -> bool {
+    req.system
+        .as_deref()
+        .is_some_and(|s| s.starts_with(&check_system_prompt()))
 }
 
-/// The output limit of a planned call about `ids` ids.
-pub(super) fn planned_max_tokens(ids: usize) -> u32 {
-    crate::ai_audit::staged_max_tokens(
-        ids,
-        OUTPUT_TOKENS_PER_ID,
-        crate::ai_audit::run_stage_effort(camerata_api_types::limits::InspectionStage::RuleFit),
-    )
+/// What one call asks.
+#[derive(Debug, Clone)]
+pub(super) enum Asked {
+    /// Which listed rule fits, if any.
+    Rules(Vec<JudgeItem>),
+    /// Whether the proposed rule's text covers the findings.
+    Checks(Vec<Proposal>),
 }
 
-/// The request that asks `model` about `asked`. `ask` is how many times these items were asked
-/// about before: 0 for a planned call.
-pub(super) fn judge_request(
-    model: &str,
-    asked: &[JudgeItem],
-    nonce: &crate::prompt_frame::FrameNonce,
-    max_tokens: u32,
-    ask: u32,
-) -> LlmRequest {
-    let mut prompt = items_prompt(asked, nonce);
-    if ask > 0 {
-        prompt.push_str(&asks_again(asked.len(), ask));
+impl Asked {
+    /// The finder-named ids asked about, in order.
+    pub(super) fn ids(&self) -> Vec<&str> {
+        match self {
+            Self::Rules(items) => items.iter().map(|i| i.id.id.as_str()).collect(),
+            Self::Checks(checks) => checks.iter().map(|p| p.item.id.id.as_str()).collect(),
+        }
     }
-    crate::ai_audit::with_stage_effort(
-        LlmRequest::new(prompt)
-            .with_system(crate::prompt_frame::with_untrusted_clause(
-                system_prompt(),
-                nonce,
-            ))
-            .with_max_tokens(max_tokens)
-            .with_temperature(crate::ai_audit::AUDIT_TEMPERATURE)
-            .with_model(stage_model(Some(model))),
-        Stage::RuleFit,
-    )
+
+    /// The items at which `wanted` says true.
+    pub(super) fn keep(&self, wanted: impl Fn(usize) -> bool) -> Self {
+        fn at<T: Clone>(all: &[T], wanted: impl Fn(usize) -> bool) -> Vec<T> {
+            all.iter()
+                .enumerate()
+                .filter(|(i, _)| wanted(*i))
+                .map(|(_, t)| t.clone())
+                .collect()
+        }
+        match self {
+            Self::Rules(items) => Self::Rules(at(items, wanted)),
+            Self::Checks(checks) => Self::Checks(at(checks, wanted)),
+        }
+    }
+
+    /// The checkpoint key of a call about these. The model is part of it: a resume on another
+    /// model asks again, so a stored decision never names a model that did not give it. So is the
+    /// rule a check is about, and `named`, the unlisted rules the reply before named: the answer
+    /// is read beside them.
+    pub(super) fn key(
+        &self,
+        model: &str,
+        named: &std::collections::BTreeMap<String, String>,
+    ) -> String {
+        let mut parts = vec![model.to_string()];
+        let round = match self {
+            Self::Rules(items) => {
+                parts.extend(items.iter().map(|i| i.id.id.clone()));
+                "rule-fit"
+            }
+            Self::Checks(checks) => {
+                parts.extend(
+                    checks
+                        .iter()
+                        .flat_map(|p| [p.item.id.id.clone(), p.rule.id.clone()]),
+                );
+                "rule-fit-check"
+            }
+        };
+        parts.extend(named.iter().map(|(id, rule)| format!("{id} named {rule}")));
+        crate::checkpoint::batch_key(round, parts.iter().map(String::as_str))
+    }
+
+    /// The output limit of a first call about these.
+    pub(super) fn planned_max_tokens(&self) -> u32 {
+        let (n, each) = match self {
+            Self::Rules(items) => (items.len(), OUTPUT_TOKENS_PER_ID),
+            Self::Checks(checks) => (checks.len(), OUTPUT_TOKENS_PER_CHECK),
+        };
+        crate::ai_audit::staged_max_tokens(
+            n,
+            each,
+            crate::ai_audit::run_stage_effort(camerata_api_types::limits::InspectionStage::RuleFit),
+        )
+    }
+
+    /// The request that asks `model`. `ask` is how many times these were asked about before: 0
+    /// for a first call.
+    pub(super) fn request(
+        &self,
+        model: &str,
+        nonce: &crate::prompt_frame::FrameNonce,
+        max_tokens: u32,
+        ask: u32,
+    ) -> LlmRequest {
+        let (system, mut prompt) = match self {
+            Self::Rules(items) => (system_prompt(), items_prompt(items, nonce)),
+            Self::Checks(checks) => (check_system_prompt(), checks_prompt(checks, nonce)),
+        };
+        if ask > 0 {
+            prompt.push_str(&match self {
+                Self::Rules(items) => asks_again(items.len(), ask),
+                Self::Checks(checks) => checks_again(checks.len(), ask),
+            });
+        }
+        crate::ai_audit::with_stage_effort(
+            LlmRequest::new(prompt)
+                .with_system(crate::prompt_frame::with_untrusted_clause(system, nonce))
+                .with_max_tokens(max_tokens)
+                .with_temperature(crate::ai_audit::AUDIT_TEMPERATURE)
+                .with_model(stage_model(Some(model))),
+            Stage::RuleFit,
+        )
+    }
 }
 
 /// What one run of the two steps came to, for the operator's lines.
@@ -316,7 +523,7 @@ pub async fn fit_invented_rules(
         if corpus.is_some() {
             report.failed_passes.retain(|f| !is_failed_pass(f));
         }
-        super::finish(report, block);
+        super::finish(report, block, corpus);
         return FitSummary::of(report, 0, None);
     }
     let model = controls.rule_fit_model_for();
@@ -452,7 +659,7 @@ pub async fn fit_invented_rules(
             report.ledger.record_outage(outage);
         }
     }
-    super::finish(report, block);
+    super::finish(report, block, corpus);
     FitSummary::of(report, calls, Some(model))
 }
 
@@ -555,15 +762,20 @@ pub(crate) async fn run_judge(
     let texts: Vec<String> = items
         .iter()
         .flat_map(|i| {
-            i.id.samples
+            i.id.places
                 .iter()
-                .flat_map(|(_, path, headline, detail)| {
-                    [path.clone(), headline.clone(), detail.clone()]
+                .flat_map(|p| {
+                    [
+                        p.path.clone(),
+                        p.headline.clone(),
+                        p.detail.clone(),
+                        p.code.clone(),
+                    ]
                 })
                 .chain(
                     i.rules
                         .iter()
-                        .flat_map(|(_, title, summary)| [title.clone(), summary.clone()]),
+                        .flat_map(|r| [r.title.clone(), r.summary.clone(), r.text.clone()]),
                 )
         })
         .collect();
@@ -616,6 +828,7 @@ pub(crate) async fn run_judge(
                     FitOutcome::Fit
                 },
                 rule_id: rule.clone().unwrap_or_default(),
+                proposed: String::new(),
                 reason: clip(&crate::client_text::plain(reason), MAX_REASON_CHARS),
                 by: FitBy::Model,
                 model: model.to_string(),
@@ -625,7 +838,10 @@ pub(crate) async fn run_judge(
         }
         let why = judged.left.get(id);
         let reason = why.map_or("the judge gave no answer for it", |l| l.why.as_str());
-        decisions.push(not_judged(id, reason));
+        decisions.push(RuleFitDecision {
+            proposed: judged.proposed.get(id).cloned().unwrap_or_default(),
+            ..not_judged(id, reason)
+        });
         left.push(id.clone());
         // An id nobody asked about (a rerun without a stored reply) is no failure; any other is.
         if why.is_some_and(|l| l.failed.is_none()) {
@@ -653,6 +869,19 @@ pub(crate) async fn run_judge(
                 .as_ref()
                 .map(|f| format!(" ({})", f.reason))
                 .unwrap_or_default()
+        ));
+    }
+    if !judged.unlisted.is_empty() {
+        let named_rules: Vec<String> = judged
+            .unlisted
+            .iter()
+            .map(|(id, rule)| format!("{id} (named {rule})"))
+            .collect();
+        notes.push(format!(
+            "the rule fit judge named a rule that was not listed, twice, for {} finder-named \
+             id(s): {}; each counts as no listed rule fits",
+            named_rules.len(),
+            named(&named_rules)
         ));
     }
     let mut unasked = judged.unasked;
@@ -690,17 +919,27 @@ fn named(names: &[String]) -> String {
 }
 
 /// A stand-in for the judge, for scripted models in tests (no network, no spend): when the
-/// request is a judge call, a well-formed reply that answers null (no fit) for every item;
-/// `None` for any other request. Deterministic, so a resumed run's stored replies match.
+/// request is a judge call, a well-formed reply that answers null (no fit) for every item, or
+/// "not covered" when it checks proposed rules; `None` for any other request. Deterministic, so a resumed run's stored replies match.
 pub fn stand_in_reply(system: Option<&str>, prompt: &str) -> Option<String> {
-    if !system?.starts_with(&system_prompt()) {
+    let system = system?;
+    let check = system.starts_with(&check_system_prompt());
+    if !check && !system.starts_with(&system_prompt()) {
         return None;
     }
     let re = regex::Regex::new(r"(?m)^Item (\d+)$").expect("a static pattern");
     let items: Vec<serde_json::Value> = re
         .captures_iter(prompt)
         .filter_map(|c| c[1].parse::<usize>().ok())
-        .map(|n| serde_json::json!({ "n": n, "rule": null, "reason": "no listed rule fits" }))
+        .map(|n| {
+            if check {
+                serde_json::json!({
+                    "n": n, "verdict": NOT_COVERED, "words": "", "reason": "it is about another case"
+                })
+            } else {
+                serde_json::json!({ "n": n, "rule": null, "reason": "no listed rule fits" })
+            }
+        })
         .collect();
     Some(serde_json::json!({ "items": items }).to_string())
 }
@@ -734,8 +973,13 @@ pub fn plan_line(items: usize, settled: &RuleFitBlock) -> String {
     let (fit, no_fit, _) = settled.tally();
     format!(
         "rule fit: {} finder-named id(s) already decided ({fit} fitted, {no_fit} with no fit); \
-         {items} to ask the judge about, {} call(s) at {IDS_PER_CALL} ids a call",
+         {items} to ask the judge about, {} call(s) at {IDS_PER_CALL} ids a call{}",
         fit + no_fit,
-        super::expected_calls(items)
+        super::expected_calls(items),
+        if items > 0 {
+            ", and at most as many again to check the rules it names against their full text"
+        } else {
+            ""
+        }
     )
 }

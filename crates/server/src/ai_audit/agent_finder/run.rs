@@ -201,6 +201,8 @@ fn finder_coverage_record(c: &PieceCoverage) -> crate::scan_ledger::FinderPieceC
         files_owed: c.files.len(),
         context_files_read: c.context_read.len(),
         agent_list_matched: c.claim_matched,
+        files: c.files.keys().cloned().collect(),
+        clean_rules: c.clean_rules.clone(),
         ..Default::default()
     };
     for (path, state) in &c.files {
@@ -1540,7 +1542,13 @@ pub async fn find_repo(
         )));
     }
     for r in &mut reports {
-        if let Some(c) = r.coverage.take() {
+        if let Some(mut c) = r.coverage.take() {
+            c.clean_rules = r
+                .effective
+                .iter()
+                .filter(|a| matches!(a.state, checklist::Effective::Clean(_)))
+                .map(|a| a.rule.clone())
+                .collect();
             extras.coverage.push(c);
         }
         extras.partial_rules.append(&mut r.partial_rules);
