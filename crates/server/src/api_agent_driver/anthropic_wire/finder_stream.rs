@@ -18,6 +18,10 @@
 //! response of its type would ([`AnthropicPostError::Http`]), after it as
 //! [`AnthropicPostError::StreamError`], counted like a reply that timed out and waited out by its
 //! type (an overload or a rate limit), never as a network failure.
+//!
+//! A reply that reached its token limit in the middle of a tool call is no bad reply: the call is
+//! kept without its input, the stop reason says `max_tokens`, and the finder drops the call and
+//! asks the model to go on, as it does for a plain reply that was cut off.
 
 use std::collections::HashMap;
 
@@ -199,6 +203,9 @@ pub(crate) struct MessageFold {
     blocks: Vec<Option<Value>>,
     /// The JSON text of each open tool call's input, by block index.
     inputs: HashMap<usize, String>,
+    /// Why the input of a closed tool call could not be read. A failure of the reply, unless the
+    /// reply was cut off at its token limit.
+    cut_input: Option<String>,
     stopped: bool,
     /// The `error` event's `error` object.
     error: Option<Value>,
@@ -306,7 +313,11 @@ impl MessageFold {
                                 block["input"] = input;
                             }
                         }
-                        Err(e) => self.fail(format!("a tool call whose input is not JSON ({e})")),
+                        Err(e) => {
+                            self.cut_input.get_or_insert(format!(
+                                "a tool call whose input is not JSON ({e})"
+                            ));
+                        }
                     }
                 }
             }
@@ -409,10 +420,21 @@ impl MessageFold {
                 "the reply stream ended before the message did".to_string(),
             ));
         }
-        if !self.inputs.is_empty() {
-            return Err(AnthropicPostError::BadReply(
-                "the reply stream could not be read: a tool call was never closed".to_string(),
-            ));
+        let unread = self.cut_input.or_else(|| {
+            (!self.inputs.is_empty()).then(|| "a tool call was never closed".to_string())
+        });
+        // Cut off at the token limit or refused by the provider, the call keeps the empty input its
+        // block started with: the caller reads the stop reason first and never runs a call of such
+        // a reply. Neither is damaged, so neither may be asked for again as it is.
+        let ended_early = matches!(
+            message["stop_reason"].as_str(),
+            Some("max_tokens" | "refusal")
+        );
+        if let Some(why) = unread.filter(|_| !ended_early) {
+            let stop = message["stop_reason"].as_str().unwrap_or("none");
+            return Err(AnthropicPostError::BadReply(format!(
+                "the reply stream could not be read: {why} (stop reason: {stop})"
+            )));
         }
         let mut content = Vec::with_capacity(self.blocks.len());
         for (i, block) in self.blocks.into_iter().enumerate() {
