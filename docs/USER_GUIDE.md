@@ -911,7 +911,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the whole name). A note that repeats across repos with the same tool and text is one line saying
    how many repos it covers (for example "13 repos"); click it to list every repo. The number
    beside the name still counts every note. The pre-start list of files that will not be read is a
-   closed, scrolling container too ("Files not read", with its row count).
+   closed, scrolling container too ("Files not read", with the number of files).
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
