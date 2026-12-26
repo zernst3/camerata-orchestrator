@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PROC-FEATURE-FLAGS-1"
+
+# The rule's text: "no way here is a fault in the app. Only features that hide the same kind of
+# unfinished work in different ways without a reason are worth a remark." Three unfinished features
+# are behind the one helper, and the fourth follows the environment. The text names no severity.
+[[case]]
+id = "calendar-file-hidden-by-the-environment"
+rule = "PROC-FEATURE-FLAGS-1"
+expect = "finding"
+shape = "plain"
+note = "Three unfinished features are switched by one list of names. The calendar file is unfinished too and looks at NODE_ENV instead, with no reason given."
+places = [{ file = "lantern-street/src/app.ts", marker = "\"/reservations/:code/calendar.ics\",", span = 5 }]
+twin = [
+    { file = "lantern-street/src/app.ts", marker = "{ preHandler: [onlyWith(\"calendarFile\")] }," },
+    { file = "lantern-street/src/features.ts", marker = "export type Feature =" },
+]
+
+[[case]]
+id = "box-office-closed-by-hand"
+rule = "PROC-FEATURE-FLAGS-1"
+expect = "no finding"
+note = "A switch for emergencies that is meant to stay. It is in the database, because the house manager uses it."
+places = [{ file = "lantern-street/src/app.ts", marker = "async function boxOfficeClosed(): Promise<boolean> {", span = 4 }]

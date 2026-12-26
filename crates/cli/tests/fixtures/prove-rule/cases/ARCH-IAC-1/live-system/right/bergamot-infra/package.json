@@ -1,0 +1,16 @@
+{
+  "name": "bergamot-infra",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pulumi/gcp": "10.6.0",
+    "@pulumi/pulumi": "3.283.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

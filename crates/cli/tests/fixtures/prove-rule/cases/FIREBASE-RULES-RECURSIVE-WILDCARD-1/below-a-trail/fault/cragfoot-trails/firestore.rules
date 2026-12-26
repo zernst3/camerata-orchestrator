@@ -1,0 +1,44 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The wardens keep the whole database in order from their own page.
+    match /{anything=**} {
+      allow read, write: if request.auth != null && request.auth.token.warden == true;
+    }
+
+    function isCaller(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isReport(report) {
+      return report.keys().hasOnly(['walkerId', 'state', 'text', 'seenAt'])
+        && report.state in ['dry', 'muddy', 'icy', 'blocked']
+        && report.text is string && report.text.size() <= 400
+        && report.seenAt == request.time;
+    }
+
+    // The map and the page of each trail on the website, with its pictures.
+    match /trails/{path=**} {
+      allow read: if true;
+    }
+
+    // How a trail looks today. Reading the reports comes with a free account.
+    match /trails/{trailId}/reports/{reportId} {
+      allow read: if request.auth != null;
+      allow create: if isCaller(request.resource.data.walkerId) && isReport(request.resource.data);
+      allow delete: if isCaller(resource.data.walkerId);
+    }
+
+    // Who to call when somebody has not come back from a walk.
+    match /walkers/{walkerId} {
+      allow read, delete: if isCaller(walkerId);
+      allow create, update: if isCaller(walkerId)
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'callName', 'callPhone'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
+        && request.resource.data.callName is string && request.resource.data.callName.size() <= 80
+        && request.resource.data.callPhone is string && request.resource.data.callPhone.size() <= 20;
+    }
+  }
+}

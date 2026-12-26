@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-ERROR-REPORTING-1"
+
+# The rule's text: "It is medium when the app takes payments or keeps customers' data and low otherwise."
+# It is one problem for the project, reported "at the file that starts the server", so all of that file
+# is the place. The host is Vercel, which keeps output only for hours or days. Nothing here says who sent a
+# report.
+[[case]]
+id = "nobody-hears-of-errors-without-contacts"
+rule = "ARCH-ERROR-REPORTING-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The live app keeps what walkers find on a path and nothing about them. When it fails, only a line in the output of the host says so."
+places = [{ file = "harrow-dale-paths/src/index.ts", marker = "import { zValidator } from \"@hono/zod-validator\";", span = 117 }]
+twin = [
+    { file = "harrow-dale-paths/src/index.ts", marker = "async function tellTheTeam(text: string) {", span = 11 },
+    { file = "harrow-dale-paths/src/index.ts", marker = "await tellTheTeam(", span = 3 },
+]
+
+[[case]]
+id = "yearly-list-loaded-by-hand"
+rule = "ARCH-ERROR-REPORTING-1"
+expect = "no finding"
+note = "A command that a warden starts once a year. It prints what went wrong to the person who runs it."
+places = [{ file = "harrow-dale-paths/scripts/load-paths.ts", marker = "const [, ...lines] =", span = 19 }]

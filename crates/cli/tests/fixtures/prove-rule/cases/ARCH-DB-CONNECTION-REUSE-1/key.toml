@@ -1,0 +1,24 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-DB-CONNECTION-REUSE-1"
+
+# The library limits the rule to medium and high, and its text doesn't say which situation is which. So
+# no severity is expected here (docs/design/rule-case-questions-batch-11.md).
+[[case]]
+id = "connection-for-each-scan"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "finding"
+shape = "plain"
+note = "Every scan of a ticket opens a connection of its own to the database and closes it, beside the pool that the other routes use."
+places = [{ file = "fallow-field-gates/gates/main.py", marker = "@app.post(\"/gates/{gate}/scans\")", span = 5 }]
+twin = [{ file = "fallow-field-gates/gates/main.py", marker = "Only the first scan of a ticket opens the barrier.", span = 2 }]
+
+[[case]]
+id = "one-line-for-the-announcements"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "no finding"
+note = "The app opens this connection once when it starts and keeps it to listen for announcements, which a pool in turns can't do."
+places = [{ file = "fallow-field-gates/gates/main.py", marker = "async def follow_counts()", span = 18 }]

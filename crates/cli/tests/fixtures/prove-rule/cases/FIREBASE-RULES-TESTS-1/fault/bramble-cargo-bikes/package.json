@@ -1,0 +1,22 @@
+{
+  "name": "bramble-cargo-bikes",
+  "version": "2.0.4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run",
+    "deploy": "npm test && npm run build && firebase deploy --only hosting,firestore,storage"
+  },
+  "dependencies": {
+    "firebase": "13.5.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "firebase-tools": "16.0.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

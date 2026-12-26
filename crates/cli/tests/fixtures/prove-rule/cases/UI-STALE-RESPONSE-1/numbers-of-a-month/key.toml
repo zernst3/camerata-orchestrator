@@ -1,0 +1,32 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "UI-STALE-RESPONSE-1"
+
+# The rule's text: "One search or list is one problem, medium when the person acts on what is shown
+# (picking a customer, for example) and low otherwise."
+[[case]]
+id = "older-month-shown-last"
+rule = "UI-STALE-RESPONSE-1"
+expect = "finding"
+shape = "plain"
+highest_severity = "low"
+note = "Each choice of a month sends a request, and whichever answer arrives last is shown. The numbers are only read."
+places = [{ file = "penhallow-physio-desk/src/front-desk.ts", marker = "readonly count = toSignal(", span = 7 }]
+twin = [{ file = "penhallow-physio-desk/src/front-desk.ts", marker = "switchMap((month) =>" }]
+
+[[case]]
+id = "arrivals-saved-side-by-side"
+rule = "UI-STALE-RESPONSE-1"
+expect = "no finding"
+note = "The same operator for arrivals that are saved. Each one belongs to its own visit, all of them have to be saved, and an answer changes only its own row."
+places = [{ file = "penhallow-physio-desk/src/front-desk.ts", marker = "mergeMap((id) =>", span = 7 }]
+
+[[case]]
+id = "filter-over-the-loaded-visits"
+rule = "UI-STALE-RESPONSE-1"
+expect = "no finding"
+note = "A filter for each key press over rows that are in the browser already. It sends nothing."
+places = [{ file = "penhallow-physio-desk/src/front-desk.ts", marker = "readonly shown = computed(() => {", span = 4 }]

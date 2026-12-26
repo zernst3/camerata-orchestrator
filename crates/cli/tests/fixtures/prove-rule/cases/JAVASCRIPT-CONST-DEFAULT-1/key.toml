@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-CONST-DEFAULT-1"
+
+# The rule's directive names no severity, so the case expects none. Its max_severity is low.
+[[case]]
+id = "plan-declared-with-let"
+rule = "JAVASCRIPT-CONST-DEFAULT-1"
+expect = "finding"
+shape = "plain"
+note = "The rest of the file declares what never changes with const. The day's plan declares four such names with let."
+places = [{ file = "lanternfest-crew/src/crew.js", marker = "function planOf(shifts, day) {", span = 10 }]
+twin = [{ file = "lanternfest-crew/src/crew.js", marker = "const ofDay = shifts.filter((shift) => shift.day === day);", span = 7 }]
+
+[[case]]
+id = "verdict-set-in-one-of-three-branches"
+rule = "JAVASCRIPT-CONST-DEFAULT-1"
+expect = "no finding"
+note = "The name gets its first value in a later block, so it can't be const."
+places = [{ file = "lanternfest-crew/src/crew.js", marker = "let verdict;" }]
+
+[[case]]
+id = "end-of-a-shift-after-midnight"
+rule = "JAVASCRIPT-CONST-DEFAULT-1"
+expect = "no finding"
+note = "The value changes when the shift ends after midnight."
+places = [{ file = "lanternfest-crew/src/crew.js", marker = "let to = minutesOf(row.to, line);" }]

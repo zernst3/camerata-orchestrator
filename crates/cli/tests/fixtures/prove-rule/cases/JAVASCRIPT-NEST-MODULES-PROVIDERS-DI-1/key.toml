@@ -1,0 +1,31 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
+
+# The rule's text names no severity. "The fault is a service that NestJS already manages and that
+# application code creates again with `new`, when that makes a difference: the class holds a connection".
+[[case]]
+id = "second-database-in-the-statements"
+rule = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
+expect = "finding"
+shape = "split over files"
+note = "Database is a provider with a pool of 15 connections. StatementsService makes its own one with new, which opens a second pool that nothing closes."
+places = [{ file = "wolkenstein-ski-school/src/statements.service.ts", marker = "private readonly db = new Database();", span = 3 }]
+twin = [{ file = "wolkenstein-ski-school/src/statements.service.ts", marker = "private readonly db: Database," }]
+
+[[case]]
+id = "mail-client-in-its-one-service"
+rule = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
+expect = "no finding"
+note = "The client of Postmark is created with new in the constructor of the one service that wraps it."
+places = [{ file = "wolkenstein-ski-school/src/statements.service.ts", marker = "private readonly postmark: ServerClient;", span = 9 }]
+
+[[case]]
+id = "pool-inside-the-managed-service"
+rule = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
+expect = "no finding"
+note = "The provider itself creates its logger and its one pool with new, and closes the pool when the app stops."
+places = [{ file = "wolkenstein-ski-school/src/database.ts", marker = "private readonly logger = new Logger(Database.name);", span = 16 }]

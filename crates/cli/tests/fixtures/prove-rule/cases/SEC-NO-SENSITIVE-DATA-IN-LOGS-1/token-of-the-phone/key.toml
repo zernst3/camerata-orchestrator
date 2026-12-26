@@ -1,0 +1,24 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
+
+# The rule's text: "A secret is high, a sensitive personal value medium."
+[[case]]
+id = "working-token-in-the-log"
+rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The token that keeps the phone signed in is written to the log in full."
+places = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up with token %s\"" }]
+twin = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed up at office %s\", worker, invitation[\"office_id\"])" }]
+
+[[case]]
+id = "first-characters-of-a-hash"
+rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
+expect = "no finding"
+note = "Eight characters of the hash of a long random token. Nobody can sign in with them."
+places = [{ file = "harbour-street-staffing/staffing/main.py", marker = "logger.info(\"worker %s signed out, token %s\"" }]

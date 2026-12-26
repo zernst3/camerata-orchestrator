@@ -1,0 +1,22 @@
+services:
+  labels:
+    build: .
+    command: node dist/labels.js
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      CARRIER_TOKEN: ${CARRIER_TOKEN}
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      PROXY_ADDRESS: ${PROXY_ADDRESS}
+
+  postage:
+    build: .
+    command: node dist/postage.js
+    restart: unless-stopped

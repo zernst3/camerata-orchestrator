@@ -1,0 +1,17 @@
+{% extends "lending/base.html" %}
+{% block title %}My loans{% endblock %}
+{% block heading %}My loans{% endblock %}
+{% block content %}
+  <ul>
+    {% for row in rows %}
+      <li>
+        {{ row.number }}: {{ row.loan.tool.name }}, back by {{ row.loan.due_on|date:"j F" }}
+        {% if row.more %}
+          <form method="post" action="{% url 'extend' row.loan.pk %}">{% csrf_token %}<button>Keep it longer</button></form>
+        {% endif %}
+      </li>
+    {% empty %}
+      <li>You have no tools at home.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

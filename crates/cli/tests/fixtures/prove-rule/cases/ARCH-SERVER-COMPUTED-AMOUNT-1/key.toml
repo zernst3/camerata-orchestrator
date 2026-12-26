@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+
+# The rule's directive names no severity, so none is given. The app raises a lower one to the rule's
+# own `min_severity = "high"`.
+[[case]]
+id = "price-of-a-tin-read-from-the-basket"
+rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+expect = "finding"
+shape = "plain"
+note = "The basket brings the price of each tin along. The server only checks its form and charges it, although the real price is in the table that it reads."
+places = [{ file = "whistledown-teas/src/shop.ts", marker = "const basketForm = z.object({", span = 68 }]
+twin = [
+    { file = "whistledown-teas/src/shop.ts", marker = "[{ ...item, name: tea.name, pricePence: tea.price_pence }]" },
+]
+
+[[case]]
+id = "sum-of-a-voucher-chosen-by-the-giver"
+rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+expect = "no finding"
+note = "The giver decides what a voucher is worth. The server checks a lowest and a highest sum, and the voucher is worth what was paid."
+places = [{ file = "whistledown-teas/src/shop.ts", marker = "const voucherForm = z.object({", span = 34 }]

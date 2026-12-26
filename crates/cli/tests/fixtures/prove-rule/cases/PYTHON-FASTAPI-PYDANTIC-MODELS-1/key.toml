@@ -1,0 +1,34 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
+
+# The rule's text: "It is high or critical when the answer gives the caller a password hash, a token,
+# another secret or private data they must not see". It names no severity for the other faults, so there
+# is one case. The text leaves such an answer to ARCH-RESPONSE-FIELD-PROJECTION-1 "where that rule is in
+# your list". This rule is proven alone, so it is reported here.
+[[case]]
+id = "whole-member-with-the-password-hash"
+rule = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The return type is the table's own class, so the desk's tablet gets the member's password hash with each card."
+places = [{ file = "overhang-climbing/overhang/main.py", marker = "@app.get(\"/desk/members/{member_id}\")", span = 6 }]
+twin = [{ file = "overhang-climbing/overhang/main.py", marker = "def open_member(member_id: UUID, session: Db, staff: Staff) -> MemberCard:" }]
+
+[[case]]
+id = "whole-climbing-route-for-everyone"
+rule = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
+expect = "no finding"
+note = "Whole rows of the routes table go out, and every field of them is on the wall for all to see."
+places = [{ file = "overhang-climbing/overhang/main.py", marker = "@app.get(\"/routes\")", span = 11 }]
+
+[[case]]
+id = "own-pass-written-out-by-hand"
+rule = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
+expect = "no finding"
+note = "No schema, but the code writes out the four fields itself."
+places = [{ file = "overhang-climbing/overhang/main.py", marker = "@app.get(\"/me/pass\")", span = 9 }]

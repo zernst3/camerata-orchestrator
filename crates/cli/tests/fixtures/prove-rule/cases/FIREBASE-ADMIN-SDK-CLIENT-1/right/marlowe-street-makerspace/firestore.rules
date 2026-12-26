@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isDesk() {
+      return request.auth != null && request.auth.token.get('desk', false) == true;
+    }
+
+    match /machines/{machine} {
+      allow read: if request.auth != null;
+      allow update: if isDesk()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['working', 'note'])
+        && request.resource.data.working is bool
+        && request.resource.data.note is string && request.resource.data.note.size() <= 200;
+    }
+
+    // Members book in their own app. Its server checks the times and writes the booking.
+    match /bookings/{booking} {
+      allow read: if isDesk()
+        || (request.auth != null && request.auth.uid == resource.data.memberId);
+    }
+  }
+}

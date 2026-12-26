@@ -1,0 +1,15 @@
+{
+  "name": "pellow-quay-power",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "bills": "node src/bills.js"
+  },
+  "dependencies": {
+    "csv-parse": "7.0.3"
+  }
+}

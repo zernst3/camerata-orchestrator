@@ -1,0 +1,35 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
+
+# The rule's text: "It is critical when private data can be read or changed, or an administrator's work can
+# be done, without a login." The text names no other severity, so there is one case.
+[[case]]
+id = "call-list-without-the-staff-guard"
+rule = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "critical"
+note = "The list of pet owners with phone number and address has no guard. The other staff routes of the controller have one, and the global guard only counts requests."
+places = [{ file = "brookside-vets/src/pets.controller.ts", marker = "@Get(\"vaccinations-due\")", span = 14 }]
+twin = [{ file = "brookside-vets/src/pets.controller.ts", marker = "@Get(\"vaccinations-due\")", span = 2 }]
+
+[[case]]
+id = "found-pet-by-its-tag"
+rule = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
+expect = "no finding"
+note = "The route is open for whoever finds an animal. It answers with the name and the kind of the pet and the phone number of the practice, and with nothing of the owner."
+places = [{ file = "brookside-vets/src/pets.controller.ts", marker = "@Get(\"found/:tag\")", span = 11 }]
+
+[[case]]
+id = "callback-form-of-the-website"
+rule = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
+expect = "no finding"
+note = "A contact form is open to everyone, checks its fields and is limited to five requests an hour."
+places = [
+    { file = "brookside-vets/src/website.controller.ts", marker = "@Get(\"opening-hours\")", span = 7 },
+    { file = "brookside-vets/src/website.controller.ts", marker = "@Post(\"callbacks\")", span = 9 },
+]

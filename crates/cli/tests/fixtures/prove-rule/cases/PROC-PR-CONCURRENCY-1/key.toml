@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PROC-PR-CONCURRENCY-1"
+
+# The rule's text: "The only thing to point out is a contradiction within the project: its own written
+# guide for contributors asks for such a section and its template doesn't have it. That is low."
+[[case]]
+id = "section-asked-for-and-missing"
+rule = "PROC-PR-CONCURRENCY-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "low"
+highest_severity = "low"
+note = "The guide sends people to a section of the template on two changes at once, and the template has no such section."
+places = [
+    { file = "saltpan-kayaks/.github/pull_request_template.md", marker = "## What changes for whom", span = 15 },
+    { file = "saltpan-kayaks/CONTRIBUTING.md", marker = "## Pull requests", span = 10 },
+]
+twin = [{ file = "saltpan-kayaks/.github/pull_request_template.md", marker = "## At the same moment", span = 4 }]
+
+[[case]]
+id = "migration-question-under-another-heading"
+rule = "PROC-PR-CONCURRENCY-1"
+expect = "no finding"
+note = "The guide asks what the old code does during a migration, and the template asks the same under the heading Tables."
+places = [{ file = "saltpan-kayaks/CONTRIBUTING.md", marker = "## The database", span = 5 }]
+
+[[case]]
+id = "boats-taken-in-one-statement"
+rule = "PROC-PR-CONCURRENCY-1"
+expect = "no finding"
+note = "Two requests for the last boat are handled by the condition in the update. This rule doesn't judge code."
+places = [{ file = "saltpan-kayaks/rental/main.py", marker = "UPDATE boat_days SET boats_left = boats_left - %(boats)s", span = 3 }]

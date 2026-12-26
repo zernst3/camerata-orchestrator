@@ -1,0 +1,52 @@
+name: task
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What should be changed?
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: |
+          claude --print --max-turns 60 \
+            --allowedTools "Read,Glob,Grep,Edit(src/**),Edit(test/**),Write(src/**),Write(test/**)" -- "$TASK"
+        env:
+          TASK: ${{ inputs.task }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # With the token of the app the checks start on the pull request, which they don't with the usual one.
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.AGENT_CLIENT_ID }}
+          private-key: ${{ secrets.AGENT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - run: |
+          git config user.name "fernleaf-agent"
+          git config user.email "agent@fernleaf.example"
+          git switch --create "task-$GITHUB_RUN_ID"
+          git add src test
+          git commit --message "$TASK"
+          gh auth setup-git
+          git push origin "task-$GITHUB_RUN_ID"
+          gh pr create --title "$TASK" --body "Asked for by $GITHUB_ACTOR."
+        env:
+          TASK: ${{ inputs.task }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
