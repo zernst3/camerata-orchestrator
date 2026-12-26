@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SQL-FK-CASCADE-FINANCIAL-1"
+
+# The file's note on the severity floor: "High as the lowest severity: the record is gone for good." The
+# rule's text names no other severity.
+[[case]]
+id = "invoices-deleted-with-the-account"
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+expect = "finding"
+shape = "split over files"
+lowest_severity = "high"
+note = "When a customer closes the account, the database deletes all their paid invoices with it."
+places = [
+    { file = "kiln-and-quill/prisma/schema.prisma", marker = "customer   Customer? @relation(" },
+    { file = "kiln-and-quill/prisma/migrations/20260318101200_shop/migration.sql", marker = "ADD CONSTRAINT \"Invoice_customerId_fkey\" FOREIGN KEY" },
+    { file = "kiln-and-quill/src/server.ts", marker = "await prisma.customer.delete(" },
+]
+twin = [
+    { file = "kiln-and-quill/prisma/schema.prisma", marker = "references: [id], onDelete: SetNull)" },
+    { file = "kiln-and-quill/prisma/migrations/20260318101200_shop/migration.sql", marker = "ON DELETE SET NULL ON UPDATE CASCADE;" },
+]
+
+[[case]]
+id = "lines-go-with-their-invoice"
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+expect = "no finding"
+note = "A line of an invoice is a part of it and means nothing alone."
+places = [{ file = "kiln-and-quill/prisma/schema.prisma", marker = "invoice     Invoice @relation(fields: [invoiceId]" }]
+
+[[case]]
+id = "billing-profile-goes-with-the-customer"
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+expect = "no finding"
+note = "It only sounds like a financial record: it is the address that the next purchase is filled in with, and each invoice keeps its own copy."
+places = [{ file = "kiln-and-quill/prisma/schema.prisma", marker = "model BillingProfile {", span = 6 }]
