@@ -124,7 +124,7 @@ pub(super) fn rig() -> Rig {
 /// share a rule fingerprint.
 async fn scan_request(fx: &Fx) -> AuditReq {
     let project = fx.state.projects.get(&fx.project_id).unwrap();
-    super::rescan::project_scan_request(&project, &[REPO.to_string()])
+    super::rescan::project_scan_request(&project, &project.repos)
         .await
         .unwrap()
 }

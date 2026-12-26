@@ -6533,7 +6533,7 @@ the dependency audit, the clone advisory, and every AI-tier row. `ScanReport::se
 producer missed and warns when it had to; `report_export::sanitize_finding_text` now also covers
 `fix_specific`, `also_locations` and `calibration_rationale` (the gap the sweep exports leaked
 through). Fingerprints and finding keys therefore hash the redacted snippet, and
-`scan_cache::MANIFEST_VERSION` is 2 so every raw cache is purged on first load.
+`scan_cache::MANIFEST_VERSION` went to 2 so every raw cache is purged on first load.
 
 **Model prompts.** `files_for_model` (flag `model_prompt_redaction`, default ON, operator-only,
 read from the environment variable `CAMERATA_FEATURE_MODEL_PROMPT_REDACTION` only, never from
@@ -13537,6 +13537,28 @@ are not compared: a full inspection uses them.
 
 Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs`, the
 `rescan-rules/*` gallery states and the click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
+
+### What a rescan says of a rule it did not read again (#1798)
+
+A rescan reads the changed files only. Findings of the other files are carried over, but a rule can
+have an outcome without a finding: it did not apply, the model saw it broken and called that no
+problem, or it was not checked in full. That outcome used to be lost, and a rule with no findings
+read as clean.
+
+- **What is kept.** `scan_ledger/carried.rs` has `RuleJudgment`, the outcome of one rule in one
+  repository. `ScanManifest.judgments` holds it for the ordinary incremental inspection, and
+  `client_source/rescan.rs` (`earlier_judgments`) reads it from the saved inspection for "Rescan
+  changes".
+- **How it is joined** (`onboard/earlier_rules.rs`). A repository with no change keeps each judgment.
+  In a changed one the judgment of the files read now is joined with the earlier one, and the less
+  clean of the two counts: "did not apply" holds only when both say it.
+- **What was not recorded.** `RuleLedgerEntry.carried` says that the earlier part is open, either
+  "not clean before" or "not recorded". Such a rule is never clean, in no screen and no file of the
+  package, and says why. `IncrementalCarry.judgments_carried` marks a saved inspection whose carried
+  outcomes are complete. A rescan of an incremental inspection from before this change reads "not
+  recorded".
+- **Old files.** `MANIFEST_VERSION` is 4: an older cache is dropped and the next inspection reads
+  every file once. Saved inspections open as before.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 
