@@ -70,11 +70,14 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
         });
     }
     let (folder, excluded) = (tree.folder.clone(), tree.excluded.clone());
-    let (walk, not_committed) = git::blocking_until_dropped(move |stop| {
+    let (walk, not_committed, missing) = git::blocking_until_dropped(move |stop| {
         let walk =
             crate::onboard::read_local_repo_files(&folder, &excluded).map_err(|e| e.to_string())?;
         let changed = not_committed(&folder, stop)?;
-        Ok::<_, String>((walk, changed))
+        // A file that is missing from the folder cannot be told by the walk.
+        let gone = |path: &&String| std::fs::symlink_metadata(folder.join(path)).is_err();
+        let missing: Vec<String> = changed.iter().filter(gone).cloned().collect();
+        Ok::<_, String>((walk, changed, missing))
     })
     .await
     .unwrap_or_else(|why| Err(format!("reading it stopped ({why})")))
@@ -90,9 +93,11 @@ pub(crate) async fn read(tree: &Tree) -> Result<ReadTree, TreeRefused> {
         .map(|(path, _)| path)
         .filter(|path| not_committed.iter().any(|at| is_at(path, at)))
         .cloned()
+        .chain(missing)
         .collect();
     if !read.is_empty() {
         read.sort();
+        read.dedup();
         return Err(TreeRefused::NotCommitted(read));
     }
     Ok(ReadTree {

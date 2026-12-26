@@ -259,6 +259,16 @@ async fn code_that_was_not_committed_is_refused() {
         refused.err().unwrap().to_string(),
         "acme/app: The folder has changes that are not in the commit: src/a.rs."
     );
+
+    git(repo.dir.path(), &["checkout", "-q", "--", "src/a.rs"]);
+    std::fs::remove_file(repo.dir.path().join("src/b.rs")).unwrap();
+    let repos = [repo.compared.clone()];
+    let refused = choose(&repos, &Purpose::ChangedCode, &Limits::defaults()).await;
+    let refused = refused.err().unwrap().to_string();
+    assert!(
+        refused.ends_with("not in the commit: src/b.rs."),
+        "{refused}"
+    );
 }
 
 #[tokio::test]

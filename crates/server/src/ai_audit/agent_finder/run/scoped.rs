@@ -140,7 +140,7 @@ async fn run_here(request: ScopedRequest<'_>) -> Result<ScopedResult, Refused> {
         files: &tree.files,
         corpus: request.rules.corpus,
         options: &options,
-        meter: &**request.meter,
+        meter: request.meter,
         mark: &mark,
     };
     let answered = Box::pin(questions::ask(&asked, request.questions)).await;
