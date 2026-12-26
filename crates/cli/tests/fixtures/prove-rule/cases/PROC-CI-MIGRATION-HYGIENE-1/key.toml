@@ -1,0 +1,36 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PROC-CI-MIGRATION-HYGIENE-1"
+
+# The rule's text names no severity. The fault is its third kind: "when a project uses a migration tool
+# and a script [...] also changes a table of that tool directly, with `CREATE TABLE` or `ALTER TABLE`,
+# and no migration records the change".
+[[case]]
+id = "column-added-by-the-nightly-import"
+rule = "PROC-CI-MIGRATION-HYGIENE-1"
+expect = "finding"
+shape = "long file"
+note = "Django's migrations own the table of the seeds, and the nightly import adds a column and an index to it by itself. No migration and no model knows them, so a new database lacks them until an import has run."
+places = [{ file = "fern-and-furrow/catalogue/management/commands/import_catalogue.py", marker = "def merge(", span = 8 }]
+twin = [
+    { file = "fern-and-furrow/catalogue/migrations/0002_import_runs.py", marker = "name=\"supplier_code\",", span = 2 },
+    { file = "fern-and-furrow/catalogue/models.py", marker = "supplier_code = models.CharField(max_length=40, null=True, blank=True)" },
+    { file = "fern-and-furrow/catalogue/management/commands/import_catalogue.py", marker = "def merge(", span = 4 },
+]
+
+[[case]]
+id = "table-for-one-import"
+rule = "PROC-CI-MIGRATION-HYGIENE-1"
+expect = "no finding"
+note = "The import creates a table too, but a temporary one that only its own connection sees and that is gone at the end of the transaction."
+places = [{ file = "fern-and-furrow/catalogue/management/commands/import_catalogue.py", marker = "CREATE TEMP TABLE incoming (", span = 8 }]
+
+[[case]]
+id = "index-written-as-sql-in-a-migration"
+rule = "PROC-CI-MIGRATION-HYGIENE-1"
+expect = "no finding"
+note = "The index is written as SQL with no IF NOT EXISTS, inside a migration that Django records."
+places = [{ file = "fern-and-furrow/catalogue/migrations/0002_import_runs.py", marker = "migrations.RunSQL(", span = 10 }]

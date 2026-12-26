@@ -1,0 +1,33 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-EXPAND-CONTRACT-1"
+
+# The rule's text names no severity. The corrected side is the first of the releases that the
+# remediation asks for: the new column beside the old one, and every write goes to both.
+[[case]]
+id = "note-renamed-under-the-running-version"
+rule = "ARCH-EXPAND-CONTRACT-1"
+expect = "finding"
+shape = "split over files"
+note = "The column is renamed before the machines get the new version, one after the other. Until the last one has it, the old version asks for a column that is gone, for families and teachers alike."
+places = [
+    { file = "tidewell-swim-school/migrations/1795000000000_pools-and-notes.sql", marker = "ALTER TABLE lessons RENAME COLUMN note TO teacher_note;" },
+    { file = "tidewell-swim-school/src/server.ts", marker = "app.get(\"/me/bookings\"", span = 11 },
+    { file = "tidewell-swim-school/src/server.ts", marker = "INSERT INTO lessons (teacher_id, title, starts_at, pool, teacher_note)", span = 2 },
+    { file = "tidewell-swim-school/src/server.ts", marker = "UPDATE lessons SET teacher_note = $3" },
+    { file = "tidewell-swim-school/fly.toml", marker = "release_command = \"npm run migrate\"", span = 2 },
+]
+twin = [
+    { file = "tidewell-swim-school/migrations/1795000000000_pools-and-notes.sql", marker = "ALTER TABLE lessons ADD COLUMN teacher_note text" },
+    { file = "tidewell-swim-school/src/server.ts", marker = "UPDATE lessons SET note = $3, teacher_note = $3" },
+]
+
+[[case]]
+id = "pool-with-a-default"
+rule = "ARCH-EXPAND-CONTRACT-1"
+expect = "no finding"
+note = "The new column is required, but it has a default in the database, so the running version can go on adding lessons."
+places = [{ file = "tidewell-swim-school/migrations/1795000000000_pools-and-notes.sql", marker = "ALTER TABLE lessons ADD COLUMN pool smallint" }]

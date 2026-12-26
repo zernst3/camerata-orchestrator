@@ -1,0 +1,39 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "ARCH-CURRENCY-CONSISTENCY-1"
+
+# The rule names one severity, its lowest one: `min_severity = "medium"`. It has no highest one and
+# doesn't say when it is more.
+[[case]]
+id = "yen-charged-a-hundred-times"
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+expect = "finding"
+shape = "behind a helper"
+lowest_severity = "medium"
+note = "Price and shipping are multiplied by 100 whatever the currency is. The gallery in Kyoto sells in yen, so a print for 7,800 yen is charged as 780,000."
+places = [
+    { file = "kestrel-and-reed/app/api/checkout/route.ts", marker = "/** Stripe takes whole numbers,", span = 4 },
+    { file = "kestrel-and-reed/app/api/checkout/route.ts", marker = "unit_amount: forStripe(print.price)," },
+    { file = "kestrel-and-reed/app/api/checkout/route.ts", marker = "fixed_amount: { amount: forStripe(print.shipping), currency }," },
+]
+twin = [{ file = "kestrel-and-reed/app/api/checkout/route.ts", marker = "Math.round(Number(amount) * 10 ** DECIMALS[currency])" }]
+
+[[case]]
+id = "gift-card-only-in-euros"
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+expect = "no finding"
+note = "The gift card multiplies by 100 too, but it is sold in euros alone, which the call names."
+places = [{ file = "kestrel-and-reed/app/api/checkout/route.ts", marker = "function giftCardLine(", span = 10 }]
+
+[[case]]
+id = "total-stored-as-reported"
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+expect = "no finding"
+note = "What Stripe reports is stored in the smallest unit, without a calculation, on an order that names its currency."
+places = [
+    { file = "kestrel-and-reed/app/api/stripe/route.ts", marker = "await markPaid(metadata.data.orderId, session.amount_total, intent);" },
+    { file = "kestrel-and-reed/lib/shop.ts", marker = "export async function markPaid(", span = 8 },
+]
