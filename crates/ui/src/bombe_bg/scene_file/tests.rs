@@ -225,6 +225,7 @@ fn the_settings_go_over_in_the_order_the_scene_takes_them() {
         [
             "canvas",
             "report",
+            "frames",
             "running",
             "drift",
             "max_fps",
@@ -239,7 +240,14 @@ fn the_settings_go_over_in_the_order_the_scene_takes_them() {
 
 #[test]
 fn the_page_is_told_everything_the_scene_can_do() {
-    for name in ["start", "apply", "stop", "hold_picture", "probe"] {
+    for name in [
+        "start",
+        "on_frame",
+        "apply",
+        "stop",
+        "hold_picture",
+        "probe",
+    ] {
         assert!(
             GLUE.contains(&format!("exports.{name} = {name};"))
                 || GLUE.contains(&format!("function {name}(")),

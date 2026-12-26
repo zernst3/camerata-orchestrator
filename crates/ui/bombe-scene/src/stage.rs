@@ -1,7 +1,13 @@
 //! The scene on its canvas: when a frame is drawn, and when none is.
 //!
 //! A frame is asked for in two cases only: the machine is running, or a still picture has to be
-//! drawn again because the window changed its size. Nothing else reaches `requestAnimationFrame`.
+//! drawn again (the window changed its size, the system its wish for reduced motion, or the graphics
+//! chip gave the canvas back).
+//!
+//! The page (`assets/bombe/host.js`) holds the frame callback, not this file: a JavaScript error
+//! passes through WebAssembly without unwinding it, so only the page can catch one. After it, as after
+//! a panic, the stage stays borrowed and draws nothing more. The event handlers below therefore draw
+//! nothing themselves; they ask for a frame.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -42,19 +48,19 @@ struct Stage {
     /// The one fixed frame of a picture, with its lamps lit or dark.
     held: Option<bool>,
     resized: bool,
-    pending_frame: Option<i32>,
+    /// The graphics chip gave the canvas back: everything on it has to be built again.
+    given_back: bool,
+    /// Asks the page for a frame (`true`), or takes that back (`false`).
+    frames: js_sys::Function,
+    frame_asked: bool,
     frame_log: Vec<(f64, f64)>,
     listeners: Vec<Listener>,
 }
-
-/// The one handler every frame goes to.
-type FrameHandler = Closure<dyn FnMut(f64)>;
 
 thread_local! {
     static STAGE: RefCell<Option<Stage>> = const { RefCell::new(None) };
     /// Outside [`STAGE`], because a panic reports while the stage is borrowed.
     static REPORT: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
-    static ON_FRAME: RefCell<Option<FrameHandler>> = const { RefCell::new(None) };
     static FRAMES_DRAWN: Cell<u32> = const { Cell::new(0) };
     static FRAMES_REQUESTED: Cell<u32> = const { Cell::new(0) };
 }
@@ -208,28 +214,26 @@ impl Stage {
     }
 
     fn request_frame(&mut self) {
-        if self.pending_frame.is_some() {
+        if std::mem::replace(&mut self.frame_asked, true) {
             return;
         }
-        self.pending_frame = ON_FRAME.with(|f| {
-            let handler = f.borrow();
-            let window = web_sys::window()?;
-            window
-                .request_animation_frame(handler.as_ref()?.as_ref().unchecked_ref())
-                .ok()
-        });
+        let _ = self.frames.call1(&JsValue::NULL, &JsValue::TRUE);
         FRAMES_REQUESTED.with(|n| n.set(n.get().wrapping_add(1)));
     }
 
     fn cancel_frame(&mut self) {
-        if let (Some(id), Some(window)) = (self.pending_frame.take(), web_sys::window()) {
-            let _ = window.cancel_animation_frame(id);
+        if std::mem::take(&mut self.frame_asked) {
+            let _ = self.frames.call1(&JsValue::NULL, &JsValue::FALSE);
         }
     }
 
     /// From here on the machine moves, or stands: starts the loop, or ends it with one still
     /// picture.
     fn settle(&mut self) {
+        if self.given_back {
+            // The frame that builds everything again is asked for already, and settles it.
+            return;
+        }
         if self.runs() {
             self.pace = Pace::starting(now_ms());
             self.request_frame();
@@ -239,12 +243,20 @@ impl Stage {
         }
     }
 
-    fn on_frame(&mut self, now: f64) {
-        self.pending_frame = None;
+    /// The frame that was asked for. `true` when it brought the picture back on a returned canvas.
+    fn on_frame(&mut self, now: f64) -> Result<bool, String> {
+        self.frame_asked = false;
+        if std::mem::take(&mut self.given_back) {
+            self.scene = Some(build(&self.canvas, &self.gl, &self.settings.colors)?);
+            self.draw_checked()?;
+            if self.runs() {
+                self.settle();
+            }
+            return Ok(true);
+        }
         if !self.runs() {
-            // The still picture again, at the window's new size.
             self.draw();
-            return;
+            return Ok(false);
         }
         let budget = self.settings.budget;
         if let Some(tick) = self.pace.tick(now, budget) {
@@ -262,6 +274,7 @@ impl Stage {
             }
         }
         self.request_frame();
+        Ok(false)
     }
 
     fn apply(&mut self, next: Settings) -> Result<(), String> {
@@ -308,22 +321,16 @@ fn listeners(
             event.prevent_default();
             with_stage(|stage| {
                 stage.cancel_frame();
+                stage.given_back = false;
                 stage.scene = None;
             });
             report("hidden", "the graphics chip took the canvas away");
         })?,
         Listener::new(canvas.as_ref(), "webglcontextrestored", |_| {
-            let rebuilt = with_stage(|stage| {
-                stage.scene = Some(build(&stage.canvas, &stage.gl, &stage.settings.colors)?);
-                stage.draw_checked()?;
-                stage.settle();
-                Ok::<(), String>(())
+            with_stage(|stage| {
+                stage.given_back = true;
+                stage.request_frame();
             });
-            match rebuilt {
-                Some(Ok(())) => report("drawn", ""),
-                Some(Err(why)) => give_up(&why),
-                None => {}
-            }
         })?,
     ];
     if let Some(query) = motion {
@@ -332,9 +339,7 @@ fn listeners(
             with_stage(|stage| {
                 stage.reduced_motion = asked.matches();
                 stage.drift_s = 0.0;
-                if !stage.runs() {
-                    stage.draw();
-                }
+                stage.request_frame();
             });
         })?);
     }
@@ -344,6 +349,7 @@ fn listeners(
 pub fn start(
     canvas: HtmlCanvasElement,
     report_to: js_sys::Function,
+    frames: js_sys::Function,
     settings: Settings,
 ) -> Result<(), String> {
     stop();
@@ -360,11 +366,6 @@ pub fn start(
         .flatten();
     let gl = context_of(&canvas)?;
     let scene = build(&canvas, &gl, &settings.colors)?;
-    ON_FRAME.with(|f| {
-        *f.borrow_mut() = Some(Closure::new(|now| {
-            with_stage(|stage| stage.on_frame(now));
-        }));
-    });
     let mut stage = Stage {
         listeners: listeners(&canvas, motion.as_ref())?,
         canvas,
@@ -378,7 +379,9 @@ pub fn start(
         drift_s: 0.0,
         held: None,
         resized: false,
-        pending_frame: None,
+        given_back: false,
+        frames,
+        frame_asked: false,
         frame_log: Vec::new(),
     };
     stage.draw_checked()?;
@@ -388,6 +391,14 @@ pub fn start(
     STAGE.with(|slot| *slot.borrow_mut() = Some(stage));
     report("drawn", "");
     Ok(())
+}
+
+pub fn on_frame(now: f64) {
+    match with_stage(|stage| stage.on_frame(now)) {
+        Some(Ok(true)) => report("drawn", ""),
+        Some(Err(why)) => give_up(&why),
+        Some(Ok(false)) | None => {}
+    }
 }
 
 pub fn apply(settings: Settings) {

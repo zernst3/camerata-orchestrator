@@ -16108,11 +16108,14 @@ stays still during everyday navigation.
   screen and the page has not changed for half a second, because its start holds the page while the
   shaders are compiled. A run does not wait for that, and nothing waits longer than ten seconds.
 - **Off:** no canvas. The scene is not even sent to the web view.
-- **No 3D drawing** (no WebGL 2, no half-float drawing, a first picture that fails, a breakdown later
-  on): the canvas goes, the app keeps its plain background and one line in the log says why
-  (`[camerata-ui] no 3D drawing for the Bombe, ...`). The canvas is visible only once a whole picture is
-  on it. When the graphics chip takes the canvas away for a while it is hidden, and shown again once
-  the scene has been rebuilt.
+- **No 3D drawing** (no WebGL 2, no half-float drawing, a first picture that fails, a drawing call
+  that throws later on): the canvas goes, the app keeps its plain background and one line in the log
+  says why (`[camerata-ui] no 3D drawing for the Bombe, ...`). The canvas is visible only once a whole
+  picture is on it. `assets/bombe/host.js` holds the frame callback and catches what the scene throws,
+  because a JavaScript error passes through WebAssembly without unwinding it.
+- **Canvas taken away:** when the graphics chip takes the canvas away for a while it is hidden and the
+  log says so in a line of its own; it is shown again, turning if a run is on, once the scene has been
+  rebuilt.
 
 The animation is driven by a **global ref-counted loading state** (`crates/ui/src/loading.rs`):
 
@@ -16147,7 +16150,7 @@ is in flight.
 
 **The scene** is `crates/ui/bombe-scene`, Rust on the `three-d` crate, compiled to WebAssembly. It is
 not in the app's workspace: the app embeds the built files, `crates/ui/assets/bombe/scene.wasm` and
-`scene.js` (404 KiB together), and gives them to the web view the first time the Bombe is on. So
+`scene.js` (403 KiB together), and gives them to the web view the first time the Bombe is on. So
 building the app needs no further tool and no network. After a change in `bombe-scene` run
 
 ```bash

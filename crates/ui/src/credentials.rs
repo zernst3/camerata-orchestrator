@@ -793,7 +793,7 @@ fn ChatBackendSettings(revision: Signal<u32>) -> Element {
 /// Settings section for the Bombe background animation.
 ///
 /// Provides two controls:
-/// 1. **Animate ON/OFF** — a persisted toggle.  When OFF the bombe is not
+/// 1. **Animate ON/OFF**: a persisted toggle.  When OFF the bombe is not
 ///    drawn, even during loading.  Persisted to
 ///    `localStorage["camerata.bombe.enabled"]`, which `BombeBg` reads when the
 ///    app starts, so the choice survives relaunches.

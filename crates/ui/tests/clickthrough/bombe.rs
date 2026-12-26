@@ -26,6 +26,7 @@ const DRIFT: &str = "[data-control='bombe-drift']";
 const MAX_FPS: &str = "[data-control='bombe-max-fps']";
 const EFFECTS: &str = "[data-control='bombe-effects-off']";
 const NO_3D: &str = "no 3D drawing for the Bombe";
+const LOST: &str = "took the Bombe's canvas away";
 
 /// Counts the frames the scene asks the browser for, apart from the scene's own count: the
 /// harness and the app ask for frames too, but only the scene does so from WebAssembly.
@@ -36,16 +37,18 @@ const COUNT_FRAMES: &str = "window.sceneAskedFor = 0;
     return ask(f);
   };";
 
-/// Notes when the page first shows its projects and when the layer first runs, on the clock of
-/// `bombe-load`, the mark `host.js` sets when the scene arrives.
-const NOTE_TIMES: &str = "window.firstSeen = {};
-  new MutationObserver(() => {
-    for (const [what, selector] of [['projects', '.pg-list'], ['running', '.bombe-running']]) {
-      if (!(what in window.firstSeen) && document.querySelector(selector)) {
-        window.firstSeen[what] = performance.now();
-      }
+/// Notes when the page first shows its projects, on the clock of `bombe-load`, the mark `host.js`
+/// sets when the scene arrives.
+const NOTE_PROJECTS: &str = "new MutationObserver(() => {
+    if (!window.projectsAt && document.querySelector('.pg-list')) {
+      window.projectsAt = performance.now();
     }
-  }).observe(document, { subtree: true, childList: true, attributes: true });";
+  }).observe(document, { subtree: true, childList: true });";
+
+/// From now on every drawing call throws, as a web view does that has lost its graphics.
+const DRAWING_THROWS: &str = "(() => { for (const call of ['drawArrays', 'drawElements', \
+    'drawArraysInstanced', 'drawElementsInstanced']) \
+    WebGL2RenderingContext.prototype[call] = () => { throw new Error('made to fail'); }; })()";
 
 /// The app with a load of `load` on Propose rules.
 fn app(load: Duration) -> Stack {
@@ -133,12 +136,16 @@ fn assert_stands_still(stack: &Stack) {
     assert_eq!(frames(stack), before, "an idle Bombe costs nothing");
 }
 
-fn no_3d_lines(stack: &Stack) -> usize {
+fn log_lines(stack: &Stack, about: &str) -> usize {
     stack
         .app_log()
         .lines()
-        .filter(|line| line.contains(NO_3D))
+        .filter(|line| line.contains(about))
         .count()
+}
+
+fn no_3d_lines(stack: &Stack) -> usize {
+    log_lines(stack, NO_3D)
 }
 
 /// A number the page noted, in milliseconds since it was opened.
@@ -149,13 +156,6 @@ fn noted(stack: &Stack, expr: &str) -> f64 {
         .unwrap_or_else(|| panic!("the page has no {expr}"))
 }
 
-fn scene_arrived(stack: &Stack) -> f64 {
-    noted(
-        stack,
-        "performance.getEntriesByName('bombe-load')[0].startTime",
-    )
-}
-
 /// Settings, with the preview running and the machine drawn.
 fn preview(stack: &Stack) {
     stack.open_project("Acme Portal", &INSPECTION);
@@ -164,6 +164,32 @@ fn preview(stack: &Stack) {
     wait_running(stack, true);
     wait_shown(stack, "machine");
     wait_drawn(stack, 2.0);
+}
+
+/// The plain background, one line in the log, nothing said to the user, no graphics memory held.
+fn assert_plain(stack: &Stack) {
+    wait_shown(stack, "plain");
+    assert_eq!(canvases(stack), 0);
+    assert_eq!(no_3d_lines(stack), 1, "{}", stack.app_log());
+    assert_eq!(said_about_it(stack), Vec::<String>::new());
+}
+
+/// Keeps every graphics context the page makes, to ask later whether it was given back.
+const KEEP_CONTEXTS: &str = "window.contexts = [];
+  const own = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (...asked) {
+    const context = own.apply(this, asked);
+    if (asked[0] === 'webgl2' && context && !window.contexts.includes(context)) {
+      window.contexts.push(context);
+    }
+    return context;
+  };";
+
+fn wait_contexts_given_back(stack: &Stack) {
+    stack.wait_for(
+        "every graphics context to be given back",
+        "window.contexts.length > 0 && window.contexts.every((c) => c.isContextLost())",
+    );
 }
 
 /// The toasts about the Bombe or its drawing: there must be none, whatever happens to it.
@@ -190,7 +216,8 @@ fn choose(stack: &Stack, select: &str, value: &str) {
 /// end stops it. Off by default in this harness: not even the scene reaches the page.
 #[test]
 fn an_idle_bombe_asks_for_no_frame_and_a_load_runs_it_until_it_ends() {
-    let stack = app(Duration::from_secs(6));
+    // Long enough for a few frames drawn in software beside other tests.
+    let stack = app(Duration::from_secs(15));
     wait_shown(&stack, "off");
     assert_eq!(canvases(&stack), 0);
     assert_eq!(
@@ -439,9 +466,11 @@ fn the_frame_budget_is_kept_and_saved() {
     stack.open_screen(&SETTINGS);
     assert_eq!(scene(&stack, "effects"), true);
     stack.click(PREVIEW, "Play Preview");
-    stack.wait_for(
+    // One judgement takes 30 frames, and one drawn in software can take a second.
+    stack.wait_for_within(
         "the light effects to go off",
         "(async () => !JSON.parse((await window.camerataBombe.scene()).probe()).effects)()",
+        Duration::from_secs(90),
     );
     // Still running, only plainer.
     wait_drawn(&stack, 2.0);
@@ -449,9 +478,9 @@ fn the_frame_budget_is_kept_and_saved() {
     choose(&stack, EFFECTS, "100");
     choose(&stack, MAX_FPS, "15");
     stack.wait_for(
-        "the scene to take the new budget",
+        "the scene to take the new budget and try the light effects again",
         "(async () => { const p = JSON.parse((await window.camerataBombe.scene()).probe()); \
-         return p.maxFps === 15 && p.effectsOffAboveMs === 100; })()",
+         return p.maxFps === 15 && p.effectsOffAboveMs === 100 && p.effects; })()",
     );
     assert_eq!(saved(&stack, "max_fps"), "15");
     assert_eq!(saved(&stack, "effects_off_above_ms"), "100");
@@ -516,10 +545,17 @@ fn a_resize_and_a_lost_canvas_each_end_in_one_whole_picture() {
         stack.js("getComputedStyle(document.querySelector('canvas')).visibility"),
         "hidden"
     );
+    // A setting that comes right after the canvas, before anything is drawn on it again.
+    stack.js(
+        "document.querySelector('canvas').addEventListener('webglcontextrestored', () => \
+         window.camerataBombe.apply([false, false, 24, 40, 0x1d3a6b, 0x21407a, 0xd4e7ff, 1]))",
+    );
     stack.js("window.lose.restoreContext()");
     wait_shown(&stack, "machine");
+    assert_eq!(number(&stack, "maxFps"), 24.0);
     assert_stands_still(&stack);
-    assert_eq!(no_3d_lines(&stack), 1, "{}", stack.app_log());
+    assert_eq!(no_3d_lines(&stack), 0, "{}", stack.app_log());
+    assert_eq!(log_lines(&stack, LOST), 1, "{}", stack.app_log());
 }
 
 /// The first screen comes first: the scene arrives once the projects are on screen, also when they
@@ -528,11 +564,14 @@ fn a_resize_and_a_lost_canvas_each_end_in_one_whole_picture() {
 fn the_first_screen_does_not_wait_for_the_machine() {
     let stack =
         Stack::open_app_holding(Seed::Inspect, "/api/projects", Duration::from_millis(1500));
-    stack.before_every_page(NOTE_TIMES);
+    stack.before_every_page(NOTE_PROJECTS);
     restart_with_the_bombe_on(&stack);
-    let (projects, scene) = (
-        noted(&stack, "window.firstSeen.projects"),
-        scene_arrived(&stack),
+    // read at once: both were noted before the machine showed, and neither changes again.
+    let projects = noted(&stack, "window.projectsAt");
+    // read at once: as above.
+    let scene = noted(
+        &stack,
+        "performance.getEntriesByName('bombe-load')[0].startTime",
     );
     assert!(
         scene > projects,
@@ -540,23 +579,145 @@ fn the_first_screen_does_not_wait_for_the_machine() {
     );
 }
 
-/// A run does not wait for a quiet page: here the page never is.
+/// A run does not wait for a quiet page: here the page's clock stands still, so neither the quiet
+/// nor the end of the waiting ever comes.
 #[test]
 fn a_run_starts_the_machine_at_once() {
     let stack = app(Duration::ZERO);
-    stack.before_every_page(NOTE_TIMES);
+    stack.before_every_page("const opened = Date.now(); Date.now = () => opened;");
+    save(&stack, "enabled", "true");
+    stack.reload();
+    stack.wait_frames(20);
+    wait_shown(&stack, "off");
+    assert_eq!(stack.js("typeof window.camerataBombe"), "undefined");
+    preview(&stack);
+}
+
+/// A drawing call that throws in the middle of a run must not leave the machine standing there,
+/// lit and still. Nor does one that throws while a setting is taken over.
+#[test]
+fn a_drawing_call_that_throws_ends_in_the_plain_background() {
+    let stack = app(Duration::ZERO);
+    stack.before_every_page(KEEP_CONTEXTS);
+    restart_with_the_bombe_on(&stack);
+    preview(&stack);
+    stack.js(DRAWING_THROWS);
+    assert_plain(&stack);
+    wait_contexts_given_back(&stack);
+    // The app goes on, and switching the Bombe off and on again changes nothing.
+    stack.click(TOGGLE, "ON");
+    wait_shown(&stack, "off");
+    stack.click(TOGGLE, "OFF");
+    assert_plain(&stack);
+
+    // Idle, by a setting: the still picture is drawn again for it.
+    stack.reload();
+    wait_shown(&stack, "machine");
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&SETTINGS);
+    stack.js(DRAWING_THROWS);
+    stack.click(DRIFT, "OFF");
+    wait_shown(&stack, "plain");
+    assert_eq!(canvases(&stack), 0);
+}
+
+/// A graphics chip that takes the canvas away during a run and gives it back: the machine turns
+/// again. The log says so in a line of its own, and a real failure after it is still logged.
+#[test]
+fn a_canvas_lost_during_a_run_comes_back_turning() {
+    let stack = app(Duration::ZERO);
+    restart_with_the_bombe_on(&stack);
+    preview(&stack);
+    stack.js(
+        "(() => { window.lose = document.querySelector('canvas').getContext('webgl2') \
+         .getExtension('WEBGL_lose_context'); window.lose.loseContext(); })()",
+    );
+    wait_shown(&stack, "waiting");
+    stack.js("window.lose.restoreContext()");
+    wait_shown(&stack, "machine");
+    let clock = number(&stack, "clock");
+    wait_drawn(&stack, 3.0);
+    assert_eq!(scene(&stack, "running"), true);
+    assert!(number(&stack, "clock") > clock, "the drums turn again");
+    assert_eq!(log_lines(&stack, LOST), 1, "{}", stack.app_log());
+    assert_eq!(no_3d_lines(&stack), 0, "{}", stack.app_log());
+
+    stack.js(DRAWING_THROWS);
+    assert_plain(&stack);
+}
+
+/// Settings that change while the scene is still being loaded count, and switching the Bombe off
+/// gives the graphics memory back.
+#[test]
+fn settings_that_come_while_the_scene_loads_count_and_off_frees_the_memory() {
+    let stack = app(Duration::ZERO);
+    stack.before_every_page(KEEP_CONTEXTS);
     stack.before_every_page(
-        "setInterval(() => document.body && document.body.setAttribute('data-busy', Date.now()), 50);",
+        "const own_instantiate = WebAssembly.instantiate;
+         const let_it_load = new Promise((go) => { window.letItLoad = go; });
+         WebAssembly.instantiate = async (...given) => {
+           await let_it_load;
+           return own_instantiate(...given);
+         };",
     );
     save(&stack, "enabled", "true");
     stack.reload();
+    wait_shown(&stack, "waiting");
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&SETTINGS);
+    choose(&stack, MAX_FPS, "15");
+    stack.click(DRIFT, "OFF");
+    stack.wait_text(DRIFT, "ON");
+    stack.click(PREVIEW, "Play Preview");
+    wait_running(&stack, true);
+    assert_eq!(
+        stack.js("window.contexts.length"),
+        0,
+        "nothing is drawn yet"
+    );
+
+    stack.js("window.letItLoad()");
+    wait_shown(&stack, "machine");
+    assert_eq!(number(&stack, "maxFps"), 15.0);
+    assert_eq!(scene(&stack, "running"), true);
+    let still = number(&stack, "angle");
+    wait_drawn(&stack, 5.0);
+    assert_ne!(number(&stack, "angle"), still, "the camera drifts");
+
+    stack.click(TOGGLE, "ON");
+    wait_shown(&stack, "off");
+    wait_contexts_given_back(&stack);
+}
+
+/// A run is seen on the machine itself: its lamps burn, and the layer comes forward.
+#[test]
+fn a_running_machine_lights_up() {
+    // After each frame, while it is still on the canvas: how many pixels around the three lamps
+    // are lamp yellow.
+    const COUNT_LIT: &str = "const next = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (f) => next((now) => {
+        f(now);
+        const canvas = document.querySelector('canvas.bombe-canvas-drawn');
+        if (!canvas) return;
+        const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');
+        copy.drawImage(canvas, 0, 0);
+        const { data } = copy.getImageData(0, 0, canvas.width >> 1, canvas.height >> 1);
+        let lit = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > 180 && data[i] > data[i + 2] + 50) lit += 1;
+        }
+        if (data.some((v, i) => i % 4 !== 3 && v > 0)) window.lit = lit;
+      });";
+    let stack = app(Duration::ZERO);
+    stack.before_every_page(COUNT_LIT);
+    restart_with_the_bombe_on(&stack);
+    let opacity = "getComputedStyle(document.querySelector('#bg-bombe-machine')).opacity";
+    stack.wait_reads("how far back an idle layer stands", opacity, "0.5");
+    // The still picture again, for a new window size.
+    stack.set_window(1000, 700);
+    stack.wait_reads("the lamps of an idle machine", "window.lit", 0);
+
     preview(&stack);
-    let (running, scene) = (
-        noted(&stack, "window.firstSeen.running"),
-        scene_arrived(&stack),
-    );
-    assert!(
-        scene < running + 2000.0,
-        "the run began after {running} ms, the scene came after {scene} ms"
-    );
+    stack.wait_for("the lamps to burn", "window.lit > 10");
+    stack.wait_reads("how far the layer comes forward", opacity, "1");
 }

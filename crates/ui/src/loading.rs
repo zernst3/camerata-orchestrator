@@ -12,7 +12,7 @@
 //!   `camerata.bombe.enabled`).  When OFF, the bombe is not drawn at all.
 //! - `BombePreview` — transient Play/Pause flag that lets Settings trigger
 //!   the animation without touching real loading state.
-//! - `BombeDrift` and `BombeBudget` — how the running bombe is drawn (persisted; see
+//! - `BombeDrift` and `BombeBudget`: how the running bombe is drawn (persisted; see
 //!   `crate::bombe_bg`).
 //!
 //! The bombe's effective running state is:

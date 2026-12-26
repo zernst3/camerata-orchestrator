@@ -64,7 +64,9 @@ fn settings(
 
 /// Takes the canvas, builds the scene and draws its first picture. `report` is called with two
 /// texts, what happened and why: `drawn` once the picture is there, `hidden` when the graphics
-/// chip took the canvas away for now and `plain` when nothing can be drawn any more.
+/// chip took the canvas away for now and `plain` when nothing can be drawn any more. `frames` is
+/// called with `true` to ask for one call of [`on_frame`] at the next refresh of the screen, and with
+/// `false` to take that back.
 ///
 /// # Errors
 /// When this machine cannot draw it. Nothing is left running then.
@@ -73,6 +75,7 @@ fn settings(
 pub fn start(
     canvas: HtmlCanvasElement,
     report: js_sys::Function,
+    frames: js_sys::Function,
     running: bool,
     drift: bool,
     max_fps: f64,
@@ -92,7 +95,13 @@ pub fn start(
         light,
         shadow_strength,
     );
-    stage::start(canvas, report, settings).map_err(|why| JsValue::from_str(&why))
+    stage::start(canvas, report, frames, settings).map_err(|why| JsValue::from_str(&why))
+}
+
+/// The frame `frames` was asked for, at the time the browser gives it.
+#[wasm_bindgen]
+pub fn on_frame(now: f64) {
+    stage::on_frame(now);
 }
 
 /// Changes what [`start`] was given, all but the canvas.

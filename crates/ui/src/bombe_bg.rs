@@ -103,10 +103,23 @@ impl Controls {
     }
 }
 
-/// The one line in the log when the machine cannot be drawn.
-fn log_line(why: &str) -> String {
-    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("[camerata-ui] no 3D drawing for the Bombe, the background stays plain: {why}")
+/// The line in the log for what is shown instead of the machine: that it cannot be drawn, or that
+/// its canvas is away for now.
+fn log_line(shown: Shown, why: &str) -> Option<String> {
+    match shown {
+        Shown::Plain => {
+            let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+            Some(format!(
+                "[camerata-ui] no 3D drawing for the Bombe, the background stays plain: {why}"
+            ))
+        }
+        Shown::Waiting => Some(
+            "[camerata-ui] the graphics chip took the Bombe's canvas away; the background is plain \
+             until it gives it back"
+                .to_string(),
+        ),
+        Shown::Off | Shown::Machine => None,
+    }
 }
 
 /// The background, from the app's signals. Mounted once, at the app's root.
@@ -121,7 +134,8 @@ pub fn BombeBg() -> Element {
     let mut sent = use_hook(|| CopyValue::new(false));
     let mut started = use_hook(|| CopyValue::new(false));
     let mut starts = use_signal(|| 0_u32);
-    let mut logged = use_hook(|| CopyValue::new(false));
+    // Each kind of line is written once.
+    let mut logged = use_hook(|| CopyValue::new(Vec::<Shown>::new()));
 
     use_future(move || async move {
         if let Some(saved) = saved::Saved::read().await {
@@ -175,9 +189,11 @@ pub fn BombeBg() -> Element {
                 }
                 if let Some(now) = Shown::after(&what) {
                     shown.set(now);
-                    if now != Shown::Machine && !logged() {
-                        logged.set(true);
-                        eprintln!("{}", log_line(&why));
+                    if !logged.read().contains(&now) {
+                        logged.write().push(now);
+                        if let Some(line) = log_line(now, &why) {
+                            eprintln!("{line}");
+                        }
                     }
                 }
             }

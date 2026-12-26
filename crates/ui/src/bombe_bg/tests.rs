@@ -111,10 +111,21 @@ fn a_report_of_the_scene_says_what_stays_on_screen() {
 
 #[test]
 fn the_log_line_is_one_line_whatever_the_reason_holds() {
-    let line = log_line("the drawing broke down:\n  at scene.rs\n\n  index out of bounds");
+    let why = "the drawing broke down:\n  at scene.rs\n\n  index out of bounds";
+    let line = log_line(Shown::Plain, why).unwrap();
     assert_eq!(line.lines().count(), 1);
     assert!(line.starts_with("[camerata-ui] no 3D drawing"), "{line}");
     assert!(line.ends_with("at scene.rs index out of bounds"), "{line}");
+}
+
+/// The canvas comes back, so that line must not say that the background stays plain.
+#[test]
+fn a_canvas_taken_away_for_now_has_a_log_line_of_its_own() {
+    let line = log_line(Shown::Waiting, "").unwrap();
+    assert_eq!(line.lines().count(), 1);
+    assert!(line.contains("took the Bombe's canvas away"), "{line}");
+    assert!(!line.contains("stays plain"), "{line}");
+    assert_eq!(log_line(Shown::Machine, ""), None);
 }
 
 #[test]

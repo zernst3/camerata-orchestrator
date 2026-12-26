@@ -45,6 +45,15 @@ let wasm_bindgen = (function(exports) {
     exports.hold_picture = hold_picture;
 
     /**
+     * The frame `frames` was asked for, at the time the browser gives it.
+     * @param {number} now
+     */
+    function on_frame(now) {
+        wasm.on_frame(now);
+    }
+    exports.on_frame = on_frame;
+
+    /**
      * What the scene is doing, as JSON, for the tests and the measurements.
      * @returns {string}
      */
@@ -83,12 +92,15 @@ let wasm_bindgen = (function(exports) {
     /**
      * Takes the canvas, builds the scene and draws its first picture. `report` is called with two
      * texts, what happened and why: `drawn` once the picture is there, `hidden` when the graphics
-     * chip took the canvas away for now and `plain` when nothing can be drawn any more.
+     * chip took the canvas away for now and `plain` when nothing can be drawn any more. `frames` is
+     * called with `true` to ask for one call of [`on_frame`] at the next refresh of the screen, and with
+     * `false` to take that back.
      *
      * # Errors
      * When this machine cannot draw it. Nothing is left running then.
      * @param {HTMLCanvasElement} canvas
      * @param {Function} report
+     * @param {Function} frames
      * @param {boolean} running
      * @param {boolean} drift
      * @param {number} max_fps
@@ -98,8 +110,8 @@ let wasm_bindgen = (function(exports) {
      * @param {number} light
      * @param {number} shadow_strength
      */
-    function start(canvas, report, running, drift, max_fps, effects_off_above_ms, cabinet, drum_face, light, shadow_strength) {
-        const ret = wasm.start(canvas, report, running, drift, max_fps, effects_off_above_ms, cabinet, drum_face, light, shadow_strength);
+    function start(canvas, report, frames, running, drift, max_fps, effects_off_above_ms, cabinet, drum_face, light, shadow_strength) {
+        const ret = wasm.start(canvas, report, frames, running, drift, max_fps, effects_off_above_ms, cabinet, drum_face, light, shadow_strength);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -226,8 +238,9 @@ let wasm_bindgen = (function(exports) {
                 const ret = arg0.call(arg1, arg2, arg3);
                 return ret;
             }, arguments); },
-            __wbg_cancelAnimationFrame_fd3abe3611601214: function() { return handleError(function (arg0, arg1) {
-                arg0.cancelAnimationFrame(arg1);
+            __wbg_call_9c758de292015997: function() { return handleError(function (arg0, arg1, arg2) {
+                const ret = arg0.call(arg1, arg2);
+                return ret;
             }, arguments); },
             __wbg_clearColor_51469dc971dfbcb1: function(arg0, arg1, arg2, arg3, arg4) {
                 arg0.clearColor(arg1, arg2, arg3, arg4);
@@ -631,10 +644,6 @@ let wasm_bindgen = (function(exports) {
             __wbg_removeEventListener_5f35962e6c0b2ddc: function() { return handleError(function (arg0, arg1, arg2, arg3) {
                 arg0.removeEventListener(getStringFromWasm0(arg1, arg2), arg3);
             }, arguments); },
-            __wbg_requestAnimationFrame_72bbc2f340fc7a29: function() { return handleError(function (arg0, arg1) {
-                const ret = arg0.requestAnimationFrame(arg1);
-                return ret;
-            }, arguments); },
             __wbg_scissor_079b7c4a5c9fcb63: function(arg0, arg1, arg2, arg3, arg4) {
                 arg0.scissor(arg1, arg2, arg3, arg4);
             },
@@ -776,51 +785,46 @@ let wasm_bindgen = (function(exports) {
                 return ret;
             },
             __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [F64], shim_idx: 3, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-                const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1e6909c5e6545639);
-                return ret;
-            },
-            __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 5, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 3, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h19f7ca9edcfe2c56);
                 return ret;
             },
-            __wbindgen_cast_0000000000000003: function(arg0) {
+            __wbindgen_cast_0000000000000002: function(arg0) {
                 // Cast intrinsic for `F64 -> Externref`.
                 const ret = arg0;
                 return ret;
             },
-            __wbindgen_cast_0000000000000004: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000003: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(Slice(F32)) -> NamedExternref("Float32Array")`.
                 const ret = getArrayF32FromWasm0(arg0, arg1);
                 return ret;
             },
-            __wbindgen_cast_0000000000000005: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000004: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(Slice(I16)) -> NamedExternref("Int16Array")`.
                 const ret = getArrayI16FromWasm0(arg0, arg1);
                 return ret;
             },
-            __wbindgen_cast_0000000000000006: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000005: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(Slice(I32)) -> NamedExternref("Int32Array")`.
                 const ret = getArrayI32FromWasm0(arg0, arg1);
                 return ret;
             },
-            __wbindgen_cast_0000000000000007: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000006: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(Slice(U16)) -> NamedExternref("Uint16Array")`.
                 const ret = getArrayU16FromWasm0(arg0, arg1);
                 return ret;
             },
-            __wbindgen_cast_0000000000000008: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000007: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(Slice(U32)) -> NamedExternref("Uint32Array")`.
                 const ret = getArrayU32FromWasm0(arg0, arg1);
                 return ret;
             },
-            __wbindgen_cast_0000000000000009: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000008: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(Slice(U8)) -> NamedExternref("Uint8Array")`.
                 const ret = getArrayU8FromWasm0(arg0, arg1);
                 return ret;
             },
-            __wbindgen_cast_000000000000000a: function(arg0, arg1) {
+            __wbindgen_cast_0000000000000009: function(arg0, arg1) {
                 // Cast intrinsic for `Ref(String) -> Externref`.
                 const ret = getStringFromWasm0(arg0, arg1);
                 return ret;
@@ -843,10 +847,6 @@ let wasm_bindgen = (function(exports) {
 
     function wasm_bindgen__convert__closures_____invoke__h19f7ca9edcfe2c56(arg0, arg1, arg2) {
         wasm.wasm_bindgen__convert__closures_____invoke__h19f7ca9edcfe2c56(arg0, arg1, arg2);
-    }
-
-    function wasm_bindgen__convert__closures_____invoke__h1e6909c5e6545639(arg0, arg1, arg2) {
-        wasm.wasm_bindgen__convert__closures_____invoke__h1e6909c5e6545639(arg0, arg1, arg2);
     }
 
     function addToExternrefTable0(obj) {
