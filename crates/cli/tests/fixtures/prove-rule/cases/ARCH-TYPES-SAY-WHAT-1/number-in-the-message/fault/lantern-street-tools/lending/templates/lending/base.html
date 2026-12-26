@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>{% block title %}{% endblock %} | Lantern Street Tools</title>
+  </head>
+  <body>
+    <nav><a href="{% url 'tools' %}">Tools</a> <a href="{% url 'my-loans' %}">My loans</a> <a href="{% url 'my-address' %}">My address</a></nav>
+    {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
+    <h1>{% block heading %}{% endblock %}</h1>
+    {% block content %}{% endblock %}
+  </body>
+</html>
