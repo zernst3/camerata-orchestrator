@@ -11834,7 +11834,8 @@ camerata run import --run <RUN>
 **Limits, said plainly.** The engine's match will fit few ids on its own; most fits come from the
 judge. An id whose rows span repositories is decided once, for all of them. `--recheck-saved` cannot
 take a new `--rule-fit-model` (the pinned model is used), and the pre-flight estimate has no rule fit
-line (#695). The workbook's Fix plan
+line (#695). No pre-run estimate counts the second call a damaged reply may need; the
+spend limit does. The workbook's Fix plan
 lists a Fix's rules from each row's own `rule_id`, so a Fix that holds fitted findings shows the
 finder's name beside the library rule in its Rules column (the grouping and the Fix count are the
 library rule's; `FixNode::rules` lists the library rule). A run that completed and
