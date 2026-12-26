@@ -28,7 +28,10 @@ const pool = new pg.Pool({
 });
 pool.on("error", (error) => console.error("database connection lost", error.name));
 
-const mail = new SESv2Client({ maxAttempts: 2 });
+const mail = new SESv2Client({
+  maxAttempts: 2,
+  requestHandler: { connectionTimeout: 2000, requestTimeout: 3000, throwOnRequestTimeout: true },
+});
 
 const SESSION_COOKIE = "tamarisk_session";
 const SESSION_DAYS = 30;

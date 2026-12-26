@@ -37,7 +37,7 @@ function Problem({ what }: { what: string }) {
   return <p role="alert">We couldn't fetch {what}. Please try again in a moment.</p>;
 }
 
-/** The club's start page: what the water does, which boats go out and who helps ashore. */
+/** What members see first after signing in: the tides, the boats that go out and the duties. */
 export function DayPage() {
   const { day } = useParams();
   if (!isDay(day)) {

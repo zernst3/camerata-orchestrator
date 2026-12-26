@@ -15,7 +15,7 @@ export const settings = z
   })
   .parse(process.env);
 
-export const log = pino({ name: "darn-and-mend" });
+export const log = pino({ name: "darn-and-mend", redact: ["err.detail", "err.where"] });
 
 export const pool = new pg.Pool({
   connectionString: settings.DATABASE_URL,

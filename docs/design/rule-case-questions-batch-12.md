@@ -58,8 +58,8 @@ after the other the page waits for two answers, but only one of them waits for a
 - ARCH-OBSERVABILITY-SILENT-FAILURE-1: a broad catch around a save "that goes on as if it had worked",
   with findings "capped at Low severity".
 - ARCH-MAIN-PATH-COMPLETE-1: high "when customers [...] lose what they entered while the app says that
-  it worked". It hands over "an ignored failure to ARCH-FAILED-CALL-HANDLED-1", and that rule is about
-  an error that comes back as a value.
+  it worked". It hands over "an ignored failure to ARCH-FAILED-CALL-HANDLED-1", and that rule leaves a
+  caught and dropped error to ARCH-OBSERVABILITY-SILENT-FAILURE-1.
 
 **Why:** a customer's lost save with a "saved" on the screen is high under one rule and low under the
 other, depending on whether nothing was sent or the error was dropped. The owner only skims low.
@@ -104,4 +104,27 @@ It could scan a few cases at the same time.
   a dialog that opens on demand. A look-alike on the page itself would have added a step to the chain.
 - The TypeScript and JavaScript apps were type checked against the versions in their manifests, in both
   forms, and the Python apps were linted. The corrected form of each app was run, against a test
-  database or in a browser with a made-up API.
+  database or in a browser with a made-up API. For the Lambda function of ARCH-INSTANCE-STATE-1 that
+  was first the plain source and not the built bundle, which didn't start. Since the review the bundle
+  is built and run too.
+
+## After the review
+
+The review (`rule-case-review-batch-12.md`) found no wrong key and a second fault in 15 of the 17 cases.
+I checked each point against the code and the rule and ran the corrected apps. All points hold, and all
+are corrected in both forms. I disagree with none.
+
+My own second reading found four more places, corrected in both forms too:
+
+- **ARCH-LOAD-IN-STEPS-1 and ARCH-MAIN-PATH-COMPLETE-1 (all four cases):** both are React apps whose
+  `package.json` names no linter. UI-REACT-HOOKS-LINT-1: "The fault, at low severity, is a React
+  project whose setup turns on neither, or that has no linter at all". They now have Biome with the two
+  checks, which find nothing in the code. **Cases of other batches with a React app and no linter hold
+  the same second fault**, also ones that were there before the batches, such as `acme-boat-club-web`.
+- **ARCH-LOAD-IN-STEPS-1 (both cases):** nothing said that the start page of the club is behind the
+  sign-in, so UI-PUBLIC-PAGES-IN-HTML-1 could be read into it. The comment above the page says it now.
+- **ARCH-OBSERVABILITY-LOG-LEVELS-1:** a toy could be taken out of the library while another request lends
+  it, the same gap as the one in the limit of four toys. The condition is gone: a toy that is out can be
+  retired and is still given back. The line about a lost database connection writes only the message.
+- **ARCH-NO-SURPRISE-MUTATION-1 (both cases):** the statement looks up the name of whoever paid, and the
+  code didn't say what happens when somebody moves out. A comment says it now.

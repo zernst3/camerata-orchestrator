@@ -1,6 +1,7 @@
 """The programme, ordering free tickets and the list at the door."""
 
 from datetime import timedelta
+from functools import partial
 from uuid import UUID
 
 from django import forms
@@ -11,6 +12,7 @@ from django.db import transaction
 from django.db.models import F, Sum
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.tasks import task
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -44,13 +46,17 @@ def show_detail(request: HttpRequest, show_id: int) -> HttpResponse:
     return render(request, "tickets/show.html", {"show": show, "form": OrderForm()})
 
 
-def mail_order(request: HttpRequest, order: Order) -> None:
-    link = request.build_absolute_uri(reverse("tickets:my-order", args=[order.code]))
+@task
+def mail_order(order_id: int, link: str) -> None:
+    order = Order.objects.select_related("show__play").filter(pk=order_id).first()
+    if order is None:
+        return
+    starts_at = timezone.localtime(order.show.starts_at)
     send_mail(
         subject=f"Your tickets for {order.show.play.title}",
         message=(
             f"Dear {order.name},\n\n"
-            f"we keep {order.seats} seats for you on {order.show.starts_at:%d %B %Y at %H:%M}.\n"
+            f"we keep {order.seats} seats for you on {starts_at:%d %B %Y at %H:%M}.\n"
             f"See your tickets or give them back here: {link}\n\n"
             "Starling Lane Theatre"
         ),
@@ -76,7 +82,8 @@ def order_tickets(request: HttpRequest, show_id: int) -> HttpResponse:
         )
         if kept:
             order = Order.objects.create(show=show, **form.cleaned_data)
-            transaction.on_commit(lambda: mail_order(request, order), robust=True)
+            link = request.build_absolute_uri(reverse("tickets:my-order", args=[order.code]))
+            transaction.on_commit(partial(mail_order.enqueue, order.pk, link), robust=True)
     if not kept:
         form.add_error("seats", "There aren't that many seats left.")
         return render(request, "tickets/show.html", {"show": show, "form": form}, status=409)

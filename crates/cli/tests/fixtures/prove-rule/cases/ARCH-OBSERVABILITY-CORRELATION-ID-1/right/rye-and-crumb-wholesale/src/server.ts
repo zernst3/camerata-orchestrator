@@ -20,7 +20,10 @@ const settings = z
 const LAST_ORDER_HOUR = 17;
 const CLEAN_UP_MS = 6 * 60 * 60_000;
 
-const logger = pino({ name: "wholesale", redact: ["req.headers.authorization"] });
+const logger = pino({
+  name: "wholesale",
+  redact: ["req.headers.authorization", "err.detail", "err.where"],
+});
 
 const pool = new pg.Pool({
   connectionString: settings.DATABASE_URL,

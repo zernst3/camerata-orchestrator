@@ -44,7 +44,11 @@ const pool = new pg.Pool({
   statement_timeout: 5_000,
 });
 
-const app = Fastify({ logger: true, trustProxy: settings.PROXY_ADDRESS, bodyLimit: 32 * 1024 });
+const app = Fastify({
+  logger: { redact: ["err.detail", "err.where"] },
+  trustProxy: settings.PROXY_ADDRESS,
+  bodyLimit: 32 * 1024,
+});
 
 pool.on("error", (error) => app.log.error({ err: error }, "database connection lost"));
 

@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "esbuild src/api.ts --bundle --platform=node --format=esm --out-extension:.js=.mjs --outdir=dist",
+    "build": "esbuild src/api.ts --bundle --platform=node --format=esm --out-extension:.js=.mjs --outdir=dist \"--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "check": "tsc --noEmit",
     "deploy": "npm run build && sam deploy"
   },

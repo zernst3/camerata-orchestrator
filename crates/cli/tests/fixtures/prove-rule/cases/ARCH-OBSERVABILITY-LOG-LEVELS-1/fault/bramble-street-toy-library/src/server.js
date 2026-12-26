@@ -14,7 +14,6 @@ const settings = z
   .parse(process.env);
 
 const LOAN_DAYS = 21;
-const MOST_TOYS = 4;
 
 const pool = new pg.Pool({
   connectionString: settings.DATABASE_URL,
@@ -22,7 +21,7 @@ const pool = new pg.Pool({
   statement_timeout: 5_000,
 });
 pool.on("error", (error) => {
-  console.log("database connection lost", error);
+  console.log("database connection lost", error.message);
 });
 
 const app = express();
@@ -122,11 +121,10 @@ app.put("/toys/:id", signedIn, volunteer, async (req, res) => {
 app.delete("/toys/:id", signedIn, volunteer, async (req, res) => {
   const retired = await pool.query(
     `UPDATE toys SET retired_on = current_date
-      WHERE id = $1 AND retired_on IS NULL
-        AND NOT EXISTS (SELECT 1 FROM loans WHERE toy_id = $1 AND back_on IS NULL)`,
+      WHERE id = $1 AND retired_on IS NULL`,
     [idOf(req)],
   );
-  res.status(retired.rowCount === 1 ? 204 : 409).end();
+  res.status(retired.rowCount === 1 ? 204 : 404).end();
 });
 
 app.post("/toys/:id/wish", signedIn, async (req, res) => {
@@ -166,13 +164,12 @@ app.post("/loans", signedIn, volunteer, async (req, res) => {
     `INSERT INTO loans (toy_id, family_id, lent_on, due_on)
      SELECT t.id, f.id, current_date, current_date + $3::int FROM toys t, families f
       WHERE t.id = $1 AND f.id = $2 AND t.retired_on IS NULL
-        AND (SELECT count(*) FROM loans WHERE family_id = $2 AND back_on IS NULL) < $4
      ON CONFLICT (toy_id) WHERE back_on IS NULL DO NOTHING
      RETURNING id, due_on`,
-    [form.toyId, form.familyId, LOAN_DAYS, MOST_TOYS],
+    [form.toyId, form.familyId, LOAN_DAYS],
   );
   if (lent.rowCount === 0) {
-    return res.status(409).json({ problem: "loan", most: MOST_TOYS });
+    return res.status(409).json({ problem: "loan" });
   }
   res.status(201).json(lent.rows[0]);
 });
@@ -222,7 +219,7 @@ app.use((error, req, res, next) => {
   if (error.status >= 400 && error.status < 500) {
     return res.status(error.status).json({ problem: "request" });
   }
-  console.log("request failed", req.method, req.path, error);
+  console.log("request failed", req.method, req.path, error.code ?? error.name);
   res.status(500).json({ problem: "server" });
 });
 

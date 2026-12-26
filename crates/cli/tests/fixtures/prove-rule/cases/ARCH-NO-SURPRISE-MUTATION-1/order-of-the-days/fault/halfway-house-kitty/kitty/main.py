@@ -66,7 +66,7 @@ async def connection(request: Request) -> AsyncIterator[AsyncConnection]:
         yield conn
 
 
-Database = Annotated[AsyncConnection, Depends(connection)]
+Database = Annotated[AsyncConnection, Depends(connection, scope="function")]
 
 
 async def signed_in(conn: Database, authorization: Annotated[str, Header()] = "") -> Housemate:
@@ -89,7 +89,7 @@ Month = Annotated[str, Path(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")]
 
 
 async def housemates_of(conn: AsyncConnection, house_id: UUID) -> list[Housemate]:
-    """Everybody who shares the kitty, by name."""
+    """Everybody who shares the kitty, by name. A new kitty starts when somebody moves."""
     async with conn.cursor(row_factory=class_row(Housemate)) as cursor:
         await cursor.execute(
             "SELECT id, name, house_id FROM housemates WHERE house_id = %s ORDER BY name, id",

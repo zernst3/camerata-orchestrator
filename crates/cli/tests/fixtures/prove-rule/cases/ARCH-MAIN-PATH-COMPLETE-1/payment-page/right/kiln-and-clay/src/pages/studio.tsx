@@ -6,6 +6,7 @@ import { euros, upcomingClasses, when } from "../api";
 export function Layout() {
   return (
     <>
+      <meta name="robots" content="noindex" />
       <header>
         <Link to="/">Kiln &amp; Clay</Link>
         <nav aria-label="Main">
@@ -74,6 +75,15 @@ export function NotFoundPage() {
       <h1>We don't have that page</h1>
       <p>The address may be old or have a typing mistake in it.</p>
       <Link to="/">See all classes</Link>
+    </main>
+  );
+}
+
+export function BrokenPage() {
+  return (
+    <main>
+      <h1>Something went wrong on this page</h1>
+      <a href="/">See all classes</a>
     </main>
   );
 }

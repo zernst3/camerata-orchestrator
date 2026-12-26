@@ -5,7 +5,14 @@ import { createBrowserRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 
 import { BookedPage, BookPage, PayPage } from "./pages/booking";
-import { ClassesPage, GettingHerePage, Layout, NotFoundPage, VouchersPage } from "./pages/studio";
+import {
+  BrokenPage,
+  ClassesPage,
+  GettingHerePage,
+  Layout,
+  NotFoundPage,
+  VouchersPage,
+} from "./pages/studio";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
@@ -14,6 +21,7 @@ const queryClient = new QueryClient({
 const router = createBrowserRouter([
   {
     element: <Layout />,
+    errorElement: <BrokenPage />,
     children: [
       { path: "/", element: <ClassesPage /> },
       { path: "/classes/:classId/book", element: <BookPage /> },

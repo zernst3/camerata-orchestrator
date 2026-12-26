@@ -20,10 +20,24 @@ function NotFound() {
   );
 }
 
+function Broken() {
+  return (
+    <main>
+      <h1>Something went wrong on this page</h1>
+      <a href="/">Back to today</a>
+    </main>
+  );
+}
+
 const router = createBrowserRouter([
-  { path: "/", element: <Navigate to={`/days/${today()}`} replace /> },
-  { path: "/days/:day", element: <DayPage /> },
-  { path: "*", element: <NotFound /> },
+  {
+    errorElement: <Broken />,
+    children: [
+      { path: "/", element: <Navigate to={`/days/${today()}`} replace /> },
+      { path: "/days/:day", element: <DayPage /> },
+      { path: "*", element: <NotFound /> },
+    ],
+  },
 ]);
 
 createRoot(document.getElementById("root")!).render(

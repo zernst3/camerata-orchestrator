@@ -27,7 +27,7 @@ const settings = z
 const MOST_BYTES = 20 * 1024 * 1024;
 const LOCK_FILE = join(settings.INBOX, ".uploading");
 
-const log = pino({ name: "nightly-prices" });
+const log = pino({ name: "nightly-prices", redact: ["err.detail", "err.where"] });
 
 const pool = new pg.Pool({
   connectionString: settings.DATABASE_URL,

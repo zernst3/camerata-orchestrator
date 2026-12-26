@@ -16,13 +16,13 @@ lowest_severity = "low"
 highest_severity = "low"
 note = "The server has thirteen routes. Its one error handler, which records the failures of all of them, writes with console.log, and so does the line about a lost database connection."
 places = [
-    { file = "bramble-street-toy-library/src/server.js", marker = "console.log(\"request failed\", req.method, req.path, error);" },
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.log(\"request failed\", req.method, req.path, error.code ?? error.name);" },
     { file = "bramble-street-toy-library/src/server.js", marker = "app.use((error, req, res, next) => {", span = 16 },
-    { file = "bramble-street-toy-library/src/server.js", marker = "console.log(\"database connection lost\", error);" },
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.log(\"database connection lost\", error.message);" },
 ]
 twin = [
-    { file = "bramble-street-toy-library/src/server.js", marker = "console.error(\"request failed\", req.method, req.path, error);" },
-    { file = "bramble-street-toy-library/src/server.js", marker = "console.error(\"database connection lost\", error);" },
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.error(\"request failed\", req.method, req.path, error.code ?? error.name);" },
+    { file = "bramble-street-toy-library/src/server.js", marker = "console.error(\"database connection lost\", error.message);" },
 ]
 
 [[case]]
