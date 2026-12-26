@@ -17,6 +17,7 @@ const pool = new pg.Pool({
   max: 10,
   connectionTimeoutMillis: 5_000,
 });
+pool.on("error", (error) => console.error("idle database connection failed", error));
 
 /** Who is signed in, with the way they like to play. A guest gets an empty answer. */
 export default defineEventHandler(async (event) => {

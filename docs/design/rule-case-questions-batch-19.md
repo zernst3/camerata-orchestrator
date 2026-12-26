@@ -96,6 +96,26 @@ step ("you can let the linter or the runner refuse new ones").
 sign-in, permissions or payment). It is a different fault, and a third case of this rule can't have the
 same `right`. Both look-alikes are skips the rule allows.
 
+## A finding in a test file is always low and held (the tool)
+
+**Rule:** `JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1`, case `pipeline-stays-green`.
+
+**Sentence:** "Then the other tests don't run, in the same file with Jest and in the whole project with
+Playwright, and the run can still be green. That is medium."
+
+**Where:** `apply_severity_ceiling_rule_inner` in `crates/server/src/ai_audit/severity_rules.rs` (the part
+marked "A1") lowers every row in a test file that is rated above low to low and sets `needs_review`. The
+existing test `a_problem_in_a_test_only_place_is_held_at_low_and_a_secret_keeps_its_rating` confirms it.
+
+**Why it matters:** the fault is in `checks/reservations.spec.ts`, so a rating of medium is shown as low
+and held, and `prove-rule` gives no pass. The case can't pass today, although the key says what the rule
+says. A client's report shows such a finding as low as well. The review of batch 20 names five more cases.
+
+**Done:** the case stays. It would pass if the file had a name that the tool doesn't take for a test, but
+that would hide the point.
+
+**Proposal:** a rule that is about tests is exempt from this step, as the secret class is.
+
 ## Rules that name no severity
 
 `JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1`, `JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1` and
@@ -108,4 +128,8 @@ of the two a severity. Proposal: name one for each.
 - Every `fault` and `right` was type checked with the library versions its `package.json` names, and the
   tests of the test cases were run. The tests that start a Postgres container could not run here,
   because there is no Docker. Their SQL was run once on PGlite instead.
+- After the review of the second reader (`rule-case-review-batch-19.md` on `claude/rule-cases-18`), both
+  corrections were made. Each case was read once more, and three faults that stood in both twins are gone:
+  the vegetable box server and the apiary server answered a request with an unreadable body with 500, and
+  the database pool of the racquet club had no listener for errors, which can end a Node.js process.
 - No model was called.

@@ -178,11 +178,19 @@ app.delete("/box/skips/:day", ownPagesOnly, async (req, res) => {
 });
 
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const status = error instanceof Error && "status" in error ? Number(error.status) : 500;
+  if (status >= 400 && status < 500) {
+    res.status(status).json({ problem: "unreadable-request" });
+    return;
+  }
   console.error("request failed", { method: req.method, route: req.route?.path, error });
   res.status(500).json({ problem: "try-again-later" });
 });
 
-const server = app.listen(settings.PORT, () => {
+const server = app.listen(settings.PORT, (error) => {
+  if (error) {
+    throw error;
+  }
   console.info(`Veg boxes listen on port ${settings.PORT}`);
 });
 

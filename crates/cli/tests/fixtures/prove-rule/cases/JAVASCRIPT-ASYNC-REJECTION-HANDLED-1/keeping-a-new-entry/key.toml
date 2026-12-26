@@ -13,7 +13,7 @@ rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
-note = "Saving a new entry has a finally and no catch. When it fails, the button says Save again and nobody is told that the entry isn't kept."
+note = "Saving a new entry has a finally and no catch. When it fails, the form is emptied as after a save that worked, and nobody is told that the entry isn't kept."
 places = [
   { file = "bramblefield-plots/src/PlotDiary.tsx", marker = "async function keepEntry(event", span = 14 },
   { file = "bramblefield-plots/src/PlotDiary.tsx", marker = "<form onSubmit={keepEntry}>" },

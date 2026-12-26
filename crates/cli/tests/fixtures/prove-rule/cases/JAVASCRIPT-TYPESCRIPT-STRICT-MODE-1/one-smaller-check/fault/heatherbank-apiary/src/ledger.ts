@@ -141,6 +141,10 @@ app.setErrorHandler((error, request, reply) => {
   if (error instanceof z.ZodError) {
     return reply.code(400).send({ problem: "hive-name" });
   }
+  const status = error instanceof Error && "statusCode" in error ? Number(error.statusCode) : 500;
+  if (status >= 400 && status < 500) {
+    return reply.code(status).send({ problem: "unreadable-request" });
+  }
   request.log.error(error);
   return reply.code(500).send({ problem: "try-again-later" });
 });

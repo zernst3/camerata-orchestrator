@@ -78,9 +78,9 @@ export function PlotDiary() {
     try {
       const entry = await saveEntry({ id: draftId, crop, text: text.trim() });
       setEntries((shown) => [entry, ...shown]);
+    } finally {
       setDraftId(crypto.randomUUID());
       setText("");
-    } finally {
       setSaving(false);
     }
   }
