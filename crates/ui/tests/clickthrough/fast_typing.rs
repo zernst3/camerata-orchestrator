@@ -39,6 +39,7 @@ fn holds(stack: &Stack, selector: &str, value: &str) {
     // Longer than every late redraw, so a wrong text that comes last is seen.
     stack.js("new Promise(r => setTimeout(r, 600))");
     assert_eq!(
+        // read at once: the pause above is the wait, and a wrong text that came late must be seen.
         stack.js_string(&format!(
             "document.querySelector({}).value",
             js_str(selector)
