@@ -9,6 +9,9 @@
 //!
 //! What keeps two problems two rows:
 //!
+//! - a row whose quote is not in the file where the row stands is joined to nothing: the evidence
+//!   check holds it for a person, and folded into a check's row its words and its severity would
+//!   pass unseen ([`crate::onboard::evidence_check::quotes_are_found`]);
 //! - a row that covers several places the check reports is joined to none of them, unless it stands
 //!   on the line of one;
 //! - a check's row takes in one row of the reviewer here, never a second one;
@@ -31,7 +34,7 @@ use crate::ai_audit::{
     title_and_explanation, Origin, HEADLINE_SEP,
 };
 use crate::conventions::row_range;
-use crate::onboard::evidence_check::is_marked_model_written;
+use crate::onboard::evidence_check::{is_marked_model_written, quotes_are_found};
 use crate::onboard::Finding;
 
 /// What a reviewer's row says beside its title and explanation. The row that takes it in keeps
@@ -72,8 +75,14 @@ fn shows_another_credential(a: &Finding, b: &Finding) -> bool {
 }
 
 /// Join each reviewer's row to the check's row of the same rule it is about, where the collapse by
-/// identity left them apart. Linear: rows are bucketed by repo, file and rule.
-pub(super) fn join_checks_and_reviewers(findings: &[Finding], uf: &mut UnionFind) {
+/// identity left them apart. Linear: rows are bucketed by repo, file and rule. `files` are the
+/// ones the quotes are looked for in; without them only a row that is located counts as quoting
+/// its file.
+pub(super) fn join_checks_and_reviewers(
+    findings: &[Finding],
+    files: Option<&[(String, String)]>,
+    uf: &mut UnionFind,
+) {
     #[derive(Default)]
     struct Rows {
         checks: Vec<usize>,
@@ -90,14 +99,22 @@ pub(super) fn join_checks_and_reviewers(findings: &[Finding], uf: &mut UnionFind
             rows.checks.push(i);
         }
     }
+    buckets.retain(|_, rows| !rows.checks.is_empty() && !rows.reviewers.is_empty());
+    let asked: Vec<usize> = buckets.values().flat_map(|r| r.reviewers.clone()).collect();
+    let quoted: HashSet<usize> = match files {
+        Some(files) => {
+            let rows: Vec<&Finding> = asked.iter().map(|&i| &findings[i]).collect();
+            let found = quotes_are_found(&rows, files);
+            let found = asked.iter().zip(found).filter(|(_, found)| *found);
+            found.map(|(&i, _)| i).collect()
+        }
+        None => asked.into_iter().filter(|&i| findings[i].located).collect(),
+    };
     for Rows {
         mut checks,
         mut reviewers,
     } in buckets.into_values()
     {
-        if checks.is_empty() || reviewers.is_empty() {
-            continue;
-        }
         checks.sort_by_key(|&i| (findings[i].line, i));
         // A row on the check's own line comes before one that only covers it.
         let on_a_line = |i: usize| {
@@ -112,7 +129,7 @@ pub(super) fn join_checks_and_reviewers(findings: &[Finding], uf: &mut UnionFind
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::CollapseFollower);
             let root = uf.find(r);
-            if with_check.contains(&root) {
+            if with_check.contains(&root) || !quoted.contains(&r) {
                 continue;
             }
             let (from, to) = row_range(&findings[r]);

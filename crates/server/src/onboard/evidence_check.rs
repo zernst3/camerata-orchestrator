@@ -547,6 +547,22 @@ pub fn verify_evidence_with(
     counts
 }
 
+/// For each of `rows`, which a model wrote, whether it quotes code and the check would find every
+/// quote of it where the row stands, so [`verify_evidence_with`] would not hold it. Asked before a
+/// row is folded into another one, where its own quote is checked no more.
+pub(crate) fn quotes_are_found(rows: &[&Finding], files: &[(String, String)]) -> Vec<bool> {
+    let mut checked: Vec<Finding> = rows.iter().map(|f| (*f).clone()).collect();
+    verify_evidence(&mut checked, files, None);
+    rows.iter()
+        .zip(&checked)
+        .map(|(row, after)| {
+            exemption(row).is_none()
+                && after.line == row.line
+                && !after.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE)
+        })
+        .collect()
+}
+
 /// `path:line` for each absorbed place whose file is missing, or, for a model-written row (or a
 /// place a model wrote), was not admitted. A model-written row's place in another repository is
 /// held as one that could not be checked.

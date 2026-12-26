@@ -28,7 +28,10 @@ pub use build::{
     unplaced_summary, THROWN_OUT_SUFFIX, UNPLACED_SEGMENT,
 };
 pub(crate) use check_and_reviewer::REVIEWER_WORDS_CAPTURES;
-pub use collapse::{collapse_identical, mark_located, same_place, CollapseOutcome, CollapsedRow};
+pub use collapse::{
+    collapse_identical, collapse_identical_in, mark_located, same_place, CollapseOutcome,
+    CollapsedRow,
+};
 pub use fixes::{
     fix_id_of, merge_fixes, FixIndex, FixMergeBlock, FixNode, FixPlace, FixShare, FIX_MERGE_STAGE,
     FIX_PREFIX,
@@ -608,7 +611,7 @@ pub(crate) fn write_held(
 /// (the scan itself records the two stages in its ledger separately).
 pub fn collapse_and_group(findings: Vec<Finding>, files: &[(String, String)]) -> Vec<Finding> {
     let tools = ToolMap::builtin();
-    let collapsed = collapse_identical(findings, &tools);
+    let collapsed = collapse_identical_in(findings, &tools, files);
     group_semantic(collapsed.rows, files, &tools, &mut SubgroupAllocator::new()).0
 }
 

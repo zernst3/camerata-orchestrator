@@ -10689,12 +10689,14 @@ model at one line. Two rows collapse only when all of these hold:
    `mark_located`) and not informational.
 
 A check's row and a reviewer's row of the same rule are also joined by the lines the reviewer names
-(`review_tree/check_and_reviewer.rs`), because a reviewer often quotes several lines or leaves parts
-out, and such a row is not `located`. They become one when the check's line is the reviewer's own line, or
+(`review_tree/check_and_reviewer.rs`), because a reviewer often quotes several lines, and
+such a row is not `located`. Its quote is looked up first, as the evidence check does it later: a row whose
+quote is not in the file at its place (invented, or with parts left out) stays a row of its own, so the
+evidence check holds it. The two become one when the check's line is the reviewer's own line, or
 the only place of that check inside the lines the reviewer's row covers (`finder-end-line`, which stays on
 the row through the step that holds bookkeeping aside). Condition 4 holds here too. Two secrets off the
-same line need the same credential, and two quotes that show different credentials are not joined by this step on the same line either. Off the
-same line, rows whose detectors named different objects stay apart. A check's row takes in one
+same line need the same credential, and two quotes that show different credentials are not joined by this
+step on the same line either. Off the same line, rows whose detectors named different objects stay apart. A check's row takes in one
 reviewer's row this way, so two statements of the reviewer stay two. Lines that are only near each other,
 and not covered, are not enough.
 

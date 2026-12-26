@@ -1,13 +1,15 @@
 //! A check and the reviewer report one problem of one rule: one row, and nothing either said is
 //! lost. Two problems stay two. The code and every value are made up.
 
-use super::collapse::{collapse_identical, mark_located, CollapseOutcome};
+use super::collapse::{collapse_identical, collapse_identical_in, mark_located, CollapseOutcome};
 use super::mapping::ToolMap;
 use crate::ai_audit::agent_finder::reply::{
     FINDER_END_LINE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_WHY_CAPTURE,
 };
 use crate::ai_audit::HEADLINE_SEP;
-use crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE;
+use crate::onboard::evidence_check::{
+    verify_evidence, EVIDENCE_UNVERIFIED_CAPTURE, MODEL_WRITTEN_CAPTURE,
+};
 use crate::onboard::Finding;
 
 const PATH: &str = "src/forecast.ts";
@@ -63,28 +65,69 @@ fn reviewer(rule: &str, from: usize, to: usize, code: &str) -> Finding {
 }
 
 /// The reviewer's rows anchored to the file as its own stage does it, then both collapsed.
-fn collapsed(checks: Vec<Finding>, mut reviewers: Vec<Finding>) -> CollapseOutcome {
-    mark_located(&mut reviewers, &file());
-    let mut rows = reviewers;
-    rows.extend(checks);
-    collapse_identical(rows, &ToolMap::builtin())
+fn collapsed(checks: Vec<Finding>, reviewers: Vec<Finding>) -> CollapseOutcome {
+    collapsed_in(&file(), checks, reviewers)
 }
 
-/// Quotes that are not one piece of the file: lines without their indentation, and a part left out.
-fn quotes() -> [String; 2] {
-    [
-        format!("{}\n{}", line_text(14), line_text(15)),
-        format!("{} ... {}", line_text(14), line_text(16)),
-    ]
+fn collapsed_in(
+    files: &[(String, String)],
+    checks: Vec<Finding>,
+    mut reviewers: Vec<Finding>,
+) -> CollapseOutcome {
+    mark_located(&mut reviewers, files);
+    let mut rows = reviewers;
+    rows.extend(checks);
+    collapse_identical_in(rows, &ToolMap::builtin(), files)
+}
+
+/// Two lines without their indentation: a quote that is not one piece of the file.
+fn two_lines(from: usize) -> String {
+    format!("{}\n{}", line_text(from), line_text(from + 1))
 }
 
 #[test]
 fn a_reviewers_row_on_the_checks_line_is_one_row_with_it_however_it_quotes() {
-    for quote in quotes().iter().chain([&line_text(14)]) {
-        let out = collapsed(vec![check(SQL, 14)], vec![reviewer(SQL, 14, 16, quote)]);
+    for quote in [two_lines(14), line_text(14)] {
+        let out = collapsed(vec![check(SQL, 14)], vec![reviewer(SQL, 14, 16, &quote)]);
         assert_eq!(out.rows.len(), 1, "{quote}");
         assert_eq!(out.collapsed.len(), 1, "{quote}");
     }
+}
+
+/// Folded into the check's row, an invented quote would be looked for no more, and its severity
+/// and its words would reach the client with nobody asked.
+#[test]
+fn a_reviewers_row_whose_quote_is_not_in_the_file_stays_a_row_and_is_held() {
+    let invented = [
+        "db.run(sql + city)\ndb.close()".to_string(),
+        // Parts of it are there, the whole is not.
+        format!("{} ... {}", line_text(14), line_text(16)),
+        // It is in the file, but not where the row stands.
+        two_lines(2),
+        String::new(),
+    ];
+    for quote in &invented {
+        for from in [14, 10] {
+            let mut rows =
+                collapsed(vec![check(SQL, 14)], vec![reviewer(SQL, from, 16, quote)]).rows;
+            assert_eq!(rows.len(), 2, "{from}: {quote}");
+            assert_eq!(rows[1].severity, "high", "{from}: {quote}");
+            verify_evidence(&mut rows, &file(), None);
+            let held = |f: &Finding| f.captures.contains_key(EVIDENCE_UNVERIFIED_CAPTURE);
+            let quotes = !quote.is_empty() && *quote != two_lines(2);
+            assert!(!held(&rows[1]), "{from}: {quote}");
+            assert!(held(&rows[0]) || !quotes, "{from}: {quote}");
+        }
+    }
+}
+
+/// A step that has no files at hand joins only what is known to be in them.
+#[test]
+fn without_the_files_a_quote_that_is_not_located_joins_nothing() {
+    let mut rows = vec![reviewer(SQL, 14, 16, &two_lines(14))];
+    mark_located(&mut rows, &file());
+    rows.push(check(SQL, 14));
+    assert_eq!(collapse_identical(rows, &ToolMap::builtin()).rows.len(), 2);
 }
 
 #[test]
@@ -105,7 +148,7 @@ fn a_reviewers_row_is_one_with_the_only_place_of_the_check_it_covers() {
 fn the_joined_row_keeps_every_place_the_explanation_and_the_higher_severity() {
     let out = collapsed(
         vec![check(SQL, 14)],
-        vec![reviewer(SQL, 10, 16, &quotes()[0])],
+        vec![reviewer(SQL, 10, 16, &two_lines(10))],
     );
     let row = &out.rows[0];
     assert_eq!((row.line, row.snippet.as_str()), (14, &*line_text(14)));
@@ -138,7 +181,7 @@ fn a_reviewers_row_that_quotes_the_line_itself_keeps_its_explanation_too() {
 
 #[test]
 fn two_problems_stay_two_rows() {
-    let quote = &quotes()[0];
+    let quote = &two_lines(10);
     // Two places of the check, one row over both.
     let out = collapsed(
         vec![check(SQL, 12), check(SQL, 14)],
@@ -146,7 +189,7 @@ fn two_problems_stay_two_rows() {
     );
     assert_eq!(out.rows.len(), 3);
     // Two rows of the reviewer over one place: the check takes in one.
-    let mut second = reviewer(SQL, 6, 18, &quotes()[1]);
+    let mut second = reviewer(SQL, 6, 18, &two_lines(6));
     second
         .captures
         .insert(FINDER_PROBLEM_CAPTURE.to_string(), "2".to_string());
@@ -156,8 +199,9 @@ fn two_problems_stay_two_rows() {
     );
     assert_eq!(out.rows.len(), 2);
     // Another rule, a row held for review, another object.
-    let other_rule = reviewer("SEC-NO-DISABLED-TLS-1", 14, 16, quote);
-    let mut held = reviewer(SQL, 14, 16, quote);
+    let on_line = &two_lines(14);
+    let other_rule = reviewer("SEC-NO-DISABLED-TLS-1", 14, 16, on_line);
+    let mut held = reviewer(SQL, 14, 16, on_line);
     held.needs_review = true;
     let mut other_object = reviewer(SQL, 10, 16, quote);
     other_object
@@ -187,47 +231,32 @@ fn two_secrets_are_one_row_only_when_they_are_the_same_credential() {
         f.snippet = code.to_string();
         f
     };
-    let several = |code: &str| format!("{code}\nsend(forecast);");
-    let rows =
-        |check: Finding, reviewers: Finding| collapsed(vec![check], vec![reviewers]).rows.len();
+    let rest = "send(forecast);";
+    let text: String = (1..=20)
+        .map(|n| match n {
+            13 => format!("    {rest}\n"),
+            14 => format!("    {ONE_KEY}\n"),
+            15 => format!("    {OTHER_KEY}\n"),
+            16 => format!("    {rest}\n"),
+            _ => format!("    {}\n", line_text(n)),
+        })
+        .collect();
+    let files = [(PATH.to_string(), text)];
+    let rows = |from: usize, quote: &str| {
+        let reviewers = reviewer(SECRETS, from, 15, quote);
+        collapsed_in(&files, vec![on(14, ONE_KEY)], vec![reviewers])
+            .rows
+            .len()
+    };
+    let (one, other) = (format!("{rest}\n{ONE_KEY}"), format!("{OTHER_KEY}\n{rest}"));
+    let no_key = format!("{}\n{rest}", line_text(12));
     // On one line: the same credential, and a quote that shows none.
-    assert_eq!(
-        rows(
-            on(14, ONE_KEY),
-            reviewer(SECRETS, 14, 15, &several(ONE_KEY))
-        ),
-        1
-    );
-    assert_eq!(
-        rows(
-            on(14, ONE_KEY),
-            reviewer(SECRETS, 14, 15, &several("forecastKey"))
-        ),
-        1
-    );
+    assert_eq!(rows(14, &one), 1);
+    assert_eq!(rows(14, &no_key), 1);
     // On covered lines: the same credential only.
-    assert_eq!(
-        rows(
-            on(14, ONE_KEY),
-            reviewer(SECRETS, 12, 15, &several(ONE_KEY))
-        ),
-        1
-    );
-    assert_eq!(
-        rows(
-            on(14, ONE_KEY),
-            reviewer(SECRETS, 12, 15, &several("forecastKey"))
-        ),
-        2
-    );
+    assert_eq!(rows(12, &one), 1);
+    assert_eq!(rows(12, &no_key), 2);
     // Another credential, wherever the reviewer puts it.
-    for from in [12, 14] {
-        assert_eq!(
-            rows(
-                on(14, ONE_KEY),
-                reviewer(SECRETS, from, 15, &several(OTHER_KEY))
-            ),
-            2
-        );
-    }
+    assert_eq!(rows(12, &other), 2);
+    assert_eq!(rows(14, &other), 2);
 }

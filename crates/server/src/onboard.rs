@@ -4477,7 +4477,8 @@ pub async fn audit_repos_with_llm_controlled(
                 bookkeeping.take(&mut repo_findings);
                 let tool_map = crate::review_tree::ToolMap::from_corpus(corpus);
                 let rows_in = repo_findings.len();
-                let collapse = crate::review_tree::collapse_identical(repo_findings, &tool_map);
+                let collapse =
+                    crate::review_tree::collapse_identical_in(repo_findings, &tool_map, &files);
                 let acc = collapse.accounting();
                 let rows_out = collapse.rows.len();
                 pipeline_ledger.record_stage_for_repo(
@@ -6036,7 +6037,15 @@ mod tests {
         let mut held = BookkeepingCaptures::default();
         held.take(&mut rows);
         let tools = crate::review_tree::ToolMap::builtin();
-        let mut rows = crate::review_tree::collapse_identical(rows, &tools).rows;
+        let text: String = (1..=20)
+            .map(|n| match n {
+                10 => "def report(city):\n",
+                17 => "    cursor.execute(sql + city)\n",
+                _ => "    pass\n",
+            })
+            .collect();
+        let files = [("src/report.py".to_string(), text)];
+        let mut rows = crate::review_tree::collapse_identical_in(rows, &tools, &files).rows;
         held.restore(&mut rows);
         assert_eq!(rows.len(), 1, "{rows:#?}");
         assert_eq!((rows[0].line, rows[0].flagged_by[0].line), (17, 10));

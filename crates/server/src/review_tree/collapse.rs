@@ -293,7 +293,25 @@ fn carry_stage1_record(survivor: &mut Finding, source: &Finding) {
 /// [`Finding::flagged_by`]. Pure and linear: rows are bucketed by repo, path and rule family
 /// first, and only compared inside a line window. The output keeps the input's order (a survivor
 /// stays where it was); `rows.len() + collapsed.len() == findings.len()`.
-pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> CollapseOutcome {
+pub fn collapse_identical(findings: Vec<Finding>, tools: &ToolMap) -> CollapseOutcome {
+    collapse(findings, tools, None)
+}
+
+/// [`collapse_identical`] with the files the rows are about, so a reviewer's row whose quote runs
+/// over several lines can be looked up before it is joined to a check's row.
+pub fn collapse_identical_in(
+    findings: Vec<Finding>,
+    tools: &ToolMap,
+    files: &[(String, String)],
+) -> CollapseOutcome {
+    collapse(findings, tools, Some(files))
+}
+
+fn collapse(
+    mut findings: Vec<Finding>,
+    tools: &ToolMap,
+    files: Option<&[(String, String)]>,
+) -> CollapseOutcome {
     let n = findings.len();
     // What each row would be named had it stayed a row, taken before anything is folded.
     let keys = crate::inspections::site_keys_of(&findings);
@@ -346,7 +364,7 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
         }
     }
 
-    join_checks_and_reviewers(&findings, &mut uf);
+    join_checks_and_reviewers(&findings, files, &mut uf);
 
     // Components with more than one member, by root.
     let mut components: HashMap<usize, Vec<usize>> = HashMap::new();
