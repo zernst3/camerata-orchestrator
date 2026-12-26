@@ -178,12 +178,26 @@ fn is_ai_advisory(finding: &Finding, report: &ScanReport) -> bool {
 
 /// One repo's contribution to the synthetic prior.
 pub(super) struct RepoDelta {
-    /// Fingerprints of every current file that did NOT change.
+    /// Fingerprints of every current file that did NOT change and need not be read again.
     pub(super) unchanged: BTreeMap<String, String>,
     /// How many current files differ from the inspection.
     pub(super) changed: usize,
-    /// The inspection's AI findings for files that did not change.
+    /// How many files did not change and are read again all the same ([`joined_with_the_reviewer`]).
+    pub(super) read_again: usize,
+    /// The inspection's AI findings for the files in `unchanged`.
     pub(super) carried: Vec<Finding>,
+}
+
+/// The files of `repo` with a row of a check or a linter that took in a row of the reviewer
+/// (`review_tree::collapse`). The row is made again by its check alone, and the reviewer's row is
+/// saved nowhere: its severity and its words come back only when the reviewer reads the file.
+fn joined_with_the_reviewer(repo: &str, report: &ScanReport) -> HashSet<String> {
+    let rows = report.findings.iter().filter(|f| {
+        f.repo.eq_ignore_ascii_case(repo)
+            && !is_ai_advisory(f, report)
+            && f.flagged_by.iter().any(|by| by.tool.is_none())
+    });
+    rows.map(|f| f.path.clone()).collect()
 }
 
 /// Build the prior for one repo from the current tree and the set of changed paths.
@@ -193,9 +207,11 @@ pub(super) fn repo_delta(
     changed: &HashSet<String>,
     entry: &InspectionEntry,
 ) -> RepoDelta {
+    let joined = joined_with_the_reviewer(repo, &entry.report);
+    let is_kept = |path: &String| !changed.contains(path) && !joined.contains(path);
     let unchanged: BTreeMap<String, String> = current
         .iter()
-        .filter(|(path, _)| !changed.contains(path))
+        .filter(|(path, _)| is_kept(path))
         .map(|(path, content)| (path.clone(), content_fingerprint(content)))
         .collect();
     let changed_count = current
@@ -208,12 +224,13 @@ pub(super) fn repo_delta(
         .iter()
         .filter(|f| {
             f.repo.eq_ignore_ascii_case(repo)
-                && !changed.contains(&f.path)
+                && is_kept(&f.path)
                 && is_ai_advisory(f, &entry.report)
         })
         .cloned()
         .collect();
     RepoDelta {
+        read_again: current.len() - changed_count - unchanged.len(),
         unchanged,
         changed: changed_count,
         carried,
@@ -616,6 +633,16 @@ pub async fn rescan_changes_with(
         if let Some(search) = search {
             notes.push(importers::repo_note(&name, &search));
             searches.insert(name.clone(), search);
+        }
+        if delta.read_again > 0 {
+            let files = match delta.read_again {
+                1 => "1 file that did not change is".to_string(),
+                n => format!("{n} files that did not change are"),
+            };
+            notes.push(format!(
+                "{name}: {files} read again, because a check and the AI review found the same \
+                 problem there."
+            ));
         }
         prior.files.insert(name.clone(), delta.unchanged);
         prior

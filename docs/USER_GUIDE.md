@@ -1147,6 +1147,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
    it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
    sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
+   "Rescan changes" also reads a file again that did not change when a check and the AI review found
+   the same problem in it, so that the finding keeps the severity and the words of the AI review.
+   The notes of the run say how many files that is.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved

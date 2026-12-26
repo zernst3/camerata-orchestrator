@@ -643,10 +643,12 @@ pub fn validate_args(args: &InspectArgs, has_api_key: bool) -> Result<(), String
         !args.client_engagement,
     )?;
     require_client_lock(args)?;
-    let probe = ReportOptions {
+    let mut probe = ReportOptions {
         client_name: args.client.clone(),
         ..ReportOptions::default()
     };
+    // As the package prints it: a name of nothing but a dash is no name.
+    probe.put_client_punctuation();
     camerata_server::report_export::require_client_name(&probe)
         .map_err(|e| format!("--client: {e}"))?;
     args.resolve_sources()?;
@@ -4174,7 +4176,7 @@ mod tests {
     #[test]
     fn validate_args_rejects_a_blank_or_multi_line_client() {
         let dir = tempfile::tempdir().unwrap();
-        for bad in ["", "   ", "Example\nClient"] {
+        for bad in ["", "   ", "Example\nClient", "\u{2014}"] {
             let mut args = base_args(dir.path().to_path_buf(), dir.path().to_path_buf());
             args.client = bad.to_string();
             let err = validate_args(&args, false).expect_err("a bad --client is refused");

@@ -700,6 +700,89 @@ fn an_ai_finding_under_a_floor_rule_id_survives_the_delta() {
     assert_eq!(carried, ["model.rs"], "{carried:?}");
 }
 
+/// A check's row that took in the reviewer's words about the same lines is made again by the check
+/// alone, so its file is read again: else "Rescan changes" would turn the reviewer's critical into
+/// the check's medium in code nobody touched. A row that took in only a linter's costs no reading.
+#[test]
+fn a_file_whose_check_row_holds_the_reviewers_words_is_read_again() {
+    use crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE;
+    use crate::onboard::evidence_check::MODEL_WRITTEN_CAPTURE;
+    use crate::onboard::{Finding, PRODUCED_TIER_CAPTURE};
+    use std::collections::HashSet;
+
+    const LINE: &str = "cursor.execute(sql + city)";
+    let text: String = (1..=20)
+        .map(|n| {
+            if n == 17 {
+                format!("    {LINE}\n")
+            } else {
+                "    pass\n".to_string()
+            }
+        })
+        .collect();
+    let current: Vec<(String, String)> = ["joined.py", "alone.py", "edited.py"]
+        .map(|path| (path.to_string(), text.clone()))
+        .to_vec();
+    let check = |path: &str| {
+        let mut f = Finding {
+            repo: REPO.to_string(),
+            path: path.to_string(),
+            line: 17,
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            severity: "medium".to_string(),
+            snippet: LINE.to_string(),
+            ..Finding::default()
+        };
+        f.captures.insert(
+            PRODUCED_TIER_CAPTURE.to_string(),
+            "deterministic".to_string(),
+        );
+        f
+    };
+    let mut reviewers = check("joined.py");
+    reviewers.line = 10;
+    reviewers.severity = "critical".to_string();
+    reviewers.snippet = "pass".to_string();
+    reviewers.confidence = Some("high".to_string());
+    for (key, value) in [
+        (PRODUCED_TIER_CAPTURE, "semantic"),
+        (MODEL_WRITTEN_CAPTURE, "1"),
+        (FINDER_END_LINE_CAPTURE, "19"),
+    ] {
+        reviewers
+            .captures
+            .insert(key.to_string(), value.to_string());
+    }
+    let tools = crate::review_tree::ToolMap::builtin();
+    let rows = vec![check("joined.py"), reviewers, check("alone.py")];
+    let mut rows = crate::review_tree::collapse_identical_in(rows, &tools, &current).rows;
+    assert_eq!(rows.len(), 2, "the pair is one row: {rows:#?}");
+    let joined = rows.iter().find(|f| f.path == "joined.py").unwrap();
+    assert_eq!(joined.severity, "critical");
+    // The other row took in what a linter says of the same line.
+    let alone = rows.iter_mut().find(|f| f.path == "alone.py").unwrap();
+    alone.flagged_by.push(crate::review_tree::FlaggedBy {
+        rule_id: "S608".to_string(),
+        tool: Some("ruff".to_string()),
+        site_key: "k".to_string(),
+        path: "alone.py".to_string(),
+        line: 17,
+    });
+    let mut report = super::test_support::report_at(REPO, &"a".repeat(40));
+    report.findings = rows;
+    let entry = crate::inspections::InspectionEntry::from_report(
+        "p",
+        report,
+        crate::inspections::InspectionKind::Full,
+    );
+
+    let changed = HashSet::from(["edited.py".to_string()]);
+    let delta = super::rescan::repo_delta(REPO, &current, &changed, &entry);
+    let unchanged: Vec<&str> = delta.unchanged.keys().map(String::as_str).collect();
+    assert_eq!(unchanged, ["alone.py"]);
+    assert_eq!(delta.changed, 1, "only what git named counts as changed");
+}
+
 /// Item 9, round 3 ruling: the delta rescan no longer refuses a file over the limit that Excluded
 /// by agreement does not name; it is a warning at the start, and the rescan goes ahead.
 #[tokio::test]
