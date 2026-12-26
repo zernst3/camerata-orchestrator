@@ -736,7 +736,8 @@ impl FpReason {
                  gave it low confidence."
             }
             Self::TestCodeOnly => {
-                "It is in test code only. A secret committed in a test is never flagged for this."
+                "It is in test code only. A secret committed in a test and a fault of a rule \
+                 about tests are never flagged for this."
             }
             Self::ConventionRuleAtMediumOrHigher => {
                 "The model judged that it departs from a convention the codebase follows, and \

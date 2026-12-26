@@ -162,10 +162,13 @@ fn a_row_in_test_code_is_flagged() {
 /// Its fault is in test code by nature, so the place is no reason to doubt it.
 #[test]
 fn a_row_of_a_rule_about_tests_is_not_flagged_for_test_scope() {
-    let mut f = clean();
-    f.rule_id = "TESTING-MEANINGFUL-ASSERTION-1".to_string();
-    f.path = "tests/orders_test.rs".to_string();
-    assert!(!has(&f, FpReason::TestCodeOnly));
+    // The second is the name ESLint gives the same kind of fault.
+    for rule in ["TESTING-MEANINGFUL-ASSERTION-1", "jest/no-disabled-tests"] {
+        let mut f = clean();
+        f.rule_id = rule.to_string();
+        f.path = "tests/orders_test.rs".to_string();
+        assert!(!has(&f, FpReason::TestCodeOnly), "{rule}");
+    }
 }
 
 #[test]

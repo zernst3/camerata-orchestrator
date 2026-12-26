@@ -2280,8 +2280,8 @@ workbook reads the edited text.
 aid for the operator and nothing else: it never hides, drops, merges or lowers a row, never changes
 a severity, a kind, an escalation or a count, never holds an export; a client package carries
 none of it. The reasons, in the screen's words (hover the chip or read the detail): **Group reviewer
-doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test is never
-flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
+doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test and a
+fault of a rule about tests, such as a switched-off test, are never flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
 from a convention the codebase follows, and rated it medium or higher; a row from a deterministic
 check is never flagged for this, even where it counts toward the departures); **Evidence not found**; **Severity from the rule minimum**; **Model only**
 (only the model reported it, no deterministic check found the same place and its confidence is low);

@@ -347,7 +347,9 @@ pub(crate) fn is_agent_finder_row(f: &Finding) -> bool {
 /// against the row: it keeps the severity its rule allows (owner decision 2026-12-25). A row under a
 /// name the model made up has no rule that says how severe it is, so it is not one of these.
 pub(crate) fn is_test_rule_row(f: &Finding) -> bool {
-    crate::is_test_coverage_class(&f.rule_id) && !crate::rule_fit::names_no_library_rule(&f.rule_id)
+    // The row of a linter keeps the linter's own name (`jest/no-disabled-tests`).
+    let ours = crate::external_tool_floor_category(&f.rule_id).unwrap_or(&f.rule_id);
+    crate::is_test_coverage_class(ours) && !crate::rule_fit::names_no_library_rule(ours)
 }
 
 /// Whether `f` is an agent finder row in a test file. Such a row stays low: a rule's minimum never
