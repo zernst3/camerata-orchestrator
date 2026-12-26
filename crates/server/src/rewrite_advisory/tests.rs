@@ -212,6 +212,8 @@ fn observed() -> FindingKind {
         convention_label: "A".to_string(),
         standard_source: None,
         differs_from_default: None,
+        other_places: 0,
+        checked_places: None,
     })
 }
 

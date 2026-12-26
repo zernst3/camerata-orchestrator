@@ -130,7 +130,8 @@ pub trait BoundedFinding {
         None
     }
     /// Whether the rule's `min_severity` is only guidance for this row: the model's own rating
-    /// stands and the floor never raises it (owner ruling, 2026-11-17: the agent finder's rows).
+    /// stands and the floor never raises it (the agent finder's rows in test code; its other rows
+    /// are held to the minimum by the owner decision of 2026-12-25).
     /// The default is `false`, so the CI gate and every other producer keep the floor.
     fn rule_minimum_is_guidance(&self) -> bool {
         false

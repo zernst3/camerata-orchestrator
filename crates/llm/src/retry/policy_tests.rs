@@ -75,6 +75,16 @@ fn the_engine_retries_a_stalled_stream_once() {
 }
 
 #[test]
+fn a_reply_that_cannot_be_read_is_asked_for_once_more() {
+    let f = failure(RetryReason::UnreadableReply);
+    for policy in [RetryPolicy::ENGINE, RetryPolicy::AGENT_FINDER] {
+        let (w, why) = waits(&policy, &[f; 2], 0);
+        assert_eq!(w.len(), 1);
+        assert_eq!(why, Some(GiveUp::ScheduleSpent));
+    }
+}
+
+#[test]
 fn no_policy_retries_a_status_waiting_cannot_fix() {
     for policy in [
         RetryPolicy::ENGINE,

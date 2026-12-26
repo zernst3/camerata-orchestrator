@@ -94,6 +94,9 @@ pub enum RetryReason {
     /// ONCE: a stall that repeats is not a blip the schedule will clear, and each stalled
     /// attempt may already have been billed by the provider for the tokens it generated.
     StreamStall,
+    /// A reply that arrived but cannot be read (a stream that does not fold into a message).
+    /// Retried ONCE, on the stalled stream's schedule and for the same reasons.
+    UnreadableReply,
 }
 
 impl RetryReason {
@@ -118,7 +121,7 @@ impl RetryReason {
             Self::HttpStatus(status) => {
                 status == 429 || status == 529 || (500..600).contains(&status)
             }
-            Self::Network | Self::Overloaded | Self::StreamStall => true,
+            Self::Network | Self::Overloaded | Self::StreamStall | Self::UnreadableReply => true,
         }
     }
 }
@@ -151,7 +154,7 @@ pub struct RetryPolicy {
     pub standard: &'static [u64],
     /// The counted schedule for an overloaded provider.
     pub overloaded: &'static [u64],
-    /// The counted schedule for a stalled stream.
+    /// The counted schedule for a stalled stream and for a reply that cannot be read.
     pub stream_stall: &'static [u64],
     /// The longest `retry-after` honoured.
     pub max_retry_after: Duration,
@@ -209,7 +212,10 @@ impl RetryPolicy {
 
     /// The counted schedule for this kind of failure.
     pub(crate) fn schedule_for(&self, reason: RetryReason) -> &'static [u64] {
-        if reason == RetryReason::StreamStall {
+        if matches!(
+            reason,
+            RetryReason::StreamStall | RetryReason::UnreadableReply
+        ) {
             self.stream_stall
         } else if reason.is_overloaded() {
             self.overloaded

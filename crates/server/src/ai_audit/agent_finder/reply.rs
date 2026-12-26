@@ -428,9 +428,13 @@ fn parse_checklist(v: &serde_json::Value) -> Result<ChecklistFile, String> {
             let problem = number_field(c, "n").map_err(|e| format!("citation {} {e}", i + 1))?;
             let rule =
                 text_field(c, "rule", false).map_err(|e| format!("citation {} {e}", i + 1))?;
+            // A word that is no severity counts as none: the first rating stays, and the answers of
+            // the whole file are not lost over it.
+            let severity = one_of(c, "severity", &["critical", "high", "medium", "low"]).ok();
             file.citations.push(Citation {
                 problem: u32::try_from(problem).unwrap_or(u32::MAX),
                 rule: rule.trim().to_ascii_uppercase(),
+                severity,
             });
         }
     }
@@ -763,11 +767,11 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
 
 /// Which of a problem's cited rules comes first: a rule with a source before one that is only this
 /// library's own policy (#1642: an opinion never takes a place from another rule, whatever its
-/// bounds), then by how strict the severity range is (a rule with no maximum before one with a
-/// maximum, then the higher minimum). A rule that is not on the checklist sorts after every listed
-/// one.
+/// bounds), then by how strict the severity range is (the higher maximum first, where no maximum is
+/// the highest, then the higher minimum). A rule that is not on the checklist sorts after every
+/// listed one.
 fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
-    let min_rank = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
+    let rank_of = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
         Some(m) if m == "medium" => 2,
@@ -782,8 +786,11 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
         Some(r) => (
             0,
             u8::from(r.policy),
-            u8::from(r.max_severity.is_some()),
-            5 - min_rank(&r.min_severity),
+            // No maximum allows everything, as a maximum of critical does.
+            r.max_severity
+                .as_ref()
+                .map_or(0, |_| 4 - rank_of(&r.max_severity)),
+            5 - rank_of(&r.min_severity),
         ),
         None => (1, 0, 0, 0),
     }
@@ -818,8 +825,8 @@ fn rule_of_title(tied: &[String], checklist: &Checklist, problem: &Problem) -> O
 /// The citations of a checked piece as `scan_reply` wants them: for each problem the rule ids it
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
-/// Strictest is: a rule with a source before our own policy, then a rule with no maximum before one
-/// with a maximum, then the higher minimum. Among rules that are equally strict the one the agent
+/// Strictest is: a rule with a source before our own policy, then the higher maximum (no maximum is
+/// the highest), then the higher minimum. Among rules that are equally strict the one the agent
 /// wrote as the label is first, then the one the problem's title was clearly written for
 /// ([`rule_of_title`]), then the id: the finding keeps that title, and its fix is written for its
 /// rule, so the two must be about one fault (#1772). Between rules that report the same place the
@@ -852,6 +859,34 @@ pub fn citation_map(
         crate::one_speaker::order_cited(list);
     }
     map
+}
+
+/// Give each problem the severity its citations carry: the agent rates a problem before it has
+/// seen the rules, and again when it cites one. A problem cited to several rules gets the highest
+/// of their severities, where a citation without one stands for the first rating (that rule left
+/// the severity open). Returns one sentence for each problem whose severity changed, for the
+/// operator's notes.
+pub fn rate_by_citation(problems: &mut [Problem], citations: &[Citation]) -> Vec<String> {
+    use camerata_rules::severity_bounds::severity_rank;
+    let mut changes = Vec::new();
+    for p in problems {
+        // `severity_rank` counts down: the lowest rank is the most severe.
+        let strictest = citations
+            .iter()
+            .filter(|c| c.problem == p.n)
+            .map(|c| (c.severity.as_ref().unwrap_or(&p.severity), &c.rule))
+            .min_by_key(|(s, _)| severity_rank(s));
+        if let Some((severity, rule)) = strictest {
+            if *severity != p.severity {
+                changes.push(format!(
+                    "problem {} from {} to {severity} ({rule})",
+                    p.n, p.severity
+                ));
+                p.severity = severity.clone();
+            }
+        }
+    }
+    changes
 }
 
 /// Turn problems into findings. `adopted` are the checklist's rule ids (uppercase). The fix, the

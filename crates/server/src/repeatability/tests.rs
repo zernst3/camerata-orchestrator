@@ -101,6 +101,8 @@ fn convention_rows_with_no_confidence_are_not_tallied_as_deterministic() {
             convention_label: "Option".to_string(),
             standard_source: None,
             differs_from_default: None,
+            other_places: 0,
+            checked_places: None,
         }),
         FindingKind::NoConvention(NoConventionKind {
             observed_options: Vec::new(),
