@@ -116,6 +116,9 @@ pub(crate) fn scroll_table_into_view() {
     ));
 }
 
+/// The `data-control` mark of the door to the split rules that wait for a decision.
+pub(crate) const OPEN_SPLIT_RULES: &str = "export-open-split-rules";
+
 /// The line when the gate refuses, or `children` (the export button) when it does not.
 ///
 /// `table_keys` is the site keys the triage table holds (`None`: no table on screen). `on_show`
@@ -137,6 +140,10 @@ pub(crate) fn ExportGate(
     #[props(default)] table_keys: Option<HashSet<String>>,
     #[props(default)] on_show: Callback<()>,
     #[props(default)] on_open: Callback<Door>,
+    /// Goes to the split rules that wait for a decision. `None` where the page has no list of
+    /// them.
+    #[props(default)]
+    on_split: Option<Callback<()>>,
     children: Element,
 ) -> Element {
     // A run that did not complete is refused as a client package whatever its rows (#582). Each
@@ -149,6 +156,7 @@ pub(crate) fn ExportGate(
         };
     };
     let door = line.review_door.clone();
+    let on_split = on_split.filter(|_| !gate.split_rules.is_empty());
     rsx! {
         div { class: "export-blocked", role: "alert",
             p { class: "export-blocked-head", "{line.text}" }
@@ -164,6 +172,15 @@ pub(crate) fn ExportGate(
                     class: "btn-edit-sm export-open-review",
                     onclick: move |_| on_open.call(door.clone()),
                     "Open Review"
+                }
+            }
+            if let Some(go) = on_split {
+                button {
+                    class: "btn-edit-sm",
+                    "data-control": OPEN_SPLIT_RULES,
+                    title: "Show the rules with no convention, where you accept an option or leave it to the client",
+                    onclick: move |_| go.call(()),
+                    "Open No convention"
                 }
             }
         }
@@ -475,6 +492,16 @@ fn GateOnProject(
         });
     });
     let table_keys = held.and_then(|h| h.table_keys.read().clone());
+    // The Inspection page's button that lists the split rules (#1624).
+    let on_split = try_use_context::<super::one_table::ViewControl>().map(|control| {
+        Callback::new(move |()| {
+            let mut view = control.view;
+            view.set(camerata_ui_core::inspection_views::InspectionView::NoConvention);
+            let _ = dioxus::document::eval(
+                "document.querySelector('.kind-switch')?.scrollIntoView({block: 'start'});",
+            );
+        })
+    });
     rsx! {
         ExportGate {
             gate: gate.read().clone(),
@@ -494,6 +521,7 @@ fn GateOnProject(
                 }
                 on_open.call(d);
             },
+            on_split,
             {children}
         }
     }

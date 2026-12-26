@@ -34,7 +34,20 @@ pub use unanswered::{Sent, Unanswered};
 /// The triage-table disposition a stored decision means. A merge has no triage state of its own
 /// (the merge screen is a later work order), so it maps to none.
 pub fn disposition_of(d: &Decision) -> Option<Disposition> {
-    let (state, bucket) = match &d.state {
+    disposition_for(&d.state, &d.reason)
+}
+
+/// The disposition a request for a plain decision on one row asks for. `None` for any other: a
+/// group's, a merge, a row put back, or one that also answers a question about the engine.
+pub fn asked_for(req: &NewDecisionReq) -> Option<Disposition> {
+    let plain = req.scope == Scope::Site && req.needed_me.is_none() && req.sample_verdict.is_none();
+    plain
+        .then(|| disposition_for(&req.state, req.reason.trim()))
+        .flatten()
+}
+
+fn disposition_for(state: &DecisionState, reason: &str) -> Option<Disposition> {
+    let (state, bucket) = match state {
         DecisionState::Confirmed => (TriageState::Confirmed, TechDebtBucket::Later),
         DecisionState::Ignored => (TriageState::Ignored, TechDebtBucket::Later),
         DecisionState::FalsePositive => (TriageState::FalsePositive, TechDebtBucket::Later),
@@ -44,7 +57,7 @@ pub fn disposition_of(d: &Decision) -> Option<Disposition> {
     };
     Some(Disposition {
         state,
-        reason: d.reason.clone(),
+        reason: reason.to_string(),
         bucket,
     })
 }
@@ -224,6 +237,15 @@ pub struct DraftQueue {
     pub unanswered: HashMap<String, Vec<Unanswered>>,
 }
 
+/// What the reviewer reads when the server says no to an undo: unlike a decision, there is one in
+/// the store, and it counts.
+pub fn undo_refused(why: &str) -> String {
+    format!(
+        "The undo was refused: {}. The earlier decision still stands, also in an export.",
+        why.trim_end_matches('.')
+    )
+}
+
 /// A queued change the store refused. Never dropped: it stays pending and is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -238,9 +260,11 @@ pub struct Refusal {
 impl Refusal {
     /// The error the reviewer reads, naming the site and the reason.
     pub fn text(&self) -> String {
-        let what = if self.undo { "undo" } else { "decision" };
+        if self.undo {
+            return format!("{}: {}", self.site, undo_refused(&self.reason));
+        }
         format!(
-            "Your {what} on {} was not stored: {}. It stays in your saved review and is not \
+            "Your decision on {} was not stored: {}. It stays in your saved review and is not \
              included in an export until it is stored.",
             self.site, self.reason
         )
@@ -253,6 +277,8 @@ struct RefusedAt {
     wanted: Option<Disposition>,
     site: String,
     reason: String,
+    /// There was no inspection to decide on yet: the next read of the store asks again.
+    until_read: bool,
 }
 
 /// Plans the requests that keep the store equal to the review screen's map. See the module docs.
@@ -274,6 +300,9 @@ pub struct DecisionBridge {
     held: Option<DraftQueue>,
     stamps: HashMap<String, (Disposition, Stamp)>,
     refused: HashMap<String, RefusedAt>,
+    /// The last record this queue itself stored on each row. A decision of another window is
+    /// never among them.
+    own: HashMap<String, String>,
     run_id: String,
     /// The old draft's entries waiting for a migration the server cannot run yet (no scan rows).
     /// They are under untranslated keys: never planned as requests, never shown as refusals, kept
@@ -527,11 +556,53 @@ impl DecisionBridge {
     }
 
     /// The record in force on the row as far as this screen knows, blank for none.
-    fn last_live(&self, key: &str) -> String {
+    pub(crate) fn last_live(&self, key: &str) -> String {
         self.live
             .as_ref()
             .and_then(|live| live.get(key)?.last().cloned())
             .unwrap_or_default()
+    }
+
+    /// The record in force on the row when this queue stored it itself; `None` when the row holds
+    /// nothing, or a record made elsewhere.
+    pub(crate) fn own_live(&self, key: &str) -> Option<String> {
+        let own = self.own.get(key)?;
+        (*own == self.last_live(key)).then(|| own.clone())
+    }
+
+    /// Take over from the bridge before a read which records are this queue's own. `found` are the
+    /// ones the read turned out to be its work.
+    pub(crate) fn carry_own(&mut self, before: &Self, found: &HashMap<String, String>) {
+        self.own.clone_from(&before.own);
+        let found = found.iter().filter(|(_, id)| !id.is_empty());
+        self.own
+            .extend(found.map(|(key, id)| (key.clone(), id.clone())));
+    }
+
+    /// Take over from the bridge before a read what the store refused. A read changes nothing about
+    /// a refusal, so the change is not sent again for it; only when the row has another record in
+    /// force by now is it a new question.
+    pub(crate) fn carry_refused(&mut self, before: &Self) {
+        for (key, refused) in before.refused.iter().filter(|(_, r)| !r.until_read) {
+            if self.last_live(key) == before.last_live(key) {
+                self.refused.insert(key.clone(), refused.clone());
+            }
+        }
+    }
+
+    /// The refusal of the row's change stands only until the store is read again.
+    pub(crate) fn refused_until_read(&mut self, key: &str) {
+        if let Some(refused) = self.refused.get_mut(key) {
+            refused.until_read = true;
+        }
+    }
+
+    /// The reviewer asks again for what the store refused on the row: it is a change made now and
+    /// is sent once more.
+    pub(crate) fn ask_again(&mut self, key: &str) {
+        if self.refused.remove(key).is_some() {
+            self.stamps.remove(key);
+        }
     }
 
     /// `op` is on its way. Until it is answered, or the store was read again, nobody knows what
@@ -547,6 +618,43 @@ impl DecisionBridge {
                 looked_for: false,
             }),
         }
+    }
+
+    /// `req`, which another part of the screen sent, got no answer. It waits as the row's change
+    /// from here on, with the moment and the inspection it was made on, and is in doubt.
+    pub fn decision_unanswered(&mut self, req: &NewDecisionReq, disposition: &Disposition) {
+        self.sending(&BridgeOp::Post {
+            key: req.key.clone(),
+            disposition: disposition.clone(),
+            request: Box::new(req.clone()),
+        });
+        let last_live = self.live.is_some().then(|| self.last_live(&req.key));
+        let stamp = Stamp {
+            run_id: req.run_id.clone(),
+            at: req.decided_at.clone(),
+            seen: req.seen_decision.clone().or(last_live),
+        };
+        self.stamps
+            .insert(req.key.clone(), (disposition.clone(), stamp));
+        self.refused.remove(&req.key);
+        self.given_up.remove(&req.key);
+        self.lost_touch();
+    }
+
+    /// An undo of the record `decision_id`, which another part of the screen sent, got no answer.
+    /// It is in doubt, on the row it answers. `None` unless that is the only record on its row.
+    pub fn undo_unanswered(&mut self, decision_id: &str) -> Option<String> {
+        let (key, ids) = self
+            .synced
+            .iter()
+            .find(|(_, s)| s.ids == [decision_id])
+            .map(|(key, s)| (key.clone(), s.ids.clone()))?;
+        self.sending(&BridgeOp::Revoke {
+            key: key.clone(),
+            decision_ids: ids,
+        });
+        self.lost_touch();
+        Some(key)
     }
 
     /// The store answered `op` and did not carry it out.
@@ -625,6 +733,7 @@ impl DecisionBridge {
         entry.ids.push(decision_id.clone());
         // An earlier request that arrives now is refused: it was made before this record.
         self.unanswered.remove(key);
+        self.own.insert(key.to_string(), decision_id.clone());
         self.known
             .entry(key.to_string())
             .or_default()
@@ -720,6 +829,7 @@ impl DecisionBridge {
                 wanted,
                 site: site.to_string(),
                 reason: reason.to_string(),
+                until_read: false,
             },
         );
     }

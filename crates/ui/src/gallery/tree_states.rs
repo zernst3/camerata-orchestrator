@@ -6,12 +6,11 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use camerata_api_types::decisions::DecisionState;
-use camerata_api_types::review_view::TreeView;
+use camerata_api_types::review_view::{CarriedByView, Marker, TreeView};
 use camerata_ui_core::test_support::review_fixtures::{
     dataset_base, fixture, Body, Loaded, StateFixture, TreeBody,
 };
 use camerata_ui_core::tree::batch::batch_plan;
-use camerata_ui_core::tree::shell::Lane;
 use camerata_ui_core::tree::state::{TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::triage::{PaneFocus, TriageState};
 use dioxus::prelude::*;
@@ -97,6 +96,28 @@ fn place_cursor(id: &str, body: &TreeBody, state: &mut TreeState, index: &TreeIn
         if let Some(key) = ticked {
             state.ticked.insert(key);
         }
+        carry_a_row(state);
+    }
+}
+
+/// The first plain row on the page is carried by a rule and a file with long names, so the badge
+/// that is longer than its column is on the page.
+fn carry_a_row(state: &mut TreeState) {
+    let row = state
+        .loaded
+        .values_mut()
+        .flat_map(|l| l.rows.iter_mut())
+        .find(|r| r.markers.is_empty());
+    if let Some(row) = row.map(std::sync::Arc::make_mut) {
+        row.markers = vec![Marker::Carried];
+        row.carried_by = Some(CarriedByView {
+            site_key: "carrier".to_string(),
+            node_id: "sub:SEC-NO-SECRETS-IN-LOG-STATEMENTS-1/0".to_string(),
+            rule_id: "SEC-NO-SECRETS-IN-LOG-STATEMENTS-1".to_string(),
+            path: "src/reports/monthly-statement.controller.ts".to_string(),
+            line: 134,
+            decided: false,
+        });
     }
 }
 
@@ -191,7 +212,7 @@ pub(super) fn TreePage(props: PageProps) -> Element {
         PaneFocus::Cursor
     };
     let page = rsx! {
-        ReviewShell { status: (&shell).into(), active: Lane::Tree,
+        ReviewShell { status: (&shell).into(),
             TreeScreen {
                 index,
                 state,

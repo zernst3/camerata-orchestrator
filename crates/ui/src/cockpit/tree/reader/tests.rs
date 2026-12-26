@@ -190,11 +190,7 @@ async fn the_stamp_of_a_request_comes_back_with_its_page_and_with_its_failure() 
     .await;
     assert_eq!(ok.expect("a page").1, 7, "the page carries the stamp");
     let bad = read_with_limit(
-        &|_r: SitesRequest| async move {
-            Err(ReviewSourceError {
-                message: "down".into(),
-            })
-        },
+        &|_r: SitesRequest| async move { Err(ReviewSourceError::refused("down")) },
         Duration::from_secs(30),
         &req,
     )

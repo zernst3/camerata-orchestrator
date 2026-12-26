@@ -30,10 +30,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use camerata_api_types::review_view::{SiteRow, TreeNodeView, TreeView, SITES_PAGE_SIZE};
+use camerata_api_types::review_view::{SiteRow, TreeNodeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
-use camerata_ui_core::tree::after_decision;
+use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
@@ -41,23 +41,25 @@ use camerata_ui_core::tree::batch::{
 };
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::keys::{
-    claimed_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
+    heard_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
 };
-use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
+use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION, NO_ROWS};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::thousands;
 use camerata_ui_core::tree::timing;
+use camerata_ui_core::tree::unshown;
 use camerata_ui_core::triage::{KeyMods, PaneCommand, PaneFocus, TriageState};
 use dioxus::prelude::*;
 
 use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
+use camerata_ui::review_source::ReviewSourceError;
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
 /// The `data-control` mark of the undo bar's **Undo** button.
-const UNDO_CONTROL: &str = "tree-undo";
+pub(crate) const UNDO_CONTROL: &str = "tree-undo";
 
 /// The row the cursor is on, node or site, for the follow-scroll.
 pub(crate) const FOCUSED_ROW_SELECTOR: &str =
@@ -68,8 +70,10 @@ pub(crate) const FOCUSED_ROW_SELECTOR: &str =
 /// How the left column stands (spec section 5, "States").
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum TreeStatus {
-    /// The inspection has no sites: "No inspection to review."
+    /// There is no inspection: "No inspection to review."
     Empty,
+    /// An inspection is open and has no row for this table.
+    NoRows,
     /// The tree request is in flight: five gray skeleton rows.
     Loading,
     /// The tree request failed, with the server's reason. A tree that had loaded stays.
@@ -141,6 +145,14 @@ impl TreePrompt {
             | Self::Site { node, .. } => node,
         }
     }
+
+    /// What a write from the prompt is about: the row of a site's, the node of every other.
+    fn about(&self) -> &str {
+        match self {
+            Self::Site { key, .. } => key,
+            other => other.node(),
+        }
+    }
 }
 
 /// The undo bar as drawn.
@@ -161,6 +173,8 @@ pub(crate) struct UndoBanner {
 pub(crate) struct KeptOffer {
     pub decision_id: String,
     pub count: usize,
+    /// The critical, high and unsure ones among them, by name.
+    pub major: Vec<unshown::MajorRow>,
     /// The rows it would apply to, as the review timer records them once it is applied (#1544).
     pub rows: Vec<camerata_ui_core::review_timer::RowRef>,
 }
@@ -228,6 +242,25 @@ pub(crate) fn TreeScreen(
     audited_shas: BTreeMap<String, String>,
     #[props(default)] on_retry: Callback<()>,
     #[props(default)] on_batch: Callback<TriageState>,
+    /// "Tech debt now" on a group: the other bucket of the same decision (#1624).
+    #[props(default)]
+    on_batch_now: Callback<()>,
+    /// Take the group's own decision, by its id, back from every row it decided.
+    #[props(default)]
+    on_group_unresolved: Callback<String>,
+    /// The Engine Check filter of the toolbar (#1592); `None` where the table has no sample.
+    #[props(default)]
+    engine_check: Option<super::one_table::EngineChip>,
+    #[props(default)] on_engine_check: Callback<()>,
+    /// What a filter puts above the table: the escalation line while Escalated is on.
+    #[props(default)]
+    above_table: Option<Element>,
+    /// What the side pane says above the row: why the engine put it before the reviewer.
+    #[props(default)]
+    side_top: Option<Element>,
+    /// What takes the side pane over: the Engine Check cards while their filter is on.
+    #[props(default)]
+    side_pane: Option<Element>,
     #[props(default)] on_edit_summary: Callback<()>,
     #[props(default)] on_edit_why: Callback<camerata_api_types::edits::EditField>,
     #[props(default)] on_prompt_reason: Callback<String>,
@@ -252,9 +285,9 @@ pub(crate) fn TreeScreen(
     let cursor_kind = state.cursor_kind();
     // The table's own keyboard handling stops a key it acts on from rising to the region, so the
     // lane's keys would never be heard. A capture listener on the region hands each key the lane
-    // claims (`claimed_keys`, derived from `tree_command`) to the region as a copy and stops the
+    // or the page acts on (`heard_keys`) to the region as a copy and stops the
     // original; typing in a field and every other key are left alone.
-    let claimed = serde_json::to_string(&claimed_keys(focus, cursor_kind)).unwrap_or_default();
+    let claimed = serde_json::to_string(&heard_keys(focus, cursor_kind)).unwrap_or_default();
     use_effect(use_reactive!(|claimed| {
         let script = format!(
             "window.__camerataClaimed = {claimed};
@@ -328,6 +361,9 @@ pub(crate) fn TreeScreen(
                         TreeStatus::Empty => rsx! {
                             p { class: "pane-empty", "{NO_INSPECTION}" }
                         },
+                        TreeStatus::NoRows => rsx! {
+                            p { class: "pane-empty", "{NO_ROWS}" }
+                        },
                         TreeStatus::Loading => rsx! {
                             p { class: "review-loading", "Loading the tree" }
                             div { class: "tree-skel",
@@ -338,6 +374,9 @@ pub(crate) fn TreeScreen(
                         },
                         _ => rsx! {},
                     }
+                }
+                if let Some(above) = above_table {
+                    {above}
                 }
                 if !index.is_empty() {
                     div {
@@ -383,6 +422,8 @@ pub(crate) fn TreeScreen(
                             on_retry: on_retry_node,
                             on_retry_feed,
                             on_read_rest,
+                            engine_check: engine_check.clone(),
+                            on_engine_check,
                         }
                         }
                     }
@@ -399,12 +440,33 @@ pub(crate) fn TreeScreen(
                         "{label}"
                     }
                 }
-                if let Some(node) = focused_node {
+                if let Some(pane) = side_pane {
+                    // The cards have the pane, and the table's keys stay on: what a key asks for
+                    // is above them.
+                    if let Some(p) = prompt.clone() {
+                        p { class: "site-detail-line", "data-control": PROMPT_ABOUT,
+                            "For {prompt_label(&index, &state, &p)}:"
+                        }
+                        TreePromptView {
+                            node_label: prompt_label(&index, &state, &p),
+                            prompt: p,
+                            on_reason: on_prompt_reason,
+                            on_text: on_prompt_text,
+                            on_commit: on_prompt_commit,
+                            on_cancel: on_prompt_cancel,
+                            on_scope: on_prompt_scope,
+                        }
+                    }
+                    {pane}
+                } else if let Some(node) = focused_node {
                     NodeSide {
                         crumbs: index.breadcrumb(&node.id),
+                        kept_major: unshown::kept_major(&index, &state, &node.id),
                         node,
                         prompt: prompt.clone(),
                         on_batch,
+                        on_batch_now,
+                        on_group_unresolved,
                         on_edit_summary,
                         on_edit_why,
                         on_prompt_reason,
@@ -435,6 +497,12 @@ pub(crate) fn TreeScreen(
                             }
                         };
                         rsx! {
+                            if let Some(top) = side_top {
+                                {top}
+                            }
+                            if let Some(refused) = state.waiting.get(&row.site_key) {
+                                p { class: "batch-error", role: "status", {review_table::not_stored_line(refused.as_deref(), row.decision.is_none())} }
+                            }
                             SiteDetailView {
                                 position: site_position(&state, &node, &row),
                                 ticked: state.ticked.contains(&row.site_key),
@@ -443,6 +511,7 @@ pub(crate) fn TreeScreen(
                                 ctx,
                                 row,
                                 under_snippet: extras,
+                                can_reopen: true,
                                 on_event: on_detail,
                                 if let Some(p) = site_prompt {
                                     TreePromptView {
@@ -466,6 +535,25 @@ pub(crate) fn TreeScreen(
     }
 }
 
+/// What a prompt drawn away from its row or group calls it.
+fn prompt_label(index: &TreeIndex, state: &TreeState, prompt: &TreePrompt) -> String {
+    if let TreePrompt::Site { node, key, .. } = prompt {
+        if let Some(row) = state.site(node, key) {
+            return format!("{}:{}", row.path, row.line);
+        }
+    }
+    index
+        .node(prompt.node())
+        .map_or_else(|| "this place".to_string(), |n| n.label.clone())
+}
+
+/// The `data-control` mark of the line that says which row or group a prompt over the cards is for.
+pub(crate) const PROMPT_ABOUT: &str = "prompt-about";
+
+/// What a key that opens a form says while the Engine Check cards have the pane the form is in.
+const FORM_NEEDS_THE_PANE: &str = "This form opens in the pane that shows the Engine Check cards \
+     now. Press Engine Check over the table to put the cards away, then press the key again.";
+
 /// `7 of 12` for the site the cursor is on.
 fn site_position(state: &TreeState, node: &str, row: &SiteRow) -> String {
     let Some(loaded) = state.loaded.get(node) else {
@@ -488,6 +576,8 @@ fn NodeSide(
     crumbs: Vec<(String, String)>,
     prompt: Option<TreePrompt>,
     on_batch: Callback<TriageState>,
+    #[props(default)] on_batch_now: Callback<()>,
+    #[props(default)] on_group_unresolved: Callback<String>,
     on_edit_summary: Callback<()>,
     on_edit_why: Callback<camerata_api_types::edits::EditField>,
     on_prompt_reason: Callback<String>,
@@ -499,6 +589,9 @@ fn NodeSide(
     #[props(default)]
     outliers: Vec<camerata_ui_core::tree::table::OutlierLink>,
     #[props(default)] on_goto: Callback<(String, String, String)>,
+    /// The critical, high and unsure rows "Apply to them too" would decide again.
+    #[props(default)]
+    kept_major: Vec<unshown::MajorRow>,
 ) -> Element {
     let shown_outliers = outliers.len().min(OUTLIERS_LISTED);
     let more_outliers = outliers.len() - shown_outliers;
@@ -524,6 +617,7 @@ fn NodeSide(
             d.reason
         )
     });
+    let group_decision = node.decision.as_ref().map(|d| d.id.clone());
     let kept_here = node
         .decision
         .as_ref()
@@ -621,6 +715,14 @@ fn NodeSide(
                         "{label}"
                     }
                 }
+                button {
+                    class: "btn-edit-sm pane-dispose",
+                    "data-control": BATCH_DEBT_NOW,
+                    disabled: !allowed,
+                    title: if allowed { "Tech debt to resolve now rather than later, on every site here that the batch covers. It needs a reason." } else { "{blocked}" },
+                    onclick: move |_| on_batch_now.call(()),
+                    "Tech debt now, all"
+                }
                 if allowed && (c.outliers > 0 || c.held > 0) {
                     span { class: "node-actions-note",
                         "{batch_note(c.outliers, c.held)}"
@@ -649,26 +751,52 @@ fn NodeSide(
             if let Some(note) = decision_note {
                 p { class: "node-decision", "{note}" }
             }
+            if let Some(id) = group_decision {
+                p { class: "node-kept-own",
+                    button {
+                        class: "btn-edit-sm",
+                        "data-control": GROUP_UNRESOLVED,
+                        title: "Take this group decision back: every row it decided is Unresolved again, unless the row has an earlier decision of its own. The decision stays in the record.",
+                        onclick: move |_| on_group_unresolved.call(id.clone()),
+                        "Take the group decision back"
+                    }
+                }
+            }
             if let Some((decision_id, sentence)) = kept_here {
                 p { class: "node-kept-own",
                     span { "{sentence}" }
                     button {
                         class: "btn-edit-sm",
                         id: "{NODE_APPLY_KEPT_ID}",
+                        "data-control": NODE_APPLY_KEPT_ID,
                         title: "Apply this group decision to those rows too. Each row's own earlier decision stays in the record.",
                         onclick: move |_| on_apply_kept.call(decision_id.clone()),
                         "Apply to them too"
                     }
+                }
+                if !kept_major.is_empty() {
+                    MajorRows { rows: kept_major }
                 }
             }
         }
     }
 }
 
+/// The `data-control` marks of a group's "Tech debt now, all" and "Take the group decision back".
+pub(crate) const BATCH_DEBT_NOW: &str = "node-debt-now";
+pub(crate) const GROUP_UNRESOLVED: &str = "node-unresolved";
+
+/// The `data-control` marks of a group prompt's text, its reason and its Commit.
+pub(crate) const PROMPT_TEXT: &str = "prompt-text";
+pub(crate) const PROMPT_REASON: &str = "prompt-reason";
+pub(crate) const PROMPT_COMMIT: &str = "prompt-commit";
+
 /// The element ids of the apply buttons, so a test can press the real ones.
 pub(crate) const NODE_APPLY_KEPT_ID: &str = "node-apply-kept";
 pub(crate) const OFFER_APPLY_KEPT_ID: &str = "tree-apply-kept";
 pub(crate) const OFFER_DISMISS_KEPT_ID: &str = "tree-dismiss-kept";
+/// The second press of "Apply to them too", under the names of the rows that need one.
+pub(crate) const OFFER_APPLY_NAMED_ID: &str = "tree-apply-kept-named";
 
 /// What the toast says after the explicit apply. Nothing changes for a row the reviewer decided
 /// again, merged or held since the group decision, and the message says so rather than "0 rows".
@@ -720,13 +848,27 @@ pub(super) fn UndoDock(
 fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
     let sentence = kept_own_sentence(offer.count);
     let id = offer.decision_id.clone();
+    let named_id = offer.decision_id.clone();
+    let named = !offer.major.is_empty();
+    // Which decision's critical, high and unsure rows are listed under the bar.
+    let mut listed = use_signal(|| Option::<String>::None);
+    let open = named && listed.read().as_deref() == Some(offer.decision_id.as_str());
     rsx! {
         div { class: "pane-undo tree-kept-offer", role: "status",
             span { class: "pane-undo-msg", title: "{sentence} The group decision did not change them.", "{sentence} The group decision did not change them." }
             button {
                 class: "btn-edit-sm",
                 id: "{OFFER_APPLY_KEPT_ID}",
-                onclick: move |_| on_apply.call(id.clone()),
+                "data-control": OFFER_APPLY_KEPT_ID,
+                "aria-expanded": named.then(|| open.to_string()),
+                onclick: move |_| {
+                    // A critical, high or unsure row is named before its decision is replaced.
+                    if named {
+                        listed.set((!open).then(|| id.clone()));
+                    } else {
+                        on_apply.call(id.clone());
+                    }
+                },
                 "Apply to them too"
             }
             button {
@@ -734,6 +876,26 @@ fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callba
                 id: "{OFFER_DISMISS_KEPT_ID}",
                 onclick: move |_| on_dismiss.call(()),
                 "Keep their own"
+            }
+            // Over the table, not above it: the bar stays one line high, so nothing moves.
+            if open {
+                div { class: "tree-kept-names",
+                    MajorRows { rows: offer.major }
+                    div { class: "tree-kept-names-buttons",
+                        button {
+                            class: "btn-edit-sm",
+                            id: "{OFFER_APPLY_NAMED_ID}",
+                            "data-control": OFFER_APPLY_NAMED_ID,
+                            onclick: move |_| on_apply.call(named_id.clone()),
+                            if offer.count == 1 { "Replace its decision" } else { "Replace all {thousands(offer.count)} decisions" }
+                        }
+                        button {
+                            class: "btn-edit-sm",
+                            onclick: move |_| listed.set(None),
+                            "Cancel"
+                        }
+                    }
+                }
             }
         }
     }
@@ -748,6 +910,9 @@ const BATCH_BUTTONS: [(TriageState, &str); 4] = [
 ];
 
 /// What a batch leaves out, from the node's own counts (the prompt gives the exact plan).
+///
+/// A held row is left out unless it is critical, high or unsure and has no decision yet: those a
+/// group decision covers (#611), and the prompt names each of them (found.md 47).
 fn batch_note(outliers: usize, held: usize) -> String {
     let mut parts = Vec::new();
     if outliers > 0 {
@@ -764,7 +929,7 @@ fn batch_note(outliers: usize, held: usize) -> String {
     }
     if held > 0 {
         parts.push(format!(
-            "{} held {} always excluded",
+            "{} held {} listed in the prompt or left out",
             thousands(held),
             if held == 1 { "row is" } else { "rows are" }
         ));
@@ -827,6 +992,9 @@ fn TreePromptView(
                     }
                     label { class: "rule-modal-label", "{heading}" }
                     p { class: "batch-sentence", "{sentence}" }
+                    if !plan.major.is_empty() {
+                        MajorRows { rows: plan.major.clone() }
+                    }
                     ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
                     if let Some(error) = error {
                         p { class: "batch-error", role: "alert", "{error}" }
@@ -845,6 +1013,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Edit the summary of this node" }
                 textarea {
                     class: "addressee-input summary-input",
+                    "data-control": PROMPT_TEXT,
                     rows: "6",
                     autofocus: true,
                     value: "{text}",
@@ -912,6 +1081,29 @@ fn TreePromptView(
     }
 }
 
+/// The critical, high and unsure rows a group decision writes, each by name (#1624).
+#[component]
+fn MajorRows(rows: Vec<camerata_ui_core::tree::unshown::MajorRow>) -> Element {
+    let n = rows.len();
+    rsx! {
+        div { class: "batch-major", "data-control": "batch-major",
+            p { class: "batch-major-count",
+                if n == 1 { "1 of them is critical, high or unsure:" } else { "{thousands(n)} of them are critical, high or unsure:" }
+            }
+            ul {
+                for row in rows {
+                    li { key: "{row.site_key}", title: "{row.headline}",
+                        span { class: "tree-badge tree-badge-{camerata_ui_core::tree::severity_badge(&row.severity)}",
+                            "{camerata_ui_core::tree::severity_label(&row.severity)}"
+                        }
+                        " {row.rule_id} at {row.place}: {row.headline}"
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The reason field: pre-focused, Enter commits, Esc cancels, and a letter typed here is never
 /// read as a decision.
 #[component]
@@ -925,6 +1117,7 @@ fn ReasonField(
     rsx! {
         textarea {
             class: "addressee-input queue-reason-input",
+            "data-control": PROMPT_REASON,
             rows: "2",
             placeholder: "{placeholder}",
             value: "{reason}",
@@ -959,6 +1152,7 @@ fn PromptButtons(
         div { class: "queue-prompt-actions",
             button {
                 class: "btn-run queue-prompt-commit",
+                "data-control": PROMPT_COMMIT,
                 disabled: commit_disabled,
                 onclick: move |_| on_commit.call(()),
                 "Commit \u{2192}"
@@ -1031,28 +1225,51 @@ pub(crate) fn TreeHost(
     audited_shas: ReadSignal<BTreeMap<String, String>>,
 ) -> Element {
     let api = use_context::<ReviewApi>();
-    let refresh = try_use_context::<ShellRefresh>();
+    // The page's count of writes; a table mounted alone counts its own.
+    let own_count = use_signal(|| 0u32);
+    let refresh = try_use_context::<ShellRefresh>().unwrap_or(ShellRefresh(own_count));
     let door = try_use_context::<DoorRequest>();
     let lanes = try_use_context::<super::review_shell::LaneControl>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let epoch = use_hook(std::time::Instant::now);
+    // The Inspection page's: which button is on, what the shell shares, and the table's state,
+    // which the page holds so a look at another button and back finds it as it was (#1624). A
+    // table mounted alone has none of them and keeps its own state.
+    let control = try_use_context::<super::one_table::ViewControl>();
+    let page = try_use_context::<super::one_table::ReviewPage>();
+    let of = try_use_context::<super::review_shell::ShownInspection>()
+        .map(|o| o.0)
+        .unwrap_or_default();
+    let mut kept = use_hook(|| {
+        let kept = try_consume_context::<super::one_table::KeptTable>()
+            .unwrap_or_else(super::one_table::KeptTable::new);
+        // The page's buttons above it: the table is over the rows of the Queue.
+        kept.take_up(
+            &of,
+            control.map(|_| camerata_ui_core::triage::KindSurface::Queue),
+        );
+        kept
+    });
+    use_hook(|| kept.mounted.set(true));
+    use_drop(move || kept.mounted.set(false));
+    let epoch = kept.epoch;
     // THE REVIEW TIMER (INTERNAL ONLY, #1544): the results view's one timer, the one the Flat view
     // feeds. `None` where the lane is mounted without it (the review lanes on their own).
     let review = try_use_context::<super::review::ReviewHandle>();
 
-    let mut loaded_tree = use_signal(|| Option::<TreeView>::None);
+    let mut loaded_tree = kept.tree;
+    let mut reads_done = kept.reads;
     let mut tree_error = use_signal(|| Option::<String>::None);
     let mut tree_loading = use_signal(|| true);
-    let mut state = use_signal(TreeState::default);
+    let mut state = kept.state;
     let narrowed = use_memo(move || !state.read().view.is_default());
     super::export_gate::use_narrowed_table("tree", narrowed);
     let mut focus = use_signal(|| PaneFocus::Elsewhere);
-    let mut prompt = use_signal(|| Option::<TreePrompt>::None);
-    let mut undo = use_signal(|| Option::<TreeUndo>::None);
-    let mut kept_offer = use_signal(|| Option::<KeptOffer>::None);
+    let mut prompt = kept.prompt;
+    let mut undo = kept.undo;
+    let mut kept_offer = kept.kept_offer;
     // The row a reviewer left by a jump to another finding (#1137), for the "Back to" control.
-    let mut jump_origin = use_signal(|| Option::<camerata_ui_core::tree::jump::JumpOrigin>::None);
-    let mut now_ms = use_signal(|| 0u64);
+    let mut jump_origin = kept.jump_origin;
+    let mut now_ms = use_signal(|| crate::cockpit::undo_clock::now_ms(epoch));
 
     let index = use_memo(move || {
         Rc::new(
@@ -1064,13 +1281,64 @@ pub(crate) fn TreeHost(
         )
     });
 
+    // The same tree as the table draws it: without what belongs under another button of the page.
+    // The reads go by `index`, which has every group; the cursor, the group rows and their
+    // numbers go by this one.
+    // Not the whole state: a move of the cursor changes neither the rows nor what they are counted
+    // under, and the counts walk every row read.
+    let rows_read = use_memo(move || {
+        let st = state.read();
+        (st.loaded.stamp(), st.view.surface, st.feed.pending())
+    });
+    let view = use_memo(move || state.read().view.clone());
+    let drawn = use_memo(move || {
+        let _ = rows_read.read();
+        let st = state.peek();
+        if st.view.surface.is_none() {
+            return index.read().clone();
+        }
+        Rc::new(camerata_ui_core::tree::facets::index_over(
+            &index.read(),
+            &st,
+        ))
+    });
+    // The Queue button's number is the rows the table is over, once they are all read.
+    use_effect(move || {
+        let _ = rows_read.read();
+        let total = camerata_ui_core::tree::facets::total_over(&index.read(), &state.peek());
+        if let (Some(mut c), Some(total)) = (control, total) {
+            if *c.queue_rows.peek() != Some(total) {
+                c.queue_rows.set(Some(total));
+            }
+        }
+    });
+    let sample = page::use_sample(api.clone(), Some(refresh), page);
+    let escalation = page::use_escalation(api.clone(), Some(refresh), page, state);
+    let waiting = try_use_context::<super::one_table::Waiting>();
+    let page_writes = writes::PageWrites {
+        kept,
+        of,
+        refresh,
+        toasts,
+        review: review.clone(),
+        waiting: waiting.clone(),
+    };
+    let has_rows = use_memo(move || !drawn.read().is_empty());
+    page::use_kept_scroll(kept.scroll, has_rows);
+    use_effect(move || {
+        if has_rows() && *kept.wants_keyboard.read() {
+            kept.wants_keyboard.set(false);
+            super::viewer::focus_element_in_place(TREE_REGION_ID);
+        }
+    });
+
     // The order the draft saved (#1588), read when the lane mounts and again when the draft or
     // the Flat view lane changes it.
     let link = try_use_context::<table_extras::ReviewLink>();
     use_effect(move || {
         if let Some(order) = table_extras::saved_order(link) {
             if state.peek().order != order {
-                let idx = index.peek().clone();
+                let idx = drawn.peek().clone();
                 state.write().set_order(&idx, order);
             }
         }
@@ -1099,10 +1367,25 @@ pub(crate) fn TreeHost(
                         // Closed sub-groups whose node changed are read again; the others are
                         // left alone (a decision must not cost a read of every group).
                         let before = index.peek().clone();
-                        state
-                            .write()
-                            .mark_changed_stale(&before, &TreeIndex::new(&t));
+                        let another = loaded_tree
+                            .peek()
+                            .as_ref()
+                            .is_some_and(|b| b.run_id != t.run_id);
+                        if another && control.is_some() {
+                            // A new inspection: its rows are other rows.
+                            let fresh = state.peek().for_another_run();
+                            state.set(fresh);
+                            prompt.set(None);
+                            undo.set(None);
+                            kept_offer.set(None);
+                            jump_origin.set(None);
+                        } else {
+                            state
+                                .write()
+                                .mark_changed_stale(&before, &TreeIndex::new(&t));
+                        }
                         loaded_tree.set(Some(t));
+                        reads_done += 1;
                         tree_error.set(None);
                     }
                     Err(e) => tree_error.set(Some(e.message)),
@@ -1111,7 +1394,13 @@ pub(crate) fn TreeHost(
             });
         }
     });
-    use_hook(|| reload_tree.call(()));
+    // Back from another button the page is read again: another window may have decided meanwhile.
+    let back = use_hook(|| kept.tree.peek().is_some());
+    use_hook(|| {
+        if !back {
+            reload_tree.call(());
+        }
+    });
 
     // Read what the state asks for, one page per request. A read has a time limit, and a reader
     // that finishes frees its place in the feed and takes the next first-page read, so no more
@@ -1145,26 +1434,49 @@ pub(crate) fn TreeHost(
         }
         fetch.call(requests);
     });
-    // The shell's count of writes as this lane last answered it.
-    let mut answered = use_signal(|| refresh.map_or(0, |r| *r.0.peek()));
-    // After a write of this lane: its own reads and the shell's counts.
-    let after_write = use_callback(move |()| {
-        reread.call(());
-        if let Some(mut r) = refresh {
-            let next = *r.0.peek() + 1;
-            answered.set(next);
-            r.0.set(next);
+    // The page's count of writes as this table last answered it. A write of the table goes up
+    // there too, and so does a change made outside it (an export that was refused may have
+    // recorded holds, #559): whatever went up while another button was on is read on the way back.
+    let mut answered = kept.answered;
+    use_hook(|| {
+        if answered.peek().is_none() {
+            answered.set(Some(*refresh.0.peek()));
         }
     });
-    // A change made outside the lane (an export that was refused may have recorded holds, #559):
-    // the rows held here were read before it, so they are read again too.
+    let after_write = use_callback({
+        let writes = page_writes.clone();
+        move |()| writes.changed()
+    });
     use_effect(move || {
-        let Some(now) = refresh.map(|r| *r.0.read()) else {
+        let now = *refresh.0.read();
+        if Some(now) != *answered.peek() {
+            answered.set(Some(now));
+            reread.call(());
+        }
+    });
+    use_effect({
+        let writes = page_writes.clone();
+        move || {
+            if back {
+                writes.changed();
+            }
+        }
+    });
+    // The rows whose decision the server has not taken yet say so.
+    use_effect(move || {
+        let Some(waiting) = waiting.as_ref() else {
             return;
         };
-        if now != *answered.peek() {
-            answered.set(now);
-            reread.call(());
+        let _ = waiting.changed.read();
+        let rows = waiting.store.rows();
+        if state.peek().would_show_waiting(&rows) {
+            let decided = |key: &str| waiting.store.decided(key);
+            if state.write().show_waiting(&rows, decided) {
+                let idx = index.peek().clone();
+                let requests =
+                    camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
+                fetch.call(requests);
+            }
         }
     });
 
@@ -1272,8 +1584,9 @@ pub(crate) fn TreeHost(
 
     // `O` and `B`: the code viewer and the stacked view, reused from the flat Queue.
     let loaded_sites = use_memo(move || {
+        let _ = rows_read.read();
         state
-            .read()
+            .peek()
             .loaded
             .iter()
             .flat_map(|(node, l)| l.rows.iter().map(move |r| (node.clone(), r.clone())))
@@ -1298,8 +1611,17 @@ pub(crate) fn TreeHost(
             let Some(wanted) = door.0.read().clone() else {
                 return;
             };
-            // A door to another lane (an Engine Check card) is that lane's to take.
+            // A door to an Engine Check card: on the page the filter goes on, and the cards beside
+            // the table take the door. (On the old screens it is that lane's to take.)
             if wanted.lane() != camerata_ui_core::tree::shell::Lane::Tree {
+                let on = state.peek().view.engine_check.is_some();
+                if let (Some(keys), false, true) = (sample.read().clone(), on, page.is_some()) {
+                    let view = camerata_ui_core::tree::views::ViewState {
+                        engine_check: Some(keys),
+                        ..state.peek().view.cleared()
+                    };
+                    state.write().set_view(view);
+                }
                 return;
             }
             if loaded_tree.read().is_none() {
@@ -1311,6 +1633,14 @@ pub(crate) fn TreeHost(
                 let idx = index.peek().clone();
                 match wanted {
                     Door::Node { id } => {
+                        // The cards give the side pane back to the group.
+                        if state.peek().view.engine_check.is_some() {
+                            let view = camerata_ui_core::tree::views::ViewState {
+                                engine_check: None,
+                                ..state.peek().view.clone()
+                            };
+                            state.write().set_view(view);
+                        }
                         let requests = state.write().open_path(&idx, &id);
                         state.write().focus_node(&id);
                         fetch.call(requests);
@@ -1341,6 +1671,14 @@ pub(crate) fn TreeHost(
                             // No row to go back from: the control must not stay.
                             jump_origin.set(None);
                             toast.call((fail.kind, fail.message));
+                            // The row is on another button's list: go there.
+                            if let (Some(mut c), Some(surface)) = (control, fail.elsewhere) {
+                                c.view.set(
+                                    camerata_ui_core::inspection_views::InspectionView::of_surface(
+                                        surface,
+                                    ),
+                                );
+                            }
                         }
                     }
                 }
@@ -1349,9 +1687,17 @@ pub(crate) fn TreeHost(
         }
     });
 
+    let open_run = loaded_tree
+        .read()
+        .as_ref()
+        .is_some_and(|t| !t.run_id.is_empty());
     let status = if loaded_tree.read().is_some() {
-        if index.read().is_empty() {
-            TreeStatus::Empty
+        if drawn.read().is_empty() {
+            if open_run {
+                TreeStatus::NoRows
+            } else {
+                TreeStatus::Empty
+            }
         } else if let Some(message) = tree_error.read().clone() {
             TreeStatus::Failed(message)
         } else {
@@ -1386,10 +1732,10 @@ pub(crate) fn TreeHost(
             false
         },
     );
-    let mut saving = use_signal(after_decision::Saving::default);
+    let mut saving = kept.saving;
     let decide_site = use_callback({
         let api = api.clone();
-        let review = review.clone();
+        let page_writes = page_writes.clone();
         move |(node, key, st, reason): (String, String, TriageState, String)| {
             if refuses.call((node.clone(), key.clone(), st)) {
                 return;
@@ -1406,8 +1752,8 @@ pub(crate) fn TreeHost(
             let row = state.peek().site(&node, &key).cloned();
             let run = run_id();
             let api = api.clone();
-            let review = review.clone();
-            spawn(async move {
+            let writes = page_writes.clone();
+            page_writes.run(async move {
                 let answer = super::site_detail::post_ruling(
                     &*api.writes,
                     row.as_ref(),
@@ -1417,14 +1763,16 @@ pub(crate) fn TreeHost(
                     &run,
                 )
                 .await;
-                saving.write().done(&key);
+                if writes.here() {
+                    saving.write().done(&key);
+                }
                 match answer {
-                    Ok((decision, note)) => {
+                    Ok((decision, note)) if writes.here() => {
                         // The row says so now, and leaves a tab it is not under any more, so the
                         // next key cannot find it while the pages are read again.
                         state.write().row_decided(&key, &decision);
-                        if let (Some(review), Some(row)) = (review.as_ref(), row.as_ref()) {
-                            review.decided_rows(&[timing::site_row_ref(row)]);
+                        if let Some(row) = row.as_ref() {
+                            writes.timed(&[timing::site_row_ref(row)]);
                         }
                         undo.set(Some(
                             TreeUndo::for_site(
@@ -1435,21 +1783,17 @@ pub(crate) fn TreeHost(
                             .with_note(note)
                             .with_timed_rows(vec![key.clone()], Vec::new()),
                         ));
-                        prompt.set(None);
-                        let _ = node;
-                        after_write.call(());
+                        writes.close_prompt(&key);
+                        writes.changed();
                     }
+                    Ok(_) => writes.changed(),
                     Err(message) => {
-                        // The row's stale decision changed since it was read: read the lane
-                        // again, or every press sends the same out-of-date `replaces` (#798).
+                        // The row's decision changed since it was read: read the lane again, or
+                        // every press sends the same out-of-date `replaces` (#798).
                         if camerata_ui_core::edits::replaces::read_again_after(&message) {
-                            after_write.call(());
+                            writes.changed();
                         }
-                        if let Some(TreePrompt::Site { error, .. }) = prompt.write().as_mut() {
-                            *error = Some(message);
-                        } else {
-                            toast.call((crate::toast::ToastKind::Error, message));
-                        }
+                        writes.prompt_failed(&key, &row_place(row.as_ref()), &message);
                     }
                 }
             });
@@ -1460,7 +1804,7 @@ pub(crate) fn TreeHost(
     // end when any of them replaced an earlier decision (#798). The undo bar is the last row's.
     let decide_rows = use_callback({
         let api = api.clone();
-        let review = review.clone();
+        let page_writes = page_writes.clone();
         move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
             let with_rows: Vec<(Option<SiteRow>, String)> = rows
                 .iter()
@@ -1468,21 +1812,19 @@ pub(crate) fn TreeHost(
                 .collect();
             let run = run_id();
             let api = api.clone();
-            let review = review.clone();
-            spawn(async move {
+            let writes = page_writes.clone();
+            page_writes.run(async move {
                 let done =
                     super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
                         .await;
                 // The checked cards are one decision event: its time is split across them.
-                if let Some(review) = review.as_ref() {
-                    let timed: Vec<_> = with_rows
-                        .iter()
-                        .filter(|(_, key)| done.decided_keys.contains(key))
-                        .filter_map(|(row, _)| row.as_ref().map(timing::site_row_ref))
-                        .collect();
-                    review.decided_rows(&timed);
-                }
-                if let Some((decision, note)) = done.last.clone() {
+                let timed: Vec<_> = with_rows
+                    .iter()
+                    .filter(|(_, key)| done.decided_keys.contains(key))
+                    .filter_map(|(row, _)| row.as_ref().map(timing::site_row_ref))
+                    .collect();
+                writes.timed(&timed);
+                if let Some((decision, note)) = done.last.clone().filter(|_| writes.here()) {
                     let last_key = done.decided_keys.last().cloned().into_iter().collect();
                     undo.set(Some(
                         TreeUndo::for_site(
@@ -1493,15 +1835,15 @@ pub(crate) fn TreeHost(
                         .with_note(note)
                         .with_timed_rows(last_key, Vec::new()),
                     ));
-                    after_write.call(());
-                } else if done.reads_again() {
-                    after_write.call(());
+                }
+                if done.last.is_some() || done.reads_again() {
+                    writes.changed();
                 }
                 if let Some(text) = done.replaced_toast(st) {
-                    toast.call((crate::toast::ToastKind::Info, text));
+                    writes.toast(crate::toast::ToastKind::Info, text);
                 }
                 for message in done.refused {
-                    toast.call((crate::toast::ToastKind::Error, message));
+                    writes.failed("The checked rows", &message);
                 }
             });
         }
@@ -1536,11 +1878,16 @@ pub(crate) fn TreeHost(
     // the prompt with its sentence.
     let open_batch = use_callback({
         let api = api.clone();
-        move |(node, st): (String, TriageState)| {
+        move |(node, st, now): (String, TriageState, bool)| {
             let Some(decision) = decision_state_for(st) else {
                 return;
             };
-            let idx = index.peek().clone();
+            let decision = if now {
+                camerata_api_types::decisions::DecisionState::TechDebtNow
+            } else {
+                decision
+            };
+            let idx = drawn.peek().clone();
             let Some(view) = idx.node(&node).cloned() else {
                 return;
             };
@@ -1561,7 +1908,7 @@ pub(crate) fn TreeHost(
                 let progress_node = node.clone();
                 let ticked = state.peek().ticked.clone();
                 let view = state.peek().view.clone();
-                let planned = plan_batch_in_view(
+                let planned = plan_batch_with_rows(
                     &*api.reads,
                     &node,
                     &decision,
@@ -1588,6 +1935,38 @@ pub(crate) fn TreeHost(
                 {
                     return;
                 }
+                // A critical, high or unsure row is never decided unseen: the first press on a
+                // group with one that is not on the table shows it and decides nothing.
+                let planned = match planned {
+                    Ok((plan, rows)) => {
+                        let idx = drawn.peek().clone();
+                        let hidden: Vec<SiteRow> =
+                            unshown::unshown(&idx, &state.peek(), &rows, &plan)
+                                .into_iter()
+                                .cloned()
+                                .collect();
+                        // A list without groups shows no group: the press shows it first (#1624).
+                        let in_groups = state.peek().order.grouped();
+                        if !hidden.is_empty() || !in_groups {
+                            let refs: Vec<&SiteRow> = hidden.iter().collect();
+                            let requests = unshown::show(&mut state.write(), &idx, &node, &refs);
+                            if !in_groups {
+                                table_extras::save_order(link, state.peek().order);
+                            }
+                            fetch.call(requests);
+                            prompt.set(None);
+                            let line = if in_groups {
+                                unshown::unshown_line(hidden.len())
+                            } else {
+                                unshown::GROUP_SHOWN_FIRST.to_string()
+                            };
+                            toast.call((crate::toast::ToastKind::Info, line));
+                            return;
+                        }
+                        Ok(plan)
+                    }
+                    Err(message) => Err(message),
+                };
                 match planned {
                     Ok(plan) => prompt.set(Some(TreePrompt::Batch {
                         node,
@@ -1719,7 +2098,7 @@ pub(crate) fn TreeHost(
 
     let commit = use_callback({
         let api = api.clone();
-        let review = review.clone();
+        let page_writes = page_writes.clone();
         move |()| {
             let current = prompt.peek().clone();
             match current {
@@ -1728,14 +2107,28 @@ pub(crate) fn TreeHost(
                     state: st,
                     plan,
                     reason,
-                    ruling,
                     ..
                 }) => {
+                    let sent = GroupSent::Decision(st, reason.clone());
+                    if !page_writes.begins(&node, sent) {
+                        return;
+                    }
                     let api = api.clone();
                     let run = run_id();
-                    let review = review.clone();
-                    spawn(async move {
-                        match commit_batch_partial(&*api.writes, &plan, &reason, &run).await {
+                    let place = place_label(&drawn.peek(), &node);
+                    let writes = page_writes.clone();
+                    page_writes.run(async move {
+                        let done = commit_batch_partial(&*api.writes, &plan, &reason, &run).await;
+                        if !writes.here() {
+                            writes.changed();
+                            if let Err(failure) = done {
+                                writes.failed(&place, &failure.message);
+                            }
+                            return;
+                        }
+                        saving.write().done(&node);
+                        let unanswered = done.as_ref().is_err_and(|f| f.unanswered);
+                        match done {
                             Ok((recorded, also)) => {
                                 let decision_id = recorded.decision.id.clone();
                                 // The rows the record and the head's own record decided: one
@@ -1747,11 +2140,9 @@ pub(crate) fn TreeHost(
                                 } else {
                                     timing::head_keys(&plan)
                                 };
-                                if let Some(review) = review.as_ref() {
-                                    let mut keys = record_rows.clone();
-                                    keys.extend(head_rows.iter().cloned());
-                                    review.decided_rows(&timing::rows_of_keys(&plan, &keys));
-                                }
+                                let mut keys = record_rows.clone();
+                                keys.extend(head_rows.iter().cloned());
+                                writes.timed(&timing::rows_of_keys(&plan, &keys));
                                 let kept = camerata_ui_core::tree::batch::kept_own_to_offer(
                                     &recorded.decision,
                                     &plan,
@@ -1763,6 +2154,7 @@ pub(crate) fn TreeHost(
                                 kept_offer.set(offer.then(|| KeptOffer {
                                     decision_id: decision_id.clone(),
                                     count: kept.len(),
+                                    major: camerata_ui_core::tree::batch::major_among(&plan, &kept),
                                     rows: timing::rows_of_keys(&plan, &kept),
                                 }));
                                 undo.set(Some(
@@ -1782,17 +2174,15 @@ pub(crate) fn TreeHost(
                                     .with_timed_rows(record_rows, head_rows),
                                 ));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
-                                prompt.set(None);
-                                after_write.call(());
+                                writes.close_prompt(&node);
+                                writes.changed();
                             }
                             // The head's own record stands: close the prompt (a second press
                             // would write it again), arm Undo for it and refresh the screen.
                             Err(failure) if failure.head_written.is_some() => {
                                 let head_id = failure.head_written.unwrap_or_default();
                                 let head_rows = timing::head_keys(&plan);
-                                if let Some(review) = review.as_ref() {
-                                    review.decided_rows(&timing::rows_of_keys(&plan, &head_rows));
-                                }
+                                writes.timed(&timing::rows_of_keys(&plan, &head_rows));
                                 undo.set(Some(
                                     TreeUndo::for_site(
                                         &head_id,
@@ -1801,9 +2191,13 @@ pub(crate) fn TreeHost(
                                     )
                                     .with_timed_rows(head_rows, Vec::new()),
                                 ));
-                                prompt.set(None);
-                                toast.call((crate::toast::ToastKind::Error, failure.message));
-                                after_write.call(());
+                                writes.close_prompt(&node);
+                                writes.failed(&place, &failure.message);
+                                if unanswered {
+                                    writes.read_when_answered(&*api.reads).await;
+                                } else {
+                                    writes.changed();
+                                }
                             }
                             // The place changed under the screen (#1215): say so, close the
                             // prompt (its plan is out of date) and read the tree again.
@@ -1812,18 +2206,20 @@ pub(crate) fn TreeHost(
                                     &failure.message,
                                 ) =>
                             {
-                                prompt.set(None);
-                                toast.call((crate::toast::ToastKind::Error, failure.message));
-                                after_write.call(());
+                                writes.close_prompt(&node);
+                                writes.failed(&place, &failure.message);
+                                writes.changed();
                             }
-                            Err(failure) => prompt.set(Some(TreePrompt::Batch {
-                                node,
-                                state: st,
-                                plan,
-                                reason,
-                                error: Some(failure.message),
-                                ruling,
-                            })),
+                            // Nobody knows whether it was stored. The table is read again as soon
+                            // as the server answers, and shows it if it was.
+                            Err(failure) if unanswered => {
+                                let message = format!("{} {GROUP_NOT_ANSWERED}", failure.message);
+                                writes.prompt_failed(&node, &place, &message);
+                                writes.read_when_answered(&*api.reads).await;
+                            }
+                            Err(failure) => {
+                                writes.prompt_failed(&node, &place, &failure.message);
+                            }
                         }
                     });
                 }
@@ -1834,26 +2230,22 @@ pub(crate) fn TreeHost(
                     let Some(view) = idx.node(&node).cloned() else {
                         return;
                     };
+                    if !page_writes.begins(&node, GroupSent::Text(text.clone())) {
+                        return;
+                    }
                     let api = api.clone();
                     let run = run_id();
-                    spawn(async move {
-                        match commit_summary(&*api.writes, &view, &text, &reason, &run).await {
-                            Ok(()) => {
-                                prompt.set(None);
-                                toast.call((
-                                    crate::toast::ToastKind::Info,
-                                    "Summary saved. It replaces the model's summary in the review and the exports."
-                                        .to_string(),
-                                ));
-                                after_write.call(());
-                            }
-                            Err(message) => prompt.set(Some(TreePrompt::Summary {
-                                node,
-                                text,
-                                reason,
-                                error: Some(message),
-                            })),
-                        }
+                    let writes = page_writes.clone();
+                    page_writes.run(async move {
+                        let saved = commit_summary(&*api.writes, &view, &text, &reason, &run).await;
+                        writes.text_saved(
+                            &node,
+                            &view.label,
+                            saved,
+                            "Summary saved. It replaces the model's summary in the review and the exports.",
+                            &*api.reads,
+                        )
+                        .await;
                     });
                 }
                 Some(TreePrompt::Why {
@@ -1867,37 +2259,28 @@ pub(crate) fn TreeHost(
                     let Some(view) = idx.node(&node).cloned() else {
                         return;
                     };
+                    if !page_writes.begins(&node, GroupSent::Text(text.clone())) {
+                        return;
+                    }
                     let api = api.clone();
                     let run = run_id();
-                    spawn(async move {
+                    let writes = page_writes.clone();
+                    page_writes.run(async move {
                         let sent = match camerata_ui_core::tree::batch::why_edit_request(
                             &view, field, &text, &reason, &run,
                         ) {
-                            Ok(req) => api
-                                .writes
-                                .post_edit(req)
-                                .await
-                                .map(|_| ())
-                                .map_err(|e| e.message),
-                            Err(e) => Err(e.message().to_string()),
+                            Ok(req) => api.writes.post_edit(req).await.map(|_| ()),
+                            Err(e) => Err(ReviewSourceError::refused(e.message())),
                         };
-                        match sent {
-                            Ok(()) => {
-                                prompt.set(None);
-                                toast.call((
-                                    crate::toast::ToastKind::Info,
-                                    "Saved. The client workbook reads your text.".to_string(),
-                                ));
-                                after_write.call(());
-                            }
-                            Err(message) => prompt.set(Some(TreePrompt::Why {
-                                node,
-                                field,
-                                text,
-                                reason,
-                                error: Some(message),
-                            })),
-                        }
+                        writes
+                            .text_saved(
+                                &node,
+                                &view.label,
+                                sent,
+                                "Saved. The client workbook reads your text.",
+                                &*api.reads,
+                            )
+                            .await;
                     });
                 }
                 Some(TreePrompt::Site {
@@ -1927,13 +2310,25 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // The Engine Check cards have the side pane.
+    let checking = use_memo(move || state.read().view.engine_check.is_some());
     let on_key = use_callback(move |(key, mods): (String, KeyMods)| {
-        let idx = index.peek().clone();
+        let idx = drawn.peek().clone();
         let kind = state.peek().cursor_kind();
         // `1` to `5` switch lanes while the tree's own region has focus (no text field does).
         if *focus.peek() == PaneFocus::Cursor {
+            let claimed = mods.ctrl || mods.alt || mods.meta;
+            // `1` to `6` press the page's buttons; on the old screens they switch lanes.
+            if let Some(c) = control {
+                let counts = *c.counts.peek();
+                if let Some(next) =
+                    camerata_ui_core::inspection_views::view_for_key(&key, claimed, false, &counts)
+                {
+                    super::one_table::press_view_button(c, next);
+                    return;
+                }
+            }
             if let Some(mut lanes) = lanes {
-                let claimed = mods.ctrl || mods.alt || mods.meta;
                 if let Some(next) = lane_for_key(&key, claimed, false) {
                     lanes.0.set(next);
                     return;
@@ -1946,6 +2341,14 @@ pub(crate) fn TreeHost(
                 if detail.chord(&key, &row, &ctx) {
                     return;
                 }
+            }
+        }
+        // `S` opens the settings above the table.
+        let plain = !(mods.ctrl || mods.alt || mods.meta);
+        if let (Some(mut page), true) = (page, *focus.peek() == PaneFocus::Cursor && plain) {
+            if key.eq_ignore_ascii_case("s") {
+                page.settings_open.set(true);
+                return;
             }
         }
         let Some(cmd) = tree_command(*focus.peek(), &key, mods, kind) else {
@@ -1974,7 +2377,7 @@ pub(crate) fn TreeHost(
             }
             TreeCommand::BatchPrompt(st) => {
                 if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
-                    open_batch.call((id, st));
+                    open_batch.call((id, st, false));
                 }
             }
             TreeCommand::Site(PaneCommand::Dispose(st) | PaneCommand::PromptFor(st))
@@ -2003,6 +2406,12 @@ pub(crate) fn TreeHost(
                     open_summary(&idx, &id, prompt);
                 }
             }
+            TreeCommand::Detail(_) if *checking.peek() => {
+                toast.call((
+                    crate::toast::ToastKind::Info,
+                    FORM_NEEDS_THE_PANE.to_string(),
+                ));
+            }
             TreeCommand::Detail(key) => {
                 if let Some((row, ctx)) = cursor_site() {
                     detail.open(key, &row, &ctx);
@@ -2021,7 +2430,7 @@ pub(crate) fn TreeHost(
     let on_toggle = use_callback({
         let review = review.clone();
         move |id: String| {
-            let idx = index.peek().clone();
+            let idx = drawn.peek().clone();
             if state.peek().is_open(&id) {
                 state.write().close_node(&idx, &id);
             } else {
@@ -2035,7 +2444,7 @@ pub(crate) fn TreeHost(
 
     let on_undo = use_callback({
         let api = api.clone();
-        let review = review.clone();
+        let page_writes = page_writes.clone();
         move |()| {
             let Some(entry) = undo.peek().clone() else {
                 return;
@@ -2056,14 +2465,21 @@ pub(crate) fn TreeHost(
             super::viewer::focus_element(TREE_REGION_ID);
             let armed = entry.armed_at_ms;
             let api = api.clone();
-            let review = review.clone();
-            spawn(async move {
-                match revoke_undo(&*api.writes, &entry).await {
+            let writes = page_writes.clone();
+            page_writes.run(async move {
+                let done = revoke_undo(&*api.writes, &entry).await;
+                if !writes.here() {
+                    writes.changed();
+                    if let Err(failure) = done {
+                        writes.failed("Undo", &failure.message);
+                    }
+                    return;
+                }
+                let unanswered = done.as_ref().is_err_and(|f| f.unanswered);
+                match done {
                     Ok(()) => {
                         // Undone rows are no longer reviewed, as in the Flat view.
-                        if let Some(review) = review.as_ref() {
-                            review.undone(&entry.all_timed_rows());
-                        }
+                        writes.untimed(&entry.all_timed_rows());
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
@@ -2071,7 +2487,7 @@ pub(crate) fn TreeHost(
                             cur.mark_undone();
                             undo.set(Some(cur));
                         }
-                        after_write.call(());
+                        writes.changed();
                     }
                     Err(failure) => {
                         // Half done: say which record was undone, arm Undo again for what is
@@ -2082,13 +2498,22 @@ pub(crate) fn TreeHost(
                         );
                         if let Some(dock) = left_dock {
                             // The first record is revoked: its rows are no longer reviewed.
-                            if let Some(review) = review.as_ref() {
-                                review.undone(&entry.timed_rows);
-                            }
+                            writes.untimed(&entry.timed_rows);
                             undo.set(Some(dock));
-                            after_write.call(());
+                            writes.changed();
                         }
-                        toast.call((crate::toast::ToastKind::Error, failure.message));
+                        // The record on the row is not the one this bar stands for any more.
+                        if camerata_ui_core::edits::replaces::read_again_after(&failure.message) {
+                            writes.changed();
+                        }
+                        if unanswered {
+                            let message =
+                                format!("{} {}", failure.message, writes::OUTCOME_UNKNOWN);
+                            writes.failed("Undo", &message);
+                            writes.read_when_answered(&*api.reads).await;
+                        } else {
+                            writes.failed("Undo", &failure.message);
+                        }
                     }
                 }
             });
@@ -2098,7 +2523,7 @@ pub(crate) fn TreeHost(
     // The explicit action: apply a group decision to the rows that kept their own decision.
     let on_apply_kept = use_callback({
         let api = api.clone();
-        let review = review.clone();
+        let page_writes = page_writes.clone();
         move |decision_id: String| {
             let rows = kept_offer
                 .peek()
@@ -2108,20 +2533,21 @@ pub(crate) fn TreeHost(
                 .unwrap_or_default();
             kept_offer.set(None);
             let api = api.clone();
-            let review = review.clone();
-            spawn(async move {
+            let writes = page_writes.clone();
+            page_writes.run(async move {
                 match api.writes.apply_to_kept(&decision_id).await {
                     Ok(done) => {
-                        if let Some(review) = review.as_ref() {
-                            review.decided_rows(&rows);
-                        }
-                        toast.call((
+                        writes.timed(&rows);
+                        writes.toast(
                             crate::toast::ToastKind::Info,
                             applied_message(done.inherited_count),
-                        ));
-                        after_write.call(());
+                        );
+                        writes.changed();
                     }
-                    Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
+                    Err(e) => {
+                        let place = "The rows that kept their own decision";
+                        writes.failed_or_unknown(place, &e, &*api.reads).await;
+                    }
                 }
             });
         }
@@ -2129,7 +2555,7 @@ pub(crate) fn TreeHost(
 
     // The order and Export CSV (#1588): the toolbar's select and button, and the palette's lines.
     let set_order = use_callback(move |order: camerata_ui_core::tree::order::ReviewOrder| {
-        let idx = index.peek().clone();
+        let idx = drawn.peek().clone();
         state.write().set_order(&idx, order);
         table_extras::save_order(link, order);
     });
@@ -2170,9 +2596,342 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // ── What the page's filters add (#1592) ──
+    let toggle_engine = use_callback(move |()| {
+        let view = state.peek().view.clone();
+        let engine_check = if view.engine_check.is_some() {
+            None
+        } else {
+            match sample.peek().clone() {
+                Some(keys) => Some(keys),
+                None => {
+                    toast.call((
+                        crate::toast::ToastKind::Info,
+                        "The Engine Check sample is still being read. Press again in a moment."
+                            .to_string(),
+                    ));
+                    return;
+                }
+            }
+        };
+        state
+            .write()
+            .set_view(camerata_ui_core::tree::views::ViewState {
+                engine_check,
+                ..view
+            });
+    });
+    // The sample changed under the filter (a second look was drawn): the filter follows.
+    use_effect(move || {
+        let Some(keys) = sample.read().clone() else {
+            return;
+        };
+        let view = state.peek().view.clone();
+        if view.engine_check.as_ref().is_some_and(|on| *on != keys) {
+            state
+                .write()
+                .set_view(camerata_ui_core::tree::views::ViewState {
+                    engine_check: Some(keys),
+                    ..view
+                });
+        }
+    });
+    // The cards beside the table and its cursor are on one row: the cursor asks for its card, and
+    // the card on screen takes the cursor along. What the cursor asks for stays asked until that card
+    // is on screen, and while it is, no other card takes the cursor.
+    use_effect(move || {
+        let Some(mut page) = page else { return };
+        if !checking() {
+            page.card.set(None);
+            page.wanted_card.set(None);
+            return;
+        }
+        if let Some(TreeRef::Site { key, .. }) = cursor_now() {
+            let asked = page.wanted_card.peek().is_some();
+            if asked || page.card.peek().as_ref() != Some(&key) {
+                page.wanted_card.set(Some(key));
+            }
+        }
+    });
+    use_effect(move || {
+        let Some(page) = page else { return };
+        let Some(key) = page.card.read().clone() else {
+            return;
+        };
+        let _ = loaded_sites.read().len();
+        let on_it = matches!(
+            state.peek().cursor.as_ref(),
+            Some(TreeRef::Site { key: here, .. }) if *here == key
+        );
+        if on_it || page.wanted_card.peek().is_some() {
+            return;
+        }
+        let place = loaded_sites
+            .peek()
+            .iter()
+            .find(|(_, r)| r.site_key == key)
+            .map(|(node, _)| node.clone());
+        if let Some(node) = place {
+            let idx = drawn.peek().clone();
+            let requests = state.write().open_path(&idx, &node);
+            state.write().focus_site(&node, &key);
+            fetch.call(requests);
+        }
+    });
+    let engine_chip = use_memo(move || {
+        let _ = (rows_read.read(), view.read());
+        page::engine_chip(page, &sample.read(), &state.peek())
+    });
+    let side_pane = checking().then(|| {
+        rsx! {
+            super::engine_check::EngineHost {}
+        }
+    });
+    let above_table = escalation.read().clone().map(|view| {
+        rsx! {
+            super::one_table::EscalationBar {
+                view,
+                on_settings: move |()| {
+                    if let Some(mut page) = page {
+                        page.settings_open.set(true);
+                    }
+                },
+            }
+        }
+    });
+    let needed_me = use_callback({
+        let api = api.clone();
+        let page_writes = page_writes.clone();
+        move |key: String| {
+            let row = escalation.peek().as_ref().and_then(|v| {
+                v.escalated
+                    .iter()
+                    .chain(&v.below)
+                    .find(|r| r.candidate.key == key)
+                    .cloned()
+            });
+            let Some((id, value)) = row.and_then(|r| camerata_ui_core::queue::needed_me_write(&r))
+            else {
+                return;
+            };
+            let api = api.clone();
+            let writes = page_writes.clone();
+            page_writes.run(async move {
+                match api.writes.set_needed_me(&id, value).await {
+                    Ok(_) => writes.changed(),
+                    Err(e) => writes.failed("Needed me", &e.message),
+                }
+            });
+        }
+    });
+    let side_top = match (escalation.read().as_ref(), cursor_now()) {
+        (Some(v), Some(TreeRef::Site { key, .. })) => v
+            .escalated
+            .iter()
+            .chain(&v.below)
+            .find(|r| r.candidate.key == key)
+            .cloned()
+            .map(|row| {
+                rsx! {
+                    super::one_table::EscalationWhy { row, on_needed_me: needed_me }
+                }
+            }),
+        _ => None,
+    };
+    // The palette's "first escalated row that needs a decision".
+    let needs_decision = try_use_context::<super::review_shell::NeedsDecisionRequest>();
+    use_effect({
+        let api = api.clone();
+        move || {
+            let (Some(mut request), Some(_)) = (needs_decision, page) else {
+                return;
+            };
+            if !*request.0.read() {
+                return;
+            }
+            request.0.set(false);
+            let api = api.clone();
+            spawn(async move {
+                match super::queue::read_queue(&*api.reads).await {
+                    Ok(view) => {
+                        let first = camerata_ui_core::queue::first_needing_decision(&view)
+                            .and_then(|key| {
+                                view.escalated.into_iter().find(|r| r.site.site_key == key)
+                            });
+                        match first {
+                            Some(row) => {
+                                let mut next = state.peek().view.cleared();
+                                next.chips
+                                    .insert(camerata_ui_core::tree::views::Chip::Escalated);
+                                state.write().set_view(next);
+                                if let Some(mut d) = door {
+                                    d.0.set(Some(camerata_ui_core::queue::site_door(&row)));
+                                }
+                                super::viewer::focus_element(TREE_REGION_ID);
+                            }
+                            None => toast.call((
+                                crate::toast::ToastKind::Info,
+                                "Every escalated row is decided.".to_string(),
+                            )),
+                        }
+                    }
+                    Err(message) => toast.call((crate::toast::ToastKind::Error, message)),
+                }
+            });
+        }
+    });
+
+    // ── Back to Unresolved, and the other bucket of tech debt (#1624) ──
+    let group_unresolved = use_callback({
+        let api = api.clone();
+        let page_writes = page_writes.clone();
+        move |id: String| {
+            let node = index.peek().decided_by(&id).map(|n| n.id.clone());
+            let node = node.unwrap_or_else(|| id.clone());
+            if !page_writes.begins(&node, GroupSent::TakenBack) {
+                return;
+            }
+            let api = api.clone();
+            let writes = page_writes.clone();
+            page_writes.run(async move {
+                let done = api.writes.revoke_decision(&id).await;
+                if writes.here() {
+                    saving.write().done(&node);
+                }
+                match done {
+                    Ok(_) => {
+                        if writes.here() {
+                            kept_offer.set(None);
+                        }
+                        writes.toast(
+                            crate::toast::ToastKind::Info,
+                            "The group decision is taken back. It stays in the record.",
+                        );
+                        writes.changed();
+                    }
+                    Err(e) => {
+                        let e = match e.unanswered {
+                            true => e,
+                            false => ReviewSourceError::refused(
+                                camerata_ui_core::decisions::undo_refused(&e.message),
+                            ),
+                        };
+                        writes
+                            .failed_or_unknown("The group decision", &e, &*api.reads)
+                            .await
+                    }
+                }
+            });
+        }
+    });
+    let row_unresolved = use_callback({
+        let api = api.clone();
+        let page_writes = page_writes.clone();
+        move |row: SiteRow| {
+            if saving
+                .write()
+                .begin(&row.site_key, TriageState::Unresolved)
+                .is_err()
+            {
+                return;
+            }
+            let api = api.clone();
+            let writes = page_writes.clone();
+            let idx = index.peek().clone();
+            page_writes.run(async move {
+                let store = writes.waiting.as_ref().map(|w| w.store.clone());
+                let done = page::back_to_unresolved(
+                    &*api.reads,
+                    &*api.writes,
+                    store.as_deref(),
+                    &idx,
+                    &row,
+                )
+                .await;
+                if writes.here() {
+                    saving.write().done(&row.site_key);
+                }
+                match done {
+                    Ok(_) => {
+                        // The bar of the decision that was just taken back has nothing to undo.
+                        if writes.here() {
+                            undo.set(None);
+                        }
+                        writes.untimed(std::slice::from_ref(&row.site_key));
+                        writes.toast(
+                            crate::toast::ToastKind::Info,
+                            "1 row moved to Unresolved. Its earlier decision stays in the record.",
+                        );
+                    }
+                    Err(e) => {
+                        let place = row_place(Some(&row));
+                        writes.failed_or_unknown(&place, &e, &*api.reads).await;
+                    }
+                }
+                writes.changed();
+            });
+        }
+    });
+    let debt_when = use_callback({
+        let api = api.clone();
+        let page_writes = page_writes.clone();
+        move |(row, now): (SiteRow, bool)| {
+            let Some(decision) = row.decision.clone() else {
+                return;
+            };
+            if saving
+                .write()
+                .begin(&row.site_key, TriageState::TechDebt)
+                .is_err()
+            {
+                return;
+            }
+            let state_now = if now {
+                camerata_api_types::decisions::DecisionState::TechDebtNow
+            } else {
+                camerata_api_types::decisions::DecisionState::TechDebtLater
+            };
+            let run = run_id();
+            let api = api.clone();
+            let writes = page_writes.clone();
+            page_writes.run(async move {
+                let mut req = camerata_ui_core::tree::batch::site_decision_request(
+                    &row.site_key,
+                    state_now,
+                    &decision.reason,
+                    &run,
+                );
+                req.seen_decision = Some(decision.id);
+                let answer = api.writes.post_decision(req).await;
+                if writes.here() {
+                    saving.write().done(&row.site_key);
+                }
+                match answer {
+                    Ok(done) => {
+                        if writes.here() {
+                            state.write().row_decided(&row.site_key, &done.decision);
+                            undo.set(Some(TreeUndo::for_site(
+                                &done.decision.id,
+                                TriageState::TechDebt,
+                                crate::cockpit::undo_clock::now_ms(epoch),
+                            )));
+                        }
+                        writes.changed();
+                    }
+                    Err(e) => {
+                        if camerata_ui_core::edits::replaces::read_again_after(&e.message) {
+                            writes.changed();
+                        }
+                        writes.failed(&row_place(Some(&row)), &e.message);
+                    }
+                }
+            });
+        }
+    });
+
     rsx! {
         TreeScreen {
-            index: index.read().clone(),
+            index: drawn.read().clone(),
             state: state.read().clone(),
             status,
             group_reviewed,
@@ -2238,9 +2997,20 @@ pub(crate) fn TreeHost(
             on_retry: move |()| reload_tree.call(()),
             on_batch: move |st: TriageState| {
                 if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
-                    open_batch.call((id, st));
+                    open_batch.call((id, st, false));
                 }
             },
+            on_batch_now: move |()| {
+                if let Some(TreeRef::Node(id)) = state.peek().cursor.clone() {
+                    open_batch.call((id, TriageState::TechDebt, true));
+                }
+            },
+            on_group_unresolved: group_unresolved,
+            engine_check: engine_chip(),
+            on_engine_check: toggle_engine,
+            above_table,
+            side_top,
+            side_pane,
             detail: detail.panel(),
             on_detail: move |event: DetailEvent| match event {
                 // The lane's own: a decision, the outlier tick, the viewer and the stack.
@@ -2274,6 +3044,16 @@ pub(crate) fn TreeHost(
                 DetailEvent::GoTo(key, rule_id, node_id) => goto.call((key, rule_id, node_id)),
                 DetailEvent::OpenCode => open_code.call(()),
                 DetailEvent::OpenStack => open_stack.call(()),
+                DetailEvent::BackToUnresolved => {
+                    if let Some((row, _)) = cursor_site() {
+                        row_unresolved.call(row);
+                    }
+                }
+                DetailEvent::DebtNow(now) => {
+                    if let Some((row, _)) = cursor_site() {
+                        debt_when.call((row, now));
+                    }
+                }
                 other => {
                     if let Some((row, ctx)) = cursor_site() {
                         detail.handle(other, &row, &ctx, &run_id());
@@ -2334,6 +3114,22 @@ pub(crate) fn TreeHost(
             on_undo,
         }
     }
+}
+
+/// What the group prompt adds when the server gave no answer to its decision.
+const GROUP_NOT_ANSWERED: &str = "It is not known whether the decision was stored. The table is \
+    read again as soon as the server answers: press again only if the group is still undecided.";
+
+/// A row as a message names it.
+fn row_place(row: Option<&SiteRow>) -> String {
+    row.map_or_else(|| "A row".to_string(), |r| format!("{}:{}", r.path, r.line))
+}
+
+/// A group, or a place, as a message names it.
+fn place_label(index: &TreeIndex, node: &str) -> String {
+    index
+        .node(node)
+        .map_or_else(|| "This place".to_string(), |n| n.label.clone())
 }
 
 /// Open, for the review timer, the group `cursor` is in (`timing::group_of_cursor`). Nothing
@@ -2409,6 +3205,7 @@ async fn place_rows(
 
 /// The same plan, with a count of the rows `view` hides that the decision still covers: the
 /// prompt says "including N the view hides" (#1137).
+#[cfg(test)]
 pub(crate) async fn plan_batch_in_view(
     reads: &dyn camerata_ui::review_source::ReviewSource,
     node: &str,
@@ -2417,12 +3214,29 @@ pub(crate) async fn plan_batch_in_view(
     view: &camerata_ui_core::tree::views::ViewState,
     on_page: impl FnMut(usize, usize),
 ) -> Result<BatchPlan, String> {
+    plan_batch_with_rows(reads, node, decision, ticked, view, on_page)
+        .await
+        .map(|(plan, _)| plan)
+}
+
+/// The plan and every row of the node it was made from, so the lane can ask which of them the
+/// reviewer has not been shown ([`unshown`]). A row under another button of the page is never
+/// written (#1624).
+pub(crate) async fn plan_batch_with_rows(
+    reads: &dyn camerata_ui::review_source::ReviewSource,
+    node: &str,
+    decision: &camerata_api_types::decisions::DecisionState,
+    ticked: &BTreeSet<String>,
+    view: &camerata_ui_core::tree::views::ViewState,
+    on_page: impl FnMut(usize, usize),
+) -> Result<(BatchPlan, Vec<SiteRow>), String> {
     let rows = read_all_sites(reads, node, on_page)
         .await
         .map_err(|e| e.message)?;
     let mut plan = batch_plan(node, decision, &rows, ticked);
+    camerata_ui_core::tree::batch::leave_out_other_lists(&mut plan, &rows, view);
     camerata_ui_core::tree::batch::note_hidden_by_view(&mut plan, &rows, view);
-    Ok(plan)
+    Ok((plan, rows))
 }
 
 /// Record the batch decision. Returns the id of the node record (the one the undo bar revokes).
@@ -2464,6 +3278,8 @@ pub(crate) async fn commit_batch_recorded(
 pub(crate) struct CommitFailure {
     pub message: String,
     pub head_written: Option<String>,
+    /// The server gave no answer, so the decision may be stored all the same.
+    pub unanswered: bool,
 }
 
 /// [`commit_batch_recorded`], telling a refusal that left the head's own record written from one
@@ -2477,6 +3293,12 @@ pub(crate) async fn commit_batch_partial(
     let plain = |message: String| CommitFailure {
         message,
         head_written: None,
+        unanswered: false,
+    };
+    let refused = |e: ReviewSourceError| CommitFailure {
+        unanswered: e.outcome_unknown(),
+        message: e.message,
+        head_written: None,
     };
     let req = decision_request(plan, reason, run_id).map_err(|e| plain(e.message().to_string()))?;
     // #1200: a held head the place decision also rules on by name is written first, so a refusal
@@ -2485,10 +3307,7 @@ pub(crate) async fn commit_batch_partial(
     if let Some(head) = camerata_ui_core::tree::batch::head_by_name_request(plan, reason, run_id)
         .map_err(|e| plain(e.message().to_string()))?
     {
-        let done = writes
-            .post_decision(head)
-            .await
-            .map_err(|e| plain(e.message))?;
+        let done = writes.post_decision(head).await.map_err(refused)?;
         also.push(done.decision.id);
     }
     match writes.post_decision(req).await {
@@ -2496,15 +3315,24 @@ pub(crate) async fn commit_batch_partial(
         Err(e) if !also.is_empty() => {
             let rule = camerata_ui_core::tree::batch::head_rule_name(plan);
             Err(CommitFailure {
-                message: format!(
-                    "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press {} again to write the place record.",
-                    e.message.trim_end_matches('.'),
-                    camerata_ui_core::tree::batch::decision_button_label(&plan.state)
-                ),
+                message: if e.outcome_unknown() {
+                    format!(
+                        "The ruling on {rule} was written. {} {}",
+                        e.message,
+                        writes::OUTCOME_UNKNOWN
+                    )
+                } else {
+                    format!(
+                        "The ruling on {rule} was written, but the place record was not: {}. Undo takes back the ruling on {rule}. Press {} again to write the place record.",
+                        e.message.trim_end_matches('.'),
+                        camerata_ui_core::tree::batch::decision_button_label(&plan.state)
+                    )
+                },
                 head_written: also.pop(),
+                unanswered: e.outcome_unknown(),
             })
         }
-        Err(e) => Err(plain(e.message)),
+        Err(e) => Err(refused(e)),
     }
 }
 
@@ -2513,6 +3341,8 @@ pub(crate) async fn commit_batch_partial(
 #[derive(Debug)]
 pub(crate) struct UndoFailure {
     pub message: String,
+    /// The server gave no answer, so the record may be taken back all the same.
+    pub unanswered: bool,
     pub left: Vec<String>,
 }
 
@@ -2527,12 +3357,18 @@ pub(crate) async fn revoke_undo(
         .revoke_decision(&entry.decision_id)
         .await
         .map_err(|e| UndoFailure {
-            message: e.message,
+            unanswered: e.outcome_unknown(),
+            message: if e.unanswered {
+                e.message
+            } else {
+                camerata_ui_core::decisions::undo_refused(&e.message)
+            },
             left: Vec::new(),
         })?;
     for (at, id) in entry.also_revoke.iter().enumerate() {
         if let Err(e) = writes.revoke_decision(id).await {
             return Err(UndoFailure {
+                unanswered: e.outcome_unknown(),
                 message: format!(
                     "The place record was undone. The ruling on {} was not: {}.",
                     entry.also_rule,
@@ -2552,11 +3388,10 @@ pub(crate) async fn commit_summary(
     text: &str,
     reason: &str,
     run_id: &str,
-) -> Result<(), String> {
-    let req =
-        summary_edit_request(node, text, reason, run_id).map_err(|e| e.message().to_string())?;
-    writes.post_edit(req).await.map_err(|e| e.message)?;
-    Ok(())
+) -> Result<(), ReviewSourceError> {
+    let req = summary_edit_request(node, text, reason, run_id)
+        .map_err(|e| ReviewSourceError::refused(e.message()))?;
+    writes.post_edit(req).await.map(|_| ())
 }
 
 /// The sub-group a site sits in, found by reading the pages of its node (the sites route reads one
@@ -2665,11 +3500,18 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
 }
 
 mod door;
+mod page;
 mod reader;
 mod review_table;
+#[cfg(test)]
+pub(crate) use review_table::{go_to_row, NOT_STORED};
 mod table_extras;
+mod writes;
 pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
+pub(in crate::cockpit) use writes::{run_to_the_end, run_to_the_end_of, LeftBehind, WritesOut};
 
+#[cfg(test)]
+mod one_table_tests;
 #[cfg(test)]
 mod replaces_tests;
 #[cfg(test)]

@@ -63,6 +63,8 @@ pub mod live_run;
 #[cfg(feature = "liveview-review")]
 #[path = "liveview.rs"]
 pub(crate) mod liveview;
+mod old_screens;
+pub(crate) mod one_table;
 mod outside_runs;
 mod palette;
 mod pane_context;
@@ -73,6 +75,8 @@ mod review;
 mod review_findings;
 pub(crate) mod review_settings;
 pub(crate) mod review_shell;
+#[cfg(test)]
+mod review_stub;
 pub mod rules;
 mod saved_inspections;
 pub mod scan;

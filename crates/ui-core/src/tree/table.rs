@@ -30,8 +30,8 @@ pub fn group_path(index: &TreeIndex, sub_group: &str) -> [String; 3] {
     out
 }
 
-/// Every loaded site the view shows, in tree order, with the sub-group it was read under. A sub-group counts
-/// whether or not it is open: the table holds the rows of closed groups too, so a jump to one
+/// Every loaded site the view shows, in the table's order (the tree's, or the worst first), with
+/// the sub-group it was read under. A sub-group counts whether or not it is open: the table holds the rows of closed groups too, so a jump to one
 /// has a row to land on.
 pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, Arc<SiteRow>)> {
     let mut out = Vec::new();
@@ -53,6 +53,7 @@ pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, Arc<S
             stack.extend(kids.into_iter().rev());
         }
     }
+    state.order.sort_rows(&mut out, |(_, r)| &**r);
     out
 }
 

@@ -279,10 +279,15 @@ fn on_screen(stack: &Stack) -> OnScreen {
     }
 }
 
-/// Press the findings table's **Export CSV** and read the file the app saved: its rows, sorted.
-/// (The proposed-rules table has an Export CSV of its own, above it: the findings one is the one
-/// in the toolbar that has no Inspect button.)
+/// Press the one table's **Export CSV** and read the file the app saved: its rows, sorted.
+/// (The proposed-rules table has an Export CSV of its own, above it.)
 fn exported_rows(stack: &Stack, file: &Path) -> Vec<String> {
+    // The file holds the rows read so far, so every one of them is read first.
+    stack.wait_for(
+        "every row read",
+        "T.count('.review-shown') === 1 \
+         && T.count('[data-control=\"review-feed-progress\"]') === 0",
+    );
     assert!(
         stack.mark_findings_export("export-findings-csv"),
         "the findings table has an Export CSV"

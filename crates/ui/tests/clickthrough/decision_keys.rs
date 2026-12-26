@@ -95,11 +95,25 @@ const CURSOR: &str =
 /// Under `tab`: decide the first plain row, press a second decision key twice (once at once, once when
 /// the row has left the table), then go Down and decide the next plain row.
 fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, second: &str) {
-    stack.click(&format!("[data-tab=\"{tab}\"]"), "");
+    // Held is a switch beside the statuses, so it is pressed under All.
+    let (button, on) = if tab == "held" {
+        stack.click("[data-tab=\"all\"]", "");
+        (
+            "[data-control=\"review-held\"]".to_string(),
+            ".review-tab.active[data-control=\"review-held\"]".to_string(),
+        )
+    } else {
+        (
+            format!("[data-tab=\"{tab}\"]"),
+            format!(".review-tab.active[data-tab=\"{tab}\"]"),
+        )
+    };
+    stack.click(&button, "");
     stack.wait_for(
         &format!("the {tab} tab with a row"),
         &format!(
-            "T.count('.review-tab.active[data-tab=\"{tab}\"]') === 1 && T.count('.site-row') > 0"
+            "T.count({}) === 1 && T.count('.site-row') > 0",
+            support::js_str(&on)
         ),
     );
     let plain: Vec<String> = rows(stack)
