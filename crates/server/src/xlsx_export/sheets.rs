@@ -802,7 +802,15 @@ fn place_decision(members: &[&FindingRow]) -> String {
     } else {
         v::DECIDED.to_string()
     };
-    v::partly_decided(decided.len(), said.len(), ["rule", "rules"], &state)
+    // Two problems under one rule are two problems, not two rules.
+    let rules: std::collections::BTreeSet<&str> =
+        members.iter().map(|r| r.counted_rule_id()).collect();
+    let words = if rules.len() == members.len() {
+        ["rule", "rules"]
+    } else {
+        ["problem", "problems"]
+    };
+    v::partly_decided(decided.len(), said.len(), words, &state)
 }
 
 /// "What to do here" of a place: the text of the row whose heading the sheet prints, then what the

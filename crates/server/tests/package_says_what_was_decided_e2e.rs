@@ -101,6 +101,10 @@ async fn a_finding_added_beside_one_of_its_rule_and_line_hides_neither() {
             || place["More detail"].contains("The caller passes it on"),
         "{place:?}"
     );
+    assert!(
+        place["Decision so far"].starts_with("1 of 2 problems added by the reviewer"),
+        "{place:?}"
+    );
     for file in ["json/all-findings.json", "csv/all-findings.csv"] {
         let text = text_of(&files, file);
         assert!(text.contains("The first problem, renamed"), "{file}");
