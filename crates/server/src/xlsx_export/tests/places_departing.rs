@@ -89,3 +89,32 @@ fn the_places_a_row_names_beyond_its_own_are_added() {
     assert_eq!(departing(all.clone(), &[1]).0, 6);
     assert_eq!(departing(all, &[0]).0, 1);
 }
+
+/// A place that uses another way the rule accepts has no row when only the rule's default speaks
+/// against it. The sentence on the convention still says that it is there.
+#[test]
+fn the_note_on_a_default_counts_the_places_that_use_another_accepted_way() {
+    use camerata_api_types::audit::StandardSource;
+    let note = |source, departing, assessed, following| {
+        super::standard_note(
+            Some(source),
+            "Option A",
+            departing,
+            Some(assessed),
+            Some(following),
+            None,
+        )
+    };
+    let start = "Convention taken from the rule's default: Option A.";
+    for (assessed, following, rest) in [
+        (4, 3, "1 place departs."),
+        (5, 3, "1 place departs. 1 more place does it another way."),
+        (6, 3, "1 place departs. 2 more places do it another way."),
+    ] {
+        let text = note(StandardSource::RuleDefault, 1, assessed, following);
+        assert_eq!(text, format!("{start} {rest}"));
+    }
+    // Every place that does not follow a chosen way has its row, so nothing is added there.
+    let text = note(StandardSource::EarlierChoice, 3, 6, 3);
+    assert!(text.ends_with("3 places depart."), "{text}");
+}

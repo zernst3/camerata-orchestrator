@@ -8591,7 +8591,15 @@ decision rule with no such option has no convention. The result is the same `Rul
 record the alternatives stage writes, so the existing steps (`apply_alternative_decision`,
 `assign_deviation_kinds`, `conventions_observed_findings`, `no_convention_findings`) run unchanged.
 The listed places of an option that is not the convention become departures, one problem each,
-checked against the file. A place that cannot be checked (no such line, a blank line) becomes a
+checked against the file. No such row is written under a rule of kind `decision` or
+`decision_with_floor` for a place that uses an accepted way when the standard is nothing but the rule's
+default (`StandardSource::RuleDefault`, `only_differs_from_default`): nobody chose the default, and most
+of the code does not follow it. The record keeps every place with its status. A way that is always wrong
+or has a limit, a departure from what most of the code does and a departure from a way that the project
+or a reviewer chose keep their rows. When nothing else is reported under such a rule, its row is a "no
+convention" row with the count of every way in use (`mixes_of_accepted_ways`), because the default holds
+less than two thirds of the places. When something else is, the sentence about the standard in the
+workbook says how many places do it another way. A place that cannot be checked (no such line, a blank line) becomes a
 problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
 

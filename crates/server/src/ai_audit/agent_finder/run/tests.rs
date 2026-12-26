@@ -239,6 +239,7 @@ impl PieceAgent for ByPiece {
     }
 }
 
+mod accepted_ways;
 mod activity;
 mod app_server_lists;
 mod checklist_outcomes;

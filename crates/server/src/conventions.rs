@@ -520,6 +520,21 @@ fn is_info_kind(f: &Finding) -> bool {
     )
 }
 
+/// Whether the engine's departure row `f` says no more than that its place uses another way than
+/// the rule's default, a way that the rule accepts. Nobody chose the default for this code and most
+/// of the code does not follow it, so under a rule that describes a choice such a place is right.
+/// The caller knows whether the rule describes one. A way that is always wrong, or that has a
+/// limit, is no accepted way, and a row that names no way keeps its place.
+pub(crate) fn only_differs_from_default(c: &RuleConvention, f: &Finding) -> bool {
+    c.standard.source == StandardSource::RuleDefault
+        && place_capture(f).is_some_and(|(option, _)| {
+            c.options.iter().any(|o| {
+                o.option_id == option
+                    && crate::choice_rules::is_accepted(&c.rule_id, option, o.violates)
+            })
+        })
+}
+
 /// The departure rows the standard of `c` asks for, given the rows now in the report
 /// (section 3). Deterministic order: option, path, line.
 pub fn departure_rows(c: &RuleConvention, rows: &[Finding]) -> Vec<Finding> {

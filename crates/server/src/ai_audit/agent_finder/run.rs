@@ -1465,6 +1465,14 @@ pub async fn find_repo(
     let mut observed =
         crate::ai_audit::conventions_observed_findings(repo, &verified, &recs, &alternatives);
     crate::conventions::complete_observed_rows(&mut observed, &extras.conventions);
+    let mixes = conventions::mixes_of_accepted_ways(&extras.conventions, &verified, corpus);
+    observed.retain(|f| {
+        !mixes
+            .iter()
+            .any(|m| m.rule_id.eq_ignore_ascii_case(&f.rule_id))
+    });
+    let mut unsettled = crate::ai_audit::no_convention_findings(repo, &recs);
+    unsettled.extend(crate::ai_audit::no_convention_findings(repo, &mixes));
     let mut skipped_rules: Vec<(String, String)> = Vec::new();
     {
         let plan =
@@ -1474,10 +1482,7 @@ pub async fn find_repo(
     }
     for (stage, new_rows) in [
         ("convention-observed-emission", observed),
-        (
-            "no-convention-emission",
-            crate::ai_audit::no_convention_findings(repo, &recs),
-        ),
+        ("no-convention-emission", unsettled),
         (
             "not-assessed-emission",
             crate::ai_audit::not_assessed_findings(repo, &skipped_rules),
