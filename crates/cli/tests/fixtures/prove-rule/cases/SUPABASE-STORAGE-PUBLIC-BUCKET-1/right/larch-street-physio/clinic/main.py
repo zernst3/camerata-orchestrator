@@ -5,7 +5,7 @@ from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -164,7 +164,12 @@ def referrals(patient: Patient) -> list[Referral]:
 
 
 @app.post("/referrals", status_code=201)
-def add_referral(doctor: str, issued_on: date, file: UploadFile, patient: Patient) -> Created:
+def add_referral(
+    doctor: Annotated[str, Form()],
+    issued_on: Annotated[date, Form()],
+    file: UploadFile,
+    patient: Patient,
+) -> Created:
     """The doctor's referral or a scan, which the therapist reads before the first visit."""
     ending = ENDINGS.get(file.content_type or "")
     content = file.file.read(MAX_BYTES + 1)

@@ -28,7 +28,7 @@ twin = [
     { file = "bramley-cargo-bikes/src/schema.ts", marker = "check(\"bikes_state_check\"" },
     { file = "bramley-cargo-bikes/drizzle/0000_bikes.sql", marker = "CONSTRAINT \"bikes_state_check\" CHECK" },
     { file = "bramley-cargo-bikes/drizzle/meta/0000_snapshot.json", marker = "\"bikes_state_check\": {", span = 4 },
-    { file = "bramley-cargo-bikes/src/importFleet.ts", marker = "state: z.enum(BIKE_STATES)," },
+    { file = "bramley-cargo-bikes/src/importFleet.ts", marker = "state: z.enum(BIKE_STATES).exclude(" },
 ]
 
 [[case]]

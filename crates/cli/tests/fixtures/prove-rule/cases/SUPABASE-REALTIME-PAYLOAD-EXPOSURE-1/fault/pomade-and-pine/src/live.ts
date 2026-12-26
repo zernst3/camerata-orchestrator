@@ -58,8 +58,9 @@ export function followQueue(
       tickets.set(id, { id, ticket, state });
       paint();
     })
-    .subscribe((status) => {
+    .subscribe((status, error) => {
       if (status === "SUBSCRIBED") void load();
+      else if (status !== "CLOSED") failed(error ?? new Error("The queue is not live."));
     });
   return () => void supabase.removeChannel(channel);
 }
@@ -106,8 +107,11 @@ export function followShifts(
       }
       paint();
     })
-    .subscribe((status) => {
-      if (status !== "SUBSCRIBED") return;
+    .subscribe((status, error) => {
+      if (status !== "SUBSCRIBED") {
+        if (status !== "CLOSED") failed(error ?? new Error("The plan of the day is not live."));
+        return;
+      }
       shiftsOfToday(shopId).then((found) => {
         shifts = new Map(found.map((shift) => [shift.id, shift]));
         paint();
@@ -125,6 +129,20 @@ export async function callNext(entryId: string): Promise<boolean> {
     .select("id");
   if (error) {
     throw new Error("The ticket could not be called.", { cause: error });
+  }
+  return data.length > 0;
+}
+
+/** Ends a ticket: "done" after the cut, "left" when nobody comes to the chair. */
+export async function closeTicket(entryId: string, state: "done" | "left"): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("queue_entries")
+    .update({ state })
+    .eq("id", entryId)
+    .in("state", ["waiting", "called"])
+    .select("id");
+  if (error) {
+    throw new Error("The ticket could not be closed.", { cause: error });
   }
   return data.length > 0;
 }

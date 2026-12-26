@@ -12,3 +12,6 @@ dependencies = [
 
 [project.scripts]
 clinic-buckets = "clinic.buckets:main"
+
+[tool.setuptools]
+packages = ["clinic"]

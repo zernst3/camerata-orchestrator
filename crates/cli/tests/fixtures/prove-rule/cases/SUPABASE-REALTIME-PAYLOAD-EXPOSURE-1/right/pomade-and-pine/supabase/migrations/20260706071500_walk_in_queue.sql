@@ -23,7 +23,6 @@ create table public.queue_entries (
   full_name text not null check (char_length(full_name) between 1 and 120),
   phone text not null check (phone ~ '^\+[0-9]{8,15}$'),
   wish text not null check (wish in ('cut', 'beard', 'both')),
-  barber_note text check (char_length(barber_note) <= 500),
   state text not null default 'waiting' check (state in ('waiting', 'called', 'done', 'left')),
   opened_on date not null default current_date,
   created_at timestamptz not null default now(),
@@ -55,7 +54,7 @@ revoke all on public.shops, public.shop_staff, public.queue_entries, public.shif
   from anon, authenticated;
 grant select on public.shops to anon, authenticated;
 grant select on public.shop_staff, public.shifts, public.queue_entries to authenticated;
-grant update (state, barber_note) on public.queue_entries to authenticated;
+grant update (state) on public.queue_entries to authenticated;
 grant insert, update, delete on public.shifts to authenticated;
 
 create policy "Everyone finds a shop"

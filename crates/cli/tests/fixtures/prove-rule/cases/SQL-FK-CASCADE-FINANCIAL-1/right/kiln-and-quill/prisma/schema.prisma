@@ -1,4 +1,4 @@
-// The pottery studio Kiln & Quill: customers, their course places and what they have been billed.
+// The pottery studio Kiln & Quill: customers, the pots on sale and what has been billed.
 
 generator client {
   provider = "prisma-client-js"

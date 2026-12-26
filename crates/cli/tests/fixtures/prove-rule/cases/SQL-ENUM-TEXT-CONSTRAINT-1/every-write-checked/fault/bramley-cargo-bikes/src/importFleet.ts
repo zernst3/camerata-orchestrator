@@ -12,7 +12,7 @@ const fleetRow = z.object({
   frame_number: z.string().regex(/^[A-Z]{2}\d{6}$/),
   model: z.string().min(1).max(80),
   size: z.enum(bikeSize.enumValues),
-  state: z.enum(BIKE_STATES),
+  state: z.enum(BIKE_STATES).exclude(["rented"]),
   day_price: z.coerce.number().positive().max(200),
 });
 

@@ -159,11 +159,17 @@ app.post("/stripe/events", async (c) => {
   return c.json({ received: true });
 });
 
-/** The board on the wall of the workshop. */
+/** The board on the wall of the workshop, with the open rental that a return ends. */
 app.get("/workshop/board", workshopOnly, async (c) => {
   const found = await db
-    .select({ id: bikes.id, frameNumber: bikes.frameNumber, state: bikes.state })
+    .select({
+      id: bikes.id,
+      frameNumber: bikes.frameNumber,
+      state: bikes.state,
+      rentalId: rentals.id,
+    })
     .from(bikes)
+    .leftJoin(rentals, and(eq(rentals.bikeId, bikes.id), isNull(rentals.endedAt)))
     .orderBy(asc(bikes.frameNumber))
     .limit(2000);
   return c.json({ bikes: found.map((bike) => ({ ...bike, ...BOARD[bike.state] })) });

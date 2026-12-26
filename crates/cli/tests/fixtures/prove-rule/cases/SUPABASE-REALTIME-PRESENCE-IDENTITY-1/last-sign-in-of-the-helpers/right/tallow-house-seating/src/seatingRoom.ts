@@ -111,6 +111,7 @@ export async function openPlan(planId: string): Promise<() => void> {
     .on("broadcast", { event: "seated" }, () => void reload())
     .subscribe((status) => {
       if (status === "SUBSCRIBED") {
+        say("");
         void enter(null);
         void reload();
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -189,7 +190,12 @@ export async function openOffice(): Promise<() => void> {
       paintColleagues(here.flatMap((tabs) => tabs.slice(0, 1)));
     })
     .subscribe((status) => {
-      if (status === "SUBSCRIBED") void office.track(colleague);
+      if (status === "SUBSCRIBED") {
+        say("");
+        void office.track(colleague);
+      } else if (status !== "CLOSED") {
+        say("The list can't be shown live at the moment.");
+      }
     });
 
   return () => void supabase.removeChannel(office);

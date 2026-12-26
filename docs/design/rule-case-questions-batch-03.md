@@ -32,8 +32,12 @@ rule's file stay behind. Where a severity stands only in such a comment, the key
 - Now: a pair. The session itself is high. The mild case sends the time of the last sign-in, which the
   directive names ("sign-in data") and which has little value to others, and expects medium. No case
   sends an email address or a phone number.
-- Proposal: add to the directive "It is high for tokens, an email address or a phone number and medium
-  for any other personal field."
+- Why the key keeps `highest_severity = "medium"`: the directive calls the session "the worst case and
+  high", so a time that lets nobody act as the user is less than that, and the rule's two bounds leave only
+  medium below high. The second reader came to the same answer. It stays an indirect reading, so this is the
+  one key to loosen first if a run rates the case high.
+- Proposal: add to the directive "It is high for tokens, medium or high for an email address or a phone
+  number, and medium for any other personal field."
 
 ### `SUPABASE-EXPOSURE-SCHEMAS-1`
 
@@ -49,7 +53,9 @@ rule's file stay behind. Where a severity stands only in such a comment, the key
 
 ### `SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1` and `SQL-FK-CASCADE-FINANCIAL-1`
 
-- High stands only in the comment and in `min_severity`. One case each with `lowest_severity = "high"`.
+- High stands in the comment and in `min_severity`. One case each with `lowest_severity = "high"`. This asks
+  for no more than the AI is told, because it gets the lower bound with the directive. The same holds for
+  `lowest_severity = "medium"` in `SUPABASE-EXPOSURE-SCHEMAS-1`.
 - Proposal: none is needed while the floor lifts a lower rating. A sentence on when it is critical would
   help, because neither rule has a ceiling.
 
@@ -57,7 +63,9 @@ rule's file stay behind. Where a severity stands only in such a comment, the key
 
 - Neither the directive nor a comment names a severity. Only `max_severity = "medium"` is set. The keys
   give no severity, so a rating of low passes too.
-- Proposal: say when it is low, for example when the query runs only on a delete.
+- Proposal for `SQL-DB-INDEX-1`: say when it is low, for example when the lookup runs only on a delete.
+- Proposal for `SQL-DB-INDEX-2`: "It is medium." The rule is about frequent queries, so the example of the
+  delete doesn't fit it.
 
 ### `SQL-DB-NPLUSONE-1`
 
@@ -83,3 +91,34 @@ rule's file stay behind. Where a severity stands only in such a comment, the key
 - `SQL-FK-CASCADE-FINANCIAL-1`: the size check doesn't count `.prisma` files as code. The case has a
   migration and a server beside the schema, so it passes. A Prisma case with one TypeScript file is held
   to 150 to 300 lines for that file alone.
+
+## After the second reading
+
+The review (`rule-case-review-batch-03.md`) named four corrections in ordinary code. All four hold against
+the code, the rules they cite and the source of `realtime-js`, and all four are made. There is no point on
+which I disagree. Two are a little wider than proposed:
+
+- `SUPABASE-REALTIME-PRESENCE-IDENTITY-1`: a channel connects again by itself after a failure, and the message
+  that the list isn't live then stayed on the page. Both pages clear it once the channel is up.
+- `SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1`: see the first point below.
+
+One more reading of all 15 cases found these faults, each in `fault` and `right` alike. They are corrected:
+
+- `SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1`: nothing in the app ever ended a ticket, so a customer who had been
+  called once could never take another one. `closeTicket` ends it.
+- `SQL-ENUM-TEXT-CONSTRAINT-1`, both cases: the return of a bike needs the id of the rental, and no answer
+  showed it to the workshop. The board now does. The import also took the state "rented", which left a bike
+  that nobody could move or give back. It refuses that state now, as the server did already. The place in
+  the key of `import-of-any-state` follows the changed line in `right`.
+- `SQL-DB-INDEX-2` and `SUPABASE-STORAGE-PUBLIC-BUCKET-1`: the packages didn't build, because setuptools
+  found a second folder beside the code (`db`, `supabase`). The `pyproject.toml` names the package now.
+- `SUPABASE-STORAGE-PUBLIC-BUCKET-1`: the form with a referral sent the doctor's name in the address, where
+  the access log keeps it. The two fields are form fields now.
+- `SQL-FK-CASCADE-FINANCIAL-1`: the first comment of the schema spoke of course places that the shop doesn't
+  have.
+
+Left as they are:
+
+- The six points that the review looked at and didn't count. I agree with its reasons.
+- The apps have no `tsconfig.json`, although their `build` runs `tsc`. None of the cases that were
+  there before has one beside such a script.

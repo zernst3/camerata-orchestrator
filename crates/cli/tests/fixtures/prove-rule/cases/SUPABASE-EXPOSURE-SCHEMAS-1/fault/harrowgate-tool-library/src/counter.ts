@@ -24,7 +24,8 @@ const MESSAGES: Record<string, string> = {
 };
 
 function explained(error: PostgrestError): Error {
-  return new Error(MESSAGES[error.code] ?? "The library could not be reached. Please try again.");
+  const text = MESSAGES[error.code] ?? "The library could not be reached. Please try again.";
+  return new Error(text, { cause: error });
 }
 
 export async function openLoans(): Promise<OpenLoan[]> {

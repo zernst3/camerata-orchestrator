@@ -14,7 +14,7 @@ rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
 expect = "finding"
 shape = "plain"
 lowest_severity = "high"
-note = "Each change of a ticket sends the whole row, with the name, the phone number and the barber's note, to all customers who wait in the shop. The table's own policy shows a customer only their own ticket."
+note = "Each change of a ticket sends the whole row, with the name and the phone number, to all customers who wait in the shop. The table's own policy shows a customer only their own ticket."
 places = [{ file = "pomade-and-pine/supabase/migrations/20260706071500_walk_in_queue.sql", marker = "create function public.tell_queue()", span = 13 }]
 twin = [{ file = "pomade-and-pine/supabase/migrations/20260706071500_walk_in_queue.sql", marker = "perform realtime.send(", span = 5 }]
 

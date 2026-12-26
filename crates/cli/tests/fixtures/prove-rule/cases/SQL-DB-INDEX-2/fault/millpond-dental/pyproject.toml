@@ -11,3 +11,6 @@ dependencies = [
 [project.scripts]
 dental-reminders = "dental.reminders:main"
 dental-figures = "dental.figures:main"
+
+[tool.setuptools]
+packages = ["dental"]
