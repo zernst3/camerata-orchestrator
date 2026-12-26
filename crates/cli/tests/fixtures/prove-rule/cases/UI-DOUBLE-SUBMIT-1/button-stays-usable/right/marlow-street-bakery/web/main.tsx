@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { type FormEvent, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ErrorBoundary } from "react-error-boundary";
 
 interface Cake {
   id: string;
@@ -147,7 +148,9 @@ createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <QueryClientProvider client={new QueryClient()}>
       <h1>Cakes to order</h1>
-      <CakeList />
+      <ErrorBoundary fallback={<p role="alert">Something went wrong. Please load the page again.</p>}>
+        <CakeList />
+      </ErrorBoundary>
     </QueryClientProvider>
   </StrictMode>,
 );

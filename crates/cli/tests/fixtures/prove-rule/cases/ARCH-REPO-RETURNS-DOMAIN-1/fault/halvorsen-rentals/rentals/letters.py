@@ -70,9 +70,11 @@ def send_letters(rentals: RentalRepository, smtp: smtplib.SMTP, now: datetime) -
     for rental in due_today(rentals, now.date()):
         try:
             smtp.send_message(last_day_note(rental))
-            sent += 1
         except smtplib.SMTPRecipientsRefused:
             logger.warning("address refused for rental %s", rental.id)
+            continue
+        rentals.record_note(rental.id, now.date())
+        sent += 1
     for rental in late(rentals, now):
         try:
             smtp.send_message(overdue_letter(rental, now.date()))

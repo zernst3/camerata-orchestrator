@@ -9,7 +9,7 @@ from psycopg import Connection
 from pydantic import BaseModel
 from rq import Queue
 
-from shop.common import connection, redis, shop_staff
+from shop.common import CENT, connection, redis, shop_staff
 from shop.workshop import CUTTING_QUEUE, cut_repair_part
 
 router = APIRouter(prefix="/repairs", dependencies=[Depends(shop_staff)])
@@ -40,7 +40,7 @@ def repair_price(part: str, express: bool) -> Decimal:
     price = BASE_PRICES[part]
     if express:
         price += price * EXPRESS_SURCHARGE
-    return price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return price.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -60,6 +60,6 @@ def accept_repair(body: RepairIn, conn: Connection = Depends(connection)) -> Rep
     ).fetchone()
     repair = Repair(id=row[0], price=row[1])
     Queue(CUTTING_QUEUE, connection=redis).enqueue(
-        cut_repair_part, repair.id, job_id=f"cut-repair-{repair.id}", job_timeout=300
+        cut_repair_part, repair.id, job_id=f"cut-repair-{repair.id}"
     )
     return repair

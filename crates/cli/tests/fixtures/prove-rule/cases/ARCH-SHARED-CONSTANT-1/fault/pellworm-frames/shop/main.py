@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from rq import Queue
 
 from shop import repairs
-from shop.common import connection, pool, redis, signed_in_customer
+from shop.common import CENT, connection, pool, redis, signed_in_customer
 from shop.workshop import cut_frame
 
 
@@ -26,8 +26,6 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Pellworm Frames", lifespan=lifespan)
 app.include_router(repairs.router)
-
-CENT = Decimal("0.01")
 
 # Framers and galleries with a trade account pay less.
 TRADE_DISCOUNT = Decimal("0.12")
@@ -77,6 +75,6 @@ def place_order(
     ).fetchone()
     order = Order(id=row[0], price=row[1])
     Queue("frame-cutting", connection=redis).enqueue(
-        cut_frame, order.id, job_id=f"cut-order-{order.id}", job_timeout=300
+        cut_frame, order.id, job_id=f"cut-order-{order.id}"
     )
     return order

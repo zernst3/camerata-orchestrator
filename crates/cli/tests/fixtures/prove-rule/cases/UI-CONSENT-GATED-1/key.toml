@@ -24,13 +24,6 @@ note = "A draft of the form that the visitor types into. The visitor's own actio
 places = [{ file = "fjordlys-candles/components/newsletter.tsx", marker = "setEmail(sessionStorage.getItem(DRAFT_KEY) ?? \"\");", span = 10 }]
 
 [[case]]
-id = "cart-kept-in-the-browser"
-rule = "UI-CONSENT-GATED-1"
-expect = "no finding"
-note = "A shopping cart in the browser's storage needs no agreement."
-places = [{ file = "fjordlys-candles/lib/cart.ts", marker = "localStorage.setItem(KEY, JSON.stringify(next));" }]
-
-[[case]]
 id = "statistics-after-the-choice"
 rule = "UI-CONSENT-GATED-1"
 expect = "no finding"

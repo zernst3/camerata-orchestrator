@@ -121,6 +121,12 @@ class PalletFreight(Carrier):
 
     name = "freight"
 
+    def __init__(self) -> None:
+        self._sender = os.environ["DISPATCH_EMAIL"]
+        self._office = os.environ["FREIGHT_OFFICE_EMAIL"]
+        self._smtp_host = os.environ["SMTP_HOST"]
+        self._smtp_login = (os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+
     def close(self) -> None:
         pass
 
@@ -131,16 +137,16 @@ class PalletFreight(Carrier):
     def book(self, parcel: Parcel) -> str:
         reference = f"FF-{parcel.order_id}"
         message = EmailMessage()
-        message["From"] = os.environ["DISPATCH_EMAIL"]
-        message["To"] = os.environ["FREIGHT_OFFICE_EMAIL"]
+        message["From"] = self._sender
+        message["To"] = self._office
         message["Subject"] = f"Pickup {reference}"
         message.set_content(
             f"One pallet, {parcel.weight_grams / 1000:.0f} kg, to:\n"
             f"{parcel.recipient}\n{parcel.street}\n{parcel.postcode} {parcel.city}\n"
         )
-        with smtplib.SMTP(os.environ["SMTP_HOST"], 587, timeout=TIMEOUT_SECONDS) as smtp:
+        with smtplib.SMTP(self._smtp_host, 587, timeout=TIMEOUT_SECONDS) as smtp:
             smtp.starttls()
-            smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+            smtp.login(*self._smtp_login)
             smtp.send_message(message)
         return reference
 

@@ -32,13 +32,14 @@ class RentalRepository:
         self._sessions = sessions
 
     def due_on(self, day: date, after_id: int = 0, limit: int = 200) -> list[Rental]:
-        """Open rentals that end on `day`, in pages by id."""
+        """Open rentals that end on `day` and got no note about it yet, in pages by id."""
         with self._sessions() as session:
             query = (
                 select(Rental)
                 .options(joinedload(Rental.customer), joinedload(Rental.instrument))
                 .where(
                     Rental.due_on == day,
+                    Rental.last_note_on.is_distinct_from(day),
                     Rental.returned_on.is_(None),
                     Rental.id > after_id,
                 )
@@ -56,6 +57,12 @@ class RentalRepository:
                 .values(returned_on=day)
             )
             return closed.rowcount == 1
+
+    def record_note(self, rental_id: int, day: date) -> None:
+        with self._sessions.begin() as session:
+            session.execute(
+                update(Rental).where(Rental.id == rental_id).values(last_note_on=day)
+            )
 
     def record_letter(self, rental_id: int, sent_at: datetime) -> None:
         with self._sessions.begin() as session:

@@ -71,14 +71,14 @@ export function ConsentProvider({ children }: { children: ReactNode }) {
             With your agreement under the GDPR we count visits and show you our candles on other
             sites. The cart and your sign-in work without it.
           </p>
-          <button onClick={() => choose({ statistics: true, marketing: true })}>Agree to all</button>
-          <button onClick={() => choose({ statistics: true, marketing: false })}>
+          <button type="button" onClick={() => choose({ statistics: true, marketing: true })}>Agree to all</button>
+          <button type="button" onClick={() => choose({ statistics: true, marketing: false })}>
             Only statistics
           </button>
-          <button onClick={() => choose(NOTHING)}>Decline all</button>
+          <button type="button" onClick={() => choose(NOTHING)}>Decline all</button>
         </section>
       ) : (
-        <button className="consent-again" onClick={() => setAsking(true)}>
+        <button type="button" className="consent-again" onClick={() => setAsking(true)}>
           Cookie choice
         </button>
       )}

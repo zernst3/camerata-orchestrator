@@ -7,4 +7,12 @@ export default defineNuxtConfig({
       titleTemplate: "%s | Kestrel Valley Tours",
     },
   },
+  routeRules: {
+    "/**": { headers: { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY" } },
+  },
+  hooks: {
+    "build:manifest": (manifest) => {
+      for (const part of Object.values(manifest)) part.dynamicImports = [];
+    },
+  },
 });

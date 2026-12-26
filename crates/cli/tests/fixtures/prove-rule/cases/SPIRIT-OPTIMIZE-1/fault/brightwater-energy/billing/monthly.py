@@ -2,7 +2,8 @@
 
 The network operator drops one file for each meter into the inbox: what the household drew from
 the grid, quarter hour by quarter hour. The exchange publishes one file with a price for each
-quarter hour of the year. The run multiplies the two and stores one bill for each meter.
+quarter hour of the year. The run multiplies the two and stores one bill for each meter. The
+scheduler of the billing server starts it in the night of the second day of each month:
 
     python -m billing.monthly 2026-03
 """

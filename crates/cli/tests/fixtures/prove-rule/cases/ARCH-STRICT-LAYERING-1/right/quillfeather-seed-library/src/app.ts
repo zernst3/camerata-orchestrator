@@ -109,4 +109,8 @@ app.onError((error, c) => {
   return c.json({ error: "Something went wrong" }, 500);
 });
 
-serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
+const server = serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
+
+process.on("SIGTERM", () => {
+  server.close(() => void db.$client.end());
+});

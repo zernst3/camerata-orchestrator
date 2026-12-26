@@ -35,7 +35,10 @@ app.get("/departures/:id/seats", async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-  const send = (seatsLeft: number) => res.write(`data: ${JSON.stringify({ seatsLeft })}\n\n`);
+  const send = (seatsLeft: number) => {
+    // A page that can't keep up is cut off. Its EventSource connects again and gets the new number.
+    if (!res.write(`data: ${JSON.stringify({ seatsLeft })}\n\n`)) res.destroy();
+  };
   const onChange = (changed: string) => {
     if (changed !== departure.id) return;
     departureById(changed)

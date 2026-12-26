@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Iterator
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, status
@@ -11,6 +12,8 @@ from redis import Redis
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 SAW_URL = os.environ["SAW_URL"].rstrip("/")
+
+CENT = Decimal("0.01")
 
 # Opened when the API starts. The worker makes a connection of its own for each job.
 pool = ConnectionPool(

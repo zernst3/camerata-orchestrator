@@ -43,6 +43,7 @@ class Rental(Base):
     due_on: Mapped[date] = mapped_column(Date)
     returned_on: Mapped[date | None] = mapped_column(Date)
     last_letter_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_note_on: Mapped[date | None] = mapped_column(Date)
 
     customer: Mapped[Customer] = relationship(back_populates="rentals")
     instrument: Mapped[Instrument] = relationship(back_populates="rentals")
