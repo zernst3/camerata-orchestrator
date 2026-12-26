@@ -1061,7 +1061,9 @@ const EXPECTED_CORPUS_TEXTS: usize = 860;
 /// 32 since #595: `ai_audit/fix_stage_merged_tests.rs` holds one (a saved fix covering only the
 /// survivor's rule).
 /// 33 since #1579: `body_limit_tests.rs` holds one (500 characters, to weigh a heavy finding).
-const EXPECTED_FIXTURE_TEXTS: usize = 33;
+/// 34 since the texts that sound like a certificate: `client_wording_tests.rs` holds one ("Fix
+/// problem 4 first.").
+const EXPECTED_FIXTURE_TEXTS: usize = 34;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

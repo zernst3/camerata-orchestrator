@@ -304,7 +304,8 @@ impl EditStore {
             let Some(new) = c.new.as_deref() else {
                 continue;
             };
-            if new.trim().is_empty() {
+            // As the client's files print it: a text of nothing but a dash is empty there.
+            if crate::client_text::plain(new).trim().is_empty() {
                 return Err(EditStoreError::InvalidValue(
                     "the new value cannot be empty".to_string(),
                 ));

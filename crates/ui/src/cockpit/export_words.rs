@@ -17,6 +17,19 @@ use camerata_ui::review_io::ReviewApi;
 /// The element id of the window, which takes the keyboard when it opens.
 pub(crate) const WINDOW_ID: &str = "export-words-window";
 
+/// The marks of the controls. As constants, not as texts in the markup: a fixed text there is part
+/// of the template, which the click tests never see.
+pub(crate) mod control {
+    pub(crate) const REVIEW: &str = "export-words-review";
+    pub(crate) const ANYWAY: &str = "export-words-anyway";
+    pub(crate) const EXPORT_NOW: &str = "export-words-export";
+    pub(crate) const ACCEPT_ALL: &str = "export-words-accept-all";
+    pub(crate) const INPUT: &str = "export-words-input";
+    pub(crate) const SAVE: &str = "export-words-save";
+    pub(crate) const EDIT: &str = "export-words-edit";
+    pub(crate) const ACCEPT: &str = "export-words-accept";
+}
+
 /// The export button of a package the gate lets through.
 #[component]
 pub(crate) fn ExportButton(
@@ -108,13 +121,13 @@ pub(crate) fn ExportButton(
                 div { class: "queue-prompt-actions",
                     button {
                         class: "btn-run export-words-review",
-                        "data-control": "export-words-review",
+                        "data-control": control::REVIEW,
                         onclick: move |_| open.set(true),
                         "Review the texts"
                     }
                     button {
                         class: "btn-edit-sm export-words-anyway",
-                        "data-control": "export-words-anyway",
+                        "data-control": control::ANYWAY,
                         disabled: busy,
                         onclick: move |_| go.call(()),
                         "Export anyway"
@@ -188,14 +201,14 @@ pub(crate) fn WordsWindow(
                     if none {
                         button {
                             class: "btn-run export-words-export",
-                            "data-control": "export-words-export",
+                            "data-control": control::EXPORT_NOW,
                             onclick: move |_| on_export.call(()),
                             "Export now"
                         }
                     } else {
                         button {
                             class: "btn-run export-words-accept-all",
-                            "data-control": "export-words-accept-all",
+                            "data-control": control::ACCEPT_ALL,
                             disabled: working,
                             onclick: move |_| on_choose.call(all.clone()),
                             "Accept all"
@@ -245,7 +258,7 @@ fn WordItem(
             if let Some(value) = draft() {
                 textarea {
                     class: "queue-reason-input export-words-input",
-                    "data-control": "export-words-input",
+                    "data-control": control::INPUT,
                     rows: "6",
                     "aria-label": "{name}, {place}",
                     value: "{value}",
@@ -260,7 +273,7 @@ fn WordItem(
                 div { class: "queue-prompt-actions",
                     button {
                         class: "btn-run export-words-save",
-                        "data-control": "export-words-save",
+                        "data-control": control::SAVE,
                         disabled: working || same,
                         onclick: move |_| {
                             on_choose
@@ -287,7 +300,7 @@ fn WordItem(
                 div { class: "queue-prompt-actions",
                     button {
                         class: "btn-edit-sm export-words-edit",
-                        "data-control": "export-words-edit",
+                        "data-control": control::EDIT,
                         disabled: working,
                         "aria-label": "Edit {name}, {place}",
                         onclick: move |_| draft.set(Some(text.clone())),
@@ -295,7 +308,7 @@ fn WordItem(
                     }
                     button {
                         class: "btn-edit-sm export-words-accept",
-                        "data-control": "export-words-accept",
+                        "data-control": control::ACCEPT,
                         disabled: working,
                         "aria-label": "Accept {name}, {place}",
                         onclick: move |_| on_choose.call(vec![accepted.clone()]),

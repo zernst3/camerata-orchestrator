@@ -58,10 +58,14 @@ pub struct ClientTexts {
 }
 
 impl ClientTexts {
+    /// A text the reviewer wrote goes in with the punctuation a client file may have, as their
+    /// edits do: a long dash in it would refuse the whole package ([`crate::client_text::plain`]).
     pub(crate) fn of(records: &[ClientText]) -> Self {
         let mut by_shown: HashMap<String, ClientText> = HashMap::new();
         for r in records {
-            by_shown.insert(r.shown.clone(), r.clone());
+            let mut r = r.clone();
+            r.new = r.new.map(|t| crate::client_text::plain(&t).into_owned());
+            by_shown.insert(r.shown.clone(), r);
         }
         let written = by_shown
             .values()

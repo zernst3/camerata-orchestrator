@@ -114,7 +114,7 @@ async fn a_warning_comes_first_and_the_export_can_go_on_all_the_same() {
         .await;
     assert!(html.contains("1 text holds a word"), "{html}");
     assert_eq!(exports(), 0, "the warning comes before the export");
-    page.click("export-words-anyway");
+    page.click(control::ANYWAY);
     page.pump(200).await;
     assert_eq!(exports(), 1);
     assert_eq!(sent(&server).await, vec![], "nothing was accepted for them");
@@ -131,13 +131,13 @@ async fn the_window_shows_each_text_with_its_place_and_accepts_them_all() {
     page.click(EXPORT_CONTROL);
     page.until("the warning", |h| h.contains("2 texts hold a word"))
         .await;
-    page.click("export-words-review");
+    page.click(control::REVIEW);
     let html = page.until("the window", |h| h.contains(WINDOW_ID)).await;
     assert_eq!(html.matches("<mark").count(), 2, "{html}");
     for part in ["src/a.ts:12 (ARCH-LAYERS-1) and 2 more places", "Detail"] {
         assert!(html.contains(part), "{part}: {html}");
     }
-    page.click("export-words-accept-all");
+    page.click(control::ACCEPT_ALL);
     page.until("nothing left", |h| h.contains("export-words-export"))
         .await;
     let accepted: Vec<ClientTextChoice> = sent(&server).await.remove(0).texts;
@@ -146,7 +146,7 @@ async fn the_window_shows_each_text_with_its_place_and_accepts_them_all() {
         new: None,
     });
     assert_eq!(accepted, expected);
-    page.click("export-words-export");
+    page.click(control::EXPORT_NOW);
     let html = page
         .until("the window to close", |h| !h.contains(WINDOW_ID))
         .await;
@@ -160,7 +160,7 @@ async fn an_edited_text_is_sent_with_the_one_it_replaces_and_a_refusal_is_shown(
     let server = server(
         json(&waiting(&["One compliance."])),
         ResponseTemplate::new(409).set_body_json(serde_json::json!({
-            "code": "read_only", "message": "This inspection can only be read."
+            "ok": false, "code": "read_only", "message": "This inspection can only be read."
         })),
     )
     .await;
@@ -169,14 +169,14 @@ async fn an_edited_text_is_sent_with_the_one_it_replaces_and_a_refusal_is_shown(
     page.click(EXPORT_CONTROL);
     page.until("the warning", |h| h.contains("export-words-review"))
         .await;
-    page.click("export-words-review");
+    page.click(control::REVIEW);
     page.until("the window", |h| h.contains(WINDOW_ID)).await;
-    page.click("export-words-edit");
+    page.click(control::EDIT);
     page.until("the text box", |h| h.contains("export-words-input"))
         .await;
-    page.type_text("export-words-input", "One review.");
+    page.type_text(control::INPUT, "One review.");
     page.pump(100).await;
-    page.click("export-words-save");
+    page.click(control::SAVE);
     let html = page
         .until("the refusal", |h| h.contains("can only be read"))
         .await;

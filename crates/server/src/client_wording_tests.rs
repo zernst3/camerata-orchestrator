@@ -252,12 +252,14 @@ fn the_reviewers_own_text_is_never_reworded() {
     let first = &sealed.findings[0];
     let mut tree = sealed.tree.clone().expect("a tree");
     let node = group(&mut tree).id.clone();
+    // Two texts: the same one twice would be listed once.
     let mine = "The call conforms to the rule.";
+    let of_the_row = "This call conforms to the rule.";
     let edits = [
         edit(
             &first.site_key,
             EditField::Detail,
-            mine,
+            of_the_row,
             camerata_api_types::fingerprint::fingerprint(&first.rule_id, &first.snippet),
         ),
         edit(
@@ -269,7 +271,7 @@ fn the_reviewers_own_text_is_never_reworded() {
     ];
     let (mut report, listed) = exported(&sealed, &edits);
     assert!(
-        report.findings[0].detail.ends_with(mine),
+        report.findings[0].detail.ends_with(of_the_row),
         "{}",
         report.findings[0].detail
     );
@@ -303,7 +305,13 @@ async fn a_word_never_stops_the_package_and_is_named_until_it_is_changed_or_acce
         ),
         (WORD, vec![], true, "checking compliance"),
         (WORD, vec![accepted], false, "checking compliance"),
-        (WORD, vec![changed], false, "anyone who reads"),
+        // The long dashes the reviewer typed would refuse the package: commas are printed.
+        (
+            WORD,
+            vec![changed],
+            false,
+            "anyone who reads, or checks, the code",
+        ),
     ] {
         let sealed = report(|rows, tree| {
             rows[0]
@@ -331,8 +339,14 @@ async fn a_word_never_stops_the_package_and_is_named_until_it_is_changed_or_acce
         let left = words_left(&released.report);
         assert_eq!(left.is_some_and(|l| l.total == warnings.len()), warned);
         let entries = crate::release_gate::read_zip_entries(&released.bytes).expect("a zip");
-        let json = String::from_utf8_lossy(&entries["json/inspection.json"]).into_owned();
-        assert!(json.contains(printed), "{printed:?} is in the package");
+        // Why a problem matters to the business stands in the workbook only.
+        let workbook = entries.iter().find(|(name, _)| name.ends_with(".xlsx"));
+        let (_, workbook) = workbook.expect("a workbook");
+        let texts = crate::release_gate::xlsx_strings(workbook).expect("its texts");
+        assert!(
+            texts.iter().any(|t| t.contains(printed)),
+            "{printed:?} is in the package"
+        );
     }
 }
 
