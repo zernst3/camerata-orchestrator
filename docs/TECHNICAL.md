@@ -16193,6 +16193,10 @@ window, walkthrough) in the order it was opened. In this order:
 3. The sub-screen (`Back`), then the main screen up to the project menu (`UpToMenu`), then the menu
    or a screen of the home up to Projects (`UpToProjects`). On Projects: `Ignore`.
 
+A prompt is a layer only while it is on the screen: `Layer::prompt(on_screen)` answers none for one
+whose table is not drawn. Nothing asks before a place is left. The text of a prompt is kept above the
+page and is there when the person comes back (owner's decision of 2026-12-26).
+
 The adapter performs the step: it closes the last layer of the kind named, calls `back()` for
 `CloseOverlay` and `Back` and `AppNav::up()` for the two that go up. Because a step that leaves a
 place is answered only when nothing is open over it, a window that is not in `open` would lose the

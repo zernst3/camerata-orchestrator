@@ -113,7 +113,7 @@ So what is missing is: new texts for the nine open stories, the model, the map a
 
   On Projects, Esc does nothing. The steps are in `console_nav/esc.rs`, and `app_nav.rs` goes up. Steps 4 and 5 are decision 4.
 - **Coming back** puts the focus on what opened the place, with search, filters, scroll and the selected row as they were.
-- **An unsaved field** asks before it is left, exactly where leaving a tab asks today.
+- **Half a reason typed** is kept without asking (decision 6). Esc, Back and the breadcrumb leave the page, and the text is there when the person comes back. A prompt that is not on the screen takes no Esc.
 - **Top bar:** Back, breadcrumb, run status, usage meter.
 - **Bottom bar:** the keys that work here, Commands, the assistant and the terminal. Today the assistant and the terminal float over the page. In the bar they never cover a row.
 
@@ -532,6 +532,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *What:* where the person is (Projects, menu, console), one step up, the breadcrumb `Projects / name / console`, the focus to return to, and what to reopen after a crash and after Exit. The Esc ladder gets its last two steps.
 - *Tests:* `esc_goes_up_one_level_at_a_time`, `esc_on_projects_does_nothing`, `the_breadcrumb_has_every_level`, `coming_back_focuses_the_entry_that_opened_it`, `after_exit_projects_opens`, `after_a_crash_the_place_opens`.
 - *Depends on:* A1 and decision 4. *Replaces:* a part of #1253 (C5) and of Q8.
+- *Decision 6:* only a prompt on the screen is a layer (`Layer::prompt`), and no step asks. *Tests:* `a_hidden_prompt_never_eats_an_esc_and_is_never_thrown_away`, `a_prompt_under_an_overlay_closes_only_when_it_is_on_the_screen`.
 
 **A3. The entries of the project menu** · pure `ui-core` · clash: none
 - *The owner sees:* nothing.
@@ -576,6 +577,7 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Tests:* as in #1516, once per view, with 30,000 rows for Queue. New click-through `review_state_kept.rs`.
 - *Depends on:* B3 and #1624. *Replaces:* #1516.
 - *From the one table:* `KeptTable` goes above the page, with the Undo bar, the open prompt, the filters and the scroll.
+- *Decision 6:* one kept table with its prompt for each project and inspection, above the page. Esc in a prompt keeps its text. *Tests:* `half_a_reason_is_there_after_the_page_was_left`, `another_inspection_or_project_does_not_replace_half_a_reason`, `a_prompt_closed_by_esc_opens_again_with_its_text`, `cancel_or_a_stored_decision_ends_the_text`.
 
 ### Group C: the outer levels
 
@@ -590,13 +592,15 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Depends on:* A2, A3, B1, B2, B4, C1. *Replaces:* #1253.
 - *With it lands* #1180, per its note of 2026-12-22: "It lands together with the new navigation (#1252, #1253) and before the Inspection page loses its rule step." If #1180 is late, C2 can go first. The views Repos and Rules then keep today's two steps.
 - *Decision 5:* the menu asks whether the project has an inspection or a run (`has_inspection`). Rules, Governed Development and Design Canvas open without the folder, so each holds its own actions that need it, with the reason and the way to Repository Workspace.
+- *Decision 6:* Back and the breadcrumb leave without asking. *Test:* `back_and_the_breadcrumb_keep_half_a_reason`.
 
 **C3. Esc and Back go up** · clash: `app.rs`
 - *The owner sees:* Esc on a console opens the menu, Esc on the menu opens Projects. Focus is where they left.
 - *Files:* `app.rs`, `top_bar.rs`, `project_menu.rs`.
-- *Tests:* `esc_with_a_reason_open_only_closes_the_reason`, `esc_on_the_table_opens_the_menu_and_enter_returns_to_the_row`, `esc_while_typing_stays`, `an_unsaved_field_asks_first`, `every_window_closes_before_the_page_is_left`. Click-through by keyboard only.
+- *Tests:* `esc_with_a_reason_open_only_closes_the_reason`, `esc_on_the_table_opens_the_menu_and_enter_returns_to_the_row`, `esc_while_typing_stays`, `esc_with_a_hidden_prompt_goes_up_and_the_reason_is_there_again`, `esc_over_a_hidden_prompt_closes_only_the_overlay`, `every_window_closes_before_the_page_is_left`. Click-through by keyboard only.
 - *Depends on:* A2, B4, C2, decision 4. *Replaces:* the part #1253 left out ("Esc going up a level").
 - *From the one table:* every window reports itself as an open layer, in the order it was opened. The window for words that sound like a certificate, the Rule Hub, Review time and the help windows are `Layer::Window`.
+- *Decision 6:* the page hands in the prompt with `Layer::prompt(on_screen)`, true only while the table that holds it is drawn. An overlay over the table does not hide it.
 
 **C4. The run chip in the top bar** · clash: `app.rs`
 - *The owner sees:* "Inspection running: 14 of 40 parts" on every screen of the project and on Projects. A click opens the Inspection with Status open.
@@ -645,12 +649,14 @@ All four live in `crates/ui-core` with no Dioxus. None clashes. A1 and A2 rest o
 - *Depends on:* #1624, #1592, decision 2. *Replaces:* "What to build" 4 of #1597.
 - Its first half (order, digits, what goes into "More") is pure `ui-core`. It waits, because #1624 creates that file.
 - *From the one table:* the names, filters and orders the table has by then win over part 2.4. The map and part 2.4 follow in the same pull request.
+- *Decision 6:* a press on another button hides the prompt and keeps it. *Test:* `half_a_reason_survives_every_button_of_the_row`.
 
 **D7. An earlier inspection is a step with Back** · clash: `scan/scan_results.rs`
 - *The owner sees:* the breadcrumb ends with the date and "read only". Back returns to the row in Inspections.
 - *Files:* `inspection_history/opened.rs`, `inspection_history.rs`, the view host.
 - *Tests:* `back_returns_to_the_row_that_opened_it`, `nothing_can_be_decided_in_an_earlier_one`, `it_exports_with_its_own_rules`, `the_latest_keeps_its_filters_meanwhile`.
 - *Depends on:* A1, C2, B4, #1599. *Replaces:* #1512.
+- *Decision 6:* an earlier inspection has a kept table of its own. *Test:* `half_a_reason_in_the_latest_is_there_after_an_earlier_one`.
 
 **D8. Schedule is a screen of its own** · clash: `scan/onboard.rs`, small
 - *The owner sees:* nothing while the part is off. When it is on: a button in Inspections.
@@ -762,3 +768,13 @@ The other three entries follow the same thought. This is how they were settled, 
 | Design Canvas | Open. The designs belong to the project | Publishing a design |
 
 A project without any repository keeps Rules, Governed Development and Design Canvas closed, because there is nothing in them yet. While the app does not know yet whether the folders are there or whether there is an inspection, nothing is closed because of it.
+
+**6. Half a reason typed is kept, and nothing asks.**
+There is no "ask first" step. Esc, Back and the breadcrumb leave the page, and the text is there when the person comes back. Only a prompt that is on the screen takes an Esc. One whose table is not drawn takes none and is never thrown away.
+
+What the screens have to do for it is in the stories B4, C2, C3, D6 and D7:
+
+- The prompt and the kept table live above the page, one for each project and inspection. Today a second inspection takes the place of the first, and its prompt is gone.
+- The page asks `Layer::prompt` with whether the prompt is drawn at that moment.
+- Esc in a prompt closes it and decides nothing, as today. Its text is kept as well, or the first press of "Esc until you leave the page" would lose it. The same prompt on the same rows opens with it again. Only a stored decision or **Cancel** ends the text.
+- It is kept while the app is open. After Exit or a crash it is gone, as today.

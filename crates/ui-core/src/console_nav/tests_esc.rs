@@ -153,6 +153,54 @@ fn a_reason_closes_before_what_it_was_opened_in() {
     }
 }
 
+/// Owner's decision of 2026-12-26, over every place and every order: a prompt that is not on the
+/// screen changes nothing, wherever in the order it was opened.
+#[test]
+fn a_hidden_prompt_never_eats_an_esc_and_is_never_thrown_away() {
+    for nav in every_place() {
+        for open in every_order() {
+            let expected = nav.esc_step(&opened(&open));
+            for at in 0..=open.len() {
+                let mut with_hidden = open[..at].to_vec();
+                with_hidden.extend(Layer::prompt(false));
+                with_hidden.extend(&open[at..]);
+                let step = nav.esc_step(&opened(&with_hidden));
+                assert_eq!(step, expected, "{nav:?} {with_hidden:?}");
+            }
+        }
+    }
+}
+
+/// Half a reason is typed, then an overlay opens. With the table on the screen the prompt closes
+/// after the overlay. With another view on, the next press leaves the page.
+#[test]
+fn a_prompt_under_an_overlay_closes_only_when_it_is_on_the_screen() {
+    let steps = |on_screen| {
+        let mut nav = InspectionNav::new()
+            .open_overlay(Ov::ClientPackage, at("slot-export"))
+            .nav;
+        let mut layers = Layers::default();
+        layers.open.extend(Layer::prompt(on_screen));
+        layers.open.push(Layer::Overlay);
+        let mut steps = Vec::new();
+        while steps.last() != Some(&EscStep::UpToMenu) && steps.len() < 5 {
+            let (next, step, _) = press(nav, &mut layers);
+            nav = next;
+            steps.push(step);
+        }
+        steps
+    };
+    assert_eq!(steps(false), [EscStep::CloseOverlay, EscStep::UpToMenu]);
+    assert_eq!(
+        steps(true),
+        [
+            EscStep::CloseOverlay,
+            EscStep::Close(Layer::Prompt),
+            EscStep::UpToMenu
+        ]
+    );
+}
+
 #[test]
 fn esc_during_the_walkthrough_exits_it_on_every_place() {
     for nav in every_place() {

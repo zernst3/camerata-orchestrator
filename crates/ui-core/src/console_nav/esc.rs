@@ -48,12 +48,24 @@ pub enum Layer {
     CodeViewer,
     StackedView,
     Palette,
-    /// A reason prompt or a correction form.
+    /// A reason prompt or a correction form that is on the screen, also while an overlay stands
+    /// over it. One whose table is not drawn (another view is on, or the person left the page) is
+    /// not a layer: [`Layer::prompt`].
     Prompt,
     /// Any other window: the rule detail, the review time, a help text, a question, the viewer's
     /// key list, and the forms over Projects.
     Window,
     Walkthrough,
+}
+
+impl Layer {
+    /// The layer of a prompt the person has open. A prompt that is not on the screen is none: its
+    /// text is kept without asking and is there when the person comes back (owner's decision of
+    /// 2026-12-26). As a layer it would eat an Esc: the person would see nothing happen, and the
+    /// prompt would be closed behind their back.
+    pub fn prompt(on_screen: bool) -> Option<Self> {
+        on_screen.then_some(Self::Prompt)
+    }
 }
 
 /// What is open above the console's screen, as the adapter sees it at the moment of the press.
