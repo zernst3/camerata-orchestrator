@@ -26,8 +26,15 @@ their limits, and both the texts and the limits are the owner's decision:
 - `data_kept_together::the_three_rules_stay_short_enough_to_send_with_every_part`
 - `outside_services::the_eleven_rules_together_stay_short_enough_to_send_with_every_part`
 
-Two test files in `crates/cli/tests/` stay red until the new cases are in, as section 8 of
-[CASES.md](decided/CASES.md) says: `prove_rule_cases.rs` and `arch_proof_apps.rs`.
+Two tests in `crates/cli/tests/` stay red until the six new rules have their cases, as section 8 of
+[CASES.md](decided/CASES.md) says:
+
+- `prove_rule_cases::a_rule_the_ai_reads_has_a_case_or_stands_on_the_shrinking_list`
+- `arch_proof_apps::every_architecture_rule_of_the_library_is_proven_or_on_the_frozen_list`
+
+Two tests gave no result: `runner_adoption_tests::a_resumed_30k_site_calibration_resubmits_nothing_already_absorbed` and
+its twin with a warm call were still running after 25 minutes on a small machine. All other tests of `camerata-server
+--lib` and of `camerata-rules` are green.
 
 **What the owner has to decide**
 
