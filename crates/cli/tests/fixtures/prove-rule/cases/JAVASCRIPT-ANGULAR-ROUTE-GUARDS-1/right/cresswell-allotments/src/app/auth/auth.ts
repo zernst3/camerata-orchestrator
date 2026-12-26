@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, Injectable, inject, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { CanActivateFn, Router } from '@angular/router';
@@ -90,8 +90,13 @@ export class SignInPage {
     try {
       await this.session.signIn(email, password);
       await this.router.navigateByUrl('/plots');
-    } catch {
-      this.problem.set('That did not work. Check the email address and the password.');
+    } catch (error) {
+      const refused = error instanceof HttpErrorResponse && error.status === 401;
+      this.problem.set(
+        refused
+          ? 'That did not work. Check the email address and the password.'
+          : 'Signing in does not work right now. Please try again in a few minutes.',
+      );
     } finally {
       this.busy.set(false);
     }

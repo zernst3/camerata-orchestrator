@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, NgModule, inject, output, signal } from '@angular/core';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 
@@ -38,9 +39,13 @@ export class VoucherField {
         this.checking.set(false);
         this.found.emit(voucher);
       },
-      error: () => {
+      error: (error: HttpErrorResponse) => {
         this.checking.set(false);
-        this.problem.set('We could not find a voucher with this code.');
+        this.problem.set(
+          error.status === 404
+            ? 'We could not find a voucher with this code.'
+            : 'The voucher could not be checked. Please try again.',
+        );
       },
     });
   }

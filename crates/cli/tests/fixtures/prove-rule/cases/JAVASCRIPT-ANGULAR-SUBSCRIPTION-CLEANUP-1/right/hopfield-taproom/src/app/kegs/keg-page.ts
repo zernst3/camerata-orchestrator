@@ -72,7 +72,8 @@ export class Notices {
       <p>
         {{ litres() | number: '1.1-1' }} of {{ keg.size }} litres, about {{ glasses() }} glasses
       </p>
-      @if (celsius(); as degrees) {
+      @let degrees = celsius();
+      @if (degrees !== null) {
         <p [class.warm]="degrees > 8">{{ degrees | number: '1.0-1' }} °C</p>
       }
 

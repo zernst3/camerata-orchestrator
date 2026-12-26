@@ -63,7 +63,7 @@ async function skip(stop: Stop) {
         <strong>{{ stop.customer }}</strong>
         {{ stop.street }}, {{ stop.town }}: {{ stop.loaves }} loaves
         <em v-if="stop.leaveAt">leave at {{ stop.leaveAt }}</em>
-        <button type="button" @click="editing = stop">Change</button>
+        <button type="button" :disabled="editing !== null" @click="editing = stop">Change</button>
         <button type="button" :disabled="skipping !== null" @click="skip(stop)">Skip</button>
       </li>
     </ol>

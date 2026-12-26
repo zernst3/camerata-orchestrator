@@ -44,18 +44,20 @@ function usePlace(place: string) {
     <h2>{{ stop.customer }}</h2>
     <p v-if="problem" role="alert">{{ problem }}</p>
 
-    <label>Street <input v-model.trim="draft.street" required /></label>
-    <label>Town <input v-model.trim="draft.town" required /></label>
-    <label>
-      Loaves
-      <input v-model.number="draft.loaves" type="number" min="1" max="40" required />
-    </label>
-    <label>Leave at <input v-model.trim="draft.leaveAt" maxlength="60" /></label>
-    <p>
-      <button v-for="place in PLACES" :key="place" type="button" @click="usePlace(place)">
-        {{ place }}
-      </button>
-    </p>
+    <fieldset :disabled="saving">
+      <label>Street <input v-model.trim="draft.street" required /></label>
+      <label>Town <input v-model.trim="draft.town" required /></label>
+      <label>
+        Loaves
+        <input v-model.number="draft.loaves" type="number" min="1" max="40" required />
+      </label>
+      <label>Leave at <input v-model.trim="draft.leaveAt" maxlength="60" /></label>
+      <p>
+        <button v-for="place in PLACES" :key="place" type="button" @click="usePlace(place)">
+          {{ place }}
+        </button>
+      </p>
+    </fieldset>
 
     <button type="submit" :disabled="saving || !changed">Save</button>
     <button type="button" :disabled="saving" @click="emit('cancel')">Cancel</button>
@@ -69,5 +71,12 @@ form {
   gap: 0.75rem;
   max-width: 28rem;
   padding: 1rem;
+}
+
+fieldset {
+  border: 0;
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
 }
 </style>

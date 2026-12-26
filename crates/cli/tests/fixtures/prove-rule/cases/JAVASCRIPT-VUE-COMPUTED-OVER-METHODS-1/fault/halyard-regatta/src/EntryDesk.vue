@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 
-import { allMembers, saveEntry, type Entry, type Member, type Membership } from './members';
+import {
+  allMembers,
+  saveEntry,
+  todaysEntries,
+  type Entry,
+  type Member,
+  type Membership,
+} from './members';
 
 const TABS: { id: Membership; label: string }[] = [
   { id: 'full', label: 'Members' },
@@ -22,9 +29,9 @@ const saving = ref(false);
 
 onMounted(async () => {
   try {
-    members.value = await allMembers();
+    [members.value, entries.value] = await Promise.all([allMembers(), todaysEntries()]);
   } catch {
-    problem.value = 'The members could not be loaded. Please reload the page.';
+    problem.value = 'The members and entries could not be loaded. Please reload the page.';
   } finally {
     loading.value = false;
   }
@@ -72,7 +79,9 @@ async function enter() {
   try {
     const saved = await saveEntry({ memberId: member.id, crew: draft.crew, note: draft.note });
     entries.value = [...entries.value.filter((e) => e.memberId !== saved.memberId), saved];
-    selected.value = null;
+    if (selected.value?.id === member.id) {
+      selected.value = null;
+    }
   } catch {
     problem.value = `${fullName(member)} could not be entered. Please try again.`;
   } finally {

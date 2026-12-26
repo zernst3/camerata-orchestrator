@@ -60,13 +60,18 @@ export class OrdersPage {
   }
 
   protected replace(saved: Order): void {
-    this.busy.set(null);
+    this.free(saved);
     this.problem.set('');
     this.orders.update((all) => all.map((order) => (order.id === saved.id ? saved : order)));
   }
 
   protected failed(order: Order): void {
-    this.busy.set(null);
+    this.free(order);
     this.problem.set(`Order ${order.number} could not be saved. Please try again.`);
+  }
+
+  /** Another order may still be on its way. */
+  private free(order: Order): void {
+    this.busy.update((id) => (id === order.id ? null : id));
   }
 }

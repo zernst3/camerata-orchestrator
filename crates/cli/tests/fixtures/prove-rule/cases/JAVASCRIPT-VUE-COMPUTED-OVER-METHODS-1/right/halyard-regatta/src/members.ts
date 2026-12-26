@@ -30,6 +30,11 @@ export async function allMembers(): Promise<Member[]> {
   return answer(await fetch('/api/members'));
 }
 
+/** The entries for the regatta of the day so far. */
+export async function todaysEntries(): Promise<Entry[]> {
+  return answer(await fetch('/api/regattas/today/entries'));
+}
+
 /** Enters a member in the regatta of the day. A second entry of the same member replaces the first. */
 export async function saveEntry(entry: Entry): Promise<Entry> {
   const response = await fetch(`/api/regattas/today/entries/${entry.memberId}`, {

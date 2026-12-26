@@ -56,3 +56,31 @@ what the writer would propose.
 11. `JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1`: both cases must have the same fixed code, and they
     differ in one line, the clock. The fixed code has the clock of the serious case, so the mild case
     differs from it in the clock as well as in the fault.
+
+## After the second reading
+
+The second reader found two mistakes, and both were real. They are corrected as proposed, in all four
+twins of `JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1`: the fields are locked during a save, and only one form
+is open at a time.
+
+12. A second look at every case found small faults in eight more, in both twins of each. None belongs
+    to the rule that its case tests. They are corrected on both sides:
+    - `JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1`: a parcel given out closed the form of another parcel
+      that was opened in the meantime.
+    - `JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1`: the same with the next member, and the start list was empty
+      after a reload, because nothing loaded the entries of the day.
+    - `JAVASCRIPT-VUE-NO-DIRECT-DOM-1`: the message "Nothing is out under ..." named what stood in the field
+      when the answer came, and not what was searched for.
+    - `JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1`: `@if (celsius(); as degrees)` showed nothing at 0 °C.
+    - `JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1` and `JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1`: when the server
+      failed, the page blamed the password or the code of the voucher.
+    - `JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1`: one and a half nights could be booked, notes over 500 letters
+      switched the button off without a word, and "Nothing was booked" was said without knowing it.
+    - `JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1`: the answer for one order gave the button of
+      another free again.
+13. Seen and left, because the texts don't call it a fault: after a lost answer, pressing again can book
+    or send twice (`JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1`,
+    `JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1`, `JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1`,
+    `JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1`). `UI-DOUBLE-SUBMIT-1` says "not determined" when the
+    server's side isn't in the code. The places left on a walk also stay as they were after "Somebody was
+    faster", and only the message says so.

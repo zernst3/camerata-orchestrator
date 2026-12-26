@@ -45,7 +45,9 @@ async function collect(parcel: Parcel, code: string) {
   try {
     if (await handOut(parcel.id, code)) {
       parcels.value = parcels.value.filter((other) => other.id !== parcel.id);
-      collecting.value = null;
+      if (collecting.value?.id === parcel.id) {
+        collecting.value = null;
+      }
     } else {
       notice.value = 'This code belongs to another parcel.';
     }

@@ -40,12 +40,13 @@ function removePhoto() {
 }
 
 async function search() {
+  const wanted = label.value.trim();
   searching.value = true;
   message.value = '';
   try {
-    rental.value = await findRental(label.value.trim());
+    rental.value = await findRental(wanted);
     if (!rental.value) {
-      message.value = `Nothing is out under ${label.value}.`;
+      message.value = `Nothing is out under ${wanted}.`;
     }
   } catch {
     message.value = 'The search did not work. Please try again.';

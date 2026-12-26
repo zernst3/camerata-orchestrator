@@ -97,7 +97,7 @@ export class StayService {
 
       <label>
         Notes for the team
-        <textarea rows="4" formControlName="notes"></textarea>
+        <textarea rows="4" maxlength="500" formControlName="notes"></textarea>
       </label>
 
       <p class="price">{{ price() / 100 | currency: 'EUR' }}</p>
@@ -142,9 +142,12 @@ export class NewStayPage {
 
   protected readonly form = inject(FormBuilder).nonNullable.group({
     arrives: ['', Validators.required],
-    nights: [1, [Validators.required, Validators.min(1), Validators.max(28)]],
+    nights: [
+      1,
+      [Validators.required, Validators.min(1), Validators.max(28), Validators.pattern(/^\d+$/)],
+    ],
     ownFood: false,
-    notes: ['', Validators.maxLength(500)],
+    notes: '',
   });
 
   /** The first dogs that fit the search, none before something was typed. */
@@ -186,7 +189,7 @@ export class NewStayPage {
       next: ({ id }) => this.router.navigate(['/stays', id]),
       error: () => {
         this.saving.set(false);
-        this.problem.set('The stay could not be saved. Nothing was booked.');
+        this.problem.set('The stay could not be saved. Look among the stays before you try again.');
       },
     });
   }
