@@ -1,6 +1,6 @@
 # Inspecting changed code: the groundwork (#264, G3 and G2)
 
-**Status: the groundwork is built, and nothing uses it yet.** Everything here is behind `CAMERATA_FEATURE_INSPECT_CHANGED_CODE`, which is off by default. The rulings on #264 of 2026-12-08, 2026-12-22 and 2026-12-23 hold; where section 3 of the comment of 2026-12-05 says otherwise, they win.
+**Status: the groundwork is ready, and nothing uses it yet.** Everything here is behind `CAMERATA_FEATURE_INSPECT_CHANGED_CODE`, which is off by default. The rulings on #264 of 2026-12-08, 2026-12-22 and 2026-12-23 hold; where section 3 of the comment of 2026-12-05 says otherwise, they win.
 
 ## Summary
 
@@ -10,6 +10,8 @@
 - **A full inspection stays as it was.** It is the same planner with every file chosen. A test compares the prompts, rooms, limits, parts and rows of the two and pins the keys.
 - **The choice of files** (`reinspection/changed.rs`, #421 and #450): each file with its reason, what is left out and why, what was removed, and the size beside the whole repository, for several repositories.
 - **The estimate** (`reinspection/changed/estimate.rs`): the chosen files and the questions, with the full inspection beside them.
+
+The branch holds the commit "Earlier inspection record ready" (#416, #417), because the choice of files takes its commits and the delivered problems from there.
 
 **Missing until a real run is possible:**
 
