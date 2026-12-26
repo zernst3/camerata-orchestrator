@@ -12182,7 +12182,7 @@ the glossary says which list a column uses.
 | Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
 | Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
 | "src (2)" under Folders in the Fix plan | to do, or found when nothing is to do | of the fix, by folder |
-| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
+| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of the fix on the row, those the other fix has too (`shared_places`): never more than its own Places. One whole-file place against two lines of the file reads 1 on its row and 2 on the other |
 | Places on How problems were grouped | to do | under the area, rule, rule group or fix |
 
 `RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at

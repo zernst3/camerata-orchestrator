@@ -1350,7 +1350,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Shares places with",
-        "The other fixes that list the same place without one containing the other, with how many of the places to do they share.",
+        "The other fixes that list the same place without one containing the other, with how many of this fix's own places to do each of them lists too. A whole file counts as one place.",
         "Fix plan",
     ),
     e(
